@@ -40,7 +40,8 @@ import { brainstormingDiscoveryAdapter } from "./discovery.js";
 export { DISCOVERY_STORYBOARD, resolveDiscoveryStep, validateDiscoveryStoryboard,
   type DiscoveryDirection, type DiscoveryNode, type DiscoveryStep, type DiscoveryStoryboard,
   type StoryboardIssue, type StoryboardValidation } from "./discovery-storyboard.js";
-export { nextDiscovery, type DiscoveryActive, type DiscoveryEvent, type DiscoveryGuidance, type DiscoveryNext, type DiscoveryPaused, type DiscoveryState, type DiscoveryWaiting } from "./discovery-next.js";
+export { isDiscoveryChoiceScope, nextDiscovery, reviewHeading, type DiscoveryActive, type DiscoveryChoiceScope, type DiscoveryEvent, type DiscoveryGuidance, type DiscoveryNext, type DiscoveryPaused, type DiscoveryState, type DiscoveryWaiting } from "./discovery-next.js";
+export type { DiscoveryDelivery, DiscoveryMessage, DiscoveryRuntime } from "./discovery-host.js";
 export { reduceElicitation, type ElicitationAction, type ElicitationResult, type ElicitationState } from "./elicitation.js";
 export { resolveQuestion, type CatalogResult, type DirectionQuestionInput, type QuestionId, type QuestionWording } from "./question-catalog.js";
 

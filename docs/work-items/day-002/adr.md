@@ -56,6 +56,8 @@ When the current backlog item requires discovery, UPF shall offer the fitting Di
 
 Where a host offers a supported interactive UI, the UPF host boundary shall render a shared, versioned choice blueprint populated with typed slots. A UI answer shall carry the pending decision instance and selected stable keys into the same project record as a text answer. A stale or repeated answer shall not advance the workflow. If the host cannot present the full choice, UPF shall offer the available native controls or the numbered fallback.
 
+The host adapter owns the Discovery message bus for entry, directions, delegated decisions and review. It handles tool selection and reply correlation. The workflow reducer and saved session apply each accepted event. A delegated skill supplies its question data through the same boundary. Keep channel diagnostics and routing identifiers in agent context.
+
 ### FR-014
 
 When verifying the installed entry and picker, use the published installer and a disposable Daybook baseline captured by the reset tool. Keep the older approval available and use only the one-line backlog prompt. Preserve the actual Desktop result and verify a multi-select answer on a supported UI host.

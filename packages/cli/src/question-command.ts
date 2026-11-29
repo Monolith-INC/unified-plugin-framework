@@ -1,5 +1,5 @@
 import type { DiscoveryRecorder, RecordedNative } from "@agent-plugins/adapter-codex";
-import { isDiscoveryWork, isSelection, isSkillEvidence, nextDiscovery, normalizeQuestionAnswer, prepareQuestion, type DecisionContext, type DiscoveryEvent, type DiscoveryState, type Question, type QuestionCapabilities, type QuestionResponse, type QuestionWording } from "@agent-plugins/workflows";
+import { isDiscoveryChoiceScope, isDiscoveryWork, isSelection, isSkillEvidence, nextDiscovery, normalizeQuestionAnswer, prepareQuestion, type DecisionContext, type DiscoveryEvent, type DiscoveryState, type Question, type QuestionCapabilities, type QuestionResponse, type QuestionWording } from "@agent-plugins/workflows";
 
 import { DESIGN_RECOVERY, discoveryRecovery, openDiscovery, reviewRecord, savedDesign, saveDiscovery, verifyDesign, type OpenSession } from "./question-session.js";
 import { FORGE_RECORD_RECOVERY, hasCompletedForgeRecord } from "./question-forge-record.js";
@@ -22,6 +22,7 @@ const context = (value: unknown): value is DecisionContext => record(value) && t
   && optionalBoolean(value.allowNone) && optionalBoolean(value.numberedNone) && optionalStrings(value.pendingCustomKeys) && optionalString(value.acceptKey);
 const capability = (value: unknown): boolean => value === null || record(value) && [value.single, value.several, value.consent, value.custom].every((item) => typeof item === "boolean") && optionalBoolean(value.optionalOnly);
 const capabilities = (value: unknown): value is QuestionCapabilities => record(value) && capability(value.native) && capability(value.canvas) && typeof value.reply === "boolean";
+export { capabilities as questionCapabilities };
 export const questionResponse = (value: unknown): value is QuestionResponse => record(value) && typeof value.instance === "string" && (
   value.channel === "dismissed" || value.channel === "text" && typeof value.value === "string"
   || (value.channel === "native" || value.channel === "canvas") && strings(value.keys) && optionalString(value.custom));
@@ -31,8 +32,12 @@ const elicitationState = (value: unknown): boolean => value === undefined || rec
 const elicitationAction = (value: unknown): boolean => record(value) && (
   (value.kind === "offer" || value.kind === "choose") && strings(value.methods)
   || value.kind === "review" || value.kind === "apply" || value.kind === "reject" || value.kind === "proceed");
+const decisionAnswer = (value: unknown): boolean => value === undefined || record(value) && isDiscoveryChoiceScope(value.scope) && record(value.answer)
+  && value.answer.kind === "answer" && typeof value.answer.instance === "string" && strings(value.answer.keys)
+  && (value.answer.custom === null || typeof value.answer.custom === "string")
+  && (value.answer.consent === null || value.answer.consent === "accepted" || value.answer.consent === "declined");
 const activeState = (value: RecordValue): boolean => typeof value.session === "string" && Number.isSafeInteger(value.occurrence)
-  && (value.work === undefined || isDiscoveryWork(value.work)) && typeof value.node === "string" && optionalString(value.revision) && optionalString(value.material) && optionalString(value.approvedInstance) && elicitationState(value.elicitation) && optionalStrings(value.elicitationEvents);
+  && (value.work === undefined || isDiscoveryWork(value.work)) && typeof value.node === "string" && optionalString(value.revision) && optionalString(value.material) && optionalString(value.approvedInstance) && elicitationState(value.elicitation) && optionalStrings(value.elicitationEvents) && decisionAnswer(value.decisionAnswer);
 const pending = (value: unknown): boolean => record(value) && channel(value.kind) && typeof value.instance === "string"
   && question(value.question) && strings(value.displayedKeys) && strings(value.answerForms) && context(value.continuation)
   && value.instance === value.continuation.instance && value.kind === value.continuation.channel;
@@ -41,9 +46,11 @@ export const questionWording = (value: unknown): value is QuestionWording => rec
 const facts = (value: unknown): boolean => record(value) && Object.entries(value).every(([key, item]) => ["clear", "discuss", "small", "design"].includes(key) && typeof item === "boolean");
 export const discoveryState = (value: unknown): value is DiscoveryState => record(value) && (
   value.phase === "paused" ? record(value.previous) && value.previous.phase !== "paused" && discoveryState(value.previous)
-    : activeState(value) && (value.phase === "active" || value.phase === "waiting" && optionalString(value.clarification) && pending(value.pending)));
+    : activeState(value) && (value.phase === "active" || value.phase === "waiting" && optionalString(value.clarification)
+      && (value.choiceScope === undefined || isDiscoveryChoiceScope(value.choiceScope)) && pending(value.pending)));
 const discoveryEvent = (value: unknown): value is DiscoveryEvent => record(value) && (
   (value.kind === "ask" || value.kind === "connect") && capabilities(value.capabilities) && optionalString(value.language) && (value.wording === undefined || questionWording(value.wording))
+  || value.kind === "ask-choice" && capabilities(value.capabilities) && question(value.question) && isDiscoveryChoiceScope(value.scope) && optionalString(value.acceptKey)
   || value.kind === "select-skills" && isSelection(value)
   || value.kind === "skill-result" && isSkillEvidence(value)
   || value.kind === "answer" && questionResponse(value.response) && optionalString(value.revision)
@@ -100,6 +107,17 @@ const nextFromDisk = (root: string, session: string | undefined, supplied: Disco
   const next = discoveryState(result.state) ? reviewRecord(result.state, opened.record, design ?? opened.record.design) : opened.record;
   if (!verifyDesign(root, next)) return recoverDesign(opened);
   return saveDiscovery(opened, next, discoveryState) ?? result;
+};
+
+/** Parse one recorded-runtime request with capabilities selected by the host adapter. */
+export const recordedRequest = (root: string, message: RecordValue, host?: QuestionCapabilities): unknown => {
+  const { session, state, event } = message;
+  const supplied = record(event) && host !== undefined && (event.kind === "ask" || event.kind === "connect" || event.kind === "ask-choice")
+    ? { ...event, capabilities: host } : event;
+  return (session === undefined || typeof session === "string") && (state === undefined || discoveryState(state))
+    && (supplied === undefined || discoveryEvent(supplied))
+    ? nextFromDisk(root, session ?? (state === undefined ? undefined : sessionOf(state)), state, supplied)
+    : { kind: 'invalid-input', instruction: 'Supply a saved session and a valid Discovery event.' };
 };
 
 /** Record the displayed form before eliciting input and validate its recorded material before every write. */
@@ -184,11 +202,6 @@ const executeRecord = (io: Io, operation: string | undefined, value: RecordValue
       return output(io, normalizeQuestionAnswer(value.context, value.response));
     case operation === "design" && typeof value.path === "string":
       return output(io, savedDesign(io.cwd(), value.path) ?? discoveryRecovery(undefined, DESIGN_RECOVERY));
-    case operation === "next" && optionalString(value.session) && (value.state === undefined || discoveryState(value.state)) && (value.event === undefined || discoveryEvent(value.event)): {
-      const state = value.state as DiscoveryState | undefined;
-      return output(io, nextFromDisk(io.cwd(), value.session as string | undefined ?? (state === undefined ? undefined : sessionOf(state)),
-        state, value.event as DiscoveryEvent | undefined));
-    }
     default: return invalid(io);
   }
 };

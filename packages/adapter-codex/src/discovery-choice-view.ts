@@ -24,6 +24,7 @@ export const choiceHtml = `<!doctype html>
   .option small { display: block; opacity: .79; }
   .option input { margin-top: .27rem; accent-color: AccentColor; }
   .actions { display: flex; flex-wrap: wrap; gap: .6rem; padding: .7rem 0 0; }
+  .review { white-space: pre-wrap; overflow-wrap: anywhere; }
   button, input[type=text] { font: inherit; padding: .36rem .58rem; }
   button { border: 1px solid GrayText; border-radius: .35rem; }
   button[type=submit]:enabled { background: AccentColor; color: AccentColorText; }
@@ -53,7 +54,7 @@ export const choiceHtml = `<!doctype html>
         case 'selected': say('Discovery choices saved. Continue in chat.'); break;
         case 'linked-design': say('An approved design is linked to this item. Continue in chat.'); break;
         case 'resume-work': say('Resume work from the project tracker in chat.'); break;
-        default: say(payload?.instruction || 'Continue with the project decision in chat.');
+        default: say('Continue with Discovery in chat.');
       }
       return;
     }
@@ -97,17 +98,28 @@ export const choiceHtml = `<!doctype html>
       submit.disabled = keys.length === 0 || (!custom.hidden && !custom.value.trim());
     };
     const finish = async data => {
+      if (data.answerRecorded) {
+        view.replaceChildren(node('h1', 'Discovery choices saved'));
+        say('Continue in the chat.');
+        await call('ui/message', { role: 'user', content: [{ type: 'text', text: 'Continue Discovery with my saved choices.' }] }).catch(() => {});
+        return;
+      }
       if (data.choice) {
         render(data);
         return;
       }
-      if (data.kind === 'selected') {
-        view.replaceChildren(node('h1', 'Discovery choices saved'));
-        say('Continue in the chat.');
-        await call('ui/message', { role: 'user', content: [{ type: 'text', text: 'I confirmed the Discovery choices. Continue from the recorded UPF session ' + state.session + '.' }] }).catch(() => {});
+      if (data.kind === 'invalid-event' && data.state?.pending?.instance === choice.instance) {
+        say('Choose a single menu action or one or more methods.');
+        enable();
         return;
       }
       say('This choice is no longer current. Resume the recorded decision in chat.');
+    };
+    const enable = () => {
+      list.disabled = false;
+      custom.disabled = false;
+      skip.disabled = false;
+      update();
     };
     const save = async keys => {
       list.disabled = true;
@@ -123,10 +135,7 @@ export const choiceHtml = `<!doctype html>
         await finish(result.structuredContent || {});
       } catch {
         say('Could not submit this choice. Try again or resume in chat.');
-        list.disabled = false;
-        custom.disabled = false;
-        skip.disabled = false;
-        update();
+        enable();
       }
     };
     form.addEventListener('input', update);
@@ -136,7 +145,14 @@ export const choiceHtml = `<!doctype html>
     skip.addEventListener('click', () => { if (!skip.disabled) void save([]); });
     actions.append(submit, skip);
     form.append(list, custom, actions);
-    view.replaceChildren(title, form);
+    const review = choice.review;
+    const material = review && node('p', review.material.startsWith('[Saved design](')
+      ? 'Open the saved design in chat.' : review.material);
+    const revision = review && node('p', 'Revision ' + review.revision);
+    if (review) {
+      material.className = revision.className = 'review';
+      view.replaceChildren(title, material, revision, form);
+    } else view.replaceChildren(title, form);
     status.hidden = true;
     if (entry && entry.clarification) say('Your approach was recorded. Clarify it in chat or choose a listed approach.');
     send('ui/notifications/size-changed', { height: document.documentElement.scrollHeight });

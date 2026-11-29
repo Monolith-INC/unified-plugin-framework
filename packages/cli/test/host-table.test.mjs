@@ -38,6 +38,26 @@ test('Codex opt-in respects a quoted feature choice without changing unrelated T
   assert.equal((await HOSTS.codex.registered(ctx)).value,true);
 });
 
+test('Codex Discovery opt-in registers the project adapter without overriding an existing choice', async () => {
+  const base = await context({ codexQuestions: true });
+  const discoveryRegistration = { feature: 'enable_mcp_apps', name: 'upf_discovery', command: process.execPath,
+    args: [join(base.tools, 'bin/agent-plugin'), 'question', 'serve-entry', '--project', base.project] };
+  const ctx = { ...base, discoveryRegistration };
+  const file = join(ctx.project, '.codex/config.toml');
+  const original = 'model = "test"\n\n[features]\nenable_mcp_apps = false\n';
+  await mkdir(join(ctx.project, '.codex'), { recursive: true });
+  await writeFile(file, original);
+  assert.equal((await HOSTS.codex.register(ctx)).ok, true);
+  const installed = await readFile(file, 'utf8');
+  assert.match(installed, /enable_mcp_apps = false/);
+  assert.match(installed, /\[mcp_servers\.upf_discovery\]/);
+  assert.ok(installed.includes(JSON.stringify(discoveryRegistration.args).replaceAll('","', '", "')));
+  assert.equal((await HOSTS.codex.registered(ctx)).value, true);
+  const conflict = await HOSTS.codex.register({ ...ctx, discoveryRegistration: { ...discoveryRegistration, command: 'different-node' } });
+  assert.equal(conflict.ok, false);
+  assert.equal(await readFile(file, 'utf8'), installed);
+});
+
 test('Codex opt-in adds a feature without confusing unrelated strings or keys',async()=>{
   const ctx=await context({codexQuestions:true});
   const file=join(ctx.project,'.codex/config.toml');

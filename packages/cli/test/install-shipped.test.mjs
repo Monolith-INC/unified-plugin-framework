@@ -88,12 +88,12 @@ test("the framework plugin installs each host's assembled skills, naming the onb
         assert.match(text, /Which format\?/);
         assert.match(text, /literal custom answer/);
         assert.match(text, /show r2 before accepting an approval for r2/);
-        assert.match(text, /host exposes `upf_discovery_question`.*saved discovery state/);
-        assert.match(text, /Use the returned state as the continuation/);
-        assert.match(text, /When the tool is unavailable, use `node \.upf-tools\/bin\/agent-plugin question next <json>`/);
-        assert.doesNotMatch(text, /ask one focused decision per tool call when a host supports single-choice pickers only/);
+        assert.match(text, /Route every fixed choice through the installed UPF Discovery adapter tool `upf_discovery_entry`/);
+        assert.match(text, /Keep internal `presentation.diagnostic`, identifiers and tool details out of user-facing text/);
+        assert.match(text, /question route <json>/);
+        assert.doesNotMatch(text, /upf_discovery_question|request_user_input|question (prepare|next) <json>/);
       }
-      if (skill === "discover-thorough") assert.match(text, /shared decision contract to select a channel that supports the complete multi-select question and custom answers/);
+      if (skill === "discover-thorough") assert.match(text, /scope: 'elicitation-methods'/);
       return skill;
     });
   }

@@ -22,7 +22,7 @@ type FormLabels = Readonly<{ answer: string; other: string; customPrompt: string
 type Presentation = Readonly<{ language?: string; wording?: QuestionWording; controls?: FormLabels }>;
 const english: FormLabels = { answer: 'Answer', other: 'Other', customPrompt: 'Enter your answer.', customAnswer: 'Your answer' };
 const portuguese: FormLabels = { answer: 'Resposta', other: 'Outra opção', customPrompt: 'Digite sua resposta.', customAnswer: 'Sua resposta' };
-const formLabels = ({ language = 'en', controls }: Presentation): FormLabels | undefined => {
+export const formLabels = ({ language = 'en', controls }: Presentation): FormLabels | undefined => {
   switch (language.trim().toLowerCase().split('-')[0]) {
     case 'en': return controls ?? english;
     case 'pt': return controls ?? portuguese;
@@ -207,7 +207,7 @@ export const createCodexDiscoveryHandler = (port: NativeQuestionPort, timeoutMs 
     state.phase === 'paused' ? commitReply(nextDiscovery(state), record) : ask(state, available, signal, reply, presentation, nativePort, record);
 };
 
-const tool = {
+export const legacyQuestionTool = {
   name: toolName, description: 'Ask a pending UPF discovery question and return the resulting workflow state.',
   inputSchema: {
     type: 'object' as const, required: ['state'],
@@ -225,7 +225,7 @@ const tool = {
   },
 };
 const nonempty = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '';
-const formControls = (value: unknown): value is FormLabels => typeof value === 'object' && value !== null
+export const formControls = (value: unknown): value is FormLabels => typeof value === 'object' && value !== null
   && 'answer' in value && nonempty(value.answer) && 'other' in value && nonempty(value.other)
   && 'customPrompt' in value && nonempty(value.customPrompt) && 'customAnswer' in value && nonempty(value.customAnswer);
 const content = (value: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(value) }] });
@@ -243,7 +243,7 @@ export const serveCodexQuestions = async (isDiscoveryState: (value: unknown) => 
   const server = new Server({ name: 'upf-codex-questions', version: '0.1.0' }, { capabilities: { tools: {} } });
   const elicit: Elicit = (form, signal) => server.elicitInput(form, { signal });
   const handle = createCodexDiscoveryHandler(codexQuestionPort(elicit));
-  server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: [tool] }));
+  server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: [legacyQuestionTool] }));
   server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) => {
     const { state, reply, language, wording, controls } = params.arguments ?? {};
     if (params.name !== toolName || !isDiscoveryState(state) || (reply !== undefined && typeof reply !== 'boolean')

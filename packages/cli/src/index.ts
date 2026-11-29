@@ -26,12 +26,11 @@ import { bundleResolver, type BundleSource, type ResolvedBundle } from "./bundle
 import { RELEASE_VERSION } from "./release-asset.js";
 import { nodeFetchBytes, releaseBaseUrl } from "./release-download.js";
 import { NODE_UPGRADE_CHECK_IO, runUpgradeCheck } from "./upgrade-check.js";
-import { discoveryState, questionWording, recordedNative, runQuestion } from "./question-command.js";
+import { runQuestion } from "./question-command.js";
 import { questionKnowledge, recoveryLauncher } from "./question-knowledge.js";
-import { entryRequest } from "./discovery-entry.js";
-import { serveEntryHost } from "./discovery-entry-host.js";
+import { dispatchDiscoveryCommand, serveEntryHost } from "./discovery-runtime.js";
 import { parseJson } from "@agent-plugins/project";
-import { serveCodexQuestions } from "@agent-plugins/adapter-codex";
+import type { DiscoveryDelivery } from "@agent-plugins/workflows";
 
 const USAGE = `Usage: agent-plugin <command> [options]
 
@@ -53,7 +52,8 @@ Commands:
                                     Use project operations or plan/apply accepted tooling setup
   design-handoff record|inspect|select|finish
                                     Save and resume a BMAD visual design handoff
-  question prepare|answer|entry|next|design <json> Prepare choices, record Discovery, or identify a saved design
+  question route <json>             Dispatch a Discovery operation through the host adapter
+  question prepare|answer|entry|next|design <json> Compatibility commands
   question serve-codex [--knowledge-launcher <absolute-path>]
                                     Serve native questions with optional Project Knowledge reads
   question serve-entry [--project <absolute-path>]
@@ -92,12 +92,15 @@ export function run(argv: readonly string[], io: CliIo = NODE_CLI_IO): number | 
     case "question": {
       const launcher = recoveryLauncher(rest);
       switch (true) {
-        case rest[0] === "entry": return runEntry(rest.slice(1), io);
+        case rest[0] === "route":
+        case rest[0] === "entry":
+        case rest[0] === "next":
+        case rest[0] === "design": return runRecordedDiscovery(rest[0], rest.slice(1), io);
         case rest[0] === "serve-entry": return runEntryHost(rest.slice(1), io);
         case rest[0] !== "serve-codex": return runQuestion(io, rest);
-        case rest.length === 1: return serveCodexQuestions(discoveryState, questionWording, undefined, undefined, recordedNative(io.cwd()));
+        case rest.length === 1: return serveEntryHost(io.cwd(), true);
         case launcher === null: return printError(io, "Use an absolute --knowledge-launcher path.", 2);
-        default: return serveCodexQuestions(discoveryState, questionWording, questionKnowledge(launcher, io.cwd(), process.execPath), undefined, recordedNative(io.cwd())); // fp-allow: no-ambient-effect -- CLI process boundary
+        default: return serveEntryHost(io.cwd(), true, questionKnowledge(launcher, io.cwd(), process.execPath)); // fp-allow: no-ambient-effect -- CLI process boundary
       }
     }
     case "design-handoff":
@@ -135,13 +138,18 @@ const runEntryHost = (args: readonly string[], io: CliIo): number | Promise<numb
     ? serveEntryHost(project) : printError(io, "Usage: agent-plugin question serve-entry [--project <absolute-path>]", 2);
 };
 
-const runEntry = async (args: readonly string[], io: CliIo): Promise<number> => {
+const runRecordedDiscovery = (operation: string, args: readonly string[], io: CliIo): number | Promise<number> => {
   const [raw] = args;
-  if (args.length !== 1 || raw === undefined) return printError(io, "Usage: agent-plugin question entry <json>", 2);
+  if (raw === "--help" || raw === "help") return runQuestion(io, [raw]);
+  if (args.length !== 1 || raw === undefined) return printError(io, `Usage: agent-plugin question ${operation} <json>`, 2);
   const input = parseJson(raw);
-  const result = input.ok ? await entryRequest(io.cwd(), input.value) : input;
-  io.out(JSON.stringify(result)); // fp-allow: no-void-return -- CLI output boundary
-  return 'ok' in result && result.ok === false ? 2 : 0;
+  if (!input.ok) return printError(io, JSON.stringify(input), 2);
+  const output = ({ message }: DiscoveryDelivery): number => {
+    io.out(JSON.stringify(message)); // fp-allow: no-void-return -- CLI output boundary
+    return message.kind === 'invalid-input' || message.ok === false ? 2 : 0;
+  };
+  const delivery = dispatchDiscoveryCommand(io.cwd(), operation, input.value);
+  return delivery instanceof Promise ? delivery.then(output) : output(delivery);
 };
 
 export interface InstallCommandRuntime {

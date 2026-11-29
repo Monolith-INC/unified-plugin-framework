@@ -41,12 +41,17 @@ const extras = (opened: OpenSession, base: ReturnType<typeof scope>, mode: Disco
   const decision = state.phase === 'paused' || question === null ? null : entryChoice(question, entryInstance(state.session, base.ordinal), capabilities);
   return decision === null ? recover('The Discovery extras decision could not be prepared.') : save(opened, { ...base, step: 'extras', mode, decision });
 };
-const openMode = (opened: OpenSession, item: WorkItem, language: string, mode: DiscoveryOperation | undefined, capabilities: QuestionCapabilities) => {
+const openMode = (opened: OpenSession, item: Pick<WorkItem, 'id' | 'title'>, language: string, mode: DiscoveryOperation | undefined, capabilities: QuestionCapabilities) => {
   const base = { ref: item.id, title: item.title, language, ordinal: 0 };
   const state = opened.record.state;
   if (mode !== undefined) return extras(opened, base, mode, capabilities);
   const decision = state.phase === 'paused' ? null : entryChoice(modeQuestion(item.id, item.title), entryInstance(state.session, 0), capabilities);
   return decision === null ? recover('The Discovery approach decision could not be prepared.') : save(opened, { ...base, step: 'mode', decision });
+};
+const openNew = (root: string, item: Pick<WorkItem, 'id' | 'title'>, language: string, mode: DiscoveryOperation | undefined, capabilities: QuestionCapabilities) => {
+  const session = randomUUID();
+  const opened = openDiscovery(root, discoveryState, session, { session, occurrence: 0, phase: 'active', node: 'context' });
+  return 'kind' in opened ? opened : openMode(opened, item, language, mode, capabilities);
 };
 const workItem = (value: unknown): value is WorkItem => object(value) && text(value.id) && text(value.title) && isState(value.state);
 export const startEntry = async (root: string, ref: string, mode: DiscoveryOperation | undefined, capabilities: QuestionCapabilities) => {
@@ -59,9 +64,7 @@ export const startEntry = async (root: string, ref: string, mode: DiscoveryOpera
   const design = await approvedDesign(project, item.id);
   if (design?.kind === 'recovery') return design;
   if (design?.kind === 'approved') return { kind: 'linked-design', ref: item.id, design: design.artifact } as const;
-  const session = randomUUID();
-  const opened = openDiscovery(root, discoveryState, session, { session, occurrence: 0, phase: 'active', node: 'context' });
-  return 'kind' in opened ? opened : openMode(opened, item, reply.value.language, mode, capabilities);
+  return openNew(root, item, reply.value.language, mode, capabilities);
 };
 const capabilitiesOf = (entry: Exclude<DiscoveryEntry, { readonly step: 'selected' }>) =>
   entry.decision.kind === 'canvas' ? canvasEntry : textEntry;
@@ -121,13 +124,19 @@ export const continueEntry = (root: string, session: string, action?: { readonly
 };
 const resumeEntry = (root: string, session: string, capabilities: QuestionCapabilities) => {
   const saved = continueEntry(root, session);
-  if (saved.kind !== 'entry-choice' || saved.entry.decision.kind !== 'canvas' || capabilities.canvas !== null) return saved;
+  if (saved.kind !== 'entry-choice') return saved;
+  const { decision } = saved.entry;
+  const unavailable = decision.kind === 'canvas' && capabilities.canvas === null
+    || decision.kind === 'native' && capabilities.native === null;
+  if (!unavailable) return saved;
   return continueEntry(root, session, { fallback: saved.entry.decision.instance });
 };
 export const entryRequest = (root: string, input: unknown, capabilities = textEntry) => {
   if (!object(input)) return invalid();
   if (text(input.ref) && input.session === undefined && (input.mode === undefined || isDiscoveryOperation(input.mode)))
     return startEntry(root, input.ref, input.mode, capabilities);
+  if (input.ref === undefined && input.session === undefined && text(input.title) && isDiscoveryOperation(input.mode))
+    return openNew(root, { id: 'idea', title: input.title }, text(input.language) ? input.language : 'en', input.mode, capabilities);
   if (!text(input.session)) return invalid();
   if (questionResponse(input.response) && (input.response.channel === 'text' || input.response.channel === 'dismissed'))
     return continueEntry(root, input.session, { response: input.response });

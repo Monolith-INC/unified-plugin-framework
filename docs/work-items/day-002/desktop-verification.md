@@ -38,3 +38,12 @@ Both Codex Desktop trials started with “I want to work on backlog item DAY-002
 | Accepted selection | `62ab8e0dd82230c0416c03fb0b528ac1e7780c3862af86d386d90ab89550fdfc` |
 | Transcript at evidence capture | `1d3cd8c78c2dc7bf56a757edb929e1b8d2af283579317689008fe5509658cf9e` |
 | Numbered reset manifest | `ef40b231eb333f39ce4a60cc2d93e7cba69525082e931f860f570050e246523f` |
+
+### Codex adapter routing trial
+
+The installed `0.6.0-pr49.age220-verified` candidate ran in the separate `daybook-age220-live.lg1l7wu8` fixture. Codex Desktop thread `01a226d0-80ff-7713-acd8-27ee759ac05e` began with the same one-line backlog request. Session `4aaacf6a-e36e-4171-ae29-8377a3abdb3b` recorded Research first and Advanced Elicitation, then continued through the same chooser for storyboard directions, delegated decisions, the method menu, and design approval. The user continued in the same chat after each submission.
+
+- Records 11–12 and 18–19 show two method selections from canvas prompts, first two methods and then three. Records 14–15 and 21–22 show both sets of refinements accepted through the canvas. The final session records the completed elicitation work.
+- Records 35–36 show the canvas review decision and transition to `complete`. The approved revision `sha256:ab173495a0107cfd7e6bc27745d8a866fca3eee5287a162bbe145d297b1283dd` matches the saved design file.
+- This trial covers continuation through the MCP App in the same chat. The automated routing checks exercise recovery when the host cannot deliver an interactive choice.
+- The trial found that the method menu could put the submit label on the skip action. It also showed raw Markdown and a repeated long revision in the approval view. The candidate after review gives submit and skip separate labels and presents review material and its revision separately.

@@ -33,13 +33,14 @@ export interface ChoiceCanvasPort<A> {
 
 export const bindChoice = (decision: PendingChoice): ChoiceView | null => {
   const { question, continuation, instance, displayedKeys } = decision;
-  if (question.kind === 'confirm') return null;
   const slots: ChoiceSlots = {
     title: question.explanation,
-    options: displayedKeys.flatMap((key) => question.options.filter((option) => option.key === key)
+    options: question.kind === 'confirm' ? displayedKeys.map((key) => ({ key,
+      label: key === continuation.acceptKey ? question.acceptLabel : question.declineLabel }))
+      : displayedKeys.flatMap((key) => question.options.filter((option) => option.key === key)
       .map(({ label, description, recommended }) => ({ key, label, ...(description === undefined ? {} : { description }),
         ...(recommended === undefined ? {} : { recommended }) }))),
-    'custom-label': 'Describe another option',
+    'custom-label': question.kind === 'confirm' ? null : 'Describe another option',
     'continue-label': question.kind === 'several' ? 'Continue with selected steps' : 'Continue',
     'skip-label': continuation.allowNone ? question.kind === 'several' && question.continueLabel || 'Continue without extra steps' : null,
   };

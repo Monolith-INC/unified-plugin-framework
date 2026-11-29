@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { cp, mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -27,7 +27,7 @@ test('skill-source identifies the file opened by the host even when project and 
   assert.equal((await inspect(cached)).value.status, 'different-source', 'matching bytes do not prove the host selected the project file');
   await writeFile(cached, '# Earlier instructions');
   const stale = (await inspect(cached)).value;
-  assert.deepEqual(stale.selected, { path: cached, version: '0.1.0' });
+  assert.deepEqual(stale.selected, { path: await realpath(cached), version: '0.1.0' });
   assert.deepEqual(stale.expected, projectResult.value.expected);
   assert.equal(stale.matchesRelease, false);
   await writeFile(opened, '# Edited locally');

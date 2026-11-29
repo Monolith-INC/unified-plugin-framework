@@ -66,30 +66,27 @@ Use the project launcher to start at the storyboard's context node. The CLI and 
 
 Use `question design` to get the saved project file's link and content revision. Show both before asking for approval, and submit the answer against the pending decision. If the file changes during review, create and display a new receipt and apply a revision event. The recorded complete state is the approval receipt.
 
-## Starting a backlog item
+## Discovery host adapter
 
-Start a named work item through `project-operations`. `question entry` reads that item and its artifacts through the configured tracker and records the approach and optional steps in the Discovery session. A linked `approved-design` artifact must carry its content and the matching `sha256:` revision. The tool does not search memory or other checkouts for approvals. For an item in Backlog without a linked approval, the user chooses an approach before the optional steps. An approach stated in the user's request bypasses that choice.
+One host adapter dispatches entry, storyboard events, delegated choices and design approval. The runtime supplies typed question data, stable option keys and a saved decision instance. The adapter selects the host tool and presentation channel. The project session applies a matched answer once. Skills supply content and consume the returned state.
 
-Run `node .upf-tools/bin/agent-plugin question entry '{"ref":"DAY-002"}'` from the project root to use the numbered channel. A saved choice can be reopened by session ID. Use the exact displayed rows and submit the user's reply verbatim. When an interactive view closes or fails, use `fallback` with its pending instance to replace it with numbered text. Its previous answer is then stale.
+The installed tool is `upf_discovery_entry`. Include the absolute current project in the request.
 
-### Interactive chooser
+| Request | Inputs |
+| --- | --- |
+| Backlog entry | `ref`, optional explicitly requested `mode` |
+| Untracked idea | `operation: 'entry'`, `title`, `mode` |
+| Resume or advance | `operation: 'next'`, `session`, optional `event` |
+| Storyboard direction | An `ask` event with project language and wording when needed |
+| Delegated fixed choice | An `ask-choice` event with a scope and keyed question |
+| Saved design receipt | `operation: 'design'`, project-relative `path` |
+| Text response | `session` and the `response` returned by the displayed decision |
+| Unavailable view | `session` and `fallback` with the affected decision instance |
 
-The versioned `upf.choice` blueprint is in the workflows package under `src/presentation/blueprints`. The host consumes typed title, options, descriptions and action labels. The same view is used for single-choice approaches and multi-select extras. Only the server records answers. A view sends selected stable keys and the decision instance to the project session, where duplicate and stale submissions are rejected.
+For Advanced Elicitation, the `elicitation-methods` scope records the method shortlist and applies the selected keys to the existing reducer. Keep Reshuffle and List all as standalone actions. Proceed is an explicit empty selection. The `elicitation-review` scope applies an explicit accept or decline to the recorded method result.
 
-An MCP Apps client can start `node /absolute/project/.upf-tools/bin/agent-plugin question serve-entry --project /absolute/project`. Configure this as a project-scoped stdio server in the host's native MCP settings. The server exposes the interactive view only when the client advertises `io.modelcontextprotocol/ui` with `text/html;profile=mcp-app`. A client without that extension receives the numbered decision from the same tool. Resuming a pending view on a client without UI replaces the old decision. Each MCP entry request must include the absolute current project path so the server can reject a configuration for another checkout. The renderer is shared by compatible hosts. Verify the extension declaration and real submission on each target host version before claiming live integration support.
+The versioned `upf.choice` blueprint supplies typed labels, descriptions, action labels and stable keys. The same view serves single choice, multi-select and confirmation. A capable host renders it in place. With a suitable native control, the adapter waits inside the tool call. A numbered decision includes an internal diagnostic when the requested interaction cannot be displayed. Keep diagnostics and session IDs out of user-facing prose.
 
-For Cursor, add this server to the project's `.cursor/mcp.json`. Preserve existing entries when adding it. Cursor also discovers the project-installed skills in `.agents/skills/`.
+Codex setup registers the project adapter when Discovery is selected and the user opts into question configuration. It preserves explicit feature settings. The same adapter serves hosted clients over MCP and compatibility commands through the launcher. Use the same request with `node .upf-tools/bin/agent-plugin question route <json>` when the tool is unavailable. The legacy `question serve-codex` and recorded CLI commands forward to the same dispatcher.
 
-```json
-{
-  "mcpServers": {
-    "upf-discovery": {
-      "type": "stdio",
-      "command": "node",
-      "args": ["${workspaceFolder}/.upf-tools/bin/agent-plugin", "question", "serve-entry", "--project", "${workspaceFolder}"]
-    }
-  }
-}
-```
-
-Use the same stdio command with the project's absolute path in other hosts' project MCP configuration. The stock installation can use the numbered path without an MCP server. The project-scoped chooser uses the local work item on both channels.
+For another MCP Apps client, start the project-scoped stdio launcher with `question serve-entry --project <absolute-project>`. Treat that client as qualified only after a live run records actual choices. The recorded route rejects a different project's path before reading its tracker.
