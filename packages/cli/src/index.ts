@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { resolve } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { claudeStateFile } from "./host-table.js";
 import { runProject } from "./project.js";
@@ -28,6 +28,9 @@ import { nodeFetchBytes, releaseBaseUrl } from "./release-download.js";
 import { NODE_UPGRADE_CHECK_IO, runUpgradeCheck } from "./upgrade-check.js";
 import { discoveryState, questionWording, recordedNative, runQuestion } from "./question-command.js";
 import { questionKnowledge, recoveryLauncher } from "./question-knowledge.js";
+import { entryRequest } from "./discovery-entry.js";
+import { serveEntryHost } from "./discovery-entry-host.js";
+import { parseJson } from "@agent-plugins/project";
 import { serveCodexQuestions } from "@agent-plugins/adapter-codex";
 
 const USAGE = `Usage: agent-plugin <command> [options]
@@ -50,9 +53,11 @@ Commands:
                                     Use project operations or plan/apply accepted tooling setup
   design-handoff record|inspect|select|finish
                                     Save and resume a BMAD visual design handoff
-  question prepare|answer|next|design <json> Prepare choices, record Discovery, or identify a saved design
+  question prepare|answer|entry|next|design <json> Prepare choices, record Discovery, or identify a saved design
   question serve-codex [--knowledge-launcher <absolute-path>]
                                     Serve native questions with optional Project Knowledge reads
+  question serve-entry [--project <absolute-path>]
+                                    Serve the portable Discovery chooser with an MCP Apps view
 `;
 
 const CREATE_USAGE = `Usage: agent-plugin create <plugin-name> [--path <dir>]`;
@@ -87,6 +92,8 @@ export function run(argv: readonly string[], io: CliIo = NODE_CLI_IO): number | 
     case "question": {
       const launcher = recoveryLauncher(rest);
       switch (true) {
+        case rest[0] === "entry": return runEntry(rest.slice(1), io);
+        case rest[0] === "serve-entry": return runEntryHost(rest.slice(1), io);
         case rest[0] !== "serve-codex": return runQuestion(io, rest);
         case rest.length === 1: return serveCodexQuestions(discoveryState, questionWording, undefined, undefined, recordedNative(io.cwd()));
         case launcher === null: return printError(io, "Use an absolute --knowledge-launcher path.", 2);
@@ -120,6 +127,22 @@ export function run(argv: readonly string[], io: CliIo = NODE_CLI_IO): number | 
       return printError(io, `Unknown command: ${command}\n\n${USAGE.trimEnd()}`, 1);
   }
 }
+
+const runEntryHost = (args: readonly string[], io: CliIo): number | Promise<number> => {
+  const [option, project] = args;
+  if (args.length === 0) return serveEntryHost(io.cwd());
+  return args.length === 2 && option === "--project" && project !== undefined && isAbsolute(project)
+    ? serveEntryHost(project) : printError(io, "Usage: agent-plugin question serve-entry [--project <absolute-path>]", 2);
+};
+
+const runEntry = async (args: readonly string[], io: CliIo): Promise<number> => {
+  const [raw] = args;
+  if (args.length !== 1 || raw === undefined) return printError(io, "Usage: agent-plugin question entry <json>", 2);
+  const input = parseJson(raw);
+  const result = input.ok ? await entryRequest(io.cwd(), input.value) : input;
+  io.out(JSON.stringify(result)); // fp-allow: no-void-return -- CLI output boundary
+  return 'ok' in result && result.ok === false ? 2 : 0;
+};
 
 export interface InstallCommandRuntime {
   readonly resolve: (source: BundleSource) => Promise<ResolvedBundle>;

@@ -22,7 +22,7 @@ const context = (value: unknown): value is DecisionContext => record(value) && t
   && optionalBoolean(value.allowNone) && optionalBoolean(value.numberedNone) && optionalStrings(value.pendingCustomKeys) && optionalString(value.acceptKey);
 const capability = (value: unknown): boolean => value === null || record(value) && [value.single, value.several, value.consent, value.custom].every((item) => typeof item === "boolean") && optionalBoolean(value.optionalOnly);
 const capabilities = (value: unknown): value is QuestionCapabilities => record(value) && capability(value.native) && capability(value.canvas) && typeof value.reply === "boolean";
-const response = (value: unknown): value is QuestionResponse => record(value) && typeof value.instance === "string" && (
+export const questionResponse = (value: unknown): value is QuestionResponse => record(value) && typeof value.instance === "string" && (
   value.channel === "dismissed" || value.channel === "text" && typeof value.value === "string"
   || (value.channel === "native" || value.channel === "canvas") && strings(value.keys) && optionalString(value.custom));
 const elicitationState = (value: unknown): boolean => value === undefined || record(value) && (
@@ -46,7 +46,7 @@ const discoveryEvent = (value: unknown): value is DiscoveryEvent => record(value
   (value.kind === "ask" || value.kind === "connect") && capabilities(value.capabilities) && optionalString(value.language) && (value.wording === undefined || questionWording(value.wording))
   || value.kind === "select-skills" && isSelection(value)
   || value.kind === "skill-result" && isSkillEvidence(value)
-  || value.kind === "answer" && response(value.response) && optionalString(value.revision)
+  || value.kind === "answer" && questionResponse(value.response) && optionalString(value.revision)
   || value.kind === "recover-input" && typeof value.instance === "string" && typeof value.reply === "boolean"
   || value.kind === "facts" && facts(value.facts) && optionalString(value.context)
   || value.kind === "advance" && optionalString(value.revision) && optionalString(value.material) && optionalString(value.designPath)
@@ -79,7 +79,7 @@ const recoverDesign = (opened: OpenSession, resume = false) => {
   const visit = invalidateApproval(state.phase === "paused" ? state.previous : state);
   const next: DiscoveryState = state.phase === "paused" && !resume ? { ...state, previous: visit } : visit;
   const instruction = visit.node === "complete" ? "The approved design has changed. Start a new Discovery session to review the new file." : DESIGN_RECOVERY;
-  return saveDiscovery(opened, reviewRecord(next, opened.record.design), discoveryState) ?? discoveryRecovery(next, instruction);
+  return saveDiscovery(opened, reviewRecord(next, opened.record), discoveryState) ?? discoveryRecovery(next, instruction);
 };
 const nextFromDisk = (root: string, session: string | undefined, supplied: DiscoveryState | undefined, event: DiscoveryEvent | undefined): unknown => {
   if (session === undefined || session.trim().length === 0 || supplied !== undefined && sessionOf(supplied) !== session)
@@ -87,6 +87,9 @@ const nextFromDisk = (root: string, session: string | undefined, supplied: Disco
   const opened = openDiscovery(root, discoveryState, session, supplied);
   if ("kind" in opened) return opened;
   const { state } = opened.record;
+  const entry = opened.record.entry;
+  if (entry !== undefined && entry.step !== "selected")
+    return discoveryRecovery(state, "Resume the recorded entry decision with question entry before proceeding.");
   if (!verifiedState(root, state)) return discoveryRecovery(state, FORGE_RECORD_RECOVERY);
   const proposal = designEvent(state, event);
   const design = proposal?.designPath === undefined ? undefined : savedDesign(root, proposal.designPath);
@@ -94,7 +97,7 @@ const nextFromDisk = (root: string, session: string | undefined, supplied: Disco
     return verifyDesign(root, opened.record) ? discoveryRecovery(state, DESIGN_RECOVERY) : recoverDesign(opened);
   if (proposal === undefined && !verifyDesign(root, opened.record)) return recoverDesign(opened, event?.kind === "resume");
   const result = nextDiscovery(state, verifiedEvent(root, event));
-  const next = discoveryState(result.state) ? reviewRecord(result.state, design ?? opened.record.design) : opened.record;
+  const next = discoveryState(result.state) ? reviewRecord(result.state, opened.record, design ?? opened.record.design) : opened.record;
   if (!verifyDesign(root, next)) return recoverDesign(opened);
   return saveDiscovery(opened, next, discoveryState) ?? result;
 };
@@ -104,7 +107,7 @@ const nativeRecorder = (root: string, opened: OpenSession): DiscoveryRecorder =>
   if (!verifyDesign(root, opened.record)) return recoverDesign(opened);
   if (!verifiedState(root, opened.record.state)) return discoveryRecovery(opened.record.state, FORGE_RECORD_RECOVERY);
   if (!discoveryState(state)) return discoveryRecovery(opened.record.state, "Restore the recorded Discovery decision before continuing.");
-  const next = reviewRecord(state, opened.record.design);
+  const next = reviewRecord(state, opened.record);
   const rejected = saveDiscovery(opened, next, discoveryState);
   if (rejected !== undefined) return rejected;
   const saved = openDiscovery(root, discoveryState, sessionOf(state), state);
@@ -114,6 +117,9 @@ export const recordedNative = (root: string): RecordedNative => async (supplied,
   const opened = openDiscovery(root, discoveryState, sessionOf(supplied), supplied);
   if ("kind" in opened) return opened;
   const { state } = opened.record;
+  const entry = opened.record.entry;
+  if (entry !== undefined && entry.step !== "selected")
+    return discoveryRecovery(state, "Resume the recorded entry decision with question entry before proceeding.");
   if (!verifyDesign(root, opened.record)) return recoverDesign(opened);
   if (!verifiedState(root, state)) return discoveryRecovery(state, FORGE_RECORD_RECOVERY);
   return perform(state, nativeRecorder(root, opened));
@@ -125,7 +131,7 @@ const parse = (text: string): Input => {
   catch { return { ok: false }; }
 };
 type Io = { readonly out: (line: string) => void; readonly err: (line: string) => void; readonly cwd: () => string };
-const HELP = `Usage: agent-plugin question prepare|answer|next|design <json>
+const HELP = `Usage: agent-plugin question prepare|answer|entry|next|design <json>
 
 Pass JSON as one argument with safe shell quoting; never interpolate user text into a shell command.
 
@@ -139,6 +145,12 @@ answer accepts {"context": <continuation>, "response": ...}. Responses contain i
 text uses value; native or canvas use keys and optional custom; dismissed has no answer fields.
 For needs-custom, set continuation.pendingCustomKeys to the returned keys before submitting the literal custom text.
 After one answer, set continuation.answered to true; resume needs-input by preparing again with current capabilities.
+
+entry accepts {"ref":<current project tracker key>,"mode":<explicit approach, optional>}.
+Use the returned entry decision and {"session":<ID>,"response":...} to record an actual answer. Use only the available
+host decision channel and present text numbered rows as returned. Restore a pending choice with {"session":<ID>}.
+If the UI is unavailable, use {"session":<ID>,"fallback":<pending decision instance>} to replace it with numbered text.
+Only a selected result starts Discovery. Keep its state and carry any recorded custom request into the discussion.
 
 next accepts {"state": ..., "event": ...}. Read a saved session with {"session":<session ID>}. Start a discovery session with state
 {"session":"<unique session>","occurrence":0,"node":"context","phase":"active"}.
@@ -168,7 +180,7 @@ const executeRecord = (io: Io, operation: string | undefined, value: RecordValue
   switch (true) {
     case operation === "prepare" && context(value.context) && capabilities(value.capabilities) && typeof value.required === "boolean":
       return output(io, prepareQuestion(value.context, value.capabilities, value.required));
-    case operation === "answer" && context(value.context) && response(value.response):
+    case operation === "answer" && context(value.context) && questionResponse(value.response):
       return output(io, normalizeQuestionAnswer(value.context, value.response));
     case operation === "design" && typeof value.path === "string":
       return output(io, savedDesign(io.cwd(), value.path) ?? discoveryRecovery(undefined, DESIGN_RECOVERY));

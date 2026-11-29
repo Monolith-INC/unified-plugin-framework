@@ -44,6 +44,22 @@ When a Discovery session starts or resumes, the project CLI and native host shal
 
 When Discovery requests or records approval of a saved design, the approved revision shall identify the content of that project document. If the file changes or becomes unavailable, the outstanding approval shall require recovery before it can complete the workflow.
 
+### FR-011
+
+When a user asks to start a backlog item, UPF shall resolve the item and any linked approved design through the current project's configured tracker. An approval from another checkout or a matching item key in memory shall not route the current item into planning.
+
+### FR-012
+
+When the current backlog item requires discovery, UPF shall offer the fitting Discovery approaches and wait for an explicit selection, unless the user already chose a supported approach. Quick Discovery may be recommended. After the approach is selected, the user shall be able to choose any fitting extra steps, describe another step, or explicitly continue without extras.
+
+### FR-013
+
+Where a host offers a supported interactive UI, the UPF host boundary shall render a shared, versioned choice blueprint populated with typed slots. A UI answer shall carry the pending decision instance and selected stable keys into the same project record as a text answer. A stale or repeated answer shall not advance the workflow. If the host cannot present the full choice, UPF shall offer the available native controls or the numbered fallback.
+
+### FR-014
+
+When verifying the installed entry and picker, use the published installer and a disposable Daybook baseline captured by the reset tool. Keep the older approval available and use only the one-line backlog prompt. Preserve the actual Desktop result and verify a multi-select answer on a supported UI host.
+
 ## Evidence and gates
 
 Review the recovered implementation independently before the live Codex desktop choice test. After that desktop test passes, verify a fresh installation. Keep the reported 0.5.1 tests and simulated tool responses as historical evidence.

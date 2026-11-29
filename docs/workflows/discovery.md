@@ -65,3 +65,31 @@ A version given this way must agree with the plugin's own manifest when it has o
 Use the project launcher to start at the storyboard's context node. The CLI and Codex question adapter share a project record under `.upf-tools/discovery-sessions/`. Read its current state by session ID and apply events to that state. Recovery returns the current state when the caller supplies an older one. A native form is recorded before it opens. If the connection is lost, read the pending state and submit `recover-input` for its decision instance to obtain a new decision. A numbered menu carries the exact rows it accepts, including Continue without extra steps when optional choices may be skipped.
 
 Use `question design` to get the saved project file's link and content revision. Show both before asking for approval, and submit the answer against the pending decision. If the file changes during review, create and display a new receipt and apply a revision event. The recorded complete state is the approval receipt.
+
+## Starting a backlog item
+
+Start a named work item through `project-operations`. `question entry` reads that item and its artifacts through the configured tracker and records the approach and optional steps in the Discovery session. A linked `approved-design` artifact must carry its content and the matching `sha256:` revision. The tool does not search memory or other checkouts for approvals. For an item in Backlog without a linked approval, the user chooses an approach before the optional steps. An approach stated in the user's request bypasses that choice.
+
+Run `node .upf-tools/bin/agent-plugin question entry '{"ref":"DAY-002"}'` from the project root to use the numbered channel. A saved choice can be reopened by session ID. Use the exact displayed rows and submit the user's reply verbatim. When an interactive view closes or fails, use `fallback` with its pending instance to replace it with numbered text. Its previous answer is then stale.
+
+### Interactive chooser
+
+The versioned `upf.choice` blueprint is in the workflows package under `src/presentation/blueprints`. The host consumes typed title, options, descriptions and action labels. The same view is used for single-choice approaches and multi-select extras. Only the server records answers. A view sends selected stable keys and the decision instance to the project session, where duplicate and stale submissions are rejected.
+
+An MCP Apps client can start `node /absolute/project/.upf-tools/bin/agent-plugin question serve-entry --project /absolute/project`. Configure this as a project-scoped stdio server in the host's native MCP settings. The server exposes the interactive view only when the client advertises `io.modelcontextprotocol/ui` with `text/html;profile=mcp-app`. A client without that extension receives the numbered decision from the same tool. Resuming a pending view on a client without UI replaces the old decision. Each MCP entry request must include the absolute current project path so the server can reject a configuration for another checkout. The renderer is shared by compatible hosts. Verify the extension declaration and real submission on each target host version before claiming live integration support.
+
+For Cursor, add this server to the project's `.cursor/mcp.json`. Preserve existing entries when adding it. Cursor also discovers the project-installed skills in `.agents/skills/`.
+
+```json
+{
+  "mcpServers": {
+    "upf-discovery": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["${workspaceFolder}/.upf-tools/bin/agent-plugin", "question", "serve-entry", "--project", "${workspaceFolder}"]
+    }
+  }
+}
+```
+
+Use the same stdio command with the project's absolute path in other hosts' project MCP configuration. The stock installation can use the numbered path without an MCP server. The project-scoped chooser uses the local work item on both channels.

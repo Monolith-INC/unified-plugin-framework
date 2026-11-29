@@ -200,3 +200,5 @@ export const buildVendorBundle = (sourceRoot: string, adapter: VendorAdapter): R
   buildWith(sourceRoot, adapter, ACTIVE_ADAPTERS);
 
 export { isDiscoveryWork, isSelection, isSkillEvidence } from './discovery-work.js';
+export { entryChoice, extrasQuestion, isDiscoveryOperation, modeQuestion } from './discovery-entry.js';
+export { bindChoice, choiceBlueprint, type ChoiceCanvasPort, type ChoiceView, type PendingChoice } from './presentation/blueprints/choice.js';

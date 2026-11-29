@@ -5,8 +5,10 @@ import { isDeepStrictEqual } from "node:util";
 import { sha256 } from "@agent-plugins/compiler";
 import type { DiscoveryState } from "@agent-plugins/workflows";
 
+import { isDiscoveryEntry, type DiscoveryEntry } from "./discovery-entry-state.js";
+
 type Recovery = { readonly kind: "recovery"; readonly state: DiscoveryState | undefined; readonly instruction: string };
-type SessionRecord = { readonly state: DiscoveryState; readonly design?: SavedDesign };
+type SessionRecord = { readonly state: DiscoveryState; readonly design?: SavedDesign; readonly entry?: DiscoveryEntry };
 export type OpenSession = { readonly path: string; readonly version: number; readonly record: SessionRecord };
 type SavedDesign = { readonly designPath: string; readonly revision: string; readonly material: string };
 type DecodeState = (value: unknown) => value is DiscoveryState;
@@ -39,9 +41,11 @@ const readSession = (path: string, decode: DecodeState): OpenSession | undefined
   const file = join(path, head);
   if (!lstatSync(file).isFile()) throw new Error("Discovery record must be a regular file.");
   const record: unknown = JSON.parse(readFileSync(file, "utf8"));
-  if (!object(record) || !decode(record.state) || record.design !== undefined && !decodeDesign(record.design))
+  if (!object(record) || !decode(record.state) || record.design !== undefined && !decodeDesign(record.design)
+      || record.entry !== undefined && !isDiscoveryEntry(record.entry))
     throw new Error("Discovery record is unreadable.");
-  return { path, version: Number(head.slice(0, 12)), record: { state: record.state, ...(record.design === undefined ? {} : { design: record.design }) } };
+  return { path, version: Number(head.slice(0, 12)), record: { state: record.state, ...(record.design === undefined ? {} : { design: record.design }),
+    ...(record.entry === undefined ? {} : { entry: record.entry }) } };
 };
 
 const storageFailure = (state?: DiscoveryState) => discoveryRecovery(state,
@@ -110,5 +114,6 @@ export const verifyDesign = (project: string, record: SessionRecord): boolean =>
   record.design === undefined ? stateOf(record.state).revision === undefined
     : stateOf(record.state).revision === record.design.revision && stateOf(record.state).material === record.design.material
       && isDeepStrictEqual(record.design, savedDesign(project, record.design.designPath));
-export const reviewRecord = (state: DiscoveryState, design: SavedDesign | undefined): SessionRecord =>
-  ({ state, ...(design !== undefined && stateOf(state).revision === design.revision ? { design } : {}) });
+export const reviewRecord = (state: DiscoveryState, previous: SessionRecord, design = previous.design): SessionRecord =>
+  ({ state, ...(design !== undefined && stateOf(state).revision === design.revision ? { design } : {}),
+    ...(previous.entry === undefined ? {} : { entry: previous.entry }) });
