@@ -1,4 +1,4 @@
-import { groupOptions, orderRecommendedFirst, type Question, type QuestionOption } from './questions.js';
+import { continueLabelFor, groupOptions, numberedQuestionRows, orderRecommendedFirst, type NumberedQuestionRow, type Question, type QuestionOption } from './questions.js';
 
 export interface ChannelCapability {
   readonly single: boolean;
@@ -29,11 +29,12 @@ export interface DecisionContext {
   readonly answered: boolean;
   readonly channel: 'native' | 'canvas' | 'text' | 'needs-input';
   readonly allowNone?: boolean;
+  readonly numberedNone?: boolean;
   readonly pendingCustomKeys?: readonly string[];
   readonly acceptKey?: string;
 }
 export type PreparedQuestion =
-  | { readonly kind: 'native' | 'canvas' | 'text' | 'needs-input'; readonly instance: string; readonly question: Question; readonly displayedKeys: readonly string[]; readonly answerForms: readonly string[]; readonly continuation: DecisionContext }
+  | { readonly kind: 'native' | 'canvas' | 'text' | 'needs-input'; readonly instance: string; readonly question: Question; readonly displayedKeys: readonly string[]; readonly answerForms: readonly string[]; readonly numbered?: readonly NumberedQuestionRow[]; readonly continuation: DecisionContext }
   | { readonly kind: 'invalid'; readonly instance: string };
 const forms = (context: DecisionContext): readonly string[] => context.question.kind === 'confirm' ? ['explicit-consent']
   : context.question.kind === 'several' ? context.allowNone === true ? ['multiple-keys', 'custom', 'none'] : ['multiple-keys', 'custom'] : ['single-key', 'custom'];
@@ -58,15 +59,29 @@ const displayKeys = (context: DecisionContext, channel: QuestionChannel): readon
       .concat(context.displayedKeys.filter((key) => key !== context.acceptKey))
     : displayOptions(context.question, channel).flatMap((option) => option.key === undefined ? [] : [option.key]);
 
+const numberedRows = (context: DecisionContext): readonly NumberedQuestionRow[] => {
+  const { question, displayedKeys } = context;
+  const options = question.kind === 'confirm'
+    ? displayedKeys.map((key) => ({ key, label: key === context.acceptKey ? question.acceptLabel : question.declineLabel }))
+    : displayedKeys.flatMap((key) => question.options.filter((option) => option.key === key));
+  const skip = question.kind === 'several' && context.allowNone === true && context.numberedNone === true;
+  return numberedQuestionRows(options, question.kind !== 'confirm', skip ? continueLabelFor(question) : undefined);
+};
+
 const withChannel = (context: DecisionContext, channel: QuestionChannel, displayedKeys: readonly string[]): PreparedQuestion => {
+  const continuation = { ...context, displayedKeys, channel,
+    ...(channel === 'text' && context.question.kind === 'several' && context.allowNone === true ? { numberedNone: true } : {}) };
   return { kind: channel, instance: context.instance, question: context.question,
-    displayedKeys, answerForms: forms(context), continuation: { ...context, displayedKeys, channel } };
+    displayedKeys, answerForms: forms(context), continuation, ...(channel === 'text' ? { numbered: numberedRows(continuation) } : {}) };
 };
 
 const prepare = (order: (context: DecisionContext, channel: QuestionChannel) => readonly string[]) =>
   (context: DecisionContext, capabilities: QuestionCapabilities, required: boolean): PreparedQuestion => {
     const channel = chooseQuestionChannel(context.question, capabilities, required);
-    return validContext(context) && !context.answered ? withChannel(context, channel, order(context, channel))
+    const allowNone = context.allowNone ?? (context.question.kind === 'several' ? context.question.allowNone : undefined) ?? !required;
+    const decision = context.question.kind === 'several'
+      ? { ...context, allowNone, question: { ...context.question, allowNone } } : context;
+    return validContext(decision) && !decision.answered ? withChannel(decision, channel, order(decision, channel))
       : { kind: 'invalid', instance: context.instance };
   };
 
@@ -107,15 +122,18 @@ const textAnswer = (context: DecisionContext, value: string): QuestionAnswer => 
   const trimmed = value.trim();
   const numeric = /^\d+(?:\s*,\s*\d+)*$/.test(trimmed);
   const numbers = numeric ? trimmed.split(',').map((item) => Number(item.trim())) : [];
-  const keys = numbers.flatMap((number) => context.displayedKeys[number - 1] === undefined ? [] : [context.displayedKeys[number - 1]!]);
-  const other = context.question.kind !== 'confirm' && numbers.includes(context.displayedKeys.length + 1);
-  const validOther = other && numbers.length === keys.length + 1 && new Set(numbers).size === numbers.length
-    && (context.question.kind === 'several' || numbers.length === 1);
+  const rows = numberedRows(context);
+  const picked = numbers.flatMap((number) => rows.filter((row) => row.number === number));
+  const keys = picked.flatMap((row) => row.kind === 'choice' && row.key !== undefined ? [row.key] : []);
+  const other = picked.some((row) => row.kind === 'other');
+  const valid = picked.length === numbers.length && new Set(numbers).size === numbers.length
+    && (context.question.kind === 'several' || numbers.length <= 1);
   const none = context.question.kind === 'several' && trimmed.toLowerCase() === 'none';
+  const skip = picked.some((row) => row.kind === 'none');
   return context.pendingCustomKeys !== undefined ? selected(context, context.pendingCustomKeys, value)
-    : none ? context.allowNone === true ? selected(context, [], null) : failure('invalid', context.instance)
-    : validOther ? { kind: 'needs-custom', instance: context.instance, keys }
-    : trimmed.length === 0 || numeric && keys.length !== numbers.length ? failure('invalid', context.instance)
+    : none || skip ? context.allowNone === true && (!skip || valid && numbers.length === 1) ? selected(context, [], null) : failure('invalid', context.instance)
+    : !valid || trimmed.length === 0 ? failure('invalid', context.instance)
+    : other ? { kind: 'needs-custom', instance: context.instance, keys }
     : numeric ? selected(context, keys, null)
       : context.question.kind === 'confirm' ? failure('invalid', context.instance) : selected(context, [], value);
 };

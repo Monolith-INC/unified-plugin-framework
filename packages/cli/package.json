@@ -21,13 +21,14 @@
     "test": "tsc -b tsconfig.json && node --test test/**/*.test.mjs"
   },
   "dependencies": {
-    "@agent-plugins/project": "workspace:*",
     "@agent-plugins/adapter-claude": "workspace:*",
     "@agent-plugins/adapter-codex": "workspace:*",
     "@agent-plugins/adapter-cursor": "workspace:*",
     "@agent-plugins/compiler": "workspace:*",
     "@agent-plugins/core": "workspace:*",
     "@agent-plugins/installer": "workspace:*",
-    "@agent-plugins/workflows": "workspace:*"
+    "@agent-plugins/project": "workspace:*",
+    "@agent-plugins/workflows": "workspace:*",
+    "@modelcontextprotocol/sdk": "1.32.2"
   }
 }

@@ -1,0 +1,303 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import test from 'node:test';
+import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { cli, discoveryTestProject, latestDiscoveryRecord, waitForForm } from './discovery-test-project.mjs';
+const item = { id: 'DAY-002', title: 'Add due dates', description: 'Clarify before planning.', kind: 'feature', state: 'backlog', parent: '', url: '', artifacts: [] };
+const fixture = (t, target = item) => {
+  const project = discoveryTestProject(t, 'upf-entry-');
+  const { root } = project;
+  mkdirSync(join(root, '.unified-plugin-framework'));
+  writeFileSync(join(root, '.unified-plugin-framework.json'), JSON.stringify({ language: 'en', artifactsPath: 'docs/work-items', tracker: { adapter: 'local', values: {} } }));
+  writeFileSync(join(root, '.unified-plugin-framework', 'items.json'), JSON.stringify([target]));
+  return project;
+};
+const question = (root, verb, input) => JSON.parse(execFileSync(process.execPath, [cli, 'question', verb, JSON.stringify(input)], { cwd: root }));
+const entry = (root, input) => question(root, 'entry', input);
+const textAnswer = (root, result, value) => entry(root, { session: result.state.session, response: {
+  channel: 'text', instance: result.entry.decision.instance, value,
+} });
+const position = (result, row) => String(result.entry.decision.numbered.find(row).number);
+const appMime = 'text/html;profile=mcp-app';
+const appExtension = { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: [appMime] } } };
+const call = async (client, name, args) => (await client.callTool({ name, arguments: args })).structuredContent;
+const submit = (client, current, keys) => call(client, 'upf_submit_discovery_choice', { session: current.state.session,
+  instance: current.choice.instance, keys });
+test('the current tracker owns the entry and Quick remains a recommendation until selected', (t) => {
+  const content = '# Approved in another checkout';
+  const artifact = { kind: 'approved-design', title: 'Design', content, revision: `sha256:${createHash('sha256').update(content).digest('hex')}` };
+  const { root: current } = fixture(t);
+  const { root: other } = fixture(t, { ...item, artifacts: [artifact] });
+  assert.equal(entry(other, { ref: item.id }).kind, 'linked-design');
+  const begun = entry(current, { ref: item.id });
+  assert.equal(begun.entry.ref, item.id);
+  assert.equal(begun.entry.step, 'mode');
+  assert.equal(begun.state.work, undefined);
+  assert.deepEqual(begun.entry.decision.displayedKeys, ['discover-quick', 'discover-thorough', 'discover-comprehensive', 'discover-research']);
+  assert.equal(begun.entry.decision.question.options[0].recommended, true);
+  const fabricated = question(current, 'next', { state: begun.state, event: { kind: 'select-skills', mode: 'discover-research', selected: [] } });
+  assert.equal(fabricated.kind, 'recovery');
+  const extras = textAnswer(current, begun, position(begun, ({ key }) => key === 'discover-quick'));
+  assert.equal(extras.entry.step, 'extras');
+  assert.equal(extras.entry.mode, 'discover-quick');
+  const skip = position(extras, ({ kind }) => kind === 'none');
+  const accepted = textAnswer(current, extras, skip);
+  assert.deepEqual(accepted.state.work, { mode: 'discover-quick', selected: [], results: [] });
+  assert.equal(textAnswer(current, extras, skip).kind, 'ignored');
+  assert.deepEqual(question(current, 'next', { session: begun.state.session }).state, accepted.state);
+});
+
+test('an explicit approach skips its picker and excludes already required steps', (t) => {
+  const { root } = fixture(t, { ...item, artifacts: [{ kind: 'approved-design', title: 'Stale', content: 'changed', revision: 'old' }] });
+  const current = entry(root, { ref: item.id, mode: 'discover-thorough' });
+  assert.equal(current.entry.step, 'extras');
+  assert.equal(current.entry.decision.displayedKeys.includes('bmad-forge-idea'), false);
+  const otherRow = position(current, ({ kind }) => kind === 'other');
+  const other = textAnswer(root, current, otherRow);
+  assert.deepEqual(other.entry.decision.continuation.pendingCustomKeys, []);
+  assert.notEqual(other.entry.decision.instance, current.entry.decision.instance);
+  assert.equal(textAnswer(root, current, otherRow).kind, 'ignored');
+  assert.equal(textAnswer(root, other, '  Compare two layouts  ').entry.custom, '  Compare two layouts  ');
+});
+
+test('a custom approach can be discussed and followed by a listed approach', (t) => {
+  const { root } = fixture(t);
+  const mode = entry(root, { ref: item.id });
+  const pending = textAnswer(root, mode, position(mode, ({ kind }) => kind === 'other'));
+  const clarified = textAnswer(root, pending, 'Compare this with a simple reminder');
+  assert.equal(clarified.entry.clarification, 'Compare this with a simple reminder');
+  assert.equal(clarified.entry.decision.continuation.pendingCustomKeys, undefined);
+  assert.notEqual(clarified.entry.decision.instance, pending.entry.decision.instance);
+  assert.equal(textAnswer(root, clarified, '1').entry.mode, 'discover-quick');
+});
+
+test('MCP Apps negotiation opens the versioned resource and records a multi-select once', async (t) => {
+  const { root, connect } = fixture(t);
+  const client = await connect(appExtension);
+  const tools = await client.listTools();
+  const uri = tools.tools.find(({ name }) => name === 'upf_discovery_entry')._meta.ui.resourceUri;
+  const resource = (await client.readResource({ uri })).contents[0];
+  assert.equal(resource.mimeType, appMime);
+  assert.match(resource.text, /upf_submit_discovery_choice/);
+  assert.doesNotMatch(resource.text, /recorded UPF session|payload\?\.instruction|presentation\.diagnostic/);
+  const mode = await call(client, 'upf_discovery_entry', { project: root, ref: item.id });
+  assert.equal(mode.choice.multiple, false);
+  assert.equal(mode.choice.options.length, 4);
+  const extras = await submit(client, mode, ['discover-quick']);
+  assert.equal(extras.choice.version, 1);
+  assert.equal(extras.choice.multiple, true);
+  assert.equal(extras.choice.skipLabel, 'Continue without extra steps');
+  const keys = ['bmad-ux', 'bmad-forge-idea'];
+  const replies = await Promise.all([submit(client, extras, keys), submit(client, extras, keys)]);
+  assert.equal(replies.filter(({ kind }) => kind === 'selected').length, 1);
+  assert.deepEqual(entry(root, { session: mode.state.session }).state.work.selected, keys);
+  assert.equal((await submit(client, mode, ['discover-research'])).kind, 'ignored');
+});
+
+test('unsupported hosts use text and replacing an unavailable view invalidates its callbacks', async (t) => {
+  const { root, connect } = fixture(t);
+  await t.test('without the extension', async () => {
+    const plain = await connect({});
+    const tools = await plain.listTools();
+    assert.deepEqual(tools.tools.map(({ name }) => name), ['upf_discovery_entry']);
+    assert.equal(tools.tools[0]._meta, undefined);
+    const result = await call(plain, 'upf_discovery_entry', { project: root, ref: item.id });
+    assert.equal(result.entry.decision.kind, 'text');
+    assert.equal(result.choice, undefined);
+  });
+  const client = await connect(appExtension);
+  const mode = await call(client, 'upf_discovery_entry', { project: root, ref: item.id });
+  const plain = await connect({});
+  const replacement = await call(plain, 'upf_discovery_entry', { project: root, session: mode.state.session });
+  assert.equal(replacement.entry.decision.kind, 'text');
+  assert.notEqual(replacement.entry.decision.instance, mode.choice.instance);
+  assert.equal((await submit(client, mode, ['discover-quick'])).kind, 'ignored');
+  assert.equal(textAnswer(root, replacement, '1').entry.step, 'extras');
+});
+
+
+test('resuming extras after a host switch replaces the canvas and the server rejects a foreign project', async (t) => {
+  const { root, connect } = fixture(t);
+  const { root: other } = fixture(t);
+  const client = await connect(appExtension);
+  const wrong = await call(client, 'upf_discovery_entry', { project: other, ref: item.id });
+  assert.equal(wrong.kind, 'recovery');
+  assert.equal(wrong.state, undefined);
+  const extras = await call(client, 'upf_discovery_entry', { project: root, ref: item.id, mode: 'discover-quick' });
+  const plain = await connect({});
+  const replaced = await call(plain, 'upf_discovery_entry', { project: root, session: extras.state.session });
+  assert.equal(replaced.entry.decision.kind, 'text');
+  assert.equal(replaced.choice, undefined);
+  assert.equal((await submit(client, extras, ['bmad-ux'])).kind, 'ignored');
+  const selected = textAnswer(root, replaced, position(replaced, ({ kind }) => kind === 'none'));
+  assert.equal(selected.kind, 'selected');
+  assert.deepEqual(selected.state.work.selected, []);
+});
+
+test('the Codex adapter uses one recorded canvas route for entry, directions and delegated choices', async (t) => {
+  const { root, connect } = fixture(t);
+  const client = await connect(appExtension);
+  const ask = (host, session, event) => call(host, 'upf_discovery_entry', { project: root, operation: 'next', session, event });
+  const mode = await call(client, 'upf_discovery_entry', { project: root, ref: item.id });
+  const extras = await submit(client, mode, ['discover-research']);
+  const selected = await submit(client, extras, ['bmad-advanced-elicitation']);
+  const { session } = selected.state;
+  const context = await ask(client, session, { kind: 'ask' });
+  assert.equal(context.choice.blueprint, 'upf.choice');
+  assert.equal((await submit(client, context, ['conversation'])).state.node, 'conversation');
+
+  const consent = await ask(client, session, { kind: 'ask-choice', scope: 'delegated', question: {
+    kind: 'confirm', explanation: 'Approve the research plan?', acceptLabel: 'Approve', declineLabel: 'Review the plan', safeDefault: 'decline',
+  } });
+  assert.equal(consent.choice.customLabel, null);
+  const approved = await submit(client, consent, ['apply']);
+  assert.equal(approved.answerRecorded, true);
+  assert.equal(approved.state.decisionAnswer.answer.consent, 'accepted');
+
+  const direction = await ask(client, session, { kind: 'ask' });
+  assert.equal((await submit(client, direction, ['elicitation'])).state.node, 'elicitation');
+  const methods = await ask(client, session, { kind: 'ask-choice', scope: 'elicitation-methods', question: {
+    kind: 'several', explanation: 'Which methods should we use?', allowOther: true, allowNone: true, continueLabel: 'Proceed',
+    options: [{ key: 'edge', label: 'Boundary & Edge Case Sweep' }, { key: 'premortem', label: 'Pre-mortem Analysis' },
+      { key: '@reshuffle', label: 'Reshuffle' }],
+  } });
+  assert.equal(methods.choice.multiple, true);
+  assert.equal(methods.choice.continueLabel, 'Run selected methods');
+  assert.equal(methods.choice.skipLabel, 'Proceed without selecting methods');
+  await client.close();
+
+  const restarted = await connect(appExtension);
+  const saved = await ask(restarted, session);
+  assert.equal(saved.choice.instance, methods.choice.instance);
+  const stale = question(root, 'route', { operation: 'next', session, state: selected.state,
+    response: { channel: 'text', instance: saved.choice.instance, value: '1' } });
+  assert.equal(stale.kind, 'recovery');
+  assert.equal((await submit(restarted, saved, ['edge', '@reshuffle'])).kind, 'invalid-event');
+  const mixed = await call(restarted, 'upf_submit_discovery_choice', { session, instance: saved.choice.instance,
+    keys: ['@reshuffle'], custom: 'My method' });
+  assert.equal(mixed.kind, 'invalid-event');
+  const accepted = await submit(restarted, saved, ['edge', 'premortem']);
+  assert.equal(accepted.answerRecorded, true);
+  assert.deepEqual(accepted.state.elicitation.selected, ['edge', 'premortem']);
+  assert.equal((await submit(restarted, saved, ['edge'])).kind, 'ignored');
+  assert.deepEqual((await ask(restarted, session)).state.decisionAnswer.answer.keys, ['edge', 'premortem']);
+});
+
+test('custom canvas directions acknowledge the saved answer and allow the chat to continue', async (t) => {
+  const { root, connect } = fixture(t);
+  const canvas = await connect(appExtension);
+  const extras = await call(canvas, 'upf_discovery_entry', { project: root, ref: item.id, mode: 'discover-quick' });
+  const selected = await submit(canvas, extras, []);
+  const { session } = selected.state;
+  const waiting = await call(canvas, 'upf_discovery_entry', { project: root, operation: 'next', session, event: { kind: 'ask' } });
+  const custom = await call(canvas, 'upf_submit_discovery_choice', { session, instance: waiting.choice.instance, keys: [], custom: 'Compare two options first.' });
+  assert.equal(custom.kind, 'needs-clarification');
+  assert.equal(custom.answerRecorded, true);
+  assert.equal(question(root, 'route', { operation: 'next', session }).custom, 'Compare two options first.');
+  assert.equal((await submit(canvas, waiting, ['conversation'])).answerRecorded, undefined);
+});
+
+test('canvas approval separates its prompt from its revision-bound material', async (t) => {
+  const { root, connect } = fixture(t);
+  const canvas = await connect(appExtension);
+  const extras = await call(canvas, 'upf_discovery_entry', { project: root, ref: item.id, mode: 'discover-quick' });
+  const selected = await submit(canvas, extras, []);
+  const { session } = selected.state;
+  const step = (event) => call(canvas, 'upf_discovery_entry', { project: root, operation: 'next', session, event });
+  await step({ kind: 'facts', facts: { clear: true, discuss: false } });
+  await step({ kind: 'skill-result', step: 'brainstorming', status: 'completed', evidence: 'Settled the due date rules.' });
+  const path = join(root, 'Due dates.md');
+  writeFileSync(path, '# Due dates');
+  const receipt = await call(canvas, 'upf_discovery_entry', { project: root, operation: 'design', path });
+  await step({ kind: 'advance', ...receipt });
+  const approval = await step({ kind: 'ask' });
+  assert.equal(approval.choice.title, 'Do you approve this design?');
+  assert.deepEqual(approval.choice.review, { material: receipt.material, revision: receipt.revision });
+  const approved = await submit(canvas, approval, ['complete']);
+  assert.equal(approved.state.approvedInstance, approval.choice.instance);
+});
+
+test('the legacy CLI wrapper preserves native controls and no-reply recovery', async (t) => {
+  const { root, connect } = fixture(t);
+  const extras = entry(root, { ref: item.id, mode: 'discover-quick' });
+  const selected = textAnswer(root, extras, position(extras, ({ kind }) => kind === 'none'));
+  const native = await connect({ elicitation: { form: {} } }, 'serve-codex');
+  const { tools } = await native.listTools();
+  assert.deepEqual(Object.keys(tools[0].inputSchema.properties), ['state', 'reply', 'language', 'wording', 'controls']);
+  native.setRequestHandler(ElicitRequestSchema, ({ params }) => {
+    assert.equal(params.message, 'Como continuar?');
+    assert.equal(params.requestedSchema.properties.choice.title, 'Escolha uma opção');
+    return { action: 'decline' };
+  });
+  const result = await call(native, 'upf_discovery_question', {
+    state: selected.state, reply: false, language: 'pt-BR',
+    wording: { explanation: 'Como continuar?', labels: { conversation: 'Conversar', design: 'Escrever o plano' } },
+    controls: { answer: 'Escolha uma opção', other: 'Outra', customPrompt: 'Explique', customAnswer: 'Sua opção' },
+  });
+  assert.equal(result.kind, 'dismissed', JSON.stringify(result));
+  assert.equal(result.state.pending.kind, 'needs-input');
+
+  const prompted = Promise.withResolvers();
+  const answer = Promise.withResolvers();
+  native.setRequestHandler(ElicitRequestSchema, () => {
+    prompted.resolve();
+    return answer.promise;
+  });
+  const reopened = call(native, 'upf_discovery_question', { state: result.state, reply: false });
+  await waitForForm(prompted.promise, reopened);
+  try {
+    const plain = await connect({}, 'serve-codex');
+    const unavailable = await call(plain, 'upf_discovery_question', { state: latestDiscoveryRecord(root).state, reply: false });
+    assert.equal(unavailable.kind, 'host-unavailable');
+    assert.equal(unavailable.reason, 'unavailable');
+    assert.equal(unavailable.state.pending.kind, 'needs-input');
+    const text = question(root, 'route', { operation: 'next', session: unavailable.state.session });
+    assert.equal(text.kind, 'waiting');
+    assert.equal(text.state.pending.kind, 'text');
+  } finally {
+    answer.resolve({ action: 'accept', content: { choice: 'choice:conversation' } });
+    assert.equal((await reopened).kind, 'ignored');
+  }
+});
+
+test('the launcher replaces a pending native entry when that control is unavailable', async (t) => {
+  const { root, connect } = fixture(t);
+  const native = await connect({ elicitation: { form: {} } });
+  const prompted = Promise.withResolvers();
+  const answer = Promise.withResolvers();
+  native.setRequestHandler(ElicitRequestSchema, () => {
+    prompted.resolve();
+    return answer.promise;
+  });
+  const decision = call(native, 'upf_discovery_entry', { project: root, ref: item.id });
+  await waitForForm(prompted.promise, decision);
+  try {
+    const saved = latestDiscoveryRecord(root);
+    const replacement = question(root, 'route', { operation: 'entry', session: saved.state.session });
+    assert.equal(replacement.entry.decision.kind, 'text');
+    assert.notEqual(replacement.entry.decision.instance, saved.entry.decision.instance);
+  } finally {
+    answer.resolve({ action: 'accept', content: { choice: 'choice:discover-quick' } });
+    assert.equal((await decision).kind, 'ignored');
+  }
+});
+
+test('the adapter returns an internal explanation when a native host cannot present a multi-select', async (t) => {
+  const { root, connect } = fixture(t);
+  const canvas = await connect(appExtension);
+  const result = await call(canvas, 'upf_discovery_entry', { project: root, ref: item.id, mode: 'discover-quick' });
+  const selected = await submit(canvas, result, []);
+  const { session } = selected.state;
+  await call(canvas, 'upf_discovery_entry', { project: root, operation: 'next', session,
+    event: { kind: 'facts', facts: { clear: false, discuss: true } } });
+  const native = await connect({ elicitation: { form: {} } });
+  const waiting = await call(native, 'upf_discovery_entry', { project: root, operation: 'next', session,
+    event: { kind: 'ask-choice', scope: 'delegated', question: { kind: 'several', explanation: 'Choose checks', allowOther: true,
+      options: [{ key: 'edge', label: 'Edge cases' }, { key: 'audit', label: 'Assumptions' }] } } });
+  assert.equal(waiting.presentation.diagnostic.code, 'native-single-only');
+  assert.equal(waiting.choice, undefined);
+  assert.deepEqual(waiting.state.pending.numbered.map(({ label }) => label), ['Edge cases', 'Assumptions', 'Other (type your own answer)']);
+});

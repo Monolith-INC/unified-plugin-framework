@@ -7,6 +7,7 @@ import {
   type PluginSkillRef,
   type WorkflowAdapter,
 } from "./adapter.js";
+import { discoveryLayerKey } from "./discovery.js";
 import { LOCK_FILE, pinFor, type OnboardedLock, type PluginPin } from "./lock.js";
 import { PRESENTATION_BLUEPRINTS, SHARED_INTERACTION_SECTION, groupOptions } from "./questions.js";
 
@@ -43,10 +44,14 @@ const DISCOVERY_FACILITATION_RULES: readonly string[] = Object.freeze([
   "",
   "### Session framing and facilitation",
   "",
+  "- **Identify the active skill:** from the project root run `node .upf-tools/bin/agent-plugin project skill-source <codex|claude> <absolute SKILL.md path the host opened>` on those hosts. Use a verified project copy and retain the selected and expected paths and versions as internal diagnostics. Surface setup recovery only if it prevents the user's work from continuing.",
   "- **Frame the workflow first:** before asking any question, briefly state the active discovery mode, the stages this session will follow, and the written design artifact it will produce.",
   "- **Ground before asking:** read the user's starting idea file and the shared project knowledge store first, then summarize what is already known and what decisions remain open in 2–4 concise bullets before offering optional skills or launching research.",
-  "- **One focused question at a time:** never bundle multiple broad questions into one message or ask the user to frame the whole problem from scratch. Ask one concrete, decision-driving question per turn; when clear directions exist, propose 2–4 concrete options using native selection controls with **Other**.",
+  "- **One focused question at a time:** ask one concrete question per turn and never bundle multiple broad questions. When clear answers exist, send their options and **Other** through the Discovery adapter.",
   "- **Never silently downgrade a selected skill:** if a required layer or user-selected optional skill cannot activate because its project runtime or prerequisites are missing, run its recovery step or hand over to `repair-workflow` — never silently substitute an ad-hoc web search or shallow summary.",
+  "- **Resume the selected work:** use the saved mode and extras. Run the installed lead skill within the recorded storyboard. Send a skill-result event with status completed for each observed outcome or status failed with its recovery. Use the state returned by the adapter for every answer and delegated result.",
+  "- **Forge Idea:** when selected, activate the installed skill, resume or initialize its session, append decisions as it runs, and follow its exit steps. Record its outcome and report with skill-result, step bmad-forge-idea, and sessionRecord containing the project-local completed .memlog.md path. The CLI checks it and the adjacent forge-report.html. If initialization fails, disclose the failure and record the in-chat session as the skill directs, then record the persistence failure with its recovery.",
+  "- **Review:** stage the saved design and invoke each requested lens using the installed skill. Read each returned result. Send a skill-result for each lens with the exact revision and material sent to that lens and its findings or explicit empty result. If a lens is unavailable, record status failed with its recovery. Report completion only for steps with an observed result.",
   "- **Show stage progress:** as each stage completes, briefly recap the settled decisions and name the next stage until the user approves the written design file.",
 ]);
 
@@ -81,11 +86,11 @@ const sameEntry = (x: PluginSkillRef) => (y: PluginSkillRef): boolean =>
 const offeredCatalog = (adapter: WorkflowAdapter<string>, served: readonly PluginSkillRef[]): readonly PluginSkillRef[] =>
   adapter.catalog.filter((entry) => !served.some(sameEntry(entry)));
 
-const groupedCatalogLines = (qualify: Qualify, offered: readonly PluginSkillRef[]): readonly string[] => {
+const groupedCatalogLines = (qualify: Qualify, offered: readonly PluginSkillRef[], discovery: boolean): readonly string[] => {
   const groups = groupOptions(
     offered.map((ref) => ({
       label: qualify(ref),
-      ...(ref.use === undefined ? {} : { description: ref.use }),
+      ...(ref.use === undefined ? {} : { description: discovery ? `${ref.use} (selection key: \`${discoveryLayerKey(ref)}\`)` : ref.use }),
       ...(ref.group === undefined ? {} : { group: ref.group }),
     })),
   );
@@ -97,16 +102,17 @@ const groupedCatalogLines = (qualify: Qualify, offered: readonly PluginSkillRef[
   ]);
 };
 
-const catalogBlock = (qualify: Qualify, offered: readonly PluginSkillRef[]): string => {
+const catalogBlock = (qualify: Qualify, offered: readonly PluginSkillRef[], discovery: boolean): string => {
   const hasGroups = offered.some((ref) => ref.group !== undefined);
   return offered.length === 0
     ? ""
     : [
         "## Optional skills",
         "",
-        "Before starting the lead workflow, offer the user the fitting paths from this list (for example: harden the idea, develop it further, check gaps, or research open questions) and wait for their choice. Use the shared decision contract to select a channel that supports the complete multi-select question and custom answers. Group native multi-select questions at most 4 options per group when supported; otherwise use the contract's suitable canvas, numbered reply fallback, or resumable needs-input result. Run every skill they pick at the point it fits, or proceed directly if they decline.",
+        discovery ? "The adapter offers these extra steps before the lead workflow begins. Honor the saved selection and run the selected work at the stages below."
+          : "Offer the fitting optional steps and wait for the user’s decision through the shared question contract.",
         "",
-        ...(hasGroups ? groupedCatalogLines(qualify, offered) : listed(qualify, offered)),
+        ...(hasGroups ? groupedCatalogLines(qualify, offered, discovery) : listed(qualify, offered)),
       ]
         .join("\n")
         .trimEnd();
@@ -157,18 +163,30 @@ const readiness = (
     ...sharedStoreStep(qualify, adapter.knowledgeStores),
     ...bmadRuntimeStep(adapter, adapter.knowledgeStores.length === 0 ? 3 : 4),
     "",
-    SHARED_INTERACTION_SECTION,
+    adapter.workflow === "discovery" ? [
+      "## Presenting Discovery choices",
+      "",
+      "Route every fixed choice through the installed UPF Discovery adapter tool `upf_discovery_entry`. Include the absolute current `project` path. Delegated skills supply question wording, options and results. The adapter selects the channel and the runtime records the answer. This applies to research consent, initiative choices, methods, and approvals.",
+      "",
+      "For a canvas, let the view submit the answer. For a native prompt, wait for the tool to return the answer. Present numbered rows only when the adapter returns a pending text decision. Submit the literal reply with `session` and `response: {channel: 'text', instance, value}` through the same tool. If it returns `needs-custom`, ask for the literal custom answer and send it to the pending decision. Keep internal `presentation.diagnostic`, identifiers and tool details out of user-facing text. If a view is unavailable, send `session` and `fallback` with the affected instance to the adapter. Use the returned replacement. Keep open questions conversational.",
+      "",
+      "If the host tool is unavailable, use the installed launcher `node .upf-tools/bin/agent-plugin question route <json>` for the same adapter operation. Keep the returned session and use its pending decision or recovery. Do not assemble a separate menu or call a host question tool directly.",
+    ].join("\n") : SHARED_INTERACTION_SECTION,
     "",
     PRESENTATION_BLUEPRINTS,
     ...(adapter.workflow === "discovery" ? [
       "",
       "## Discovery directions",
       "",
-      "Use `agent-plugin question next <json>` to resolve the current discovery step and its guidance. Run `agent-plugin question --help` for the state and events. Show the current revision before a review decision and invalidate it if the work changes.",
+      "For a backlog item, enter through project-operations. The entry operation records the chosen mode and extras once. For an untracked idea, send `operation: 'entry'`, `title` and the selected Discovery mode. On resume, read the saved state using `operation: 'next'` and `session`. For each transition send `operation: 'next'`, `session` and the applicable `event`. A read does not advance the storyboard.",
       "",
-      "When a step needs a direction and the host exposes `upf_discovery_question`, call it with the saved discovery state, project language as a BCP 47 tag (for example, en or pt-BR), and localized wording when needed. Supply translations for any form controls the tool requires for that language. Use the returned state as the continuation. The tool presents and applies the answer, so do not open a second picker or submit a second answer. If it returns a fallback decision, use its pending question and continue with `agent-plugin question next <json>`. If wording is missing, supply it and retry with the same state. Treat an ignored result as stale and keep the current session state.",
+      "Before entering a discussion or invoking its delegated skills, advance from context through a recorded direction. Send `event: {kind: 'ask', language, wording}` for storyboard directions, with project language and localized wording when needed. Use `facts` only when the current context resolves one direction unambiguously. Use `advance` for a single available direction. Consume the returned state for every later event.",
       "",
-      "When the tool is unavailable, use `agent-plugin question next <json>` for both preparation and replies. Pass the saved language and localized wording, preserving the direction keys. Keep the returned state with the session. A needs-input result retains the question and continuation without waiting on stdin. Restore unavailable state through the workflow recovery guidance.",
+      "For delegated fixed choices in a conversation, send `event: {kind: 'ask-choice', scope: 'delegated', question}`. Supply a single or several choice with stable option keys and labels, or a confirm question with acceptLabel, declineLabel and safeDefault `decline`. Resume with the returned `state.decisionAnswer.answer` before running the selected work. Record observed skill results through the same tool.",
+      "",
+      "For Advanced Elicitation, follow the recorded `elicitation` direction. Use the installed method catalog to build the several-choice question, with stable method keys and `allowNone: true` for Proceed. Send `ask-choice` with `scope: 'elicitation-methods'`. Use `@reshuffle` and `@list-all` for those standalone actions. Run the returned selected methods, then send an `elicitation` event with action `review`, a fresh event ID and the current session and occurrence. Show the method findings and ask the Apply or Reject confirmation with `scope: 'elicitation-review'`. Apply changes only after recorded acceptance. Repeat the menu or return to the conversation through the saved storyboard.",
+      "",
+      "After saving the design, request `operation: 'design'` with its project path. Show the returned material and exact revision. To enter review send `advance` with the returned designPath, material and revision, then `ask` through the adapter. For an edit, show the new receipt, send `review-revision` and rerun the requested lenses. Only the recorded complete state confirms approval. Keep the approved file unchanged.",
     ] : []),
   ].join("\n");
 
@@ -190,7 +208,7 @@ const sections = ({ adapter, operation, served, offered, pins }: Inputs): Readon
     ["generated", generated(adapter, operation)],
     ["readiness", readiness(adapter, qualify, checkedSkills(served, offered), pins)],
     ["delegate", delegate(adapter, qualify, served)],
-    ["catalog", catalogBlock(qualify, offered)],
+    ["catalog", catalogBlock(qualify, offered, adapter.workflow === "discovery")],
     ...(adapter.protocol === undefined ? [] : [["protocol", adapter.protocol] as const]),
   ]);
 };

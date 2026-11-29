@@ -2,6 +2,7 @@ import { realpathSync } from "node:fs";
 import { cp, lstat, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { codexDiscoveryRegistration } from "@agent-plugins/adapter-codex";
 import { sha256 } from "@agent-plugins/compiler";
 import { fail, object, ok, type Result } from "@agent-plugins/project";
 import { adapterPlugins, checkPluginBinding, findWorkflow, LOCK_FILE, parseLock, pinMatches, projectSkillName, WORKFLOWS, type BindingFacts, type PluginSkillRef } from "@agent-plugins/workflows";
@@ -284,6 +285,8 @@ const pinnedVersion = (name: string): string => {
 /** The selected host's view of this project's setup. */
 const hostContext = (project: string, input: BootstrapInput, environment: HostEnvironment, knowledgeCommand?: string): HostContext => ({ project,
   canonical: realProject(project), claudeState: environment.claudeState, tools: toolsRoot(project), python: input.python, codexQuestions: input.consent.codexQuestions,
+  ...(input.host === "codex" && input.workflows.includes("discovery") && input.consent.codexQuestions
+    ? { discoveryRegistration: codexDiscoveryRegistration(project, process.execPath, join(toolsRoot(project), "bin/agent-plugin")) } : {}), // fp-allow: no-ambient-effect -- installer program edge
   ...(environment.hostCli?.kind === "available" ? { program: environment.hostCli.program } : {}),
   ...(knowledgeCommand === undefined ? {} : { knowledgeCommand }), ...(environment.patience === undefined ? {} : { patience: environment.patience }) });
 const realProject = (project: string): string => {

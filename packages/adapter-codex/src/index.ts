@@ -1,6 +1,6 @@
 import type { Diagnostic, PluginMcpServer } from "@agent-plugins/core";
-export { serveCodexQuestions } from "./question-host.js";
-export { CODEX_TOOLING, codexToolingRegistration, mergeCodexMarketplace, type CodexToolingInput } from "./tooling.js";
+export { dispatchCodexClientMessage, dispatchCodexDiscovery, serveCodexDiscovery } from "./discovery-host.js";
+export { CODEX_TOOLING, codexDiscoveryRegistration, codexToolingRegistration, mergeCodexMarketplace, type CodexToolingInput } from "./tooling.js";
 import {
   createJsonPayloadFile,
   createMarkdownPayloadFile,

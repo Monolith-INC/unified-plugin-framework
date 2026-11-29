@@ -40,7 +40,8 @@ import { brainstormingDiscoveryAdapter } from "./discovery.js";
 export { DISCOVERY_STORYBOARD, resolveDiscoveryStep, validateDiscoveryStoryboard,
   type DiscoveryDirection, type DiscoveryNode, type DiscoveryStep, type DiscoveryStoryboard,
   type StoryboardIssue, type StoryboardValidation } from "./discovery-storyboard.js";
-export { nextDiscovery, type DiscoveryActive, type DiscoveryEvent, type DiscoveryGuidance, type DiscoveryNext, type DiscoveryPaused, type DiscoveryState, type DiscoveryWaiting } from "./discovery-next.js";
+export { isDiscoveryChoiceScope, nextDiscovery, reviewHeading, type DiscoveryActive, type DiscoveryChoiceScope, type DiscoveryEvent, type DiscoveryGuidance, type DiscoveryNext, type DiscoveryPaused, type DiscoveryState, type DiscoveryWaiting } from "./discovery-next.js";
+export type { DiscoveryDelivery, DiscoveryMessage, DiscoveryRuntime } from "./discovery-host.js";
 export { reduceElicitation, type ElicitationAction, type ElicitationResult, type ElicitationState } from "./elicitation.js";
 export { resolveQuestion, type CatalogResult, type DirectionQuestionInput, type QuestionId, type QuestionWording } from "./question-catalog.js";
 
@@ -198,3 +199,7 @@ export const releasePayloads = (operation: string, adapter: VendorAdapter, layou
 /** Builds one host's bundle in memory from a plugin source checkout, assembled with the active adapters. */
 export const buildVendorBundle = (sourceRoot: string, adapter: VendorAdapter): Result<VendorBundle> =>
   buildWith(sourceRoot, adapter, ACTIVE_ADAPTERS);
+
+export { isDiscoveryWork, isSelection, isSkillEvidence } from './discovery-work.js';
+export { entryChoice, extrasQuestion, isDiscoveryOperation, modeQuestion } from './discovery-entry.js';
+export { bindChoice, choiceBlueprint, type ChoiceCanvasPort, type ChoiceView, type PendingChoice } from './presentation/blueprints/choice.js';

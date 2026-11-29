@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { dirname, join } from "node:path";
+import type { codexDiscoveryRegistration } from "@agent-plugins/adapter-codex";
 import { fail, nodeProjectFiles, ok, type Result } from "@agent-plugins/project";
 import type { HostName } from "./host-names.js";
 import { hasValidSkillFrontmatter, HOST_SPECS, HOST_SPECS_FILE, hostSpecMatches, mergeHostSpecReceipt, type HostSpecContract } from "./host-specs.js";
@@ -30,6 +31,7 @@ export interface HostContext {
   readonly python: string;
   readonly knowledgeCommand?: string;
   readonly codexQuestions?: boolean;
+  readonly discoveryRegistration?: ReturnType<typeof codexDiscoveryRegistration>;
   /** Time-limit multiple for optional commands; set only when retrying a timeout. */
   readonly patience?: number;
 }
@@ -111,50 +113,68 @@ const CODEX_CONFIG_FILE = ".codex/config.toml" as const;
 
 const TOML_PLAN = String.raw`
 import itertools, json, sys, tomllib
-raw = json.load(sys.stdin)
-text = raw if raw is not None else ''
-try:
-    old = tomllib.loads(text)
+request = json.load(sys.stdin)
+original = request['existing'] or ''
+newline = '\r\n' if '\r\n' in original else '\n'
+
+def stable(value):
+    if isinstance(value, dict):
+        return ('dict', tuple((key, stable(value[key])) for key in sorted(value)))
+    if isinstance(value, list):
+        return ('list', tuple(stable(item) for item in value))
+    return (type(value).__name__, repr(value))
+
+def choose(candidates, expected):
+    def valid(candidate):
+        try:
+            return stable(tomllib.loads(candidate)) == stable(expected)
+        except ValueError:
+            return False
+    return next(candidate for candidate in candidates if valid(candidate))
+
+def feature(content, key):
+    old = tomllib.loads(content)
     features = old.get('features', {})
     if not isinstance(features, dict):
         raise ValueError('features is not a table')
-    key = 'default_mode_request_user_input'
     if key in features:
-        print(json.dumps({'kind': 'existing', 'content': text}))
-        sys.exit(0)
-    newline = '\r\n' if '\r\n' in text else '\n'
-    rows = text.splitlines(keepends=True)
+        return content
+    expected = {**old, 'features': {**features, key: True}}
+    rows = content.splitlines(keepends=True)
+    suffix = '' if not content or content.endswith('\n') else newline
     candidates = itertools.chain(
-        ('features.' + key + ' = true' + newline + text,),
-        (''.join(rows[:i]) + key + ' = true' + newline + ''.join(rows[i:]) for i in range(len(rows) + 1) if i == 0 or rows[i-1].endswith('\n')),
-        (text + ('' if not text or text.endswith('\n') else newline) + key + ' = true' + newline,),
-        (text + ('' if not text or text.endswith('\n') else newline) + '[features]' + newline + key + ' = true' + newline,),
+        ('features.' + key + ' = true' + newline + content,),
+        (''.join(rows[:i]) + key + ' = true' + newline + ''.join(rows[i:]) for i in range(len(rows) + 1) if i == 0 or rows[i - 1].endswith('\n')),
+        (content + suffix + key + ' = true' + newline,
+         content + suffix + '[features]' + newline + key + ' = true' + newline),
     )
-    def stable(value):
-        if isinstance(value, dict):
-            return ('dict', tuple((name, stable(value[name])) for name in sorted(value)))
-        if isinstance(value, list):
-            return ('list', tuple(stable(item) for item in value))
-        return (type(value).__name__, repr(value))
-    def valid(candidate):
-        try:
-            parsed = tomllib.loads(candidate)
-            if not isinstance(parsed.get('features'), dict) or parsed['features'].get(key) is not True:
-                return False
-            normalized = {name: ({field: value for field, value in entry.items() if field != key} if name == 'features' else entry)
-                          for name, entry in parsed.items() if not (name == 'features' and name not in old and len(entry) == 1)}
-            return stable(normalized) == stable(old)
-        except (ValueError, TypeError):
-            return False
-    chosen = next((candidate for candidate in candidates if valid(candidate)), None)
-    print(json.dumps({'kind': 'change', 'content': chosen} if chosen is not None else {'kind': 'invalid'}))
-except (ValueError, TypeError):
+    return choose(candidates, expected)
+
+def registration(content, requested):
+    current = tomllib.loads(content)
+    servers = current.get('mcp_servers', {})
+    name = requested['name']
+    target = {key: requested[key] for key in ('command', 'args')}
+    if name in servers:
+        if any(servers[name].get(key) != value for key, value in target.items()):
+            raise ValueError('conflicting Discovery adapter registration')
+        return content
+    expected = {**current, 'mcp_servers': {**servers, name: target}}
+    section = newline.join((f'[mcp_servers.{name}]', *(key + ' = ' + json.dumps(value, ensure_ascii=False) for key, value in target.items())))
+    return choose((content.rstrip('\r\n') + newline * 2 + section + newline,), expected)
+
+try:
+    native = feature(original, 'default_mode_request_user_input')
+    requested = request.get('discovery')
+    content = native if requested is None else registration(feature(native, requested['feature']), requested)
+    print(json.dumps({'kind': 'existing' if original == content else 'change', 'content': content}))
+except (ValueError, TypeError, AttributeError, StopIteration):
     print(json.dumps({'kind': 'invalid'}))
 `;
 
 type ConfigPlan = { readonly kind: "existing" | "change"; readonly content: string };
 const configFailure = (): Result<never> => fail("invalid-codex-config", "The Codex configuration cannot be safely updated.", "Preserve the file and resolve its TOML or path before rerunning setup.");
-const planConfig = (python: string, project: string, existing: string | null): Promise<Result<ConfigPlan>> => new Promise((resolve) => {
+const planConfig = (python: string, project: string, existing: string | null, discovery: HostContext["discoveryRegistration"]): Promise<Result<ConfigPlan>> => new Promise((resolve) => {
   const child = execFile(python, ["-I", "-c", TOML_PLAN], { cwd: project, timeout: 30000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
     try {
       const value: unknown = error === null ? JSON.parse(stdout) : null;
@@ -164,14 +184,14 @@ const planConfig = (python: string, project: string, existing: string | null): P
     } catch { resolve(configFailure()); }
   });
   child.stdin?.on("error", () => resolve(configFailure()));
-  child.stdin?.end(JSON.stringify(existing));
+  child.stdin?.end(JSON.stringify({ existing, discovery }));
 });
 const configPlan = async (context: HostContext): Promise<Result<{ readonly previous: string | null; readonly plan: ConfigPlan }>> => {
   const path = join(context.project, CODEX_CONFIG_FILE);
   if (!await safePath(context.project, path)) return configFailure();
   const existing = await readConfinedText(context.project, path, context.python);
   if (!existing.ok) return configFailure();
-  const planned = await planConfig(context.python, context.project, existing.value);
+  const planned = await planConfig(context.python, context.project, existing.value, context.discoveryRegistration);
   return planned.ok ? ok({ previous: existing.value, plan: planned.value }) : planned;
 };
 

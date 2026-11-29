@@ -53,7 +53,7 @@ const single = (io, title, items, initial, next) =>
 const checklist = (io, title, items, initial, next) => select(io, { title, items, initial, mode: 'checklist' }, next);
 const consent = (io, title, next) => single(io, title, [item('yes', 'Allow'), item('no', 'Do not allow')], 'no', answer => next(answer === 'yes'));
 const codexQuestionConsent = (io, selected, next) => selected
-  ? io.say('Codex question controls are experimental and require a trusted project; availability can vary by session.')
+  ? io.say('Interactive choices require a trusted Codex project. When controls are unavailable, Discovery uses numbered choices.')
     .then(() => consent(io, 'Enable Codex question controls?', next))
   : next(false);
 
@@ -143,7 +143,7 @@ const summary = (project, plan, version, report, _missingHosts) => {
     `Setup may back up an existing installer-owned .upf-tools/bin/agent-plugin launcher if it needs replacing.`,
     `Private Python: ${plan.consent.privatePython ? 'install the approved private runtime' : 'use the selected executable'}.`,
     `Headless knowledge discovery: ${plan.consent.headlessDiscovery ? 'allowed when a selected host CLI is signed in (falls back cleanly to project-bootstrap)' : 'disabled'}.`,
-    `Codex question controls: ${plan.consent.codexQuestions ? 'enable in project configuration when no choice exists' : 'leave project configuration unchanged'}.`,
+    `Codex question controls: ${plan.consent.codexQuestions ? 'configure for this project and preserve existing choices' : 'leave project configuration unchanged'}.`,
     `Not changing: unrelated project settings${otherHosts.length > 0 ? ` and deselected hosts (${labels(otherHosts)})` : ''}.`,
   ].join('\n');
 };

@@ -210,9 +210,19 @@ test("every template-assembled skill and pass-through interactive skill carries 
   assembledOperations.map(({ adapter, operation, path }) => {
     const result = renderSkill(readFileSync(path, "utf8"), adapter, operation, lock);
     assert.equal(result.ok, true, `${operation}: ${result.message}`);
-    assert.ok(result.text.includes(SHARED_INTERACTION_SECTION), `${operation} includes SHARED_INTERACTION_SECTION`);
-    assert.match(result.text, /agent-plugin question prepare/);
-    assert.match(result.text, /agent-plugin question answer/);
+    switch (adapter.workflow) {
+      case "discovery":
+        assert.match(result.text, /## Presenting Discovery choices/);
+        assert.match(result.text, /Route every fixed choice through the installed UPF Discovery adapter tool `upf_discovery_entry`/);
+        assert.match(result.text, /agent-plugin question route <json>/);
+        assert.doesNotMatch(result.text, /upf_discovery_question|request_user_input|agent-plugin question (prepare|answer|next)/);
+        break;
+      default:
+        assert.ok(result.text.includes(SHARED_INTERACTION_SECTION), `${operation} includes SHARED_INTERACTION_SECTION`);
+        assert.match(result.text, /agent-plugin question prepare/);
+        assert.match(result.text, /agent-plugin question answer/);
+        break;
+    }
     return operation;
   });
 

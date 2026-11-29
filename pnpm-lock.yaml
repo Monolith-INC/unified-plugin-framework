@@ -92,6 +92,9 @@ importers:
       '@agent-plugins/workflows':
         specifier: workspace:*
         version: link:../workflows
+      '@modelcontextprotocol/sdk':
+        specifier: 1.32.2
+        version: 1.32.2(zod@4.6.7)
 
   packages/compiler:
     dependencies:

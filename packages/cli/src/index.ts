@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { resolve } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { claudeStateFile } from "./host-table.js";
 import { runProject } from "./project.js";
@@ -26,9 +26,11 @@ import { bundleResolver, type BundleSource, type ResolvedBundle } from "./bundle
 import { RELEASE_VERSION } from "./release-asset.js";
 import { nodeFetchBytes, releaseBaseUrl } from "./release-download.js";
 import { NODE_UPGRADE_CHECK_IO, runUpgradeCheck } from "./upgrade-check.js";
-import { discoveryState, questionWording, runQuestion } from "./question-command.js";
+import { runQuestion } from "./question-command.js";
 import { questionKnowledge, recoveryLauncher } from "./question-knowledge.js";
-import { serveCodexQuestions } from "@agent-plugins/adapter-codex";
+import { dispatchDiscoveryCommand, serveEntryHost } from "./discovery-runtime.js";
+import { parseJson } from "@agent-plugins/project";
+import type { DiscoveryDelivery } from "@agent-plugins/workflows";
 
 const USAGE = `Usage: agent-plugin <command> [options]
 
@@ -46,13 +48,16 @@ Commands:
                                     Check a workflow adapter's readiness (declared, installed, bound)
   upgrade-check <workflow> --framework dir --plugin-root [plugin[@version]=]dir...
                                     Check candidate plugin versions against the adapter and pin them
-  project describe|status|setup|request|bootstrap
+  project describe|status|skill-source|setup|request|bootstrap
                                     Use project operations or plan/apply accepted tooling setup
   design-handoff record|inspect|select|finish
                                     Save and resume a BMAD visual design handoff
-  question prepare|answer|next <json> Prepare decisions or resolve discovery without storing state
+  question route <json>             Dispatch a Discovery operation through the host adapter
+  question prepare|answer|entry|next|design <json> Compatibility commands
   question serve-codex [--knowledge-launcher <absolute-path>]
                                     Serve native questions with optional Project Knowledge reads
+  question serve-entry [--project <absolute-path>]
+                                    Serve the portable Discovery chooser with an MCP Apps view
 `;
 
 const CREATE_USAGE = `Usage: agent-plugin create <plugin-name> [--path <dir>]`;
@@ -87,10 +92,15 @@ export function run(argv: readonly string[], io: CliIo = NODE_CLI_IO): number | 
     case "question": {
       const launcher = recoveryLauncher(rest);
       switch (true) {
+        case rest[0] === "route":
+        case rest[0] === "entry":
+        case rest[0] === "next":
+        case rest[0] === "design": return runRecordedDiscovery(rest[0], rest.slice(1), io);
+        case rest[0] === "serve-entry": return runEntryHost(rest.slice(1), io);
         case rest[0] !== "serve-codex": return runQuestion(io, rest);
-        case rest.length === 1: return serveCodexQuestions(discoveryState, questionWording);
+        case rest.length === 1: return serveEntryHost(io.cwd(), true);
         case launcher === null: return printError(io, "Use an absolute --knowledge-launcher path.", 2);
-        default: return serveCodexQuestions(discoveryState, questionWording, questionKnowledge(launcher, io.cwd(), process.execPath)); // fp-allow: no-ambient-effect -- CLI process boundary
+        default: return serveEntryHost(io.cwd(), true, questionKnowledge(launcher, io.cwd(), process.execPath)); // fp-allow: no-ambient-effect -- CLI process boundary
       }
     }
     case "design-handoff":
@@ -120,6 +130,27 @@ export function run(argv: readonly string[], io: CliIo = NODE_CLI_IO): number | 
       return printError(io, `Unknown command: ${command}\n\n${USAGE.trimEnd()}`, 1);
   }
 }
+
+const runEntryHost = (args: readonly string[], io: CliIo): number | Promise<number> => {
+  const [option, project] = args;
+  if (args.length === 0) return serveEntryHost(io.cwd());
+  return args.length === 2 && option === "--project" && project !== undefined && isAbsolute(project)
+    ? serveEntryHost(project) : printError(io, "Usage: agent-plugin question serve-entry [--project <absolute-path>]", 2);
+};
+
+const runRecordedDiscovery = (operation: string, args: readonly string[], io: CliIo): number | Promise<number> => {
+  const [raw] = args;
+  if (raw === "--help" || raw === "help") return runQuestion(io, [raw]);
+  if (args.length !== 1 || raw === undefined) return printError(io, `Usage: agent-plugin question ${operation} <json>`, 2);
+  const input = parseJson(raw);
+  if (!input.ok) return printError(io, JSON.stringify(input), 2);
+  const output = ({ message }: DiscoveryDelivery): number => {
+    io.out(JSON.stringify(message)); // fp-allow: no-void-return -- CLI output boundary
+    return message.kind === 'invalid-input' || message.ok === false ? 2 : 0;
+  };
+  const delivery = dispatchDiscoveryCommand(io.cwd(), operation, input.value);
+  return delivery instanceof Promise ? delivery.then(output) : output(delivery);
+};
 
 export interface InstallCommandRuntime {
   readonly resolve: (source: BundleSource) => Promise<ResolvedBundle>;

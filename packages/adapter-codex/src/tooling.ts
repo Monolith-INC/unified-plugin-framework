@@ -11,6 +11,12 @@ export interface CodexToolingInput {
   readonly knowledgeCommand?: string;
 }
 
+/** The adapter owns the name and launch contract of its project runtime. */
+export const codexDiscoveryRegistration = (project: string, node: string, launcher: string) => ({
+  feature: 'enable_mcp_apps', name: 'upf_discovery', command: node,
+  args: [launcher, 'question', 'serve-entry', '--project', project],
+} as const);
+
 /** Codex owns its configuration names, plugin namespacing and command protocol. */
 export const CODEX_TOOLING = Object.freeze({
   marketplace: "upf-project",

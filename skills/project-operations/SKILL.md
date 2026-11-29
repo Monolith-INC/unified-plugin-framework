@@ -1,15 +1,28 @@
 ---
 name: project-operations
-description: Perform a project work-item operation through its configured adapter, or resume it after missing project setup.
+description: Start or resume work on a project ticket or backlog item, or perform a project work-item operation through its configured adapter.
 ---
 
 # Project Operations
 
 Use the project's language for communication, documentation and other prose. Carry the user's original request through the operation. The project selects its adapter; the workflow does not choose a destination or call a provider's native tools.
 
-Write the neutral request to a JSON file and run `agent-plugin project request --input <file> --project <project-directory>`. The supported operations are:
+## Start work on a backlog item
 
-The framework CLI must be available alongside the installed skills. In a source checkout, the equivalent command is `pnpm --dir <framework-checkout> agent-plugin project ...` after its documented install/build. Use the known installation path. If neither runtime is available, preserve the request and tell the user to provide the framework CLI; project bootstrap cannot repair a missing executable. Do not download or install anything silently.
+For a request such as “I want to work on backlog item DAY-002”, use the installed UPF Discovery adapter tool `upf_discovery_entry` with the absolute current `project` path and the actual `ref`. Include `mode` only when the user already asked for a specific approach. A linked design result is evidence from this project's tracker. An item in Backlog without a linked approval waits for the user's choice.
+
+- `entry-choice`: follow the adapter's returned channel. Let the canvas submit its answer. Wait for the adapter tool to return a native answer. If the adapter returns text, preserve the displayed rows and send the original reply through the same tool with `session` and `response: {channel: 'text', instance, value}`. Use the reported pending instance. If the canvas is unavailable, send `session` and `fallback` with that instance. Keep routing diagnostics and identifiers internal.
+- `selected`: use the recorded mode to load the matching Discovery skill and resume through the same adapter tool using `operation: 'next'` and the saved session. The optional choices are already recorded. After grounding the item, send the event that advances the storyboard before asking delegated questions.
+- `linked-design` or `resume-work`: continue from the current project's linked records and the user's request.
+- `recovery`: follow its guidance and resume from the recorded session.
+
+If the adapter tool is unavailable, use `node .upf-tools/bin/agent-plugin question route <json>` from the project root with the same request. This uses the adapter's CLI transport. Keep the project and session associated with the returned decision. Give the user the next relevant action in plain language.
+
+For other operations, use the neutral request below.
+
+Write the neutral request to a JSON file and run `node .upf-tools/bin/agent-plugin project request --input <file> --project <project-directory>`. The supported operations are:
+
+Run the installed launcher from the project root. In a source checkout, the equivalent command is `pnpm --dir <framework-checkout> agent-plugin project ...` after its documented install/build. Use the known installation path. If neither runtime is available, preserve the request and tell the user to provide the framework CLI; project bootstrap cannot repair a missing executable. Do not download or install anything silently.
 
 | Operation | Inputs |
 | --- | --- |

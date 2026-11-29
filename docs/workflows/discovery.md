@@ -59,3 +59,34 @@ pnpm --filter @agent-plugins/cli exec agent-plugin upgrade-check discovery \
 A version given this way must agree with the plugin's own manifest when it has one.
 
 `adapter-check discovery` takes the same `--plugin-root` values, plus `--project`.
+
+## Recorded Discovery sessions
+
+Use the project launcher to start at the storyboard's context node. The CLI and Codex question adapter share a project record under `.upf-tools/discovery-sessions/`. Read its current state by session ID and apply events to that state. Recovery returns the current state when the caller supplies an older one. A native form is recorded before it opens. If the connection is lost, read the pending state and submit `recover-input` for its decision instance to obtain a new decision. A numbered menu carries the exact rows it accepts, including Continue without extra steps when optional choices may be skipped.
+
+Use `question design` to get the saved project file's link and content revision. Show both before asking for approval, and submit the answer against the pending decision. If the file changes during review, create and display a new receipt and apply a revision event. The recorded complete state is the approval receipt.
+
+## Discovery host adapter
+
+One host adapter dispatches entry, storyboard events, delegated choices and design approval. The runtime supplies typed question data, stable option keys and a saved decision instance. The adapter selects the host tool and presentation channel. The project session applies a matched answer once. Skills supply content and consume the returned state.
+
+The installed tool is `upf_discovery_entry`. Include the absolute current project in the request.
+
+| Request | Inputs |
+| --- | --- |
+| Backlog entry | `ref`, optional explicitly requested `mode` |
+| Untracked idea | `operation: 'entry'`, `title`, `mode` |
+| Resume or advance | `operation: 'next'`, `session`, optional `event` |
+| Storyboard direction | An `ask` event with project language and wording when needed |
+| Delegated fixed choice | An `ask-choice` event with a scope and keyed question |
+| Saved design receipt | `operation: 'design'`, project-relative `path` |
+| Text response | `session` and the `response` returned by the displayed decision |
+| Unavailable view | `session` and `fallback` with the affected decision instance |
+
+For Advanced Elicitation, the `elicitation-methods` scope records the method shortlist and applies the selected keys to the existing reducer. Keep Reshuffle and List all as standalone actions. Proceed is an explicit empty selection. The `elicitation-review` scope applies an explicit accept or decline to the recorded method result.
+
+The versioned `upf.choice` blueprint supplies typed labels, descriptions, action labels and stable keys. The same view serves single choice, multi-select and confirmation. A capable host renders it in place. With a suitable native control, the adapter waits inside the tool call. A numbered decision includes an internal diagnostic when the requested interaction cannot be displayed. Keep diagnostics and session IDs out of user-facing prose.
+
+Codex setup registers the project adapter when Discovery is selected and the user opts into question configuration. It preserves explicit feature settings. The same adapter serves hosted clients over MCP and compatibility commands through the launcher. Use the same request with `node .upf-tools/bin/agent-plugin question route <json>` when the tool is unavailable. The legacy `question serve-codex` and recorded CLI commands forward to the same dispatcher.
+
+For another MCP Apps client, start the project-scoped stdio launcher with `question serve-entry --project <absolute-project>`. Treat that client as qualified only after a live run records actual choices. The recorded route rejects a different project's path before reading its tracker.
