@@ -1,24 +1,19 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-
-const cli = fileURLToPath(new URL('../dist/index.js', import.meta.url));
+import { cli, discoveryTestProject, latestDiscoveryRecord, waitForForm } from './discovery-test-project.mjs';
 const item = { id: 'DAY-002', title: 'Add due dates', description: 'Clarify before planning.', kind: 'feature', state: 'backlog', parent: '', url: '', artifacts: [] };
 const fixture = (t, target = item) => {
-  const root = mkdtempSync(join(tmpdir(), 'upf-entry-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const project = discoveryTestProject(t, 'upf-entry-');
+  const { root } = project;
   mkdirSync(join(root, '.unified-plugin-framework'));
   writeFileSync(join(root, '.unified-plugin-framework.json'), JSON.stringify({ language: 'en', artifactsPath: 'docs/work-items', tracker: { adapter: 'local', values: {} } }));
   writeFileSync(join(root, '.unified-plugin-framework', 'items.json'), JSON.stringify([target]));
-  return root;
+  return project;
 };
 const question = (root, verb, input) => JSON.parse(execFileSync(process.execPath, [cli, 'question', verb, JSON.stringify(input)], { cwd: root }));
 const entry = (root, input) => question(root, 'entry', input);
@@ -28,29 +23,14 @@ const textAnswer = (root, result, value) => entry(root, { session: result.state.
 const position = (result, row) => String(result.entry.decision.numbered.find(row).number);
 const appMime = 'text/html;profile=mcp-app';
 const appExtension = { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: [appMime] } } };
-const connect = async (t, root, capabilities, command = 'serve-entry') => {
-  const client = new Client({ name: 'entry-test', version: '1.0.0' }, { capabilities });
-  const project = command === 'serve-entry' ? ['--project', root] : [];
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: [cli, 'question', command, ...project], cwd: root, stderr: 'pipe' }));
-  t.after(() => client.close());
-  return client;
-};
 const call = async (client, name, args) => (await client.callTool({ name, arguments: args })).structuredContent;
 const submit = (client, current, keys) => call(client, 'upf_submit_discovery_choice', { session: current.state.session,
   instance: current.choice.instance, keys });
-const latestRecord = (root) => {
-  const records = join(root, '.upf-tools', 'discovery-sessions');
-  const [directory] = readdirSync(records);
-  const folder = join(records, directory);
-  const latest = readdirSync(folder).filter((name) => /^\d{12}\.json$/.test(name)).sort().at(-1);
-  return JSON.parse(readFileSync(join(folder, latest), 'utf8'));
-};
-
 test('the current tracker owns the entry and Quick remains a recommendation until selected', (t) => {
   const content = '# Approved in another checkout';
   const artifact = { kind: 'approved-design', title: 'Design', content, revision: `sha256:${createHash('sha256').update(content).digest('hex')}` };
-  const current = fixture(t);
-  const other = fixture(t, { ...item, artifacts: [artifact] });
+  const { root: current } = fixture(t);
+  const { root: other } = fixture(t, { ...item, artifacts: [artifact] });
   assert.equal(entry(other, { ref: item.id }).kind, 'linked-design');
   const begun = entry(current, { ref: item.id });
   assert.equal(begun.entry.ref, item.id);
@@ -71,7 +51,7 @@ test('the current tracker owns the entry and Quick remains a recommendation unti
 });
 
 test('an explicit approach skips its picker and excludes already required steps', (t) => {
-  const root = fixture(t, { ...item, artifacts: [{ kind: 'approved-design', title: 'Stale', content: 'changed', revision: 'old' }] });
+  const { root } = fixture(t, { ...item, artifacts: [{ kind: 'approved-design', title: 'Stale', content: 'changed', revision: 'old' }] });
   const current = entry(root, { ref: item.id, mode: 'discover-thorough' });
   assert.equal(current.entry.step, 'extras');
   assert.equal(current.entry.decision.displayedKeys.includes('bmad-forge-idea'), false);
@@ -84,7 +64,7 @@ test('an explicit approach skips its picker and excludes already required steps'
 });
 
 test('a custom approach can be discussed and followed by a listed approach', (t) => {
-  const root = fixture(t);
+  const { root } = fixture(t);
   const mode = entry(root, { ref: item.id });
   const pending = textAnswer(root, mode, position(mode, ({ kind }) => kind === 'other'));
   const clarified = textAnswer(root, pending, 'Compare this with a simple reminder');
@@ -95,8 +75,8 @@ test('a custom approach can be discussed and followed by a listed approach', (t)
 });
 
 test('MCP Apps negotiation opens the versioned resource and records a multi-select once', async (t) => {
-  const root = fixture(t);
-  const client = await connect(t, root, appExtension);
+  const { root, connect } = fixture(t);
+  const client = await connect(appExtension);
   const tools = await client.listTools();
   const uri = tools.tools.find(({ name }) => name === 'upf_discovery_entry')._meta.ui.resourceUri;
   const resource = (await client.readResource({ uri })).contents[0];
@@ -118,9 +98,9 @@ test('MCP Apps negotiation opens the versioned resource and records a multi-sele
 });
 
 test('unsupported hosts use text and replacing an unavailable view invalidates its callbacks', async (t) => {
-  const root = fixture(t);
-  await t.test('without the extension', async (sub) => {
-    const plain = await connect(sub, root, {});
+  const { root, connect } = fixture(t);
+  await t.test('without the extension', async () => {
+    const plain = await connect({});
     const tools = await plain.listTools();
     assert.deepEqual(tools.tools.map(({ name }) => name), ['upf_discovery_entry']);
     assert.equal(tools.tools[0]._meta, undefined);
@@ -128,9 +108,9 @@ test('unsupported hosts use text and replacing an unavailable view invalidates i
     assert.equal(result.entry.decision.kind, 'text');
     assert.equal(result.choice, undefined);
   });
-  const client = await connect(t, root, appExtension);
+  const client = await connect(appExtension);
   const mode = await call(client, 'upf_discovery_entry', { project: root, ref: item.id });
-  const plain = await connect(t, root, {});
+  const plain = await connect({});
   const replacement = await call(plain, 'upf_discovery_entry', { project: root, session: mode.state.session });
   assert.equal(replacement.entry.decision.kind, 'text');
   assert.notEqual(replacement.entry.decision.instance, mode.choice.instance);
@@ -140,14 +120,14 @@ test('unsupported hosts use text and replacing an unavailable view invalidates i
 
 
 test('resuming extras after a host switch replaces the canvas and the server rejects a foreign project', async (t) => {
-  const root = fixture(t);
-  const other = fixture(t);
-  const client = await connect(t, root, appExtension);
+  const { root, connect } = fixture(t);
+  const { root: other } = fixture(t);
+  const client = await connect(appExtension);
   const wrong = await call(client, 'upf_discovery_entry', { project: other, ref: item.id });
   assert.equal(wrong.kind, 'recovery');
   assert.equal(wrong.state, undefined);
   const extras = await call(client, 'upf_discovery_entry', { project: root, ref: item.id, mode: 'discover-quick' });
-  const plain = await connect(t, root, {});
+  const plain = await connect({});
   const replaced = await call(plain, 'upf_discovery_entry', { project: root, session: extras.state.session });
   assert.equal(replaced.entry.decision.kind, 'text');
   assert.equal(replaced.choice, undefined);
@@ -158,8 +138,8 @@ test('resuming extras after a host switch replaces the canvas and the server rej
 });
 
 test('the Codex adapter uses one recorded canvas route for entry, directions and delegated choices', async (t) => {
-  const root = fixture(t);
-  const client = await connect(t, root, appExtension);
+  const { root, connect } = fixture(t);
+  const client = await connect(appExtension);
   const ask = (host, session, event) => call(host, 'upf_discovery_entry', { project: root, operation: 'next', session, event });
   const mode = await call(client, 'upf_discovery_entry', { project: root, ref: item.id });
   const extras = await submit(client, mode, ['discover-research']);
@@ -189,7 +169,7 @@ test('the Codex adapter uses one recorded canvas route for entry, directions and
   assert.equal(methods.choice.skipLabel, 'Proceed without selecting methods');
   await client.close();
 
-  const restarted = await connect(t, root, appExtension);
+  const restarted = await connect(appExtension);
   const saved = await ask(restarted, session);
   assert.equal(saved.choice.instance, methods.choice.instance);
   const stale = question(root, 'route', { operation: 'next', session, state: selected.state,
@@ -207,8 +187,8 @@ test('the Codex adapter uses one recorded canvas route for entry, directions and
 });
 
 test('custom canvas directions acknowledge the saved answer and allow the chat to continue', async (t) => {
-  const root = fixture(t);
-  const canvas = await connect(t, root, appExtension);
+  const { root, connect } = fixture(t);
+  const canvas = await connect(appExtension);
   const extras = await call(canvas, 'upf_discovery_entry', { project: root, ref: item.id, mode: 'discover-quick' });
   const selected = await submit(canvas, extras, []);
   const { session } = selected.state;
@@ -221,8 +201,8 @@ test('custom canvas directions acknowledge the saved answer and allow the chat t
 });
 
 test('canvas approval separates its prompt from its revision-bound material', async (t) => {
-  const root = fixture(t);
-  const canvas = await connect(t, root, appExtension);
+  const { root, connect } = fixture(t);
+  const canvas = await connect(appExtension);
   const extras = await call(canvas, 'upf_discovery_entry', { project: root, ref: item.id, mode: 'discover-quick' });
   const selected = await submit(canvas, extras, []);
   const { session } = selected.state;
@@ -241,10 +221,10 @@ test('canvas approval separates its prompt from its revision-bound material', as
 });
 
 test('the legacy CLI wrapper preserves native controls and no-reply recovery', async (t) => {
-  const root = fixture(t);
+  const { root, connect } = fixture(t);
   const extras = entry(root, { ref: item.id, mode: 'discover-quick' });
   const selected = textAnswer(root, extras, position(extras, ({ kind }) => kind === 'none'));
-  const native = await connect(t, root, { elicitation: { form: {} } }, 'serve-codex');
+  const native = await connect({ elicitation: { form: {} } }, 'serve-codex');
   const { tools } = await native.listTools();
   assert.deepEqual(Object.keys(tools[0].inputSchema.properties), ['state', 'reply', 'language', 'wording', 'controls']);
   native.setRequestHandler(ElicitRequestSchema, ({ params }) => {
@@ -267,10 +247,10 @@ test('the legacy CLI wrapper preserves native controls and no-reply recovery', a
     return answer.promise;
   });
   const reopened = call(native, 'upf_discovery_question', { state: result.state, reply: false });
-  await prompted.promise;
+  await waitForForm(prompted.promise, reopened);
   try {
-    const plain = await connect(t, root, {}, 'serve-codex');
-    const unavailable = await call(plain, 'upf_discovery_question', { state: latestRecord(root).state, reply: false });
+    const plain = await connect({}, 'serve-codex');
+    const unavailable = await call(plain, 'upf_discovery_question', { state: latestDiscoveryRecord(root).state, reply: false });
     assert.equal(unavailable.kind, 'host-unavailable');
     assert.equal(unavailable.reason, 'unavailable');
     assert.equal(unavailable.state.pending.kind, 'needs-input');
@@ -284,8 +264,8 @@ test('the legacy CLI wrapper preserves native controls and no-reply recovery', a
 });
 
 test('the launcher replaces a pending native entry when that control is unavailable', async (t) => {
-  const root = fixture(t);
-  const native = await connect(t, root, { elicitation: { form: {} } });
+  const { root, connect } = fixture(t);
+  const native = await connect({ elicitation: { form: {} } });
   const prompted = Promise.withResolvers();
   const answer = Promise.withResolvers();
   native.setRequestHandler(ElicitRequestSchema, () => {
@@ -293,9 +273,9 @@ test('the launcher replaces a pending native entry when that control is unavaila
     return answer.promise;
   });
   const decision = call(native, 'upf_discovery_entry', { project: root, ref: item.id });
-  await prompted.promise;
+  await waitForForm(prompted.promise, decision);
   try {
-    const saved = latestRecord(root);
+    const saved = latestDiscoveryRecord(root);
     const replacement = question(root, 'route', { operation: 'entry', session: saved.state.session });
     assert.equal(replacement.entry.decision.kind, 'text');
     assert.notEqual(replacement.entry.decision.instance, saved.entry.decision.instance);
@@ -306,14 +286,14 @@ test('the launcher replaces a pending native entry when that control is unavaila
 });
 
 test('the adapter returns an internal explanation when a native host cannot present a multi-select', async (t) => {
-  const root = fixture(t);
-  const canvas = await connect(t, root, appExtension);
+  const { root, connect } = fixture(t);
+  const canvas = await connect(appExtension);
   const result = await call(canvas, 'upf_discovery_entry', { project: root, ref: item.id, mode: 'discover-quick' });
   const selected = await submit(canvas, result, []);
   const { session } = selected.state;
   await call(canvas, 'upf_discovery_entry', { project: root, operation: 'next', session,
     event: { kind: 'facts', facts: { clear: false, discuss: true } } });
-  const native = await connect(t, root, { elicitation: { form: {} } });
+  const native = await connect({ elicitation: { form: {} } });
   const waiting = await call(native, 'upf_discovery_entry', { project: root, operation: 'next', session,
     event: { kind: 'ask-choice', scope: 'delegated', question: { kind: 'several', explanation: 'Choose checks', allowOther: true,
       options: [{ key: 'edge', label: 'Edge cases' }, { key: 'audit', label: 'Assumptions' }] } } });

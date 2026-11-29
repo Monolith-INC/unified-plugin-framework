@@ -1,13 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test as nodeTest } from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { run as runCli } from '../dist/index.js';
+import { discoveryTestProject, latestDiscoveryRecord, waitForForm } from './discovery-test-project.mjs';
 
 const quickWork = { mode: 'discover-quick', selected: [], results: [{ step: 'brainstorming', status: 'completed', evidence: 'The user selected a date without a time.' }] };
 const command = (operation, input, root) => {
@@ -17,33 +14,23 @@ const command = (operation, input, root) => {
   return { code, output: JSON.parse(lines[0]) };
 };
 const test = (name, execute) => nodeTest(name, async (t) => {
-  const project = mkdtempSync(join(tmpdir(), 'upf-question-test-'));
-  t.after(() => rmSync(project, { recursive: true, force: true }));
-  await execute((operation, input) => command(operation, input, project), project, t);
+  const { root, connect } = discoveryTestProject(t, 'upf-question-test-');
+  await execute((operation, input) => command(operation, input, root), root, connect);
 });
 const initialState = (session = 's') => ({ session, occurrence: 0, node: 'context', phase: 'active' });
 const textCapabilities = { native: null, canvas: null, reply: true };
-const cli = fileURLToPath(new URL('../dist/index.js', import.meta.url));
-const readPending = (root) => {
-  const records = join(root, '.upf-tools', 'discovery-sessions');
-  const [directory] = readdirSync(records);
-  const folder = join(records, directory);
-  const latest = readdirSync(folder).filter((name) => /^\d{12}\.json$/.test(name)).sort().at(-1);
-  return JSON.parse(readFileSync(join(folder, latest), 'utf8')).state;
-};
-const desktop = async (project, t) => {
-  const client = new Client({ name: 'native-discovery-test', version: '1.0.0' }, { capabilities: { elicitation: { form: {} } } });
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: [cli, 'question', 'serve-codex'], cwd: project }));
-  t.after(() => client.close());
+const desktop = async (project, connect) => {
+  const client = await connect({ elicitation: { form: {} } }, 'serve-codex');
   const call = async (state) => (await client.callTool({ name: 'upf_discovery_question', arguments: { state } })).structuredContent;
   const open = (state) => {
     const visible = Promise.withResolvers();
     const answer = Promise.withResolvers();
     client.setRequestHandler(ElicitRequestSchema, () => {
-      visible.resolve(readPending(project));
+      visible.resolve(latestDiscoveryRecord(project).state);
       return answer.promise;
     });
-    return { visible: visible.promise, result: call(state), answer: (key) => answer.resolve({ action: 'accept', content: { choice: 'choice:' + key } }) };
+    const result = call(state);
+    return { visible: waitForForm(visible.promise, result), result, answer: (key) => answer.resolve({ action: 'accept', content: { choice: 'choice:' + key } }) };
   };
   return { call, open };
 };
@@ -156,10 +143,10 @@ test('restoring a conversation rejects a manually constructed sizing state', (ru
   assert.deepEqual(run('next', { session: start.session }).output.state, sized);
 });
 
-test('a native form is recorded before display and its reply cannot overwrite a replacement decision', async (run, project, t) => {
+test('a native form is recorded before display and its reply cannot overwrite a replacement decision', async (run, project, connect) => {
   const start = initialState('shared');
   const ready = run('next', { state: start }).output.state;
-  const host = await desktop(project, t);
+  const host = await desktop(project, connect);
   const first = host.open(ready);
   const saved = await first.visible;
   assert.equal(saved.phase, 'waiting');
@@ -189,9 +176,9 @@ const approvalFixture = (run, project) => {
   return { step, file, original, receipt, state, review };
 };
 
-test('native approval discarded after a file change cannot be replayed when the original bytes return', async (run, project, t) => {
+test('native approval discarded after a file change cannot be replayed when the original bytes return', async (run, project, connect) => {
   const { file, original, state, review } = approvalFixture(run, project);
-  const ask = await desktop(project, t);
+  const ask = await desktop(project, connect);
   const first = ask.open(review);
   const { pending } = await first.visible;
   writeFileSync(file, '# Changed');
