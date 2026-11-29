@@ -167,10 +167,19 @@ const answerChoice = (state: DiscoveryWaiting, node: DiscoveryNode, choice: Disc
   const { pending, choiceScope, clarification, ...visit } = state;
   const action = choiceAction(choice);
   const change = action === undefined ? { ok: true as const, value: state.elicitation } : reduceElicitation(state.elicitation, action);
-  return !change.ok || choice.scope === 'elicitation-methods' && choice.answer.keys.length > 1 && choice.answer.keys.some((key) => methodActions.includes(key))
+  const mixedAction = choice.scope === 'elicitation-methods' && (choice.answer.keys.length > 1 || choice.answer.custom !== null)
+    && choice.answer.keys.some((key) => methodActions.includes(key));
+  return !change.ok || mixedAction
     ? unchanged(state, node, 'invalid-event')
     : unchanged({ ...visit, phase: 'active', occurrence: state.occurrence + 1, decisionAnswer: choice,
       ...(change.value === undefined ? {} : { elicitation: change.value }) }, node, 'ready');
+};
+const customFollowup = (state: DiscoveryWaiting, node: DiscoveryNode, keys: readonly string[]): DiscoveryNext => {
+  const next = { ...state, occurrence: state.occurrence + 1 };
+  const pending = { ...state.pending, instance: instance(next),
+    continuation: { ...state.pending.continuation, instance: instance(next), pendingCustomKeys: keys } };
+  return Number.isSafeInteger(next.occurrence) ? unchanged({ ...next, pending }, node, 'needs-custom')
+    : unchanged(state, node, 'invalid-event');
 };
 const respond = (state: DiscoveryWaiting, node: DiscoveryNode, event: Extract<DiscoveryEvent, { kind: 'answer' }>): DiscoveryNext => {
   const answer = normalizeQuestionAnswer(state.pending.continuation, event.response);
@@ -178,8 +187,7 @@ const respond = (state: DiscoveryWaiting, node: DiscoveryNode, event: Extract<Di
   const valid = event.revision === state.revision && target !== undefined && node.directions.some((item) => item.target === target);
   switch (true) {
     case event.revision !== state.revision: return unchanged(state, node, 'invalid-event');
-    case answer.kind === 'needs-custom': return { kind: 'needs-custom', state: { ...state, pending: { ...state.pending,
-      continuation: { ...state.pending.continuation, pendingCustomKeys: answer.keys } } }, guidance: guidance(node) };
+    case answer.kind === 'needs-custom': return customFollowup(state, node, answer.keys);
     case state.choiceScope !== undefined && answer.kind === 'answer': return answerChoice(state, node, { scope: state.choiceScope, answer });
     case answer.kind === 'answer' && answer.custom !== null: return { kind: 'needs-clarification', state: { ...state, clarification: answer.custom }, guidance: guidance(node), custom: answer.custom };
     case valid: return nextDiscovery({ ...savedWork(state), session: state.session, occurrence: state.occurrence + 1, node: target, phase: 'active',

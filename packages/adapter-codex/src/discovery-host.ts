@@ -37,15 +37,35 @@ const capabilities = (client?: ClientCapabilities): QuestionCapabilities => {
   return { canvas: canvas ? { single: true, several: true, consent: true, custom: true } : null,
     native: !canvas && client?.elicitation?.form !== undefined ? { single: true, several: false, consent: false, custom: true } : null, reply: true };
 };
+const mapDelivery = (result: ReturnType<DiscoveryRuntime['dispatch']>,
+  transform: (delivery: DiscoveryDelivery) => ReturnType<DiscoveryRuntime['dispatch']>) =>
+  result instanceof Promise ? result.then(transform) : transform(result);
+
+const resumePresentation = (runtime: DiscoveryRuntime, message: DiscoveryMessage, host: QuestionCapabilities, delivery: DiscoveryDelivery) => {
+  const { state, decision } = delivery;
+  if (message.event !== undefined || message.response !== undefined || message.fallback !== undefined
+    || state === undefined || state.phase === 'paused' || decision === undefined
+    || (message.session === undefined && message.state === undefined)) return delivery;
+  const session = state.session;
+  if (message.operation === 'next' && decision.kind === 'needs-input' && delivery.message.kind === 'needs-input'
+    && (host.reply || host.native !== null || host.canvas !== null))
+    return runtime.dispatch({ project: message.project, operation: 'next', session, event: { kind: 'connect' } }, host);
+  const unavailable = decision.kind === 'canvas' && host.canvas === null || decision.kind === 'native' && host.native === null;
+  if (!unavailable) return delivery;
+  return mapDelivery(runtime.dispatch({ project: message.project, session, fallback: decision.instance, reply: host.reply }, host),
+    (replacement) => replacement.decision === undefined ? replacement
+      : { ...replacement, message: { ...replacement.message, reason: 'unavailable' } });
+};
 
 /** CLI and host use this dispatcher. The CLI supplies its capabilities through the compatibility command only. */
 export const dispatchCodexDiscovery = (runtime: DiscoveryRuntime, message: DiscoveryMessage, negotiated = capabilities()) => {
+  const host = message.reply === false ? { ...negotiated, reply: false } : negotiated;
   const describe = (delivery: DiscoveryDelivery): DiscoveryDelivery => {
-    const diagnostic = delivery.decision === undefined ? undefined : presentationFor(delivery.decision, negotiated, message.fallback !== undefined);
+    const diagnostic = delivery.decision === undefined ? undefined : presentationFor(delivery.decision, host, message.fallback !== undefined);
     return diagnostic === undefined ? delivery : { ...delivery, message: { ...delivery.message, presentation: { channel: 'text', diagnostic } } };
   };
-  const result = runtime.dispatch(message, negotiated);
-  return result instanceof Promise ? result.then(describe) : describe(result);
+  const resumed = mapDelivery(runtime.dispatch(message, host), (delivery) => resumePresentation(runtime, message, host, delivery));
+  return mapDelivery(resumed, describe);
 };
 
 const presentationFor = (decision: NonNullable<DiscoveryDelivery['decision']>, host: QuestionCapabilities, fallback: boolean) => {
@@ -85,12 +105,12 @@ export const dispatchCodexClientMessage = (runtime: DiscoveryRuntime, message: D
 const sessionId = (state: NonNullable<DiscoveryDelivery['state']>) => state.phase === 'paused' ? state.previous.session : state.session;
 
 const nativeDelivery = async (dispatch: (message: DiscoveryMessage) => Promise<DiscoveryDelivery>, server: Server,
-  delivery: DiscoveryDelivery, signal: AbortSignal, labels: ReturnType<typeof formLabels>): Promise<DiscoveryDelivery> => {
+  delivery: DiscoveryDelivery, signal: AbortSignal, labels: ReturnType<typeof formLabels>, timeoutMs: number): Promise<DiscoveryDelivery> => {
   const { state, decision } = delivery;
   if (decision?.kind !== 'native' || state === undefined) return delivery;
   const session = sessionId(state);
   const port = codexQuestionPort((form, requestSignal) => server.elicitInput(form, { signal: requestSignal }), labels);
-  const timeout = AbortSignal.timeout(60_000);
+  const timeout = AbortSignal.timeout(timeoutMs);
   const response = await port.ask(decision, AbortSignal.any([signal, timeout]))();
   if (response === null || response.channel === 'dismissed') {
     const replacement = await dispatch({ session, fallback: decision.instance });
@@ -98,16 +118,16 @@ const nativeDelivery = async (dispatch: (message: DiscoveryMessage) => Promise<D
     return { ...replacement, message: { ...replacement.message, reason, recoveryUnit: questionRecoveryUnit(reason) } };
   }
   const next = await dispatch({ session, response });
-  return next.decision?.instance === decision.instance ? next : nativeDelivery(dispatch, server, next, signal, labels);
+  return next.decision?.instance === decision.instance ? next : nativeDelivery(dispatch, server, next, signal, labels, timeoutMs);
 };
 
 /** The Codex adapter owns tool registration, presentation and both reply transports. */
 export const serveCodexDiscovery = async (runtime: DiscoveryRuntime, project: string, transport: Transport = new StdioServerTransport(),
-  compatibility = false, lookup?: QuestionRecoveryLookup): Promise<number> => {
+  compatibility = false, lookup?: QuestionRecoveryLookup, timeoutMs = 60_000): Promise<number> => {
   const server = new Server({ name: 'upf-discovery', version: '1.0.0' }, { capabilities: { tools: {}, resources: {} } });
   const host = () => capabilities(server.getClientCapabilities());
   const forwarded = (message: DiscoveryMessage, negotiated = host()) => Promise.resolve(dispatchCodexDiscovery(runtime, message, negotiated));
-  const openNative = new Set<string>(); // Connection-local transport handles, never workflow state.
+  const openNative = new Map<string, { readonly instance: string; readonly controller: AbortController }>();
   server.setRequestHandler(ListToolsRequestSchema, () => {
     if (compatibility) return { tools: [legacyQuestionTool] };
     const primary = tool;
@@ -120,21 +140,29 @@ export const serveCodexDiscovery = async (runtime: DiscoveryRuntime, project: st
         if (!publicMessage(args) || name !== (compatibility ? legacyTool : entryTool)) return invalid();
         if (compatibility && (!object(args.state) || args.reply !== undefined && typeof args.reply !== 'boolean'
           || args.language !== undefined && !text(args.language) || args.controls !== undefined && !formControls(args.controls))) return invalid();
-        const labels = formLabels({ ...(text(args.language) ? { language: args.language } : {}),
+        const language = object(args.event) ? args.event.language ?? args.language : args.language;
+        const labels = formLabels({ ...(text(language) ? { language } : {}),
           ...(formControls(args.controls) ? { controls: args.controls } : {}) });
         const negotiated = compatibility
           ? { ...capabilities({ elicitation: server.getClientCapabilities()?.elicitation }), canvas: null,
             reply: args.reply !== false }
           : host();
-        const selected = compatibility && labels === undefined ? { ...negotiated, native: null } : negotiated;
+        const selected = labels === undefined ? { ...negotiated, native: null } : negotiated;
         const message = compatibility ? { ...args, project, operation: 'next',
           ...(object(args.state) && args.state.phase === 'active' ? { event: { kind: 'ask', language: args.language, wording: args.wording } } : {}) } : args;
         const received = await forwarded(message, selected);
         const instance = received.decision?.kind === 'native' ? received.decision.instance : undefined;
-        if (instance !== undefined && openNative.has(instance)) return envelope(received);
-        if (instance !== undefined) openNative.add(instance);
-        const result = await nativeDelivery((request) => forwarded({ ...request, project, reply: selected.reply }, selected), server, received, signal, labels)
-          .finally(() => { if (instance !== undefined) openNative.delete(instance); });
+        const session = received.state === undefined ? undefined : sessionId(received.state);
+        const previous = session === undefined ? undefined : openNative.get(session);
+        if (previous !== undefined && previous.instance === instance) return envelope(received);
+        const request = session !== undefined && instance !== undefined ? { instance, controller: new AbortController() } : undefined;
+        if (request !== undefined && session !== undefined) {
+          previous?.controller.abort();
+          openNative.set(session, request);
+        }
+        const cancellation = request === undefined ? signal : AbortSignal.any([signal, request.controller.signal]);
+        const result = await nativeDelivery((event) => forwarded({ ...event, project, reply: selected.reply }, selected), server, received, cancellation, labels, timeoutMs)
+          .finally(() => { if (session !== undefined && openNative.get(session) === request) openNative.delete(session); });
         const reason = result.message.reason;
         const interrupted = reason === 'dismissed' || reason === 'timeout' || reason === 'disconnect' || reason === 'unavailable';
         const recoveryUnit = interrupted ? questionRecoveryUnit(reason)

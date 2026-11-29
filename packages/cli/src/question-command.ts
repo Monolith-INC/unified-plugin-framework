@@ -1,4 +1,3 @@
-import type { DiscoveryRecorder, RecordedNative } from "@agent-plugins/adapter-codex";
 import { isDiscoveryChoiceScope, isDiscoveryWork, isSelection, isSkillEvidence, nextDiscovery, normalizeQuestionAnswer, prepareQuestion, type DecisionContext, type DiscoveryEvent, type DiscoveryState, type Question, type QuestionCapabilities, type QuestionResponse, type QuestionWording } from "@agent-plugins/workflows";
 
 import { DESIGN_RECOVERY, discoveryRecovery, openDiscovery, reviewRecord, savedDesign, saveDiscovery, verifyDesign, type OpenSession } from "./question-session.js";
@@ -118,29 +117,6 @@ export const recordedRequest = (root: string, message: RecordValue, host?: Quest
     && (supplied === undefined || discoveryEvent(supplied))
     ? nextFromDisk(root, session ?? (state === undefined ? undefined : sessionOf(state)), state, supplied)
     : { kind: 'invalid-input', instruction: 'Supply a saved session and a valid Discovery event.' };
-};
-
-/** Record the displayed form before eliciting input and validate its recorded material before every write. */
-const nativeRecorder = (root: string, opened: OpenSession): DiscoveryRecorder => (state) => {
-  if (!verifyDesign(root, opened.record)) return recoverDesign(opened);
-  if (!verifiedState(root, opened.record.state)) return discoveryRecovery(opened.record.state, FORGE_RECORD_RECOVERY);
-  if (!discoveryState(state)) return discoveryRecovery(opened.record.state, "Restore the recorded Discovery decision before continuing.");
-  const next = reviewRecord(state, opened.record);
-  const rejected = saveDiscovery(opened, next, discoveryState);
-  if (rejected !== undefined) return rejected;
-  const saved = openDiscovery(root, discoveryState, sessionOf(state), state);
-  return "kind" in saved ? saved : { kind: "recorded", record: nativeRecorder(root, saved) };
-};
-export const recordedNative = (root: string): RecordedNative => async (supplied, perform) => {
-  const opened = openDiscovery(root, discoveryState, sessionOf(supplied), supplied);
-  if ("kind" in opened) return opened;
-  const { state } = opened.record;
-  const entry = opened.record.entry;
-  if (entry !== undefined && entry.step !== "selected")
-    return discoveryRecovery(state, "Resume the recorded entry decision with question entry before proceeding.");
-  if (!verifyDesign(root, opened.record)) return recoverDesign(opened);
-  if (!verifiedState(root, state)) return discoveryRecovery(state, FORGE_RECORD_RECOVERY);
-  return perform(state, nativeRecorder(root, opened));
 };
 
 type Input = { readonly ok: true; readonly value: unknown } | { readonly ok: false };

@@ -1,5 +1,4 @@
 import type { Diagnostic, PluginMcpServer } from "@agent-plugins/core";
-export { type DiscoveryRecorder, type RecordedNative } from "./question-host.js";
 export { dispatchCodexClientMessage, dispatchCodexDiscovery, serveCodexDiscovery } from "./discovery-host.js";
 export { CODEX_TOOLING, codexDiscoveryRegistration, codexToolingRegistration, mergeCodexMarketplace, type CodexToolingInput } from "./tooling.js";
 import {

@@ -122,15 +122,6 @@ export const continueEntry = (root: string, session: string, action?: { readonly
   if (entry === undefined) return recover('Use question entry to start a work item from the current project.');
   return action === undefined ? viewEntry(state, entry) : 'response' in action ? answered(opened, entry, action.response) : fallback(opened, entry, action.fallback);
 };
-const resumeEntry = (root: string, session: string, capabilities: QuestionCapabilities) => {
-  const saved = continueEntry(root, session);
-  if (saved.kind !== 'entry-choice') return saved;
-  const { decision } = saved.entry;
-  const unavailable = decision.kind === 'canvas' && capabilities.canvas === null
-    || decision.kind === 'native' && capabilities.native === null;
-  if (!unavailable) return saved;
-  return continueEntry(root, session, { fallback: saved.entry.decision.instance });
-};
 export const entryRequest = (root: string, input: unknown, capabilities = textEntry) => {
   if (!object(input)) return invalid();
   if (text(input.ref) && input.session === undefined && (input.mode === undefined || isDiscoveryOperation(input.mode)))
@@ -141,6 +132,6 @@ export const entryRequest = (root: string, input: unknown, capabilities = textEn
   if (questionResponse(input.response) && (input.response.channel === 'text' || input.response.channel === 'dismissed'))
     return continueEntry(root, input.session, { response: input.response });
   if (text(input.fallback)) return continueEntry(root, input.session, { fallback: input.fallback });
-  return input.response === undefined && input.fallback === undefined ? resumeEntry(root, input.session, capabilities) : invalid();
+  return input.response === undefined && input.fallback === undefined ? continueEntry(root, input.session) : invalid();
 };
 const invalid = () => fail('invalid-entry', 'Supply a tracker reference or a recorded session and answer.', 'Run question --help for entry requests.');

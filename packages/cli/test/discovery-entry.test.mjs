@@ -196,6 +196,9 @@ test('the Codex adapter uses one recorded canvas route for entry, directions and
     response: { channel: 'text', instance: saved.choice.instance, value: '1' } });
   assert.equal(stale.kind, 'recovery');
   assert.equal((await submit(restarted, saved, ['edge', '@reshuffle'])).kind, 'invalid-event');
+  const mixed = await call(restarted, 'upf_submit_discovery_choice', { session, instance: saved.choice.instance,
+    keys: ['@reshuffle'], custom: 'My method' });
+  assert.equal(mixed.kind, 'invalid-event');
   const accepted = await submit(restarted, saved, ['edge', 'premortem']);
   assert.equal(accepted.answerRecorded, true);
   assert.deepEqual(accepted.state.elicitation.selected, ['edge', 'premortem']);
@@ -271,6 +274,9 @@ test('the legacy CLI wrapper preserves native controls and no-reply recovery', a
     assert.equal(unavailable.kind, 'host-unavailable');
     assert.equal(unavailable.reason, 'unavailable');
     assert.equal(unavailable.state.pending.kind, 'needs-input');
+    const text = question(root, 'route', { operation: 'next', session: unavailable.state.session });
+    assert.equal(text.kind, 'waiting');
+    assert.equal(text.state.pending.kind, 'text');
   } finally {
     answer.resolve({ action: 'accept', content: { choice: 'choice:conversation' } });
     assert.equal((await reopened).kind, 'ignored');

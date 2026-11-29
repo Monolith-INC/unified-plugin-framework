@@ -2,7 +2,7 @@ import { realpathSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { dispatchCodexClientMessage, dispatchCodexDiscovery, serveCodexDiscovery } from '@agent-plugins/adapter-codex';
 import { object, text } from '@agent-plugins/project';
-import type { DiscoveryDelivery, DiscoveryMessage, DiscoveryRuntime, QuestionCapabilities, QuestionRecoveryLookup } from '@agent-plugins/workflows';
+import type { DiscoveryDelivery, DiscoveryMessage, DiscoveryRuntime, QuestionRecoveryLookup } from '@agent-plugins/workflows';
 import { continueEntry, entryRequest } from './discovery-entry.js';
 import { isDiscoveryEntry } from './discovery-entry-state.js';
 import { discoveryState, questionCapabilities, questionResponse, recordedRequest } from './question-command.js';
@@ -40,23 +40,8 @@ const reply = (root: string, session: string, message: DiscoveryMessage) => {
   return recordedRequest(root, { session, state, event });
 };
 
-const next = (root: string, message: DiscoveryMessage, capabilities: QuestionCapabilities, recoverChannels: boolean) => {
-  const current = recordedRequest(root, message, capabilities);
-  if (!recoverChannels || message.event !== undefined || !object(current)
-    || !discoveryState(current.state) || current.state.phase !== 'waiting') return current;
-  const { state } = current;
-  if (current.kind === 'needs-input') return recordedRequest(root, { session: state.session, event: { kind: 'connect' } }, capabilities);
-  if (current.kind !== 'waiting') return current;
-  const unavailable = state.pending.kind === 'canvas' && capabilities.canvas === null
-    || state.pending.kind === 'native' && capabilities.native === null;
-  if (!unavailable) return current;
-  const replacement = reply(root, state.session, { fallback: state.pending.instance, reply: capabilities.reply });
-  return object(replacement) && (replacement.kind === 'waiting' || replacement.kind === 'needs-input')
-    ? { ...replacement, reason: 'unavailable' } : replacement;
-};
-
 /** Connect a Discovery adapter to the project runtime. */
-const projectRuntime = (root: string, recoverChannels = true): DiscoveryRuntime => ({
+const projectRuntime = (root: string): DiscoveryRuntime => ({
   dispatch: (message, capabilities) => {
     if (!scoped(root, message.project)) return deliver(discoveryRecovery(undefined, 'Use the Discovery adapter registered for the current project.'));
     if (text(message.session) && (message.response !== undefined || message.fallback !== undefined))
@@ -64,7 +49,7 @@ const projectRuntime = (root: string, recoverChannels = true): DiscoveryRuntime 
     switch (message.operation) {
       case undefined:
       case 'entry': return Promise.resolve(entryRequest(root, message, capabilities)).then(deliver);
-      case 'next': return deliver(next(root, message, capabilities, recoverChannels));
+      case 'next': return deliver(recordedRequest(root, message, capabilities));
       case 'design': return deliver(text(message.path) ? savedDesign(root, message.path) ?? discoveryRecovery(undefined, DESIGN_RECOVERY)
         : discoveryRecovery(undefined, DESIGN_RECOVERY));
       default: return deliver({ kind: 'invalid-input' });
@@ -75,7 +60,7 @@ const projectRuntime = (root: string, recoverChannels = true): DiscoveryRuntime 
 export const serveEntryHost = (root: string, compatibility = false, lookup?: QuestionRecoveryLookup) =>
   serveCodexDiscovery(projectRuntime(root), root, undefined, compatibility, lookup);
 export const dispatchDiscoveryCommand = (root: string, operation: string, message: unknown) => object(message)
-  ? (operation === 'route' ? dispatchCodexClientMessage : dispatchCodexDiscovery)(projectRuntime(root, operation === 'route'),
+  ? (operation === 'route' ? dispatchCodexClientMessage : dispatchCodexDiscovery)(projectRuntime(root),
     { ...message, project: message.project ?? root, ...(operation === 'route' ? {} : { operation }) },
     // Compatibility callers may supply capabilities for offline workflow fixtures.
     operation === 'next' && object(message.event) && questionCapabilities(message.event.capabilities)

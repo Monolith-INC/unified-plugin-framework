@@ -64,13 +64,14 @@ export const choiceHtml = `<!doctype html>
     const legend = node('legend', choice.title);
     legend.className = 'sr';
     list.append(legend);
-    const option = ({ key, label, description, recommended }) => {
+    const option = ({ key, label, description, recommended, customOption }) => {
       const row = node('label');
       row.className = 'option';
       const input = node('input');
       input.type = choice.multiple ? 'checkbox' : 'radio';
-      input.name = 'choice';
+      input.name = customOption && choice.multiple ? 'customChoice' : 'choice';
       input.value = key;
+      if (customOption) input.dataset.customOption = 'true';
       const texts = node('span');
       texts.append(node('strong', label + (recommended ? ' · Recommended' : '')));
       if (description) texts.append(node('small', description));
@@ -81,7 +82,7 @@ export const choiceHtml = `<!doctype html>
     const custom = node('input');
     custom.type = 'text';
     custom.setAttribute('aria-label', choice.customLabel || 'Custom answer');
-    if (choice.customLabel) list.append(option({ key: 'other', label: choice.customLabel }));
+    if (choice.customLabel) list.append(option({ key: '', label: choice.customLabel, customOption: true }));
     custom.hidden = true;
     const actions = node('div');
     actions.className = 'actions';
@@ -91,10 +92,11 @@ export const choiceHtml = `<!doctype html>
     const skip = node('button', choice.skipLabel);
     skip.type = 'button';
     skip.hidden = !choice.skipLabel;
-    const selected = () => new FormData(form).getAll('choice');
+    const selected = () => [...list.querySelectorAll('input:checked')];
+    const hasCustom = (inputs) => inputs.some(input => input.dataset.customOption === 'true');
     const update = () => {
       const keys = selected();
-      custom.hidden = !keys.includes('other');
+      custom.hidden = !hasCustom(keys);
       submit.disabled = keys.length === 0 || (!custom.hidden && !custom.value.trim());
     };
     const finish = async data => {
@@ -121,15 +123,15 @@ export const choiceHtml = `<!doctype html>
       skip.disabled = false;
       update();
     };
-    const save = async keys => {
+    const save = async inputs => {
       list.disabled = true;
       custom.disabled = true;
       submit.disabled = true;
       skip.disabled = true;
       try {
         const result = await call('tools/call', { name: '${submitTool}', arguments: {
-          session: state.session, instance: choice.instance, keys: keys.filter(key => key !== 'other'),
-          ...(keys.includes('other') ? { custom: custom.value } : {}),
+          session: state.session, instance: choice.instance, keys: inputs.filter(input => input.dataset.customOption !== 'true').map(input => input.value),
+          ...(hasCustom(inputs) ? { custom: custom.value } : {}),
         } });
         if (result.isError) throw new Error('The host reported a failed submission');
         await finish(result.structuredContent || {});

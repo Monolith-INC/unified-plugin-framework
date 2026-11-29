@@ -3,203 +3,137 @@ import test from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { codexQuestionPort, createCodexDiscoveryHandler, serveCodexQuestions } from '../dist/question-host.js';
+import { nextDiscovery } from '@agent-plugins/workflows';
+import { serveCodexDiscovery } from '../dist/discovery-host.js';
 
-const quickWork = { mode: 'discover-quick', selected: [], results: [{ step: 'brainstorming', status: 'completed', evidence: 'The user selected a date without a time.' }] };
-const material = '[Due dates design](docs/due-dates.md)';
-const state = { session: 'discovery-session', occurrence: 0, node: 'context', phase: 'active' };
-const signal = new AbortController().signal;
+const project = '/example';
+const initial = { session: 'discovery-session', occurrence: 0, node: 'context', phase: 'active' };
 const answer = (choice) => ({ action: 'accept', content: { choice } });
+const runtime = () => {
+  const records = new Map();
+  return {
+    dispatch(message, capabilities) {
+      const session = message.session ?? message.state?.session;
+      const saved = records.get(session) ?? message.state;
+      if (saved === undefined) return { message: { kind: 'recovery' } };
+      if (message.state && message.state.occurrence !== saved.occurrence)
+        return { message: { kind: 'recovery', state: saved }, state: saved };
+      if (message.response && saved.pending?.instance !== message.response.instance)
+        return { message: { kind: 'ignored', state: saved }, state: saved };
+      const event = message.fallback ? { kind: 'recover-input', instance: message.fallback, reply: message.reply }
+        : message.response ? { kind: 'answer', response: message.response, revision: saved.revision }
+          : message.event ? { ...message.event, capabilities } : undefined;
+      const result = nextDiscovery(saved, event);
+      records.set(session, result.state);
+      const pending = ['waiting', 'needs-input', 'needs-custom'].includes(result.kind) ? result.state.pending : undefined;
+      return { message: result, state: result.state, ...(pending === undefined ? {} : { decision: pending }) };
+    },
+  };
+};
 
-test('a form response reaches the existing continuation once, including concurrent submission', async () => {
-  const gate = Promise.withResolvers();
-  const requests = [];
-  const handle = createCodexDiscoveryHandler(codexQuestionPort((form) => {
-    requests.push(form);
-    return gate.promise;
-  }));
-  const first = handle(state, true, signal);
-  const concurrent = await handle(state, true, signal);
-  assert.equal(concurrent.kind, 'ignored');
-  const choices = requests[0].requestedSchema.properties.choice.oneOf;
-  assert.ok(choices.some(({ const: id, title }) => id === 'choice:conversation' && title !== id));
-  gate.resolve(answer('choice:conversation'));
-  const completed = await first;
-  assert.equal(completed.state.node, 'conversation');
-  assert.deepEqual(await handle(state, true, signal), completed);
-  assert.equal(requests.length, 1);
-});
-
-test('invalid, dismissed, and cancelled responses leave the same decision pending', async () => {
-  const responses = [
-    answer('conversation'), { action: 'decline' }, { action: 'cancel' }, answer('choice:conversation'),
-  ];
-  const handle = createCodexDiscoveryHandler(codexQuestionPort(async () => responses.shift()));
-  for (const [occurrence, expected] of ['host-unavailable', 'dismissed', 'dismissed'].entries()) {
-    const result = await handle({ ...state, occurrence }, true, signal);
-    assert.equal(result.kind, expected);
-    assert.equal(result.state.phase, 'waiting');
-    assert.equal(result.state.node, 'context');
-    assert.equal(result.state.occurrence, occurrence + 1);
-    assert.equal(result.state.pending.kind, 'text');
-  }
-  assert.equal((await handle({ ...state, occurrence: 3 }, true, signal)).state.node, 'conversation');
-});
-
-test('custom text is collected separately and stays literal even when it resembles an option ID', async () => {
-  const value = '  choice:conversation  ';
-  const replies = [answer('custom'), { action: 'accept', content: { answer: value } }];
-  const handle = createCodexDiscoveryHandler(codexQuestionPort(async () => replies.shift()));
-  const result = await handle(state, true, signal);
-  assert.equal(result.kind, 'needs-clarification');
-  assert.equal(result.custom, value);
-  assert.equal(result.state.node, 'context');
-  assert.deepEqual(await handle(state, true, signal), result);
-  assert.equal(replies.length, 0);
-});
-
-test('an unavailable client uses the shared text fallback without sending a form', async () => {
-  const handle = createCodexDiscoveryHandler(codexQuestionPort(() => assert.fail('no native request expected')));
-  const result = await handle(state, false, signal);
-  assert.equal(result.kind, 'waiting');
-  assert.equal(result.state.pending.kind, 'text');
-  assert.equal(result.recoveryUnit, '3-mechanics/question-unavailable');
-});
-
-test('a late reply after cancellation does not advance or consume the decision', async () => {
-  const abort = new AbortController();
-  const gate = Promise.withResolvers();
-  const started = Promise.withResolvers();
-  const handle = createCodexDiscoveryHandler(codexQuestionPort(() => {
-    started.resolve();
-    return gate.promise;
-  }));
-  const call = handle(state, true, abort.signal);
-  await started.promise;
-  abort.abort();
-  const result = await call;
-  assert.equal(result.kind, 'host-unavailable');
-  assert.equal(result.reason, 'disconnect');
-  assert.equal(result.state.node, 'context');
-  assert.equal(result.state.pending.kind, 'text');
-  gate.resolve(answer('choice:conversation'));
-  assert.deepEqual(await handle(state, true, signal), result);
-});
-
-test('a stalled native form times out without blocking a different decision', async () => {
-  const started = Promise.withResolvers();
-  const gate = Promise.withResolvers();
-  const handle = createCodexDiscoveryHandler({
-    ask: (pending) => async () => pending.instance.includes('independent')
-      ? { channel: 'native', instance: pending.instance, keys: ['conversation'] }
-      : (started.resolve(), gate.promise),
-  }, 40);
-  const waiting = handle(state, true, signal, false);
-  await started.promise;
-  assert.equal((await handle({ ...state, session: 'independent' }, true, signal)).state.node, 'conversation');
-  const result = await waiting;
-  assert.equal(result.reason, 'timeout');
-  assert.equal(result.recoveryUnit, '3-mechanics/question-timeout');
-  assert.equal(result.state.pending.kind, 'needs-input');
-  gate.resolve({ channel: 'native', instance: JSON.stringify([state.session, 0, null]), keys: ['conversation'] });
-  assert.deepEqual(await handle(state, true, signal), result);
-});
-
-test('a host error returns a usable text decision', async () => {
-  const handle = createCodexDiscoveryHandler(codexQuestionPort(async () => { throw new Error('fixture'); }));
-  const result = await handle(state, true, signal);
-  assert.equal(result.reason, 'unavailable');
-  assert.equal(result.recoveryUnit, '3-mechanics/question-unavailable');
-  assert.equal(result.state.pending.kind, 'text');
-});
-
-test('a newer review revision replaces a form before its answer arrives', async () => {
-  const oldAnswer = Promise.withResolvers();
-  const oldStarted = Promise.withResolvers();
-  let firstForm = true;
-  const review = { ...state, node: 'review', revision: 'old', material, work: quickWork };
-  const handle = createCodexDiscoveryHandler(codexQuestionPort((_form, formSignal) => {
-    if (firstForm) {
-      firstForm = false;
-      oldStarted.resolve(formSignal);
-      return oldAnswer.promise;
-    }
-    return Promise.resolve(answer('choice:complete'));
-  }));
-  const oldCall = handle(review, true, signal);
-  const oldSignal = await oldStarted.promise;
-  const revised = { ...review, occurrence: 1, revision: 'new' };
-  const completed = await handle(revised, true, signal);
-  assert.equal(oldSignal.aborted, true);
-  oldAnswer.resolve(answer('choice:complete'));
-  assert.equal((await oldCall).kind, 'ignored');
-  assert.equal((await handle(review, true, signal)).kind, 'ignored');
-  assert.equal(completed.kind, 'ready');
-  assert.equal(completed.state.node, 'complete');
-  assert.deepEqual(await handle(revised, true, signal), completed);
-  assert.equal((await handle({ ...revised, work: { ...revised.work, results: [] } }, true, signal)).kind, 'recovery');
-  assert.equal((await handle({ ...revised, material: 'A different design' }, true, signal)).kind, 'ignored');
-});
-
-test('the MCP tool carries localized discovery and custom form wording', async (t) => {
-  const client = new Client({ name: 'localized-discovery-test', version: '1.0.0' }, {
-    capabilities: { elicitation: { form: {} } },
+const connect = async (t, elicit, { compatibility = true, timeoutMs, available = true } = {}) => {
+  const client = new Client({ name: 'native-discovery-test', version: '1.0.0' }, {
+    capabilities: available ? { elicitation: { form: {} } } : {},
   });
-  const formMessages = [];
-  client.setRequestHandler(ElicitRequestSchema, ({ params }) => {
-    formMessages.push(params);
-    return params.requestedSchema.properties.choice
-      ? answer('custom') : { action: 'accept', content: { answer: '  Outra direção  ' } };
-  });
+  if (available) client.setRequestHandler(ElicitRequestSchema, ({ params }) => elicit(params));
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  const server = serveCodexQuestions(
-    (input) => input?.session === state.session,
-    (input) => typeof input?.explanation === 'string',
-    undefined, serverTransport,
-  );
+  const server = serveCodexDiscovery(runtime(), project, serverTransport, compatibility, undefined, timeoutMs);
   t.after(async () => {
     await client.close();
     await server;
   });
   await client.connect(clientTransport);
-  const { tools } = await client.listTools();
-  const tool = tools.find(({ name }) => name === 'upf_discovery_question');
-  assert.ok(tool);
-  const result = await client.callTool({ name: tool.name, arguments: {
-    state, language: 'pt-BR', wording: {
-      explanation: 'Como quer seguir?',
-      labels: { design: 'Prosseguir', conversation: 'Conversar' },
-    },
+  const name = compatibility ? 'upf_discovery_question' : 'upf_discovery_entry';
+  return async (args, options) => (await client.callTool({ name, arguments: args }, undefined, options)).structuredContent;
+};
+
+test('a recorded native form advances once and concurrent calls do not open a second form', async (t) => {
+  const started = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  const forms = [];
+  const ask = await connect(t, (form) => {
+    forms.push(form);
+    started.resolve();
+    return reply.promise;
+  });
+  const first = ask({ state: initial });
+  await started.promise;
+  const duplicate = await ask({ state: { ...initial, phase: 'waiting' } });
+  assert.equal(duplicate.kind, 'waiting');
+  assert.deepEqual(forms[0].requestedSchema.properties.choice.oneOf[0], { const: 'choice:conversation', title: 'Discuss the request' });
+  reply.resolve(answer('choice:conversation'));
+  assert.equal((await first).state.node, 'conversation');
+  assert.equal((await ask({ state: initial })).kind, 'recovery');
+  assert.equal(forms.length, 1);
+});
+
+test('invalid, declined, cancelled, and failed form responses keep Discovery pending', async (t) => {
+  const replies = [answer('conversation'), { action: 'decline' }, { action: 'cancel' }, new Error('Form failed')];
+  const ask = await connect(t, () => {
+    const response = replies.shift();
+    if (response instanceof Error) throw response;
+    return response;
+  });
+  for (const [index, reason] of ['unavailable', 'dismissed', 'dismissed', 'unavailable'].entries()) {
+    const result = await ask({ state: { ...initial, session: 'interrupted-' + index } });
+    assert.equal(result.kind, reason === 'dismissed' ? 'dismissed' : 'host-unavailable');
+    assert.equal(result.reason, reason);
+    assert.equal(result.state.phase, 'waiting');
+    assert.equal(result.state.node, 'context');
+    assert.equal(result.state.pending.kind, 'text');
+  }
+});
+
+test('an unavailable client uses shared text recovery without sending a form', async (t) => {
+  const ask = await connect(t, () => assert.fail('unexpected form'), { available: false });
+  const result = await ask({ state: initial });
+  assert.equal(result.kind, 'waiting');
+  assert.equal(result.state.pending.kind, 'text');
+  assert.equal(result.recoveryUnit, '3-mechanics/question-unavailable');
+});
+
+test('a stalled native form times out while an independent session completes', async (t) => {
+  const started = Promise.withResolvers();
+  const late = Promise.withResolvers();
+  const ask = await connect(t, ({ message }) => {
+    if (message === 'Independent?') return answer('choice:conversation');
+    started.resolve();
+    return late.promise;
+  }, { timeoutMs: 75 });
+  const pending = ask({ state: initial, reply: false });
+  await started.promise;
+  const independent = await ask({ state: { ...initial, session: 'independent' },
+    wording: { explanation: 'Independent?', labels: { conversation: 'Discuss', design: 'Design' } } });
+  assert.equal(independent.state.node, 'conversation');
+  const recovered = await pending;
+  assert.equal(recovered.reason, 'timeout');
+  assert.equal(recovered.recoveryUnit, '3-mechanics/question-timeout');
+  assert.equal(recovered.state.pending.kind, 'needs-input');
+  late.resolve(answer('choice:conversation'));
+  assert.equal((await ask({ state: initial })).kind, 'recovery');
+});
+
+test('the primary adapter carries localized wording and preserves literal custom responses', async (t) => {
+  const requests = [];
+  const literal = '  choice:conversation  ';
+  const ask = await connect(t, (form) => {
+    requests.push(form);
+    return form.requestedSchema.properties.choice ? answer('custom') : { action: 'accept', content: { answer: literal } };
+  }, { compatibility: false });
+  const result = await ask({ project, operation: 'next', state: initial, event: {
+    kind: 'ask', language: 'pt-BR',
+    wording: { explanation: 'Como quer seguir?', labels: { design: 'Prosseguir', conversation: 'Conversar' } },
   } });
-  assert.equal(formMessages[0].message, 'Como quer seguir?');
-  const choice = formMessages[0].requestedSchema.properties.choice;
+  assert.equal(requests[0].message, 'Como quer seguir?');
+  const choice = requests[0].requestedSchema.properties.choice;
   assert.equal(choice.title, 'Resposta');
   assert.deepEqual(choice.oneOf, [
     { const: 'choice:conversation', title: 'Conversar' },
     { const: 'choice:design', title: 'Prosseguir' },
     { const: 'custom', title: 'Outra opção' },
   ]);
-  assert.equal(formMessages[1].message, 'Digite sua resposta.');
-  assert.equal(formMessages[1].requestedSchema.properties.answer.title, 'Sua resposta');
-  const continuation = JSON.parse(result.content[0].text);
-  assert.equal(continuation.kind, 'needs-clarification');
-  assert.equal(continuation.custom, '  Outra direção  ');
-});
-
-test('a changed revision invalidates the open approval while review evidence is missing', async () => {
-  const handleStarted = Promise.withResolvers();
-  const oldReply = Promise.withResolvers();
-  const work = { ...quickWork, selected: ['bmad-review:verification-gap'], results: [...quickWork.results,
-    { step: 'bmad-review:verification-gap', status: 'completed', evidence: 'No gaps found', revision: 'r1', material }] };
-  const review = { ...state, node: 'review', revision: 'r1', work, material };
-  const handle = createCodexDiscoveryHandler(codexQuestionPort((form) => {
-    handleStarted.resolve(form);
-    return oldReply.promise;
-  }));
-  const pending = handle(review, true, signal);
-  assert.ok((await handleStarted.promise).message.startsWith(material));
-  const changed = { ...review, occurrence: 1, revision: 'r2', material: 'New due date design' };
-  assert.equal((await handle(changed, true, signal)).kind, 'recovery');
-  oldReply.resolve(answer('choice:complete'));
-  assert.equal((await pending).kind, 'ignored');
+  assert.equal(requests[1].message, 'Digite sua resposta.');
+  assert.equal(requests[1].requestedSchema.properties.answer.title, 'Sua resposta');
+  assert.equal(result.kind, 'needs-clarification');
+  assert.equal(result.custom, literal);
 });

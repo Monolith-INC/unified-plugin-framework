@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test as nodeTest } from 'node:test';
-import { createCodexDiscoveryHandler } from '../../adapter-codex/dist/question-host.js';
-import { recordedNative } from '../dist/question-command.js';
+import { fileURLToPath } from 'node:url';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { run as runCli } from '../dist/index.js';
 
 const quickWork = { mode: 'discover-quick', selected: [], results: [{ step: 'brainstorming', status: 'completed', evidence: 'The user selected a date without a time.' }] };
@@ -17,23 +19,33 @@ const command = (operation, input, root) => {
 const test = (name, execute) => nodeTest(name, async (t) => {
   const project = mkdtempSync(join(tmpdir(), 'upf-question-test-'));
   t.after(() => rmSync(project, { recursive: true, force: true }));
-  await execute((operation, input) => command(operation, input, project), project);
+  await execute((operation, input) => command(operation, input, project), project, t);
 });
 const initialState = (session = 's') => ({ session, occurrence: 0, node: 'context', phase: 'active' });
 const textCapabilities = { native: null, canvas: null, reply: true };
-const nativeQuestion = () => {
-  const visible = Promise.withResolvers();
-  const answer = Promise.withResolvers();
-  return {
-    visible: visible.promise,
-    answer: answer.resolve,
-    port: { ask: (pending) => () => (visible.resolve(pending), answer.promise) },
-  };
+const cli = fileURLToPath(new URL('../dist/index.js', import.meta.url));
+const readPending = (root) => {
+  const records = join(root, '.upf-tools', 'discovery-sessions');
+  const [directory] = readdirSync(records);
+  const folder = join(records, directory);
+  const latest = readdirSync(folder).filter((name) => /^\d{12}\.json$/.test(name)).sort().at(-1);
+  return JSON.parse(readFileSync(join(folder, latest), 'utf8')).state;
 };
-const desktop = (project) => {
-  const handle = createCodexDiscoveryHandler({});
-  return (state, port) => recordedNative(project)(state,
-    (current, record) => handle(current, true, new AbortController().signal, true, {}, port, record));
+const desktop = async (project, t) => {
+  const client = new Client({ name: 'native-discovery-test', version: '1.0.0' }, { capabilities: { elicitation: { form: {} } } });
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: [cli, 'question', 'serve-codex'], cwd: project }));
+  t.after(() => client.close());
+  const call = async (state) => (await client.callTool({ name: 'upf_discovery_question', arguments: { state } })).structuredContent;
+  const open = (state) => {
+    const visible = Promise.withResolvers();
+    const answer = Promise.withResolvers();
+    client.setRequestHandler(ElicitRequestSchema, () => {
+      visible.resolve(readPending(project));
+      return answer.promise;
+    });
+    return { visible: visible.promise, result: call(state), answer: (key) => answer.resolve({ action: 'accept', content: { choice: 'choice:' + key } }) };
+  };
+  return { call, open };
 };
 const context = {
   instance: 'session/step/1', answered: false, channel: 'needs-input', displayedKeys: ['yes', 'no'], acceptKey: 'yes',
@@ -74,7 +86,7 @@ test('discovery next resumes a closed-input decision through the command boundar
   const capabilities = { native: null, canvas: null, reply: false };
   const waiting = run('next', { state, event: { kind: 'ask', capabilities } }).output;
   assert.equal(waiting.kind, 'needs-input');
-  assert.equal(run('next', { state: waiting.state }).output.kind, 'needs-input');
+  assert.equal(run('next', { state: waiting.state, reply: false }).output.kind, 'needs-input');
   const connected = run('next', { state: waiting.state, event: { kind: 'connect', capabilities: { ...capabilities, reply: true } } }).output;
   const response = { channel: 'text', instance: connected.state.pending.instance, value: '1' };
   const result = run('next', { state: connected.state, event: { kind: 'answer', response } }).output;
@@ -144,24 +156,22 @@ test('restoring a conversation rejects a manually constructed sizing state', (ru
   assert.deepEqual(run('next', { session: start.session }).output.state, sized);
 });
 
-test('a native form is recorded before display and its reply cannot overwrite a replacement decision', async (run, project) => {
+test('a native form is recorded before display and its reply cannot overwrite a replacement decision', async (run, project, t) => {
   const start = initialState('shared');
   const ready = run('next', { state: start }).output.state;
-  const first = nativeQuestion();
-  const native = desktop(project)(ready, first.port);
-  const pending = await first.visible;
-  const saved = run('next', { session: start.session }).output.state;
+  const host = await desktop(project, t);
+  const first = host.open(ready);
+  const saved = await first.visible;
   assert.equal(saved.phase, 'waiting');
-  assert.deepEqual(saved.pending, pending);
-  const anotherHost = desktop(project);
-  const duplicate = await anotherHost(saved, { ask: () => assert.fail('Opened a second native form') });
-  assert.equal(duplicate.kind, 'recovery');
-  const waiting = run('next', { state: saved, event: { kind: 'recover-input', instance: pending.instance, reply: true } }).output.state;
+  assert.equal(saved.pending.kind, 'native');
+  assert.deepEqual((await host.call(saved)).state, saved);
+  const waiting = run('next', { session: start.session }).output.state;
   assert.equal(waiting.pending.kind, 'text');
-  assert.notEqual(waiting.pending.instance, pending.instance);
-  first.answer({ instance: pending.instance, channel: 'native', keys: ['design'] });
-  const replay = await native;
-  assert.equal(replay.kind, 'recovery');
+  assert.notEqual(waiting.pending.instance, saved.pending.instance);
+  assert.deepEqual(run('route', { operation: 'next', session: start.session }).output.state, waiting);
+  first.answer('design');
+  const replay = await first.result;
+  assert.equal(replay.kind, 'ignored');
   assert.deepEqual(replay.state, waiting);
 });
 
@@ -179,25 +189,23 @@ const approvalFixture = (run, project) => {
   return { step, file, original, receipt, state, review };
 };
 
-test('native approval discarded after a file change cannot be replayed when the original bytes return', async (run, project) => {
+test('native approval discarded after a file change cannot be replayed when the original bytes return', async (run, project, t) => {
   const { file, original, state, review } = approvalFixture(run, project);
-  const ask = desktop(project);
-  const first = nativeQuestion();
-  const originalReply = ask(review, first.port);
-  const pending = await first.visible;
+  const ask = await desktop(project, t);
+  const first = ask.open(review);
+  const { pending } = await first.visible;
   writeFileSync(file, '# Changed');
-  first.answer({ instance: pending.instance, channel: 'native', keys: ['complete'] });
-  const rejected = await originalReply;
+  first.answer('complete');
+  const rejected = await first.result;
   assert.equal(rejected.kind, 'recovery');
   assert.equal(rejected.state.phase, 'active');
   assert.ok(rejected.state.occurrence > review.occurrence);
   writeFileSync(file, original);
-  const second = nativeQuestion();
-  const freshReply = ask(rejected.state, second.port);
-  const freshPending = await second.visible;
+  const second = ask.open(rejected.state);
+  const { pending: freshPending } = await second.visible;
   assert.notEqual(freshPending.instance, pending.instance);
-  second.answer({ instance: freshPending.instance, channel: 'native', keys: ['complete'] });
-  assert.equal((await freshReply).state.approvedInstance, freshPending.instance);
+  second.answer('complete');
+  assert.equal((await second.result).state.approvedInstance, freshPending.instance);
   assert.equal(run('next', { session: state.session }).output.state.node, 'complete');
 });
 
@@ -224,10 +232,11 @@ test('custom response can be retried with a fresh decision instance', (run) => {
   const capabilities = { native: null, canvas: null, reply: true };
   const ask = (value) => run('next', { state: value, event: { kind: 'ask', capabilities } }).output.state;
   const pending = ask(state);
-  const response = (value) => ({ kind: 'answer', response: { channel: 'text', instance: pending.pending.instance, value } });
+  const response = (value, instance = pending.pending.instance) => ({ kind: 'answer', response: { channel: 'text', instance, value } });
   const other = run('next', { state: pending, event: response('3') }).output;
   assert.equal(other.kind, 'needs-custom');
-  const custom = run('next', { state: other.state, event: response('other idea') }).output;
+  assert.equal(run('next', { state: other.state, event: response('3') }).output.kind, 'invalid-event');
+  const custom = run('next', { state: other.state, event: response('other idea', other.state.pending.instance) }).output;
   assert.equal(custom.kind, 'needs-clarification');
   assert.equal(run('next', { state: custom.state }).output.custom, 'other idea');
   assert.equal(run('next', { state: custom.state, event: response('1') }).output.kind, 'invalid-event');

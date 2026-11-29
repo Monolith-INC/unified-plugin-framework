@@ -79,7 +79,8 @@ test('custom answers remain available without choosing a workflow path', () => {
   const pending = connect(next(initial, ask).state);
   const other = next(pending, answer(pending.pending.instance, '3'));
   assert.equal(other.kind, 'needs-custom');
-  const custom = next(other.state, answer(pending.pending.instance, '  another idea  '));
+  assert.equal(next(other.state, answer(pending.pending.instance, '3')).kind, 'invalid-event');
+  const custom = next(other.state, answer(other.state.pending.instance, '  another idea  '));
   assert.equal(custom.kind, 'needs-clarification');
   assert.equal(custom.custom, '  another idea  ');
   assert.equal(custom.state.node, 'context');
