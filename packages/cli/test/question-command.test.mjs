@@ -2,23 +2,45 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import test from 'node:test';
+import { test as nodeTest } from 'node:test';
+import { createCodexDiscoveryHandler } from '../../adapter-codex/dist/question-host.js';
+import { recordedNative } from '../dist/question-command.js';
 import { run as runCli } from '../dist/index.js';
 
 const quickWork = { mode: 'discover-quick', selected: [], results: [{ step: 'brainstorming', status: 'completed', evidence: 'The user selected a date without a time.' }] };
-const material = '[Due dates design](docs/due-dates.md)';
-const run = (operation, input, root = '.') => {
+const command = (operation, input, root) => {
   const lines = [];
   const io = { out: (line) => lines.push(line), err: (line) => lines.push(line), cwd: () => root, claudeState: () => '' };
   const code = runCli(['question', operation, JSON.stringify(input)], io);
   return { code, output: JSON.parse(lines[0]) };
+};
+const test = (name, execute) => nodeTest(name, async (t) => {
+  const project = mkdtempSync(join(tmpdir(), 'upf-question-test-'));
+  t.after(() => rmSync(project, { recursive: true, force: true }));
+  await execute((operation, input) => command(operation, input, project), project);
+});
+const initialState = (session = 's') => ({ session, occurrence: 0, node: 'context', phase: 'active' });
+const textCapabilities = { native: null, canvas: null, reply: true };
+const nativeQuestion = () => {
+  const visible = Promise.withResolvers();
+  const answer = Promise.withResolvers();
+  return {
+    visible: visible.promise,
+    answer: answer.resolve,
+    port: { ask: (pending) => () => (visible.resolve(pending), answer.promise) },
+  };
+};
+const desktop = (project) => {
+  const handle = createCodexDiscoveryHandler({});
+  return (state, port) => recordedNative(project)(state,
+    (current, record) => handle(current, true, new AbortController().signal, true, {}, port, record));
 };
 const context = {
   instance: 'session/step/1', answered: false, channel: 'needs-input', displayedKeys: ['yes', 'no'], acceptKey: 'yes',
   question: { kind: 'confirm', explanation: 'Apply?', acceptLabel: 'Apply', declineLabel: 'Decline', safeDefault: 'decline' },
 };
 
-test('host uses one decision contract from preparation through an explicit response', () => {
+test('host uses one decision contract from preparation through an explicit response', (run) => {
   const prepared = run('prepare', { context, capabilities: { native: null, canvas: null, reply: true }, required: true });
   assert.equal(prepared.code, 0);
   assert.equal(prepared.output.kind, 'text');
@@ -28,14 +50,14 @@ test('host uses one decision contract from preparation through an explicit respo
   assert.equal(run('answer', { context: prepared.output.continuation, response: { channel: 'text', instance: 'old', value: '1' } }).output.kind, 'ignored');
 });
 
-test('no reply channel preserves the pending decision and malformed inputs fail safely', () => {
+test('no reply channel preserves the pending decision and malformed inputs fail safely', (run) => {
   const prepared = run('prepare', { context, capabilities: { native: null, canvas: null, reply: false }, required: true });
   assert.equal(prepared.output.kind, 'needs-input');
   assert.equal(prepared.output.continuation.instance, context.instance);
   assert.notEqual(run('answer', { context: null, response: {} }).code, 0);
 });
 
-test('host callbacks retain displayed keys and literal custom answers', () => {
+test('host callbacks retain displayed keys and literal custom answers', (run) => {
   const choice = { instance: 's/2', answered: false, channel: 'needs-input', displayedKeys: ['b', 'a'],
     question: { kind: 'several', explanation: 'Choose', allowOther: true, options: [{ key: 'a', label: 'A' }, { key: 'b', label: 'B' }] } };
   const prepared = run('prepare', { context: choice, capabilities: { native: null, canvas: null, reply: true }, required: true }).output;
@@ -47,7 +69,7 @@ test('host callbacks retain displayed keys and literal custom answers', () => {
   assert.equal(run('answer', { context: { ...continuation, answered: true }, response: { channel: 'text', instance: choice.instance, value: 'again' } }).output.kind, 'ignored');
 });
 
-test('discovery next resumes a closed-input decision through the command boundary', () => {
+test('discovery next resumes a closed-input decision through the command boundary', (run) => {
   const state = { session: 'session', occurrence: 0, node: 'context', phase: 'active' };
   const capabilities = { native: null, canvas: null, reply: false };
   const waiting = run('next', { state, event: { kind: 'ask', capabilities } }).output;
@@ -61,7 +83,7 @@ test('discovery next resumes a closed-input decision through the command boundar
   assert.notEqual(run('next', { state: { phase: 'waiting' } }).code, 0);
 });
 
-test('replacing failed native input preserves the question and rejects its old answer', () => {
+test('replacing failed native input preserves the question and rejects its old answer', (run) => {
   const state = { session: 'recovery', occurrence: 0, node: 'context', phase: 'active' };
   const capabilities = { native: { single: true, several: false, consent: false, custom: true }, canvas: null, reply: true };
   const waiting = run('next', { state, event: { kind: 'ask', capabilities } }).output.state;
@@ -78,18 +100,22 @@ test('replacing failed native input preserves the question and rejects its old a
   assert.equal(late.state.node, 'context');
 });
 
-test('elicitation selections stay in the discovery continuation', () => {
-  const state = { session: 's', occurrence: 3, node: 'elicitation', phase: 'active' };
-  const action = (state, action) => run('next', { state, event: { kind: 'elicitation', session: 's', occurrence: 3, eventId: action.kind, action } }).output;
+test('elicitation selections stay in the discovery continuation', (run) => {
+  const next = (state, event) => run('next', { state, event }).output.state;
+  const talk = next(initialState(), { kind: 'facts', facts: { clear: false, discuss: true } });
+  const waiting = next(talk, { kind: 'ask', capabilities: textCapabilities });
+  const state = next(waiting, { kind: 'answer', response: { channel: 'text', instance: waiting.pending.instance, value: '1' } });
+  assert.equal(state.node, 'elicitation');
+  const action = (saved, action) => run('next', { state: saved, event: { kind: 'elicitation', session: state.session, occurrence: state.occurrence, eventId: action.kind, action } }).output;
   const offered = action(state, { kind: 'offer', methods: ['risk', 'premortem'] });
   const chosen = action(offered.state, { kind: 'choose', methods: ['risk'] });
   assert.equal(chosen.state.elicitation.kind, 'running');
   assert.equal(action(chosen.state, { kind: 'choose', methods: ['risk'] }).kind, 'interaction-failure');
   const paused = run('next', { state: chosen.state, event: { kind: 'pause' } }).output;
-  assert.deepEqual(run('next', { state: paused.state, event: { kind: 'resume' } }).output.state, chosen.state);
+  assert.deepEqual(run('next', { session: state.session, event: { kind: 'resume' } }).output.state, chosen.state);
 });
 
-test('discovery question uses saved-language wording without changing answer keys', () => {
+test('discovery question uses saved-language wording without changing answer keys', (run) => {
   const state = { session: 's', occurrence: 0, node: 'context', phase: 'active' };
   const capabilities = { native: null, canvas: null, reply: true };
   const event = { kind: 'ask', capabilities, language: 'pt-br' };
@@ -101,16 +127,99 @@ test('discovery question uses saved-language wording without changing answer key
   assert.equal(result.state.pending.question.options[0].label, 'Conversar');
 });
 
-test('restored review rejects a pending decision from an older revision', () => {
-  const state = { session: 's', occurrence: 1, node: 'review', phase: 'active', revision: 'r1', material, work: quickWork };
-  const capabilities = { native: null, canvas: null, reply: true };
-  const pending = run('next', { state, event: { kind: 'ask', capabilities } }).output.state;
-  const response = { channel: 'text', instance: pending.pending.instance, value: '2' };
-  const result = run('next', { state: { ...pending, revision: 'r2' }, event: { kind: 'answer', response, revision: 'r2' } }).output;
-  assert.equal(result.kind, 'recovery');
+test('restoring a conversation rejects a manually constructed sizing state', (run) => {
+  const start = initialState();
+  const talk = run('next', { state: start, event: { kind: 'facts', facts: { clear: false, discuss: true } } }).output.state;
+  const pending = run('next', { state: talk, event: { kind: 'ask', capabilities: textCapabilities } }).output.state;
+  const builtByCaller = { ...talk, occurrence: talk.occurrence + 1, node: 'sizing' };
+  const invalid = run('next', { state: builtByCaller, event: { kind: 'facts', facts: { small: false, design: true } } }).output;
+  assert.equal(invalid.kind, 'recovery');
+  assert.deepEqual(invalid.state, pending);
+  assert.deepEqual(run('next', { session: start.session }).output.state, pending);
+  const row = pending.pending.numbered.find((item) => item.key === 'sizing');
+  const sized = run('next', { session: start.session, state: pending, event: { kind: 'answer',
+    response: { channel: 'text', instance: pending.pending.instance, value: String(row.number) } } }).output.state;
+  assert.equal(sized.node, 'sizing');
+  assert.equal(run('next', { state: pending }).output.kind, 'recovery');
+  assert.deepEqual(run('next', { session: start.session }).output.state, sized);
 });
 
-test('custom response can be retried with a fresh decision instance', () => {
+test('a native form is recorded before display and its reply cannot overwrite a replacement decision', async (run, project) => {
+  const start = initialState('shared');
+  const ready = run('next', { state: start }).output.state;
+  const first = nativeQuestion();
+  const native = desktop(project)(ready, first.port);
+  const pending = await first.visible;
+  const saved = run('next', { session: start.session }).output.state;
+  assert.equal(saved.phase, 'waiting');
+  assert.deepEqual(saved.pending, pending);
+  const anotherHost = desktop(project);
+  const duplicate = await anotherHost(saved, { ask: () => assert.fail('Opened a second native form') });
+  assert.equal(duplicate.kind, 'recovery');
+  const waiting = run('next', { state: saved, event: { kind: 'recover-input', instance: pending.instance, reply: true } }).output.state;
+  assert.equal(waiting.pending.kind, 'text');
+  assert.notEqual(waiting.pending.instance, pending.instance);
+  first.answer({ instance: pending.instance, channel: 'native', keys: ['design'] });
+  const replay = await native;
+  assert.equal(replay.kind, 'recovery');
+  assert.deepEqual(replay.state, waiting);
+});
+
+const approvalFixture = (run, project) => {
+  const step = (state, event) => run('next', { state, event }).output.state;
+  const file = join(project, 'design.md');
+  const original = '# Original';
+  writeFileSync(file, original);
+  const receipt = run('design', { path: file }).output;
+  const state = initialState('recorded-review');
+  const selected = step(state, { kind: 'select-skills', mode: 'discover-quick', selected: [] });
+  const design = step(selected, { kind: 'facts', facts: { clear: true, discuss: false } });
+  const lead = step(design, { kind: 'skill-result', ...quickWork.results[0] });
+  const review = step(lead, { kind: 'advance', ...receipt });
+  return { step, file, original, receipt, state, review };
+};
+
+test('native approval discarded after a file change cannot be replayed when the original bytes return', async (run, project) => {
+  const { file, original, state, review } = approvalFixture(run, project);
+  const ask = desktop(project);
+  const first = nativeQuestion();
+  const originalReply = ask(review, first.port);
+  const pending = await first.visible;
+  writeFileSync(file, '# Changed');
+  first.answer({ instance: pending.instance, channel: 'native', keys: ['complete'] });
+  const rejected = await originalReply;
+  assert.equal(rejected.kind, 'recovery');
+  assert.equal(rejected.state.phase, 'active');
+  assert.ok(rejected.state.occurrence > review.occurrence);
+  writeFileSync(file, original);
+  const second = nativeQuestion();
+  const freshReply = ask(rejected.state, second.port);
+  const freshPending = await second.visible;
+  assert.notEqual(freshPending.instance, pending.instance);
+  second.answer({ instance: freshPending.instance, channel: 'native', keys: ['complete'] });
+  assert.equal((await freshReply).state.approvedInstance, freshPending.instance);
+  assert.equal(run('next', { session: state.session }).output.state.node, 'complete');
+});
+
+test('a paused approval invalidates its old answer when resume detects a changed design', (run, project) => {
+  const { step, file, original, receipt, review } = approvalFixture(run, project);
+  const ask = { kind: 'ask', capabilities: textCapabilities };
+  const pending = step(review, ask);
+  const paused = step(pending, { kind: 'pause' });
+  writeFileSync(file, '# Changed while paused');
+  const recovered = run('next', { state: paused, event: { kind: 'resume' } }).output;
+  assert.equal(recovered.kind, 'recovery');
+  assert.equal(recovered.state.phase, 'active');
+  assert.ok(recovered.state.occurrence > pending.occurrence);
+  writeFileSync(file, original);
+  const fresh = step(recovered.state, ask);
+  assert.notEqual(fresh.pending.instance, pending.pending.instance);
+  const reply = (instance) => ({ kind: 'answer', revision: receipt.revision, response: { channel: 'text', instance, value: '2' } });
+  assert.equal(run('next', { state: fresh, event: reply(pending.pending.instance) }).output.kind, 'invalid-event');
+  assert.equal(step(fresh, reply(fresh.pending.instance)).node, 'complete');
+});
+
+test('custom response can be retried with a fresh decision instance', (run) => {
   const state = { session: 's', occurrence: 0, node: 'context', phase: 'active' };
   const capabilities = { native: null, canvas: null, reply: true };
   const ask = (value) => run('next', { state: value, event: { kind: 'ask', capabilities } }).output.state;
@@ -128,16 +237,16 @@ test('custom response can be retried with a fresh decision instance', () => {
   assert.equal(run('next', { state: fresh, event: { kind: 'answer', response: { channel: 'text', instance: fresh.pending.instance, value: '1' } } }).output.state.node, 'conversation');
 });
 
-test('explicit facts resolve one direction and reject conflicting facts', () => {
+test('explicit facts resolve one direction and reject conflicting facts', (run) => {
   const state = { session: 's', occurrence: 0, node: 'context', phase: 'active' };
   const event = { kind: 'facts', facts: { clear: true, discuss: false }, context: 'Fix a typo' };
   const result = run('next', { state, event }).output;
   assert.equal(result.state.node, 'design');
   assert.equal(result.guidance.context, 'Fix a typo');
-  assert.equal(run('next', { state, event: { ...event, facts: { clear: true, discuss: true } } }).output.kind, 'recovery');
+  assert.equal(run('next', { state: initialState('conflicting'), event: { ...event, facts: { clear: true, discuss: true } } }).output.kind, 'recovery');
 });
 
-test('optional multi-selection accepts none from each prepared channel and required choices remain pending', () => {
+test('optional multi-selection accepts none from each prepared channel and required choices remain pending', (run) => {
   const question = { kind: 'several', explanation: 'Choose passes', options: [{ key: 'forge', label: 'Forge' }], allowOther: true };
   const context = { instance: 'catalog', question, answered: false, channel: 'needs-input', displayedKeys: ['forge'] };
   const capable = { single: true, several: true, consent: false, custom: true };
@@ -152,21 +261,40 @@ test('optional multi-selection accepts none from each prepared channel and requi
   }
 });
 
-test('DAY-002 selected skills, design presentation, and approval survive CLI round trips', (t) => {
-  const root = mkdtempSync(join(tmpdir(), 'upf-forge-question-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const step = (state, event) => run('next', { state, event }, root).output;
-  const initial = { session: 'day-002', occurrence: 0, node: 'context', phase: 'active' };
+test('the numbered Continue and Other rows normalize exactly as shown', (run) => {
+  const question = { kind: 'several', explanation: 'Choose any passes', options: [{ key: 'a', label: 'Forge' }, { key: 'b', label: 'Review' }], allowOther: true };
+  const context = { instance: 'catalog', question, answered: false, channel: 'needs-input', displayedKeys: ['b', 'a'] };
+  const prepared = run('prepare', { context, required: false, capabilities: textCapabilities }).output;
+  assert.deepEqual(prepared.numbered.map(({ number, kind, label }) => [number, kind, label]), [
+    [1, 'choice', 'Review'], [2, 'choice', 'Forge'], [3, 'none', 'Continue without extra steps'], [4, 'other', 'Other (type your own answer)'],
+  ]);
+  const answer = (value) => run('answer', { context: prepared.continuation, response: { channel: 'text', instance: 'catalog', value } }).output;
+  assert.deepEqual(answer('1').keys, ['b']);
+  assert.deepEqual(answer('3').keys, []);
+  assert.deepEqual(answer('none'), answer('3'));
+  assert.equal(answer('4').kind, 'needs-custom');
+  assert.equal(answer('1,3').kind, 'invalid');
+  assert.equal(answer('3,4').kind, 'invalid');
+});
+
+test('DAY-002 selected skills and approval survive CLI round trips and same-path design edits', (run, root) => {
+  const step = (state, event) => run('next', { state, event }).output;
+  const initial = initialState('day-002');
+  const file = join(root, 'Due dates.md');
+  writeFileSync(file, '# Due dates');
+  const first = run('design', { path: file }).output;
+  assert.equal(first.designPath, 'Due dates.md');
+  assert.match(first.revision, /^sha256:[a-f0-9]{64}$/);
   const select = { kind: 'select-skills', mode: 'discover-quick', selected: ['bmad-forge-idea', 'bmad-review:adversarial+edge-case-hunter'] };
   const selected = step(initial, select).state;
   const design = step(selected, { kind: 'facts', facts: { clear: true, discuss: false } }).state;
   assert.equal(design.node, 'design');
-  const show = { kind: 'advance', revision: 'r1', material };
+  const show = { kind: 'advance', ...first };
   assert.match(step(design, show).instruction, /brainstorming/);
   const record = (state, result) => step(state, { kind: 'skill-result', ...result }).state;
   const lead = record(design, quickWork.results[0]);
   assert.match(step(lead, show).instruction, /bmad-forge-idea/);
-  assert.notEqual(run('next', { state: design, event: { kind: 'skill-result', step: 'brainstorming', evidence: 'Not run' } }, root).code, 0);
+  assert.notEqual(run('next', { state: lead, event: { kind: 'skill-result', step: 'brainstorming', evidence: 'Not run' } }).code, 0);
   const forge = { kind: 'skill-result', step: 'bmad-forge-idea', status: 'completed', sessionRecord: 'forge-dates/.memlog.md', evidence: 'Hardened: the date uses the local calendar.' };
   const missing = step(lead, forge);
   assert.equal(missing.kind, 'recovery');
@@ -184,42 +312,57 @@ status: ${status}
 `);
   writeMemlog('in-progress');
   writeFileSync(report, '<!doctype html><html><body>HARDENED</body></html>');
-  assert.equal(step(missing.state, forge).kind, 'recovery');
+  const incomplete = step(missing.state, forge);
+  assert.equal(incomplete.kind, 'recovery');
   writeMemlog('complete');
   symlinkSync(session, join(root, 'alias'), 'dir');
-  assert.equal(step(missing.state, { ...forge, sessionRecord: 'alias/.memlog.md' }).kind, 'recovery');
-  const forged = step(missing.state, forge).state;
+  const aliased = step(incomplete.state, { ...forge, sessionRecord: 'alias/.memlog.md' });
+  assert.equal(aliased.kind, 'recovery');
+  const forged = step(aliased.state, forge).state;
   assert.equal(step(forged, { kind: 'advance', revision: 'r1' }).kind, 'recovery');
   const review = step(forged, show).state;
-  const ask = { kind: 'ask', capabilities: { native: null, canvas: null, reply: true } };
-  const lensEvidence = (lens) => ({ kind: 'skill-result', step: 'bmad-review:' + lens, status: 'completed', evidence: 'Returned findings in review.md', revision: 'r1', material });
-  const lens = (state, lens) => step(state, lensEvidence(lens)).state;
-  assert.match(step(review, ask).instruction, /adversarial/);
-  const partial = lens(review, 'edge-case-hunter');
-  assert.match(step(partial, ask).instruction, /adversarial/);
-  const failedLens = step(partial, { kind: 'skill-result', step: 'bmad-review:adversarial', revision: 'r1', material,
-    status: 'failed', evidence: 'The reviewer returned no result.', recovery: 'Restore the adversarial lens and rerun it.' });
+  const ask = { kind: 'ask', capabilities: textCapabilities };
+  const lensEvidence = (lens, design) => ({ kind: 'skill-result', step: 'bmad-review:' + lens, status: 'completed',
+    evidence: 'Returned findings in review.md', revision: design.revision, material: design.material });
+  const lens = (state, name, design) => step(state, lensEvidence(name, design)).state;
+  const beforeLenses = step(review, ask);
+  assert.equal(beforeLenses.kind, 'recovery', JSON.stringify(beforeLenses));
+  assert.match(beforeLenses.instruction, /adversarial/);
+  const partial = lens(review, 'edge-case-hunter', first);
+  const failedLens = step(partial, { ...lensEvidence('adversarial', first), status: 'failed',
+    evidence: 'The reviewer returned no result.', recovery: 'Restore the adversarial lens and rerun it.' });
   assert.equal(failedLens.kind, 'recovery');
   assert.equal(step(failedLens.state, ask).instruction, failedLens.instruction);
-  const reviewed = lens(failedLens.state, 'adversarial');
+  const reviewed = lens(failedLens.state, 'adversarial', first);
   const waiting = step(reviewed, ask).state;
-  assert.ok(waiting.pending.question.explanation.startsWith(material));
-  assert.ok(waiting.pending.question.explanation.includes('r1'));
-  const revised = step(waiting, { kind: 'review-revision', revision: 'r2', material: 'Changed design' }).state;
+  assert.ok(waiting.pending.question.explanation.startsWith(first.material));
+  assert.ok(waiting.pending.question.explanation.includes(first.revision));
+  const approve = (state, design) => ({ kind: 'answer', revision: design.revision,
+    response: { channel: 'text', instance: state.pending.instance, value: '2' } });
+  writeFileSync(file, '# Due dates with retry');
+  const second = run('design', { path: file }).output;
+  assert.notEqual(second.revision, first.revision);
+  assert.equal(second.material, first.material);
+  const staleApproval = step(waiting, approve(waiting, first));
+  assert.equal(staleApproval.kind, 'recovery');
+  assert.equal(staleApproval.state.phase, 'active');
+  assert.equal(step(staleApproval.state, { kind: 'review-revision', ...first }).kind, 'recovery');
+  const revised = step(staleApproval.state, { kind: 'review-revision', ...second }).state;
   assert.match(step(revised, ask).instruction, /adversarial/);
-  const reusingRevision = step(waiting, { kind: 'review-revision', revision: 'r1', material: 'Different design, same label' }).state;
-  const staleLens = step(reusingRevision, lensEvidence('adversarial'));
-  assert.equal(staleLens.kind, 'recovery');
-  assert.match(step(staleLens.state, ask).instruction, /adversarial/);
-  assert.match(step({ ...reusingRevision, work: reviewed.work }, ask).instruction, /adversarial/);
-  const current = (state, lens) => step(state, { ...lensEvidence(lens), material: reusingRevision.material }).state;
-  assert.equal(step(current(current(reusingRevision, 'adversarial'), 'edge-case-hunter'), ask).kind, 'waiting');
-  const complete = step(waiting, { kind: 'answer', revision: 'r1', response: { channel: 'text', instance: waiting.pending.instance, value: '2' } });
+  assert.equal(step(revised, lensEvidence('adversarial', first)).kind, 'recovery');
+  const checked = lens(lens(revised, 'adversarial', second), 'edge-case-hunter', second);
+  const fresh = step(checked, ask).state;
+  assert.equal(step(fresh, approve(waiting, first)).kind, 'invalid-event');
+  const approval = approve(fresh, second);
+  const other = fresh.pending.numbered.find((row) => row.kind === 'other').number;
+  const ambiguous = step(fresh, { ...approval, response: { ...approval.response, value: `${approval.response.value}, ${other}` } });
+  assert.equal(ambiguous.kind, 'invalid-event');
+  assert.deepEqual(ambiguous.state, fresh);
+  const complete = step(fresh, approval);
   assert.equal(complete.state.node, 'complete');
-  assert.equal(complete.state.approvedInstance, waiting.pending.instance);
+  assert.equal(complete.state.approvedInstance, fresh.pending.instance);
+  assert.equal(run('next', { session: initial.session }).output.state.node, 'complete');
   writeMemlog('in-progress');
-  assert.equal(step(waiting, { kind: 'answer', revision: 'r1', response: { channel: 'text', instance: waiting.pending.instance, value: '2' } }).kind, 'recovery');
   assert.equal(step(complete.state).kind, 'recovery');
-  assert.equal(step({ ...initial, node: 'execute' }).kind, 'recovery');
-  assert.equal(step({ ...initial, node: 'complete' }).kind, 'recovery');
+  assert.equal(step({ ...initialState('forged'), node: 'complete' }).kind, 'recovery');
 });

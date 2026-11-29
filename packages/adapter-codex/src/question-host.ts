@@ -109,6 +109,16 @@ type Active = { readonly occurrence: number; readonly controller: AbortControlle
 const sameIdentity = (a: Identity, b: Identity): boolean =>
   a.occurrence === b.occurrence && a.node === b.node && a.revision === b.revision && a.material === b.material;
 const ignored = (state: DecisionState) => ({ kind: 'ignored' as const, state });
+type QuestionResult = DiscoveryNext | Recovery | ReturnType<typeof ignored>;
+type RecordRecovery = Extract<DiscoveryNext, { readonly kind: 'recovery' }>;
+export type DiscoveryRecorder = (state: unknown) =>
+  { readonly kind: 'recorded'; readonly record: DiscoveryRecorder } | RecordRecovery;
+export type RecordedNative = (supplied: DiscoveryState,
+  perform: (state: DiscoveryState, record: DiscoveryRecorder) => Promise<QuestionResult>) => Promise<QuestionResult>;
+const commitReply = (result: QuestionResult, record?: DiscoveryRecorder): QuestionResult => {
+  const saved = record?.(result.state);
+  return saved?.kind === 'recovery' ? saved : result;
+};
 type Attempt = { readonly response: QuestionResponse | null } | { readonly interrupted: 'timeout' | 'disconnect' };
 
 const receive = (port: NativeQuestionPort, pending: Pending, caller: AbortSignal, timeoutMs: number): Promise<Attempt> => {
@@ -135,14 +145,18 @@ export const createCodexDiscoveryHandler = (port: NativeQuestionPort, timeoutMs 
   const inFlight = new Map<string, Active>();
   const settled = new Map<string, Recorded>();
   const ask = async (state: DecisionState, available: boolean, signal: AbortSignal, reply: boolean,
-    presentation: Presentation, nativePort: NativeQuestionPort) => {
+    presentation: Presentation, nativePort: NativeQuestionPort, record?: DiscoveryRecorder) => {
     const { session, occurrence, node, revision, material } = state;
     const identity = { occurrence, node, ...(revision === undefined ? {} : { revision }),
       ...(material === undefined ? {} : { material }) };
     const current = inFlight.get(session);
     const previous = settled.get(session);
+    if (record !== undefined && state.phase === 'waiting' && state.pending.kind === 'native') {
+      return { kind: 'recovery' as const, state,
+        instruction: 'Return to the open form. If it is unavailable, use question next with recover-input to replace this decision.' };
+    }
     if (occurrence <= (current?.occurrence ?? -1)) return ignored(state);
-    if (previous !== undefined && occurrence <= previous.identity.occurrence) {
+    if (record === undefined && previous !== undefined && occurrence <= previous.identity.occurrence) {
       if (!sameIdentity(identity, previous.identity)) return ignored(state);
       if (previous.result !== undefined) {
         const currentDecision = prepare(state, available, reply, presentation);
@@ -154,19 +168,23 @@ export const createCodexDiscoveryHandler = (port: NativeQuestionPort, timeoutMs 
       inFlight.delete(session);
       current.controller.abort();
     }
-    settled.set(session, { identity });
+    if (record === undefined) settled.set(session, { identity });
     if (prepared.kind === 'recovery' || prepared.kind === 'invalid-event') return prepared;
     const remember = <T extends DiscoveryNext | Recovery>(result: T): T => {
-      settled.set(session, { identity, result });
+      if (record === undefined) settled.set(session, { identity, result });
       return result;
     };
     if (prepared.kind !== 'waiting' || prepared.state.phase !== 'waiting' || prepared.state.pending.kind !== 'native') {
       const result = !available && state.phase === 'active' && (prepared.kind === 'waiting' || prepared.kind === 'needs-input')
         ? { ...prepared, recoveryUnit: questionRecoveryUnit('unavailable') } : prepared;
-      return result;
+      return commitReply(result, record);
     }
     const waiting = prepared.state;
-    const interrupted = (reason: QuestionInterruption): Recovery => remember(recover(waiting, reason, reply));
+    const pending = record?.(waiting);
+    if (pending?.kind === 'recovery') return pending;
+    const finish = (result: DiscoveryNext | Recovery) =>
+      pending === undefined ? remember(result) : commitReply(result, pending.record);
+    const interrupted = (reason: QuestionInterruption) => finish(recover(waiting, reason, reply));
     if (signal.aborted) return interrupted('disconnect');
     if (!available) return interrupted('unavailable');
 
@@ -179,14 +197,14 @@ export const createCodexDiscoveryHandler = (port: NativeQuestionPort, timeoutMs 
       if (event.response === null) return interrupted('unavailable');
       if (event.response.channel === 'dismissed') return interrupted('dismissed');
       const result = continueDecision(waiting, event.response);
-      return result.kind === 'ready' || result.kind === 'needs-clarification' ? remember(result) : result;
+      return pending !== undefined || result.kind === 'ready' || result.kind === 'needs-clarification' ? finish(result) : result;
     }).finally(() => {
       if (inFlight.get(session) === attempt) inFlight.delete(session);
     });
   };
   return async (state: DiscoveryState, available: boolean, signal: AbortSignal, reply = true,
-    presentation: Presentation = {}, nativePort = port) =>
-    state.phase === 'paused' ? nextDiscovery(state) : ask(state, available, signal, reply, presentation, nativePort);
+    presentation: Presentation = {}, nativePort = port, record?: DiscoveryRecorder): Promise<QuestionResult> =>
+    state.phase === 'paused' ? commitReply(nextDiscovery(state), record) : ask(state, available, signal, reply, presentation, nativePort, record);
 };
 
 const tool = {
@@ -212,7 +230,6 @@ const formControls = (value: unknown): value is FormLabels => typeof value === '
   && 'customPrompt' in value && nonempty(value.customPrompt) && 'customAnswer' in value && nonempty(value.customAnswer);
 const content = (value: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(value) }] });
 
-type QuestionResult = Awaited<ReturnType<ReturnType<typeof createCodexDiscoveryHandler>>>;
 const withKnowledge = async (result: QuestionResult, lookup?: QuestionRecoveryLookup) => {
   if (lookup === undefined || !('recoveryUnit' in result) || result.recoveryUnit === undefined) return result;
   const guidance = await lookup(result.recoveryUnit)().catch(() => null);
@@ -222,7 +239,7 @@ const withKnowledge = async (result: QuestionResult, lookup?: QuestionRecoveryLo
 /** Serve the Codex-specific transport on stdio. The CLI supplies the shared state decoder. */
 export const serveCodexQuestions = async (isDiscoveryState: (value: unknown) => value is DiscoveryState,
   isQuestionWording: (value: unknown) => value is QuestionWording, lookup?: QuestionRecoveryLookup,
-  transport: Transport = new StdioServerTransport()): Promise<number> => {
+  transport: Transport = new StdioServerTransport(), recorded?: RecordedNative): Promise<number> => {
   const server = new Server({ name: 'upf-codex-questions', version: '0.1.0' }, { capabilities: { tools: {} } });
   const elicit: Elicit = (form, signal) => server.elicitInput(form, { signal });
   const handle = createCodexDiscoveryHandler(codexQuestionPort(elicit));
@@ -241,8 +258,10 @@ export const serveCodexQuestions = async (isDiscoveryState: (value: unknown) => 
     };
     const labels = formLabels(presentation);
     const available = labels !== undefined && server.getClientCapabilities()?.elicitation?.form !== undefined;
-    return content(await withKnowledge(await handle(state, available, signal, reply, presentation,
-      codexQuestionPort(elicit, labels)), lookup));
+    const perform = (current: DiscoveryState, record?: DiscoveryRecorder) =>
+      handle(current, available, signal, reply, presentation, codexQuestionPort(elicit, labels), record);
+    const result = recorded === undefined ? await perform(state) : await recorded(state, perform);
+    return content(await withKnowledge(result, lookup));
   });
   const closed = new Promise<number>((resolve) => { server.onclose = () => resolve(0); });
   await server.connect(transport);

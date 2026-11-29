@@ -59,3 +59,9 @@ pnpm --filter @agent-plugins/cli exec agent-plugin upgrade-check discovery \
 A version given this way must agree with the plugin's own manifest when it has one.
 
 `adapter-check discovery` takes the same `--plugin-root` values, plus `--project`.
+
+## Recorded Discovery sessions
+
+Use the project launcher to start at the storyboard's context node. The CLI and Codex question adapter share a project record under `.upf-tools/discovery-sessions/`. Read its current state by session ID and apply events to that state. Recovery returns the current state when the caller supplies an older one. A native form is recorded before it opens. If the connection is lost, read the pending state and submit `recover-input` for its decision instance to obtain a new decision. A numbered menu carries the exact rows it accepts, including Continue without extra steps when optional choices may be skipped.
+
+Use `question design` to get the saved project file's link and content revision. Show both before asking for approval, and submit the answer against the pending decision. If the file changes during review, create and display a new receipt and apply a revision event. The recorded complete state is the approval receipt.

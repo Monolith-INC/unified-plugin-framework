@@ -24,8 +24,8 @@ export type DiscoveryEvent = { readonly kind: 'ask' | 'connect'; readonly capabi
   | { readonly kind: 'answer'; readonly response: QuestionResponse; readonly revision?: string }
   | { readonly kind: 'recover-input'; readonly instance: string; readonly reply: boolean }
   | { readonly kind: 'facts'; readonly facts: Readonly<{ clear?: boolean; discuss?: boolean; small?: boolean; design?: boolean }>; readonly context?: string }
-  | { readonly kind: 'advance'; readonly revision?: string; readonly material?: string }
-  | { readonly kind: 'review-revision'; readonly revision: string; readonly material: string }
+  | { readonly kind: 'advance'; readonly revision?: string; readonly material?: string; readonly designPath?: string }
+  | { readonly kind: 'review-revision'; readonly revision: string; readonly material: string; readonly designPath?: string }
   | { readonly kind: 'retry' }
   | { readonly kind: 'elicitation'; readonly session: string; readonly occurrence: number; readonly eventId: string; readonly action: ElicitationAction }
   | { readonly kind: 'pause' | 'resume' };
