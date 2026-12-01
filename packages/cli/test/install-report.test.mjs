@@ -17,19 +17,19 @@ test('final report formats host labels, backups, login commands and the exact ha
     { step: 'host-discovery', status: 'action-required', failure: {
       code: 'host-sign-in-needed', class: 'user-action', message: 'Sign in\u001b[31m now\u001b[0m', recovery: 'Sign in to the assistant and retry.',
     } },
-  ], { backups: ['/project/.upf-tools/bin/agent-plugin.upf-backup-one'], handoffs: ['knowledge-discovery'] }));
+  ], { backups: ['/project/.upf-tools/bin/agent-plugin.upf-backup-one'], handoffs: ['knowledge-discovery'], pendingTasks: '/project/.upf-tools/pending-tasks.json' }));
   assert.equal(result.exitCode, 2);
-  assert.match(result.message, /Claude Code: host-discovery/);
-  assert.match(result.message, /Sign in with: claude auth login/);
+  assert.match(result.message, /Claude Code: host configuration/);
+  assert.match(result.message, /Next: Run claude auth login/);
   assert.match(result.message, /Backups saved: \/project\/\.upf-tools\/bin\/agent-plugin\.upf-backup-one/);
-  assert.match(result.message, /Use the project-bootstrap skill to finish setup/);
+  assert.doesNotMatch(result.message, /Use the project-bootstrap skill to finish setup/, "a sign-in blocker is not a saved first-session action");
   assert.doesNotMatch(result.message, /\u001b|\u001b\[31m/);
   const codex = finishInstall(envelope([{ step: 'host-discovery', status: 'action-required', failure: {
     code: 'host-sign-in-needed', class: 'user-action',
   } }], { hosts: [{ host: 'codex', tooling: { steps: [{ step: 'host-discovery', status: 'action-required', failure: {
     code: 'host-sign-in-needed', class: 'user-action',
   } }] } }] }));
-  assert.match(codex.message, /Sign in with: codex login/);
+  assert.match(codex.message, /Next: Run codex login/);
   assert.equal(finishInstall(envelope([{ step: 'settings', status: 'action-required', failure: { class: 'user-action' } }]), { strict: true }).exitCode, 1);
 });
 
@@ -99,6 +99,60 @@ test('final report consumes real runTooling JSON output', async () => {
   const stdout = execFileSync(process.execPath, [cli, 'project', 'bootstrap', '--input', plan, '--project', project], { encoding: 'utf8' });
   const result = finishInstall(stdout);
   assert.equal(result.exitCode, 0);
-  assert.match(result.message, /Hosts: Codex/);
+  assert.match(result.message, /Host installation not fully checked: Codex/);
   assert.match(result.message, new RegExp(backup.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+});
+
+const reviewPending = { step: 'review', status: 'action-required', failure: {
+  code: 'review-setup-needed', class: 'hand-off', message: 'Review provider bindings have not been configured.',
+  recovery: 'Review provider bindings will be set up in your first session: say "Use the project-bootstrap skill to finish setup".',
+} };
+const trackerReady = { step: 'tracker', status: 'ready' };
+const readyHost = (host) => ({ host, status: 'ready', tooling: { steps: [{ step: 'knowledge-server', status: 'ready' }] } });
+const receipt = (projectSteps, extra) => finishInstall(envelope([], {
+  hosts: [readyHost('codex'), readyHost('claude')], project: { steps: projectSteps }, ...extra,
+}), { version: '0.5.0', project: '/tmp/test-project-template', log: '/tmp/setup.jsonl' });
+
+test('receipt names verified checks and prints the first-session instruction just once, last', () => {
+  const pending = receipt([trackerReady, { step: 'knowledge-content', status: 'ready' }, reviewPending], {
+    handoffs: ['review-setup'], pendingTasks: '/tmp/test-project-template/.upf-tools/pending-tasks.json',
+  });
+  assert.deepEqual(pending, { exitCode: 2, message: [
+    'UPF 0.5.0 installed · setup needed',
+    'Project: test-project-template',
+    'Installation checks passed: Codex, Claude Code',
+    'Verified for this project: issue tracker, project knowledge',
+    'Needs setup in your next session: code review',
+    'Troubleshooting log: /tmp/setup.jsonl',
+    'Next: Open a new Codex or Claude Code session in this project and say: “Use the project-bootstrap skill to finish setup.”',
+  ].join('\n') });
+  const clean = receipt([trackerReady], { status: 'ready', workflows: ['discovery'] });
+  assert.equal(clean.exitCode, 0);
+  assert.match(clean.message, /^UPF 0.5.0 ready to use/);
+  assert.match(clean.message, /Next: Open Codex or Claude Code in this project and ask it to help shape an idea\.$/);
+  assert.doesNotMatch(clean.message, /project knowledge/);
+});
+
+test('mixed hosts and preserved files do not read as a clean install', () => {
+  const conflict = { step: 'host-discovery', status: 'action-required', failure: {
+    class: 'preserve', code: 'host-configuration-conflict', message: 'Kept .claude/settings.json unchanged.',
+    recovery: 'Reconcile the existing entry, then rerun the installer.',
+  } };
+  const result = receipt([trackerReady], { hosts: [readyHost('codex'), {
+    host: 'claude', status: 'action-required', tooling: { steps: [conflict] },
+  }] });
+  assert.equal(result.exitCode, 1);
+  assert.match(result.message, /^UPF 0.5.0: setup stopped/m);
+  assert.match(result.message, /Installation checks passed: Codex\nInstallation checks incomplete: Claude Code/);
+  assert.match(result.message, /Kept \.claude\/settings\.json unchanged\./);
+  assert.match(result.message, /Next: Reconcile the existing entry, then rerun the installer\.$/);
+});
+
+test('a planned but unsaved handoff does not claim that first-session work is queued', () => {
+  const output = envelope([], { project: { steps: [reviewPending] }, handoffs: ['review-setup'], pendingTasks: null,
+    next: 'Check the private state directory, then rerun the installer.' });
+  const result = finishInstall(output, { bootstrapFailed: true });
+  assert.match(result.message, /setup stopped/);
+  assert.doesNotMatch(result.message, /Needs setup in your next session:/);
+  assert.match(result.message, /Next: Check the private state directory, then rerun the installer\.$/);
 });

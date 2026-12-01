@@ -113,18 +113,19 @@ const publish=async(source,target)=>{
   : stop('Existing distribution differs from this verified release; preserve it and choose a clean installation location.')
   : mkdir(dirname(target),{recursive:true}).then(()=>rename(source,target)).then(()=>target);
 };
-const runMain=async(args,io)=>{
- const parsed=options(args);
+const interactiveOutput=(args,io)=>args.input===undefined && !!io.stdinIsTTY && !!io.stdoutIsTTY;
+const runMain=async(args,parsed,io)=>{
  return parsed.help ? {ok:true,message:`${usage}\n`,exitCode:0}
   : Number(io.nodeVersion.split('.')[0])<22 ? stopEarly('Node.js 22+ is required.',`Install Node.js 22 or newer, ${RERUN}`)
   : isSourceCheckout(resolve(parsed.project ?? parsed.dest ?? io.cwd())) ? stopEarly(SOURCE_CHECKOUT,'Install into a separate test project instead, then run the installer there.')
-  : parsed.input===undefined && (!io.stdinIsTTY || !io.stdoutIsTTY) ? needsInput(args,resolve(parsed.project ?? parsed.dest ?? io.cwd()))
+  : parsed.input===undefined && !interactiveOutput(parsed,io) ? needsInput(args,resolve(parsed.project ?? parsed.dest ?? io.cwd()))
     : prepare(parsed,io);
 };
 export const main=async(args,io=NODE_IO)=>{
  try {
-  const result=await runMain(args,io);
-  io.writeStdout(`${JSON.stringify(result)}\n`);
+  const parsed=options(args);
+  const result=await runMain(args,parsed,io);
+  if(!interactiveOutput(parsed,io) || parsed.help) io.writeStdout(`${JSON.stringify(result)}\n`);
   if(result.outcome==='needs-input') io.writeStderr('Interactive installation needs a terminal. Run the installer in a terminal or supply --input for automation.\n');
   return result.exitCode ?? 0;
  } catch(error) {
@@ -233,7 +234,7 @@ const chooseInstallation=async(args,extracted,project,io)=>{
  const selection=args.input!==undefined ? await explicitPlan(args,extracted,project) : await (io.wizard ?? wizard.interactiveInstallation)({
   project,version:args.version,python:args.python,detectedPython:args.extractionPython,privatePython:args.privateRuntime!==null,
  });
- if(!selection.ok) return reportFailure(selection,io);
+ if(!selection.ok) return reportFailure(selection,args,io);
  const acceptedProject=selection.value.project;
  if(!validTarget(acceptedProject,join(acceptedProject,'.upf-tools/distributions',args.version))) return stopEarly('The chosen project directory is missing or has linked installation paths.',`Choose an existing project directory with no linked installation paths, ${RERUN}`);
  const log=await beginRunLog(extracted,acceptedProject,args.version,io);
@@ -248,8 +249,8 @@ const chooseInstallation=async(args,extracted,project,io)=>{
   await releaseProjectLock(lock);
  }
 };
-const reportFailure=(result,io)=>{
- io.writeStdout(`${JSON.stringify(result)}\n`);
+const reportFailure=(result,args,io)=>{
+ if(!interactiveOutput(args,io)) io.writeStdout(`${JSON.stringify(result)}\n`);
  return stop(`${result.error.message} ${result.error.recovery}`);
 };
 const explicitPlan=async(args,root,project)=>{
@@ -407,13 +408,12 @@ const runChild=(command,arguments_,cwd,io,lock)=>new Promise((resolveResult,reje
 // installation itself did not finish and must not read like the routine follow-ups every fresh install reports.
 const FOLLOW_UPS=new Set(['knowledge-content','knowledge-server','review','tracker']);
 const followUp=({step,failure})=>FOLLOW_UPS.has(step) && failure.code!=='host-configuration-conflict';
-const listed=steps=>steps.map(({step,failure})=>`- ${step}: ${failure.message} ${failure.recovery}`).join('\n');
 const bootstrapReport=(output,root,project,exitCode,args,io,finishInstall,log)=>{
  const report=decodeReport(output);
  if(report?.ok!==true) {
-  const finished=finishInstall(output,{strict:args.strict});
   const savedLog=reportLogPath(report,log);
-  io.writeStderr(`${finished.message}\n${savedLog===null?'Setup log could not be saved.':`Log: ${savedLog}`}\n`);
+  const finished=finishInstall(output,{strict:args.strict,log:savedLog});
+  io.writeStderr(`\n${finished.message}\n`);
   return {ok:false,project,...(savedLog===null?{}:{log:savedLog}),result:report,exitCode:1};
  }
  return finishStructured(report,root,project,args,io,finishInstall,reportLogPath(report,log),exitCode);
@@ -422,10 +422,10 @@ const decodeReport=output=>{
  try { return JSON.parse(output); } catch { return null; }
 };
 const finishStructured=(report,root,project,args,io,finishInstall,log,exitCode)=>{
- const finished=finishInstall(JSON.stringify(report),{strict:args.strict});
+ const finished=finishInstall(JSON.stringify(report),{strict:args.strict,version:args.version,project,log,bootstrapFailed:exitCode===1});
  const open=(report.value.tooling.steps??[]).filter(({status})=>status!=='ready');
  const followUps=open.filter(followUp).map(({step})=>step);
- io.writeStderr(`${finished.message}\n${log===null?'Setup log could not be saved.':`Log: ${log}`}\n`);
+ io.writeStderr(`\n${finished.message}\n`);
  const result={ok:true,distribution:root,project,followUps,...(log===null?{}:{log}),status:report.value.status,result:report};
  return {...result,exitCode:exitCode===1 ? 1 : finished.exitCode};
 };
