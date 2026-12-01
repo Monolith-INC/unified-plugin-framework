@@ -6,6 +6,7 @@ import { requireHost, type BootstrapInput } from "./tooling-input.js";
 import { command, scaled } from "./tooling-process.js";
 import { readText, setupFailure } from "./tooling-files.js";
 import { DISCOVERY_MARKER } from "./tooling-recovery.js";
+import { continuityJournalReady, installedCodexContinuity, needsCodexContinuity, wireCodexContinuity } from "./tooling-continuity.js";
 import { bmadRuntimeReady, discoverHost, driftedSkills, FRAMEWORK_PLUGINS, frameworkSkills, frameworkSkillsMatch, expectedDependencySkills, hostRegistered, installHostPlugins, pendingSources, pluginBindings, pluginNames, pluginTarget, registerHost, resolvedInput, stageDependencies, stagedBindings, toolsRoot } from "./tooling-host.js";
 import { configureKnowledge, configureReview, hasStagedMaks, installKnowledge, installSkills, installedCli, installedMaks, installedMaksHooks, installedSkills, reviewBindingsValid, wireCli, wireMaks, wireMaksHooks } from "./tooling-runtime.js";
 
@@ -66,9 +67,11 @@ const configureStep = (project: string, input: BootstrapInput, resolved: Bootstr
     case "knowledge-settings": return configureKnowledge(project, input);
     case "knowledge-content": return inputNeeded("knowledge-discovery-needed", "Project knowledge has not been populated.", "Run the installed discover-project-knowledge skill on the accepted root, preserving authored decisions and citing source evidence; then rerun bootstrap.");
     case "knowledge-server": return registerHost(project, input, environment).then(async (registered) => {
-      if (!registered.ok || !input.workflows.includes("knowledge") || !await hasStagedMaks(project)) return registered;
-      const maks = await wireMaks(project, input.python);
-      return maks.ok ? wireMaksHooks(project, input.host) : maks;
+      if (!registered.ok) return registered;
+      const knowledge = input.workflows.includes("knowledge") && await hasStagedMaks(project)
+        ? await configureMaks(project, input) : registered;
+      if (!knowledge.ok || !needsCodexContinuity(input)) return knowledge;
+      return wireCodexContinuity(project, input.python);
     });
     case "review": return configureReview(project, input);
     case "host-discovery": return stagedBindings(project, input).ok
@@ -111,6 +114,12 @@ const inspectKnowledgeContent = async (project: string, input: BootstrapInput): 
     ? ready("Knowledge manifest and a nonempty catalog are present; server verification checks retrieval.")
     : missing("Run discover-project-knowledge to derive source-backed indexed units, then rerun bootstrap.");
 };
+const configureMaks = async (project: string, input: BootstrapInput): Promise<Result<string>> => {
+  const launcher = await installedMaks(project, input.python) ? ok(project) : await wireMaks(project, input.python);
+  if (!launcher.ok || await installedMaksHooks(project, input.host)) return launcher;
+  return wireMaksHooks(project, input.host);
+};
+
 const inspectServer = async (project: string, input: BootstrapInput, environment: HostEnvironment): Promise<Result<ToolingObservation>> => {
   const registered = await hostRegistered(project, input, environment);
   if (!registered.ok) return missing("Reconcile the host specification receipt (.agent-plugins/host-specs.json); preserve unrelated entries.");
@@ -119,6 +128,13 @@ const inspectServer = async (project: string, input: BootstrapInput, environment
   if (needsMaks) {
     const [launcher, hooks] = await Promise.all([installedMaks(project, input.python), installedMaksHooks(project, input.host)]);
     if (!launcher || !hooks) return missing("Wire the .upf-tools/bin/maks launcher and project knowledge host hooks.");
+  }
+  if (needsCodexContinuity(input) && !await installedCodexContinuity(project, input.python)) {
+    return missing("Install the project-scoped Codex Continuity hooks, then review them through Codex’s normal hook trust flow.");
+  }
+  if (needsCodexContinuity(input) && !await continuityJournalReady(project, input.python)) {
+    return fail("continuity-setup-needed", "Codex Continuity hooks are installed, but the project journal is not ready.",
+      "Use project-bootstrap to configure the project journal before verifying automatic Continuity.");
   }
   return ready("Standalone project knowledge uses stdlib Python scripts (no MCP server required), host hooks are wired, and host spec receipt is recorded.");
 };
