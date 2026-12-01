@@ -141,7 +141,9 @@ const perform = async (project: string, manifest: Manifest, action: Exclude<Hand
   }
   if (claim?.status === "done") return ok({ status: "ready" });
   if (active(claim, now)) return ok({ status: "busy" });
-  if (await ready(action.task, manifest.plan)) return ok({ status: "ready" });
+  if (await ready(action.task, manifest.plan)) {
+    return updateClaim(project, manifest, action.task, { status: "done" }, previous.value, { status: "ready" });
+  }
   const token = randomUUID();
   return updateClaim(project, manifest, action.task, { status: "active", token, expires: now + LEASE_MS },
     previous.value, { status: "claimed", token, hosts: manifest.plan.hosts });
