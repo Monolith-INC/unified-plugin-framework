@@ -61,10 +61,18 @@ test('content changes or a receipt copied to another project cannot activate tas
   assert.equal((await manageHandoffs(other.project, state, claim, missing)).value.status, 'ignored');
 });
 
-test('an expired claim can be replaced; already ready work needs no claim', { skip: process.platform === 'win32' }, async () => {
+test('claiming an already-ready handoff records completion without a token', { skip: process.platform === 'win32' }, async () => {
+  const { project, state, plan } = await fixture();
+  assert.equal((await recordHandoffs(project, state, plan, [task, 'review-setup'])).ok, true);
+  assert.deepEqual((await manageHandoffs(project, state, list, missing)).value.tasks, [task, 'review-setup']);
+  assert.deepEqual((await manageHandoffs(project, state, claim, ready)).value, { status: 'ready' });
+  assert.deepEqual((await manageHandoffs(project, state, list, missing)).value.tasks, ['review-setup']);
+  assert.equal((await manageHandoffs(project, state, claim, () => assert.fail('a finished task must not run again'))).value.status, 'ready');
+});
+
+test('an expired claim can be replaced', { skip: process.platform === 'win32' }, async () => {
   const { project, state, plan } = await fixture();
   assert.equal((await recordHandoffs(project, state, plan, [task])).ok, true);
-  assert.equal((await manageHandoffs(project, state, claim, ready)).value.status, 'ready');
   const first = await manageHandoffs(project, state, claim, missing, 0);
   const second = await manageHandoffs(project, state, claim, missing, 24 * 60 * 60 * 1000);
   assert.equal(second.value.status, 'claimed');
