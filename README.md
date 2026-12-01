@@ -62,7 +62,7 @@ Individual payloads are also published for Claude, Cursor and Codex. Their avail
 
 ### After installation
 
-Read the report for each host and for shared setup. The installer exits `0` when the selected checks pass, `2` when hand-offs or user actions remain, and `1` when setup stops or preserves a conflicting file. `--strict` converts `2` to `1`. Rerunning setup reuses completed steps.
+Interactive installs end with a setup receipt: which installation checks passed, what is still open, and what to do next. Installation checks do not verify a live agent session. The installer keeps its JSON response on stdout for `--input` runs and for the continuation when no terminal is available. The installer exits `0` when the selected checks pass, `2` when hand-offs or user actions remain, and `1` when setup stops or preserves a conflicting file. `--strict` converts `2` to `1`. Rerunning setup reuses completed steps.
 
 If the report lists a hand-off, open a session in a selected host and say **Use the project-bootstrap skill to finish setup**. Headless discovery runs only with consent and derives knowledge from repository evidence. Restart the host session when the report calls for a reload.
 

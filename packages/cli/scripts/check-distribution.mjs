@@ -1,7 +1,7 @@
 // Artifact-only integration check: the same installer, CLI, bootstrap staging and payload installer users receive.
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
-import {cp,mkdtemp,readFile,writeFile,rename} from 'node:fs/promises';
+import {execFileSync,spawn,spawnSync} from 'node:child_process';
+import {cp,mkdir,mkdtemp,readFile,writeFile,rename} from 'node:fs/promises';
 import {dirname,join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import {pathToFileURL} from 'node:url';
@@ -12,7 +12,8 @@ const planFields={python:process.env.PYTHON ?? 'python3.12',workflows:['code-rev
 const hosts=['codex','claude'];
 const multiHostPlan={...planFields,hosts};
 const legacyPlan={...planFields,host:'codex'};
-const installArgs=(target,input)=>[join(output,'install.mjs'),'--version',version,'--source',join(output,'unified-plugin-framework-'+version+'.tar.gz'),'--project',target,'--input',input,'--python',planFields.python];
+const launchArgs=(target)=>['--version',version,'--source',join(output,'unified-plugin-framework-'+version+'.tar.gz'),'--project',target,'--python',planFields.python];
+const installArgs=(target,input)=>[join(output,'install.mjs'),...launchArgs(target),'--input',input];
 const install=(target,input)=>JSON.parse(execFileSync(process.execPath,installArgs(target,input),{encoding:'utf8',maxBuffer:16*1024*1024}));
 const input=join(project,'plan.json');await writeFile(input,JSON.stringify(multiHostPlan));
 assert.equal(install(project,input).ok,true);
@@ -22,6 +23,55 @@ assert.equal(install(project,input).ok,true);
 const legacyProject=await mkdtemp(join(tmpdir(),'upf-artifact-legacy-'));
 const legacyInput=join(legacyProject,'plan.json');await writeFile(legacyInput,JSON.stringify(legacyPlan));
 assert.equal(install(legacyProject,legacyInput).ok,true);
+// Use the shipped launcher and real bootstrap. The injected picker supplies only already accepted choices.
+const {main: launch}=await import(pathToFileURL(join(output,'install.mjs')).href);
+const interactive=async(target,selection,extra=[])=>{
+ const stdout=[];const stderr=[];
+ const isolatedState=`${target}-state`;
+ const code=await launch([...launchArgs(target),...extra],{
+  cwd:()=>target,env:{...process.env,XDG_STATE_HOME:isolatedState,CLAUDE_CONFIG_DIR:join(target,'claude-home')},
+  nodeVersion:process.versions.node,platform:process.platform,stdinIsTTY:true,stdoutIsTTY:true,
+  execFileSync,spawn,spawnSync,now:Date.now,sleep:ms=>new Promise(resolve=>setTimeout(resolve,ms)),
+  writeStdout:line=>stdout.push(line),writeStderr:line=>stderr.push(line),wizard:async()=>selection,
+ });
+ assert.deepEqual(stdout,[],'interactive output must not append JSON');
+ return {code,text:stderr.join('').trimEnd()};
+};
+const fixture=()=>mkdtemp(join(tmpdir(),'upf-artifact-receipt-'));
+const pick=(target,plan)=>({ok:true,value:{project:target,plan}});
+const cleanProject=await fixture();
+const clean=await interactive(cleanProject,pick(cleanProject,{...multiHostPlan,steps:['cli']}));
+assert.equal(clean.code,0,clean.text);
+assert.match(clean.text,/selected checks passed/);
+assert.doesNotMatch(clean.text,/Installation checks passed:/);
+const wizardProject=await fixture();
+const selected={...multiHostPlan,workflows:['code-review'],steps:['cli','skills','dependencies','host-discovery','review']};
+const pending=await interactive(wizardProject,pick(wizardProject,selected));
+assert.equal(pending.code,2,pending.text);
+assert.match(pending.text,/Installation checks passed: Codex, Claude Code/);
+assert.match(pending.text,/Needs setup in your next session: code review/);
+assert.equal(pending.text.match(/Use the project-bootstrap skill to finish setup/g)?.length,1);
+assert.match(pending.text,/Next: Open a new Codex or Claude Code session [^\n]+$/);
+const strict=await interactive(wizardProject,pick(wizardProject,selected),['--strict']);
+assert.equal(strict.code,1,strict.text);
+assert.match(strict.text,/installed · setup needed/);
+const mixedProject=await fixture();
+await mkdir(join(mixedProject,'.codex'));
+const conflict=join(mixedProject,'.codex/config.toml');
+await writeFile(conflict,'[broken');
+const mixed=await interactive(mixedProject,pick(mixedProject,{...selected,consent:{codexQuestions:true}}));
+assert.equal(mixed.code,1,mixed.text);
+assert.match(mixed.text,/Installation checks passed: Claude Code/);
+assert.match(mixed.text,/Installation checks incomplete: Codex/);
+assert.match(mixed.text,/Kept \.codex\/config\.toml unchanged\./);
+assert.equal(await readFile(conflict,'utf8'),'[broken');
+const canceledProject=await fixture();
+const canceled=await interactive(canceledProject,{ok:false,error:{message:'Installation canceled.',recovery:'Rerun when ready.'}});
+assert.deepEqual(canceled,{code:1,text:'Installation canceled. Rerun when ready.'});
+const unattended=spawnSync(process.execPath,[join(output,'install.mjs'),...launchArgs(canceledProject)],{encoding:'utf8'});
+assert.equal(unattended.status,1);
+assert.equal(JSON.parse(unattended.stdout).outcome,'needs-input');
+
 const root=join(project,'.upf-tools/distributions',version);
 const importFromArchive=path=>import(pathToFileURL(join(root,path)).href);
 const load=name=>importFromArchive('packages/cli/dist/'+name+'.js');
