@@ -1,0 +1,97 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const cli = fileURLToPath(new URL("../dist/index.js", import.meta.url));
+const unrelated = {
+  hooks: {
+    SessionStart: [{ matcher: "startup", hooks: [{ type: "command", command: "echo startup" }] }],
+    Stop: [{ matcher: "", hooks: [{ type: "command", command: "echo stop" }] }],
+    PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "echo before" }] }],
+  },
+};
+
+const setup = async (workflow, hasJournal = true) => {
+  const project = await mkdtemp(join(tmpdir(), "upf-continuity-project-"));
+  const path = join(project, ".codex", "hooks.json");
+  const plan = join(project, "plan.json");
+  await mkdir(join(project, ".codex"));
+  await writeFile(path, JSON.stringify(unrelated, null, 2));
+  const journal = join(project, "tracker", "sessions");
+  if (hasJournal) {
+    await mkdir(journal, { recursive: true });
+    await writeFile(join(project, ".unified-plugin-framework.json"), JSON.stringify({ continuity: { journalRoot: "tracker/sessions" } }));
+  }
+  const apply = async (python = "python3.12") => {
+    await writeFile(plan, JSON.stringify({
+      host: "codex", python, workflows: [workflow], pluginRoots: [],
+      steps: ["knowledge-server"],
+      knowledge: { knowledgeRoot: "knowledge", documentMode: "shared", docsRoot: "docs", vaultRoot: "docs" },
+    }));
+    const result = spawnSync(process.execPath,
+      [cli, "project", "bootstrap", "--input", plan, "--project", project, "--apply"], { encoding: "utf8" });
+    assert.ok(result.stdout, result.stderr);
+    return { code: result.status, ...JSON.parse(result.stdout) };
+  };
+  return { path, apply };
+};
+
+test("Codex Continuity setup appends both hooks in place and preserves bytes on re-entry",
+  { skip: process.platform === "win32" }, async () => {
+    const { path, apply } = await setup("continuity");
+    assert.equal((await apply()).value.tooling.status, "ready");
+    const installed = await readFile(path, "utf8");
+    const { hooks } = JSON.parse(installed);
+    assert.deepEqual(hooks.SessionStart.slice(0, 1), unrelated.hooks.SessionStart);
+    assert.deepEqual(hooks.Stop.slice(0, 1), unrelated.hooks.Stop);
+    assert.deepEqual(hooks.PreToolUse, unrelated.hooks.PreToolUse);
+    assert.equal(hooks.SessionStart.length, 2);
+    assert.equal(hooks.Stop.length, 2);
+    assert.equal(hooks.SessionStart[1].matcher, "startup|resume");
+    assert.equal(hooks.Stop[1].matcher, "");
+    assert.equal(hooks.Stop[1].hooks[0].timeout, 10);
+    assert.match(hooks.Stop[1].hooks[0].command, /codex-continuity\.py/);
+    assert.equal((await apply()).value.tooling.status, "ready");
+    assert.equal(await readFile(path, "utf8"), installed);
+  });
+
+test("setup without Continuity preserves unrelated Codex hooks byte for byte",
+  { skip: process.platform === "win32" }, async () => {
+    const { path, apply } = await setup("implementation");
+    const original = await readFile(path, "utf8");
+    assert.equal((await apply()).value.tooling.status, "ready");
+    assert.equal(await readFile(path, "utf8"), original);
+  });
+
+
+test("Codex setup issues the existing Continuity hand-off while the journal is missing",
+  { skip: process.platform === "win32" }, async () => {
+    const { path, apply } = await setup("continuity", false);
+    const result = await apply();
+    assert.equal(result.code, 2);
+    assert.deepEqual(result.value.handoffs, ["continuity-setup"]);
+    const { hooks } = JSON.parse(await readFile(path, "utf8"));
+    assert.equal(hooks.SessionStart.length, 2);
+    assert.equal(hooks.Stop.length, 2);
+  });
+
+test("reinstalling with another Python path replaces the managed hooks in place",
+  { skip: process.platform === "win32" }, async () => {
+    const { path, apply } = await setup("continuity");
+    assert.equal((await apply()).value.tooling.status, "ready");
+    const before = JSON.parse(await readFile(path, "utf8")).hooks;
+    const python = spawnSync("python3.12", ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).stdout.trim();
+    assert.notEqual(python, "python3.12");
+    assert.equal((await apply(python)).value.tooling.status, "ready");
+    const after = JSON.parse(await readFile(path, "utf8")).hooks;
+    assert.deepEqual(after.PreToolUse, before.PreToolUse);
+    assert.equal(after.SessionStart.length, 2);
+    assert.equal(after.Stop.length, 2);
+    assert.deepEqual(after.SessionStart[0], before.SessionStart[0]);
+    assert.deepEqual(after.Stop[0], before.Stop[0]);
+    assert.ok(after.Stop[1].hooks[0].command.startsWith("'" + python + "'"));
+  });
