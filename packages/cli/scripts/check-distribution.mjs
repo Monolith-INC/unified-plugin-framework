@@ -1,7 +1,7 @@
 // Artifact-only integration check: the same installer, CLI, bootstrap staging and payload installer users receive.
 import assert from 'node:assert/strict';
 import {execFileSync,spawn,spawnSync} from 'node:child_process';
-import {cp,mkdir,mkdtemp,readFile,writeFile,rename} from 'node:fs/promises';
+import {cp,mkdir,mkdtemp,readdir,readFile,writeFile,rename} from 'node:fs/promises';
 import {dirname,join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import {pathToFileURL} from 'node:url';
@@ -15,6 +15,71 @@ const legacyPlan={...planFields,host:'codex'};
 const launchArgs=(target)=>['--version',version,'--source',join(output,'unified-plugin-framework-'+version+'.tar.gz'),'--project',target,'--python',planFields.python];
 const installArgs=(target,input)=>[join(output,'install.mjs'),...launchArgs(target),'--input',input];
 const install=(target,input)=>JSON.parse(execFileSync(process.execPath,installArgs(target,input),{encoding:'utf8',maxBuffer:16*1024*1024}));
+// The packaged launcher and bootstrap child run as separate processes.
+const installWithBootstrapProbe=async (probe,accelerate=false)=>{
+ const target=await mkdtemp(join(tmpdir(),'upf-artifact-bootstrap-probe-'));
+ const plan=join(target,'plan.json');
+ const preload=join(target,'bootstrap-probe.mjs');
+ await writeFile(plan,JSON.stringify(multiHostPlan));
+ await writeFile(preload,`
+  const entry=process.argv[1]?.replaceAll('\\\\','/');
+  if (${accelerate} && entry?.endsWith('/install.mjs')) {
+   const schedule=setTimeout;
+   globalThis.setTimeout=(callback,delay,...args)=>schedule(callback,delay===15*60_000?2500:delay,...args);
+  }
+  if (entry?.endsWith('/dist/installer-bootstrap-child.js')) {
+   process.stderr.write('Bootstrap probe reached.\\n');
+   ${probe}
+  }
+ `);
+ const result=spawnSync(process.execPath,installArgs(target,plan),{
+  encoding:'utf8',maxBuffer:16*1024*1024,
+  env:{...process.env,NODE_OPTIONS:[process.env.NODE_OPTIONS,'--import='+pathToFileURL(preload).href].filter(Boolean).join(' ')},
+ });
+ assert.ifError(result.error);
+ assert.match(result.stderr,/Bootstrap probe reached\./);
+ return {target,result};
+};
+const silent=await installWithBootstrapProbe('process.stdout.write=()=>true;');
+assert.equal(silent.result.status,0,silent.result.stderr);
+const silentReport=JSON.parse(silent.result.stdout);
+assert.equal(silentReport.ok,true);
+assert.equal(silentReport.result.value.project.status,'ready');
+const interrupted=await installWithBootstrapProbe("process.kill(process.pid,'SIGTERM');");
+assert.equal(interrupted.result.status,1,interrupted.result.stderr);
+const logs=join(interrupted.target,'.upf-tools','logs');
+const [log]=await readdir(logs);
+assert.match(log,/^run-.*\.jsonl$/);
+assert.equal(interrupted.result.stderr.trimEnd().split('\n').at(-1),`Setup stopped before returning a report. Log: ${join(logs,log)}`);
+const assertBootstrapFailure=({result},message)=>{
+ const report=JSON.parse(result.stdout);
+ assert.equal(result.status,1,result.stderr);
+ assert.equal(report.ok,false);
+ assert.equal(report.result,null);
+ assert.equal(report.exitCode,1);
+ assert.equal(typeof report.log,'string');
+ assert.match(result.stderr,message);
+};
+assertBootstrapFailure(interrupted,/Setup stopped before returning a report/);
+assert.equal(JSON.parse(interrupted.result.stdout).log,join(logs,log));
+const missing=await installWithBootstrapProbe('process.exit(0);');
+const malformed=await installWithBootstrapProbe(`
+ process.getBuiltinModule('node:fs').writeFileSync(process.argv[2],JSON.stringify({ok:true,value:{status:'ready',tooling:{steps:[]}}}));
+ process.exit(0);
+`);
+assertBootstrapFailure(missing,/unreadable result/);
+assertBootstrapFailure(malformed,/unreadable result/);
+const timedOut=await installWithBootstrapProbe(`
+ process.once('SIGTERM',()=>{
+  process.getBuiltinModule('node:fs').writeFileSync(process.argv[2],${JSON.stringify(JSON.stringify(silentReport.result))});
+  process.stderr.write('Bootstrap probe wrote a late report.\\n');
+  process.exit(0);
+ });
+ setInterval(()=>{},5000);
+ await new Promise(()=>{});
+`,true);
+assert.match(timedOut.result.stderr,/Bootstrap probe wrote a late report\./);
+assertBootstrapFailure(timedOut,/Setup timed out before returning a report/);
 const input=join(project,'plan.json');await writeFile(input,JSON.stringify(multiHostPlan));
 assert.equal(install(project,input).ok,true);
 const invalidInput=join(project,'invalid-plan.json');await writeFile(invalidInput,'{}');
