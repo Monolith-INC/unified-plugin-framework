@@ -1,0 +1,23 @@
+{
+  "feature": "AGE-249",
+  "story": "AGE-250",
+  "adr": "docs/work-items/2026-12-05-architecture-fitness/adr.md",
+  "specs": [
+    "docs/work-items/2026-12-05-architecture-fitness/spec.md"
+  ],
+  "plan": "docs/work-items/2026-12-05-architecture-fitness/plan.md",
+  "tasks": [
+    {
+      "id": "AGE-256",
+      "requirements": [
+        "FR-001"
+      ]
+    },
+    {
+      "id": "AGE-258",
+      "requirements": [
+        "FR-002"
+      ]
+    }
+  ]
+}

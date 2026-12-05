@@ -1,0 +1,118 @@
+{
+  "schemaVersion": 1,
+  "packages": [
+    {
+      "id": "@agent-plugins/adapter-claude",
+      "production": [
+        "@agent-plugins/compiler",
+        "@agent-plugins/core"
+      ],
+      "development": [
+        "@agent-plugins/testing",
+        "@agent-plugins/workflows"
+      ]
+    },
+    {
+      "id": "@agent-plugins/adapter-codex",
+      "production": [
+        "@agent-plugins/compiler",
+        "@agent-plugins/core",
+        "@agent-plugins/workflows"
+      ],
+      "development": [
+        "@agent-plugins/testing"
+      ]
+    },
+    {
+      "id": "@agent-plugins/adapter-cursor",
+      "production": [
+        "@agent-plugins/compiler",
+        "@agent-plugins/core"
+      ],
+      "development": [
+        "@agent-plugins/testing",
+        "@agent-plugins/workflows"
+      ]
+    },
+    {
+      "id": "@agent-plugins/cli",
+      "production": [
+        "@agent-plugins/adapter-claude",
+        "@agent-plugins/adapter-codex",
+        "@agent-plugins/adapter-cursor",
+        "@agent-plugins/compiler",
+        "@agent-plugins/core",
+        "@agent-plugins/installer",
+        "@agent-plugins/project",
+        "@agent-plugins/workflows"
+      ],
+      "development": []
+    },
+    {
+      "id": "@agent-plugins/compiler",
+      "production": [
+        "@agent-plugins/core"
+      ],
+      "development": []
+    },
+    {
+      "id": "@agent-plugins/core",
+      "production": [],
+      "development": []
+    },
+    {
+      "id": "@agent-plugins/installer",
+      "production": [
+        "@agent-plugins/compiler",
+        "@agent-plugins/core"
+      ],
+      "development": []
+    },
+    {
+      "id": "@agent-plugins/project",
+      "production": [],
+      "development": []
+    },
+    {
+      "id": "@agent-plugins/testing",
+      "production": [
+        "@agent-plugins/compiler",
+        "@agent-plugins/core"
+      ],
+      "development": []
+    },
+    {
+      "id": "@agent-plugins/workflows",
+      "production": [
+        "@agent-plugins/compiler",
+        "@agent-plugins/core"
+      ],
+      "development": []
+    }
+  ],
+  "ruleIds": [
+    "FIT-001",
+    "FIT-002",
+    "FIT-003",
+    "FIT-004",
+    "FIT-005",
+    "FIT-006",
+    "FIT-008"
+  ],
+  "pureModules": [
+    "packages/workflows/src/discovery-storyboard.ts",
+    "packages/workflows/src/presentation/blueprints/choice.ts"
+  ],
+  "forbiddenImports": [
+    {
+      "ruleId": "FIT-003",
+      "from": "@agent-plugins/core",
+      "imports": [
+        "@agent-plugins/adapter-claude",
+        "@agent-plugins/adapter-codex",
+        "@agent-plugins/adapter-cursor"
+      ]
+    }
+  ],
+  "exceptions": []
+}
