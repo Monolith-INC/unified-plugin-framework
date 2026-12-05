@@ -387,65 +387,93 @@ const savePlanAndBootstrap=async(root,project,plan,args,io,finishInstall,log,loc
  const saved=created.ok ? await writeText(project,input,JSON.stringify(planFile(plan),null,2),kept,plan.python) : created;
  return !saved.ok ? stop(saved.error.message) : bootstrap(root,project,input,args,io,finishInstall,log,lock);
 };
-// The bootstrap report must survive environments that drop Node's piped stdout.
-const BOOTSTRAP_CHILD = `
- import {writeFileSync} from 'node:fs';
- import {pathToFileURL} from 'node:url';
- const [,reportPath,entry,...args]=process.argv;
- process.argv.length=1; // Import the CLI without triggering its direct entry point.
- const {run,NODE_CLI_IO}=await import(pathToFileURL(entry).href);
- process.exitCode=await run(args,{
-  ...NODE_CLI_IO,
-  out:report=>writeFileSync(reportPath,report,{mode:0o600,flag:'wx'}),
- });
-`;
 const REPORT_LIMIT=16*1024*1024;
+const BOOTSTRAP_TIMEOUT=15*60_000;
+const BOOTSTRAP_GRACE=5000;
 const readBootstrapReport=async path=>{
  const info=await stat(path).catch(()=>null);
- return info?.isFile() && info.size<=REPORT_LIMIT ? readFile(path,'utf8') : '';
+ return info?.isFile() && info.size<=REPORT_LIMIT ? readFile(path,'utf8').catch(()=>'') : '';
 };
 const bootstrap=async(root,project,input,args,io,finishInstall,log,lock)=>{
  const scratch=await mkdtemp(join(tmpdir(),'upf-bootstrap-report-'));
  const reportPath=join(scratch,'report.json');
- const commandArgs=['--input-type=module','--eval',BOOTSTRAP_CHILD,'--',reportPath,join(root,'packages/cli/dist/index.js'),
+ const commandArgs=[join(root,'packages/cli/dist/installer-bootstrap-child.js'),reportPath,
   'project','bootstrap','--project',project,'--input',input,'--apply',...(log===null?[]:['--log',log])];
  try {
   const result=await runChild(process.execPath,commandArgs,project,io,lock);
-  return result.signal===null && [0,1,2].includes(result.status)
+  return result.kind==='completed'
    ? bootstrapReport(await readBootstrapReport(reportPath),root,project,result.status,args,io,finishInstall,log)
-   : stop(`Setup stopped before returning a report.${log===null?'':' Log: '+log}`);
+   : bootstrapFailure(io,project,log,null,result.kind==='timeout'
+    ? withLog('Setup timed out before returning a report.',log)
+    : withLog('Setup stopped before returning a report.',log));
  } finally {
   await rm(scratch,{recursive:true,force:true});
  }
 };
-const runChild=(command,arguments_,cwd,io,lock)=>new Promise((resolveResult,rejectResult)=>{
+const signalBootstrap=(child,io,signal)=>{
+ try {
+  return child.pid===undefined || io.platform==='win32' ? child.kill(signal) : io.killGroup(child.pid,signal);
+ } catch (error) {
+  return error.code==='ESRCH' || child.kill(signal);
+ }
+};
+const runChild=(command,arguments_,cwd,io,lock)=>new Promise(resolveResult=>{
  const child=io.spawn(command,arguments_,{cwd,stdio:['ignore','ignore','pipe'],detached:io.platform!=='win32',env:io.env});
  const owner=updateLockOwner(lock,value=>({...value,childPid:child.pid}));
- const timer=setTimeout(()=>{
-  io.killGroup(child.pid,'SIGTERM');
-  setTimeout(()=>io.killGroup(child.pid,'SIGKILL'),5000).unref();
- },15*60_000);
- timer.unref();
+ const expired=new AbortController();
+ const finished=new AbortController();
+ const finish=result=>{
+  clearTimeout(deadline);
+  finished.abort();
+  return owner.then(()=>resolveResult(result));
+ };
+ const deadline=setTimeout(()=>{
+  expired.abort();
+  signalBootstrap(child,io,'SIGTERM');
+  const escalation=setTimeout(()=>{
+   signalBootstrap(child,io,'SIGKILL');
+   child.stderr.destroy();
+   child.unref();
+   void finish({kind:'timeout'});
+  },BOOTSTRAP_GRACE);
+  finished.signal.addEventListener('abort',()=>clearTimeout(escalation),{once:true});
+ },BOOTSTRAP_TIMEOUT);
  child.stderr.on('data',chunk=>io.writeStderr(chunk.toString()));
- child.once('error',error=>{clearTimeout(timer);rejectResult(error);});
- child.once('close',async(status,signal)=>{clearTimeout(timer);await owner;resolveResult({status,signal});});
+ child.once('error',()=>finish({kind:expired.signal.aborted?'timeout':'failed'}));
+ child.once('close',(status,signal)=>finish(expired.signal.aborted ? {kind:'timeout'}
+  : signal===null && [0,1,2].includes(status) ? {kind:'completed',status} : {kind:'failed'}));
 });
 // Steps an agent completes after installation. A conflict in one of them, or any other unfinished step, means
 // installation itself did not finish and must not read like the routine follow-ups every fresh install reports.
 const FOLLOW_UPS=new Set(['knowledge-content','knowledge-server','review','tracker']);
 const followUp=({step,failure})=>FOLLOW_UPS.has(step) && failure.code!=='host-configuration-conflict';
+const bootstrapFailure=(io,project,log,result,message)=>{
+ io.writeStderr(`\n${message}\n`);
+ return {ok:false,project,...(log===null?{}:{log}),result,exitCode:1};
+};
 const bootstrapReport=(output,root,project,exitCode,args,io,finishInstall,log)=>{
  const report=decodeReport(output);
- if(report?.ok!==true) {
-  const savedLog=reportLogPath(report,log);
-  const finished=finishInstall(output,{strict:args.strict,log:savedLog});
-  io.writeStderr(`\n${finished.message}\n`);
-  return {ok:false,project,...(savedLog===null?{}:{log:savedLog}),result:report,exitCode:1};
- }
- return finishStructured(report,root,project,args,io,finishInstall,reportLogPath(report,log),exitCode);
+ const savedLog=reportLogPath(report,log);
+ if (report?.ok===true && (exitCode!==1 || report.value.status!=='ready'))
+  return finishStructured(report,root,project,args,io,finishInstall,savedLog,exitCode);
+ const failure=report?.ok===false ? report : null;
+ const finished=finishInstall(failure===null?'':output,{strict:args.strict,log:savedLog});
+ return bootstrapFailure(io,project,savedLog,failure,finished.message);
 };
+const record=value=>value!==null && typeof value==='object' && !Array.isArray(value);
+const status=value=>['ready','action-required','not-verified'].includes(value);
+const validTooling=value=>record(value) && status(value.status) && Array.isArray(value.steps)
+ && value.steps.every(step=>record(step) && typeof step.step==='string'
+  && (step.status==='ready' || step.status==='action-required' && record(step.failure) && typeof step.failure.code==='string'));
+const validBootstrapResult=value=>record(value) && status(value.status)
+ && validTooling(value.tooling) && validTooling(value.project) && Array.isArray(value.hosts) && value.hosts.length>0
+ && value.hosts.every(host=>record(host) && typeof host.host==='string' && status(host.status) && validTooling(host.tooling))
+ && [value.workflows,value.handoffs,value.backups,value.hostCliPaths].every(items=>Array.isArray(items));
 const decodeReport=output=>{
- try { return JSON.parse(output); } catch { return null; }
+ try {
+  const parsed=JSON.parse(output);
+  return parsed?.ok===true && validBootstrapResult(parsed.value) || parsed?.ok===false && record(parsed.error) ? parsed : null;
+ } catch { return null; }
 };
 const finishStructured=(report,root,project,args,io,finishInstall,log,exitCode)=>{
  const finished=finishInstall(JSON.stringify(report),{strict:args.strict,version:args.version,project,log,bootstrapFailed:exitCode===1});
