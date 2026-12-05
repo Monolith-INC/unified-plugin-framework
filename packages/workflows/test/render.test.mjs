@@ -87,7 +87,11 @@ test("rendered discovery skills require offering fitting BMad paths before start
 
 test("the canvas is explicitly requested after story postflight and never offered proactively", () => {
   const story = rendered("review-story").text;
+  const readiness = story.split("## Run the review")[0];
   const companion = story.split("## On-request companions")[1];
+  assert.match(readiness, /Available:.*review-story-preflight.*review-story-postflight/);
+  assert.doesNotMatch(readiness, /pr-review-canvas/);
+  assert.match(companion, /Check availability only after the requested companion's stage conditions are met/);
   assert.match(companion, /Skip them and do not offer them proactively otherwise/);
   assert.match(companion, /pr-review-canvas` — Only after postflight completes for an open GitHub pull request, and only when the user explicitly requests an interactive HTML walkthrough/);
   assert.doesNotMatch(story.split("## Run the review")[1].split("## On-request companions")[0], /pr-review-canvas/);

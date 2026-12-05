@@ -26,7 +26,7 @@ The skills in `skills/` are templates: they hold the contract and name no plugin
 
 ### On-request walkthrough
 
-After postflight on an open GitHub pull request, an explicit request for an interactive HTML walkthrough uses [PR Review Canvas](https://github.com/Monolith-INC/pr-review-canvas) for the same PR. The walkthrough uses read-only GitHub CLI calls and a local HTML renderer. Comment posting still requires its own confirmation. Setup installs the pinned companion alongside the toolkit. The rendered instructions for task review and feature review omit it.
+After postflight on an open GitHub pull request, an explicit request for an interactive HTML walkthrough uses [PR Review Canvas](https://github.com/Monolith-INC/pr-review-canvas) for the same PR. The walkthrough uses read-only GitHub CLI calls and a local HTML renderer. Comment posting still requires its own confirmation. Setup installs the pinned companion alongside the toolkit. Story review checks its availability only after postflight finishes and the user requests the walkthrough. The rendered instructions for task review and feature review omit it.
 
 ## Readiness and recovery
 

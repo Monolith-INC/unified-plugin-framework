@@ -31,8 +31,8 @@
         },
         {
           "name": "pr-review-canvas",
-          "version": "0.0.2",
-          "source": "github:Monolith-INC/pr-review-canvas#fa86e50dd648dbb114374edb35268ba54ef4d511",
+          "version": "0.0.3",
+          "source": "github:Monolith-INC/pr-review-canvas#5b23f343afeb19b2a9c386c79f1c193e05db203b",
           "adapter": "code-review"
         },
         {

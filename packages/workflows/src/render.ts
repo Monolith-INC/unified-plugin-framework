@@ -132,6 +132,7 @@ const catalogBlock = (qualify: Qualify, catalog: readonly CatalogSkillRef<string
       "## On-request companions",
       "",
       "Run these only on explicit request. Skip them and do not offer them proactively otherwise.",
+      "Check availability only after the requested companion's stage conditions are met. If it is missing, explain how to restore it without blocking the main workflow.",
       "",
       ...listed(qualify, onRequest),
     ].join("\n")]),
@@ -225,9 +226,11 @@ type Inputs = {
 
 const sections = ({ adapter, operation, served, offered, pins }: Inputs): ReadonlyMap<string, string> => {
   const qualify = qualifiedBy(adapter);
+  const checked = checkedSkills(served, offered.filter((entry) => entry.onRequestFor === undefined));
+  const readinessPlugins = uniquePlugins(checked);
   return new Map([
     ["generated", generated(adapter, operation)],
-    ["readiness", readiness(adapter, qualify, checkedSkills(served, offered), pins)],
+    ["readiness", readiness(adapter, qualify, checked, pins.filter(({ plugin }) => readinessPlugins.includes(plugin)))],
     ["delegate", delegate(adapter, qualify, served)],
     ["catalog", catalogBlock(qualify, offered, adapter.workflow === "discovery")],
     ...(adapter.protocol === undefined ? [] : [["protocol", adapter.protocol] as const]),
@@ -264,7 +267,7 @@ const templateProblem = (template: string, inputs: Inputs, known: ReadonlyMap<st
 export const renderSkill = (template: string, adapter: WorkflowAdapter<string>, operation: string, lock: OnboardedLock): Rendered => {
   const served = (adapter.fulfil as Readonly<Record<string, NonEmpty<PluginSkillRef> | undefined>>)[operation];
   const offered = served === undefined ? [] : offeredCatalog(adapter, operation, served);
-  // Every plugin a session may use is required: the operation's and the catalog's, each installed and pinned.
+  // Every plugin a session may use needs a release pin, including on-request companions.
   const required = served === undefined ? [] : uniquePlugins([...served, ...offered]);
   const pins = required.flatMap((plugin) => pinFor(lock, plugin, adapter.workflow) ?? []);
   const unpinned = required.filter((plugin) => pinFor(lock, plugin, adapter.workflow) === undefined);

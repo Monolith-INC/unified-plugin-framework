@@ -31,7 +31,7 @@ const context = (fetcher, frameworkRoot) => {
   const project = mkdtempSync(join(tmpdir(), "upf-fetch-"));
   return { project, cache: join(project, ".upf-tools/sources"), verify: verifySource(NODE_PLUGIN_FACTS_IO, frameworkRoot, ["code-review"]), fetcher };
 };
-const canvasRoot = { path: fakeCanvas(), name: "pr-review-canvas", version: "0.0.2" };
+const canvasRoot = { path: fakeCanvas(), name: "pr-review-canvas", version: "0.0.3" };
 const reviewSources = (frameworkRoot) => sourcesFor(NODE_PLUGIN_FACTS_IO, frameworkRoot, ["code-review"], [canvasRoot]).value;
 
 test("a github source maps its pin to the v<version> tag unless it names a ref, and keeps the plugin folder", () => {

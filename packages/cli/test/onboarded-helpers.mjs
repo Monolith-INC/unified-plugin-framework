@@ -38,7 +38,7 @@ export const fakeCanvas = () => {
   writeJson(join(root, "plugin.json"), {
     $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
     name: "pr-review-canvas",
-    version: "0.0.2",
+    version: "0.0.3",
   });
   writeJson(join(root, "skills", "pr-review-canvas", "SKILL.md"), "---\nname: pr-review-canvas\ndescription: Test skill.\n---\n");
   canvasFiles.map((file) => writeJson(join(root, file), "fixture asset"));
@@ -74,7 +74,7 @@ export const frameworkPinning = (toolkit, canvas = fakeCanvas()) => {
     plugins: [
       {
         plugin: "pr-review-canvas",
-        version: "0.0.2",
+        version: "0.0.3",
         checksum: canvasContent(canvas).checksum,
         contentSource: canvasContent(canvas).contentSource,
         adapter: "code-review",
