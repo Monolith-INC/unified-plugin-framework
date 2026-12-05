@@ -102,7 +102,7 @@ export const installKnowledge = async (project: string, input: BootstrapInput, p
 
 const knowledgeSupportFiles = (relRoot: string, language: string): readonly (readonly [string, string])[] => [
   ["manifest.md", `---\nschema_version: 1\nstore_root: ${relRoot}\nlanguage: ${language}\n---\n\n# Project Knowledge Store\n\nFive-tier Markdown knowledge store (\`identity\`, \`structure\`, \`mechanics\`, \`rules\`, \`evolution\`).\n`],
-  ["QUERY_GUIDE.md", `# Project Knowledge Query Guide\n\nUse \`.upf-tools/bin/maks\` (or \`python3.12 .upf-tools/plugins/monolithic-agent-knowledge-store/source/scripts/query.py\`) to inspect current project facts before broad file reads.\n\n- Launcher: \`.upf-tools/bin/maks\`\n- Store root: \`${relRoot}\`\n- Locator: \`project-knowledge.json\`\n- Commands: \`catalog\`, \`find\`, \`fetch\` (\`--history\`), \`glossary\`, \`links\`, \`rebuild-catalog\`, \`curate\`, \`validate-lineage\`\n`],
+  ["QUERY_GUIDE.md", `# Project Knowledge Query Guide\n\nFrom the project root, run \`node .upf-tools/bin/maks find --project . \"<terms>\"\` before broad file reads.\n\n- Launcher: \`node .upf-tools/bin/maks\`\n- Store root: \`${relRoot}\`\n- Locator: \`project-knowledge.json\`\n- Commands: \`catalog\`, \`find\`, \`fetch\` (\`--history\`), \`glossary\`, \`links\`, \`rebuild-catalog\`, \`curate\`, \`validate-lineage\`\n`],
   ["glossary.md", "# Project Glossary\n\nSourced project terms and aliases. Every entry cites its authoritative source.\n\n| Term | Aliases | Definition | Source |\n| --- | --- | --- | --- |\n"],
 ];
 
@@ -156,7 +156,7 @@ export const configureKnowledge = async (project: string, input: BootstrapInput)
 const MAKS_MARKER = ".upf-tools/bin/maks";
 const maksPath = (project: string): string => join(toolsRoot(project), "bin/maks");
 const maksContent = (project: string, python: string): string =>
-  `#!/usr/bin/env node\nimport { spawnSync } from "node:child_process";\nconst r = spawnSync(${JSON.stringify(python)}, [${JSON.stringify(knowledgeQueryScript(project))}, ...process.argv.slice(2)], { stdio: "inherit" });\nprocess.exitCode = r.status ?? 1;\n`; // fp-allow: no-field-write, no-ambient-effect -- generated external CLI launcher boundary
+  `#!/usr/bin/env node\nimport { runMaks } from ${JSON.stringify(new URL("./tooling-maks.js", import.meta.url).href)};\nprocess.exitCode = runMaks(${JSON.stringify(python)}, ${JSON.stringify(knowledgeQueryScript(project))}, process.argv.slice(2));\n`; // fp-allow: no-field-write, no-ambient-effect -- generated external CLI launcher boundary
 
 /** Whether the staged MAKS query.py script is present in this project. */
 export const hasStagedMaks = (project: string): Promise<boolean> =>

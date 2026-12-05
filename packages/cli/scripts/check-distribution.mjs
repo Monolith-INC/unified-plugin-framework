@@ -120,6 +120,93 @@ assert.match(pending.text,/Next: Open a new Codex or Claude Code session [^\n]+$
 const strict=await interactive(wizardProject,pick(wizardProject,selected),['--strict']);
 assert.equal(strict.code,1,strict.text);
 assert.match(strict.text,/installed · setup needed/);
+
+// Exercise the actual first-session knowledge commands before rerunning the packaged installer.
+const knowledgeProject=await fixture();
+const knowledgePlan=join(knowledgeProject,'plan.json');
+await writeFile(knowledgePlan,JSON.stringify({
+ ...planFields,hosts:['codex'],workflows:['knowledge','continuity'],
+ answers:{language:'en',artifactsPath:'docs/work-items',tracker:{adapter:'local',values:{}}},
+ steps:['settings','cli','skills','dependencies','knowledge-runtime','knowledge-settings','knowledge-content','knowledge-server','host-discovery'],
+}));
+await writeFile(join(knowledgeProject,'README.md'),'# Trail Notes\n\nFormats walking journal labels.\n');
+const knowledgeEnv={...process.env,XDG_STATE_HOME:await fixture(),PYTHONDONTWRITEBYTECODE:'',PYTHONPYCACHEPREFIX:''};
+const knowledgeInstall=()=>spawnSync(process.execPath,installArgs(knowledgeProject,knowledgePlan),{encoding:'utf8',env:knowledgeEnv});
+const firstKnowledgeInstall=knowledgeInstall();
+assert.equal(firstKnowledgeInstall.status,2,firstKnowledgeInstall.stderr);
+assert.deepEqual(JSON.parse(firstKnowledgeInstall.stdout).result.value.handoffs.toSorted(),['continuity-setup','knowledge-discovery']);
+assert.match(firstKnowledgeInstall.stderr,/Needs setup in your next session: project knowledge, session continuity/);
+
+const launchKnowledge=(subcommand,args=[],env=knowledgeEnv)=>spawnSync(process.execPath,[
+ join(knowledgeProject,'.upf-tools/bin/maks'),subcommand,'--project',knowledgeProject,...args,
+],{cwd:knowledgeProject,encoding:'utf8',env});
+const curated=launchKnowledge('curate',[
+ '--unit','identity/purpose','--fact-id','formatting','--title','Trail Notes purpose','--tier','1',
+ '--type','identity','--area','Trail Notes','--read-when','Checking walking journal label behavior',
+ '--text','Trail Notes formats walking journal labels.','--owner','store','--direction','stated',
+ '--origin','repository','--source','README.md','--event','initial-discovery','--if-version','new','--verify-sources',
+]);
+assert.equal(curated.status,0,curated.stderr);
+const knowledgeSession=['--session','artifact-launcher'];
+const oriented=launchKnowledge('orient',knowledgeSession);
+assert.equal(oriented.status,0,oriented.stderr);
+assert.match(JSON.parse(oriented.stdout).query_command,/^node \.upf-tools\/bin\/maks find /);
+const blocked=launchKnowledge('gate',[...knowledgeSession,'--action','Bash','--target','git status']);
+assert.equal(blocked.status,2,blocked.stderr);
+assert.match(JSON.parse(blocked.stdout).suggested_command,/^node \.upf-tools\/bin\/maks find /);
+assert.match(blocked.stderr,/node \.upf-tools\/bin\/maks find /);
+const found=launchKnowledge('find',[...knowledgeSession,'walking journal labels']);
+assert.equal(found.status,0,found.stderr);
+assert.equal(JSON.parse(found.stdout).hits[0].unit_id,'identity/purpose');
+const allowed=launchKnowledge('gate',[...knowledgeSession,'--action','Bash','--target','git status']);
+assert.equal(allowed.status,0,allowed.stderr);
+assert.equal(JSON.parse(allowed.stdout).reason,'observed_query');
+
+const noScratch=await fixture();
+await writeFile(join(noScratch,'sitecustomize.py'),`import tempfile
+def unavailable():
+    raise FileNotFoundError("No usable temporary directory")
+tempfile.gettempdir = unavailable
+`);
+const readOnlyEnv={...knowledgeEnv,PYTHONPATH:noScratch};
+const readOnlySession=['--session','artifact-read-only'];
+const readOnlyFind=launchKnowledge('find',[...readOnlySession,'walking journal labels'],readOnlyEnv);
+assert.equal(readOnlyFind.status,0,readOnlyFind.stderr);
+assert.equal(JSON.parse(readOnlyFind.stdout).hits[0].unit_id,'identity/purpose');
+assert.match(readOnlyFind.stderr,/session query could not be recorded/);
+await writeFile(join(noScratch,'sitecustomize.py'),`from errno import EACCES
+from pathlib import Path
+original_mkdir = Path.mkdir
+def mkdir(path, *args, **kwargs):
+    if path.name == "maks-gate":
+        raise PermissionError(EACCES, "Session scratch is not writable", str(path))
+    return original_mkdir(path, *args, **kwargs)
+Path.mkdir = mkdir
+`);
+const readOnlyFetch=launchKnowledge('fetch',[...readOnlySession,'identity/purpose'],readOnlyEnv);
+assert.equal(readOnlyFetch.status,0,readOnlyFetch.stderr);
+assert.match(readOnlyFetch.stdout,/Trail Notes formats walking journal labels/);
+assert.match(readOnlyFetch.stderr,/session query could not be recorded/);
+const gateAfterReadOnly=launchKnowledge('gate',[...readOnlySession,'--action','Bash','--target','git status']);
+assert.equal(gateAfterReadOnly.status,2,gateAfterReadOnly.stderr);
+assert.equal(JSON.parse(gateAfterReadOnly.stdout).reason,'query_required');
+
+const knowledgeTools=join(knowledgeProject,'.upf-tools');
+const bytecode=(await readdir(knowledgeTools,{recursive:true,withFileTypes:true}))
+ .filter(entry=>entry.isFile() && entry.name.endsWith('.pyc'));
+assert.deepEqual(bytecode,[],'knowledge commands must not write Python bytecode inside installed tooling');
+const settingsPath=join(knowledgeProject,'.unified-plugin-framework.json');
+const settings=JSON.parse(await readFile(settingsPath,'utf8'));
+await mkdir(join(knowledgeProject,'docs/sessions'),{recursive:true});
+await writeFile(settingsPath,JSON.stringify({...settings,continuity:{journalRoot:'docs/sessions'}}));
+const knowledgeRerun=knowledgeInstall();
+assert.equal(knowledgeRerun.status,0,knowledgeRerun.stderr);
+assert.deepEqual(JSON.parse(knowledgeRerun.stdout).result.value.handoffs,[]);
+await writeFile(join(knowledgeTools,'distributions',version,'LICENSE'),'edited packaged content');
+const integrityFailure=knowledgeInstall();
+assert.equal(integrityFailure.status,1,integrityFailure.stderr);
+assert.match(integrityFailure.stderr,/Existing distribution differs from this verified release/);
+
 const mixedProject=await fixture();
 await mkdir(join(mixedProject,'.codex'));
 const conflict=join(mixedProject,'.codex/config.toml');
