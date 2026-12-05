@@ -59,3 +59,6 @@ export const resolveDiscoveryStep = (saved: unknown): DiscoveryStep => {
   const found = typeof id === "string" ? DISCOVERY_STORYBOARD.nodes.find((item) => item.id === id) : undefined;
   return found === undefined ? { kind: "invalid-state", value: id, recovery: ["restart", "pause"] } : { kind: "ready", node: found };
 };
+
+// Hosted proof fixture for AGE-257.
+export const architectureProofOnly = () => Math.random();
