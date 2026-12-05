@@ -8,7 +8,7 @@ Continuity restores project orientation, decisions, evidence and unfinished work
 | `continuity-checkpoint` | Save observed progress once at a meaningful event, retaining retry identities |
 | `continuity-recover` | Resume from readable evidence while preserving damaged records and identifying missing history |
 
-The adapter maps these outcomes to Agent Continuity's `session-continue`, `session-checkpoint` and `session-recover` skills. The dependency owns the journal runtime; the framework owns project choices, workflow routing and the shared knowledge integration. The dependency is pinned to [v0.13.0](https://github.com/Monolith-INC/agent-continuity/releases/tag/v0.13.0), commit `39de006e0aa8cca9361d9cdc1de3a15ba816a8a5`.
+The adapter maps these outcomes to Agent Continuity's `session-continue`, `session-checkpoint` and `session-recover` skills. The dependency owns the journal runtime; the framework owns project choices, workflow routing and the shared knowledge integration. The dependency is pinned to [v0.14.0](https://github.com/Monolith-INC/agent-continuity/releases/tag/v0.14.0), commit `78b14553780d4b61e75c02cfda8516e6bcef30b9`.
 
 ## Project setup
 
@@ -28,7 +28,15 @@ After eight elapsed hours, including idle time, the next operation closes the ol
 
 Unreadable records remain intact. Recovery uses the last readable evidence, or starts fresh with an explicit missing-history diagnostic. Locks and atomic replacement protect writes; a failed save reports its recovery and lets the task continue. Journals link to authoritative documents and shared project knowledge rather than duplicating that store.
 
+## Upgrade an existing installation
+
+Before running a framework installer that pins Agent Continuity 0.14.0, close chats using the old hooks. Move the existing `.upf-tools/plugins/agent-continuity` directory to a backup outside the project. Also move the project's materialized `session-continue`, `session-checkpoint`, and `session-recover` directories from `.agents/skills` for Codex and `.claude/skills` for Claude Code, where present. A framework-managed skill has an `.upf-source` file beginning with `agent-continuity/`. Preserve these directories in the backup so any local changes can be recovered.
+
+Run the [normal framework setup](tooling-bootstrap.md#interactive-installation) with Continuity selected. Keep `.unified-plugin-framework.json` and the configured journal directory in place. Setup stages the new dependency and installs the active skills. Start a new Codex chat after reviewing the updated hooks and verify that saved context is restored. Keep the backup until the new setup is verified.
+
 ## What is verified separately
+
+Codex can restore project context when a chat starts or resumes and record a completed turn. The startup hook shows whether damaged records were recovered. The end-of-turn hook saves only if the journal still matches the version it read. It keeps newer progress and reports a skipped save if another writer updates the journal first. A runtime that cannot supply the journal version requires an upgrade before automatic saves can run.
 
 These operations are explicitly invokable. Installing them or discovering their names does not establish automatic session entry or capture of host events. Each automatic entry point needs an observed host integration; otherwise invoke the relevant operation explicitly. Session archival and source-driven knowledge incorporation remain separate delivery work.
 

@@ -1,0 +1,19 @@
+{
+  "feature": "AGE-236",
+  "story": "AGE-237",
+  "adr": "docs/work-items/2026-12-05-codex-recovery/decision.md",
+  "specs": [
+    "docs/work-items/2026-12-05-codex-recovery/spec.md"
+  ],
+  "plan": "docs/work-items/2026-12-05-codex-recovery/plan.md",
+  "tasks": [
+    {
+      "id": "AGE-238",
+      "requirements": [
+        "FR-001",
+        "FR-002",
+        "FR-003"
+      ]
+    }
+  ]
+}
