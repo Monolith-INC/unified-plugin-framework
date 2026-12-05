@@ -116,7 +116,7 @@ const injected = ({ version = "0.6.3", skills = TOOLKIT_SKILLS, write = () => ({
     }),
     readPlugin: (path) => ({
       ok: true,
-      value: path === "/canvas"
+      value: path === resolve("/cwd", "/canvas")
         ? { name: "pr-review-canvas", version: "0.0.1", checksum: "c".repeat(64), skills: ["pr-review-canvas"] }
         : { name: "monolithic-code-review-toolkit", version, checksum: "e".repeat(64), skills },
     }),
