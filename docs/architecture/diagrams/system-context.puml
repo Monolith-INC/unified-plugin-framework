@@ -1,0 +1,25 @@
+@startuml
+skinparam shadowing false
+title UPF system context (AS-IS logical)
+actor "Human developer" as User
+rectangle "Target project" {
+  component "AI coding host" as Host
+  component "UPF skills and CLI" as UPF
+  database "Local project records" as Local
+  database "Project knowledge" as Knowledge
+}
+component "Onboarded independent plugins" as Providers
+cloud "GitHub releases" as GitHub
+cloud "Linear (optional)" as Linear
+User --> Host : intent / consent
+Host --> UPF : invoke skill / CLI
+UPF --> Providers : skill mapping / content
+UPF --> Local : settings / state / tracker
+UPF --> Knowledge : knowledge lifecycle
+UPF --> Linear : project operations
+GitHub --> UPF : verified distribution
+note bottom of UPF
+  Conceptual ownership and runtime flows.
+  Not an import graph.
+end note
+@enduml

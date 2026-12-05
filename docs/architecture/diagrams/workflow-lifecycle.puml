@@ -1,0 +1,31 @@
+@startuml
+skinparam shadowing false
+title Agent-directed workflow lifecycle (AS-IS logical)
+start
+:Select framework skill for current task;
+:Read project settings and relevant knowledge;
+if (Required capability available?) then (yes)
+  :Check readiness and approved scope;
+else (no)
+  :Recover or run project-bootstrap;
+  :Resume original operation;
+endif
+if (Readiness / scope valid?) then (yes)
+  :Interpret assembled skill;
+  :Delegate mapped work within scope;
+  if (Protected effect requested?) then (yes)
+    :Obtain applicable explicit authorization;
+    if (Authorized?) then (yes)
+      :Perform and read back effect;
+    else (no)
+      :Retain pending work or stop safely;
+    endif
+  else (no)
+    :Perform authorized read / planning work;
+  endif
+  :Report evidence and optional continuity handoff;
+else (no)
+  :Return actionable recovery;
+endif
+stop
+@enduml

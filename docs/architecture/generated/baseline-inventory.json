@@ -1,0 +1,397 @@
+{
+  "kind": "static-source-baseline",
+  "nonContractSkills": [
+    "bmad-design-handoff",
+    "project-bootstrap",
+    "project-operations",
+    "repair-workflow"
+  ],
+  "packages": {
+    "adapter-claude": {
+      "development": [
+        "testing",
+        "workflows"
+      ],
+      "external": {},
+      "name": "@agent-plugins/adapter-claude",
+      "path": "packages/adapter-claude/package.json",
+      "production": [
+        "compiler",
+        "core"
+      ]
+    },
+    "adapter-codex": {
+      "development": [
+        "testing"
+      ],
+      "external": {
+        "@modelcontextprotocol/sdk": "1.32.2"
+      },
+      "name": "@agent-plugins/adapter-codex",
+      "path": "packages/adapter-codex/package.json",
+      "production": [
+        "compiler",
+        "core",
+        "workflows"
+      ]
+    },
+    "adapter-cursor": {
+      "development": [
+        "testing",
+        "workflows"
+      ],
+      "external": {},
+      "name": "@agent-plugins/adapter-cursor",
+      "path": "packages/adapter-cursor/package.json",
+      "production": [
+        "compiler",
+        "core"
+      ]
+    },
+    "cli": {
+      "development": [],
+      "external": {
+        "@modelcontextprotocol/sdk": "1.32.2"
+      },
+      "name": "@agent-plugins/cli",
+      "path": "packages/cli/package.json",
+      "production": [
+        "adapter-claude",
+        "adapter-codex",
+        "adapter-cursor",
+        "compiler",
+        "core",
+        "installer",
+        "project",
+        "workflows"
+      ]
+    },
+    "compiler": {
+      "development": [],
+      "external": {},
+      "name": "@agent-plugins/compiler",
+      "path": "packages/compiler/package.json",
+      "production": [
+        "core"
+      ]
+    },
+    "core": {
+      "development": [],
+      "external": {},
+      "name": "@agent-plugins/core",
+      "path": "packages/core/package.json",
+      "production": []
+    },
+    "installer": {
+      "development": [],
+      "external": {},
+      "name": "@agent-plugins/installer",
+      "path": "packages/installer/package.json",
+      "production": [
+        "compiler",
+        "core"
+      ]
+    },
+    "project": {
+      "development": [],
+      "external": {
+        "@modelcontextprotocol/sdk": "1.32.2"
+      },
+      "name": "@agent-plugins/project",
+      "path": "packages/project/package.json",
+      "production": []
+    },
+    "testing": {
+      "development": [],
+      "external": {},
+      "name": "@agent-plugins/testing",
+      "path": "packages/testing/package.json",
+      "production": [
+        "compiler",
+        "core"
+      ]
+    },
+    "workflows": {
+      "development": [],
+      "external": {},
+      "name": "@agent-plugins/workflows",
+      "path": "packages/workflows/package.json",
+      "production": [
+        "compiler",
+        "core"
+      ]
+    }
+  },
+  "plugins": [
+    {
+      "bindings": [
+        {
+          "consumedFiles": [],
+          "contractVersion": "1.0.0",
+          "mappingDigest": "2b56059b5a1eb7bd62b3d0fb975b0d2e732103f44f675f0a53eac8795787e80a",
+          "workflow": "continuity"
+        }
+      ],
+      "checksum": "6c4244fa963d251dde78664171de84fed9661174e917a166d03d74bdc3f6e4cd",
+      "declaredVersion": "0.14.0",
+      "lockedVersion": "0.14.0",
+      "name": "agent-continuity",
+      "source": "github:Monolith-INC/agent-continuity",
+      "workflows": [
+        "continuity"
+      ]
+    },
+    {
+      "bindings": [
+        {
+          "consumedFiles": [
+            "LICENSE",
+            "common/workflows/enrichers/work-item-enricher.prompt.md",
+            "references/audit-checklist.md",
+            "references/decomposition-rules.md",
+            "skills/amend-workitems/SKILL.md",
+            "skills/auto-fix-artifact/SKILL.md",
+            "skills/generate-breakdown-work-items/references/atomic-tasks.md",
+            "skills/generate-breakdown-work-items/references/plan-generation.md",
+            "skills/split-story/references/split-patterns.md"
+          ],
+          "contractVersion": "1.0.0",
+          "mappingDigest": "63a3925c3dc5a3396c252a4a3b7838d190085ed0abeee9cf3cac8bbacb5b9eeb",
+          "workflow": "project-tracking"
+        }
+      ],
+      "checksum": "c33aea4ba8e188280ac73fe4f40dfa5e0ef36fdf9a1b9e1f826ad5a17bacf8b2",
+      "declaredVersion": "0.12.1",
+      "lockedVersion": "0.12.1",
+      "name": "agile-backlog-toolkit",
+      "source": "github:theocarranza/agile-backlog-toolkit",
+      "workflows": [
+        "project-tracking"
+      ]
+    },
+    {
+      "bindings": [
+        {
+          "consumedFiles": [],
+          "contractVersion": "1.0.0",
+          "mappingDigest": "ee17aefd86f175f667d139558fac63df8d6a6c24786843c7cdb1c2b2dcf43c52",
+          "workflow": "discovery"
+        }
+      ],
+      "checksum": "652b35eb98e9b941819012d2c179d8a9bdf3cad206d05dcae41b91c863cf8b48",
+      "declaredVersion": "^6.12.0",
+      "lockedVersion": "6.12.0",
+      "name": "bmad-method",
+      "source": "github:bmad-code-org/BMAD-METHOD#1cbcfa272fe65787c06a1fa164a901f46117cca7",
+      "workflows": [
+        "discovery"
+      ]
+    },
+    {
+      "bindings": [
+        {
+          "consumedFiles": [],
+          "contractVersion": "1.0.0",
+          "mappingDigest": "7427702a045bb5bc07829d185ba6307b7cdffbc7df04af1c3511736dd3df1951",
+          "workflow": "knowledge"
+        }
+      ],
+      "checksum": "5b1e3e6b1a93e622842fc128df52f60e5719947bce246d453917e4bf34b6deb1",
+      "declaredVersion": "^0.4.1",
+      "lockedVersion": "0.4.1",
+      "name": "monolithic-agent-knowledge-store",
+      "source": "github:Monolith-INC/monolithic-agent-knowledge-store",
+      "workflows": [
+        "knowledge"
+      ]
+    },
+    {
+      "bindings": [
+        {
+          "consumedFiles": [],
+          "contractVersion": "1.0.0",
+          "mappingDigest": "18378e31b7564f10d4e0360249d8490a2ae1d213cf2005dfc1c161cb2d6e328b",
+          "workflow": "code-review"
+        }
+      ],
+      "checksum": "fb6ce6fa82be37782146a46d8b17f1bdb1f4982a9b49621d637a4dca10828395",
+      "declaredVersion": "^0.6.0",
+      "lockedVersion": "0.6.0",
+      "name": "monolithic-code-review-toolkit",
+      "source": "github:Monolith-INC/monolithic-code-review-toolkit/plugins/monolithic-code-review-toolkit",
+      "workflows": [
+        "code-review"
+      ]
+    },
+    {
+      "bindings": [
+        {
+          "consumedFiles": [
+            "skills/pr-review-canvas/assemble.py",
+            "skills/pr-review-canvas/renderer.js",
+            "skills/pr-review-canvas/styles.css",
+            "skills/pr-review-canvas/template.html"
+          ],
+          "contractVersion": "1.0.0",
+          "mappingDigest": "18378e31b7564f10d4e0360249d8490a2ae1d213cf2005dfc1c161cb2d6e328b",
+          "workflow": "code-review"
+        }
+      ],
+      "checksum": "d00fba2bfdc9cdb11273fdd94a5d9a6ea883302b89b3dc2757d4e5ce354ba1ee",
+      "declaredVersion": "0.0.3",
+      "lockedVersion": "0.0.3",
+      "name": "pr-review-canvas",
+      "source": "github:Monolith-INC/pr-review-canvas#5b23f343afeb19b2a9c386c79f1c193e05db203b",
+      "workflows": [
+        "code-review"
+      ]
+    },
+    {
+      "bindings": [
+        {
+          "consumedFiles": [
+            "LICENSE",
+            "skills/executing-plans/SKILL.md",
+            "skills/systematic-debugging/SKILL.md",
+            "skills/verification-before-completion/SKILL.md"
+          ],
+          "contractVersion": "1.0.0",
+          "mappingDigest": "ee17aefd86f175f667d139558fac63df8d6a6c24786843c7cdb1c2b2dcf43c52",
+          "workflow": "discovery"
+        },
+        {
+          "consumedFiles": [
+            "LICENSE",
+            "skills/executing-plans/SKILL.md",
+            "skills/systematic-debugging/SKILL.md",
+            "skills/verification-before-completion/SKILL.md"
+          ],
+          "contractVersion": "1.0.0",
+          "mappingDigest": "5e323359a4728c0798fba99335f3716e5362213c60ff644b84ab6ab88d7cf3af",
+          "workflow": "implementation"
+        }
+      ],
+      "checksum": "0221b59049f5bb2d68d43587b61034ce79acfe031c2f341041a3ee7d0b0b3a88",
+      "declaredVersion": "^7.0.0",
+      "lockedVersion": "7.0.0",
+      "name": "superpowers",
+      "source": "github:obra/superpowers",
+      "workflows": [
+        "discovery",
+        "implementation"
+      ]
+    }
+  ],
+  "rootSkills": [
+    "bmad-design-handoff",
+    "continuity-checkpoint",
+    "continuity-continue",
+    "continuity-recover",
+    "discover-comprehensive",
+    "discover-quick",
+    "discover-research",
+    "discover-thorough",
+    "implement-verify",
+    "implement-work",
+    "knowledge-discover",
+    "knowledge-ingest",
+    "knowledge-publish",
+    "knowledge-query",
+    "knowledge-refresh",
+    "knowledge-setup",
+    "project-bootstrap",
+    "project-operations",
+    "repair-workflow",
+    "review-feature",
+    "review-story",
+    "review-task",
+    "track-amend",
+    "track-breakdown",
+    "track-decompose",
+    "track-enrich",
+    "track-from-design",
+    "track-split",
+    "track-validate"
+  ],
+  "schemaVersion": "1.0",
+  "sourceCommit": "d844975a1c20ff6a6842a0c4159c0d4c84b799d3",
+  "sourceFiles": 566,
+  "testMjsFiles": 82,
+  "validation": {
+    "allOperationsHaveRootSkillFiles": true,
+    "buildExecuted": false,
+    "combinedManifestGraphAcyclic": true,
+    "liveHostChecksExecuted": false,
+    "productionManifestGraphAcyclic": true,
+    "testsExecuted": false
+  },
+  "workflows": {
+    "code-review": {
+      "composition": "one-of",
+      "operations": [
+        "review-task",
+        "review-story",
+        "review-feature"
+      ],
+      "source": "packages/workflows/src/code-review.ts",
+      "version": "1.0.0"
+    },
+    "continuity": {
+      "composition": "one-of",
+      "operations": [
+        "continuity-continue",
+        "continuity-checkpoint",
+        "continuity-recover"
+      ],
+      "source": "packages/workflows/src/continuity.ts",
+      "version": "1.0.0"
+    },
+    "discovery": {
+      "composition": "lead-and-layers",
+      "operations": [
+        "discover-quick",
+        "discover-thorough",
+        "discover-comprehensive",
+        "discover-research"
+      ],
+      "source": "packages/workflows/src/discovery.ts",
+      "version": "1.0.0"
+    },
+    "implementation": {
+      "composition": "content-view",
+      "operations": [
+        "implement-work",
+        "implement-verify"
+      ],
+      "source": "packages/workflows/src/implementation.ts",
+      "version": "1.0.0"
+    },
+    "knowledge": {
+      "composition": "one-of",
+      "operations": [
+        "knowledge-setup",
+        "knowledge-discover",
+        "knowledge-query",
+        "knowledge-refresh",
+        "knowledge-ingest",
+        "knowledge-publish"
+      ],
+      "source": "packages/workflows/src/knowledge.ts",
+      "version": "1.0.0"
+    },
+    "project-tracking": {
+      "composition": "content-view",
+      "operations": [
+        "track-from-design",
+        "track-enrich",
+        "track-validate",
+        "track-decompose",
+        "track-split",
+        "track-breakdown",
+        "track-amend"
+      ],
+      "source": "packages/workflows/src/project-tracking.ts",
+      "version": "1.0.0"
+    }
+  }
+}

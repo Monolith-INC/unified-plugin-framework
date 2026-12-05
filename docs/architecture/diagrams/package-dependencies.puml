@@ -1,0 +1,47 @@
+@startuml
+skinparam shadowing false
+title UPF declared workspace dependencies (AS-IS)
+left to right direction
+component "adapter-claude" as adapter_claude
+component "adapter-codex" as adapter_codex
+component "adapter-cursor" as adapter_cursor
+component "cli" as cli
+component "compiler" as compiler
+component "core" as core
+component "installer" as installer
+component "project" as project
+component "testing" as testing
+component "workflows" as workflows
+adapter_claude --> compiler
+adapter_claude --> core
+adapter_claude ..> testing : dev
+adapter_claude ..> workflows : dev
+adapter_codex --> compiler
+adapter_codex --> core
+adapter_codex --> workflows
+adapter_codex ..> testing : dev
+adapter_cursor --> compiler
+adapter_cursor --> core
+adapter_cursor ..> testing : dev
+adapter_cursor ..> workflows : dev
+cli --> adapter_claude
+cli --> adapter_codex
+cli --> adapter_cursor
+cli --> compiler
+cli --> core
+cli --> installer
+cli --> project
+cli --> workflows
+compiler --> core
+installer --> compiler
+installer --> core
+testing --> compiler
+testing --> core
+workflows --> compiler
+workflows --> core
+legend right
+Solid: production workspace dependency
+Dotted: development workspace dependency
+External packages omitted
+endlegend
+@enduml

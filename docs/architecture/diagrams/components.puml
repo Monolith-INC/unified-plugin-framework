@@ -1,0 +1,42 @@
+@startuml
+skinparam shadowing false
+title UPF components (AS-IS logical)
+component "AI host" as Host
+package "UPF workspace" {
+  component "CLI" as CLI
+  component "Workflow contracts" as WF
+  component "Project operations" as Proj
+  component "Vendor adapters" as Adapters
+  component "Installer" as Install
+  component "Compiler" as Comp
+  component "Portable core" as Core
+}
+component "Independent plugins" as Plugins
+database "Project-local files" as Files
+cloud "Linear" as Linear
+cloud "GitHub release assets" as GitHub
+Host --> CLI : commands
+Host --> WF : assembled skill instructions
+CLI --> WF
+CLI --> Proj
+CLI --> Adapters
+CLI --> Install
+CLI --> Comp
+CLI --> Core
+WF --> Comp
+WF --> Core
+Install --> Comp
+Install --> Core
+Adapters --> Comp
+Adapters --> Core
+Comp --> Core
+WF ..> Plugins : skill bindings
+Proj --> Files
+Proj --> Linear
+Install --> Files
+CLI --> GitHub
+note bottom of WF
+  Testing package omitted here.
+  See package-dependencies for exact edges.
+end note
+@enduml

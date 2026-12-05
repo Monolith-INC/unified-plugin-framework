@@ -23,7 +23,7 @@ All six workflows (including `knowledge-*` entry skills) belong to `unified-plug
 
 ## Install in your project
 
-The complete release contains the framework CLI, its production Node dependencies, and the six pinned workflow plugins (including `monolithic-agent-knowledge-store`). You do not need a framework development checkout, pnpm or separate plugin downloads to use that distribution.
+The complete release contains the framework CLI, its production Node dependencies, and seven pinned workflow plugins, including `monolithic-agent-knowledge-store` and the on-request review walkthrough companion. You do not need a framework development checkout, pnpm or separate plugin downloads to use that distribution.
 
 ### One command
 
@@ -43,7 +43,7 @@ The interactive installer will:
 
 Use **↑/↓** to move, **Space** to check a row, and **Enter** to confirm at least one selection. The **All** row selects every item, and **a** toggles all. Terminals without raw keyboard input show numbered choices. **Ctrl+C** or **Ctrl+D** cancels.
 
-The installer creates its setup plan internally. The release bundles all six dependency plugins.
+The installer creates its setup plan internally. The release bundles all seven pins. Ordinary code review setup can run without the walkthrough companion.
 
 **Release availability:** interactive installation starts with v0.2.2, whose release assets include `install.sh`. v0.2.1 provides the earlier `install.mjs` plan-file entry point. See [releases](https://github.com/Monolith-INC/unified-plugin-framework/releases) for available files.
 
