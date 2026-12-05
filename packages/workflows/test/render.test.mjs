@@ -80,5 +80,7 @@ test("rendered discovery skills require offering fitting BMad paths before start
   assert.match(result.text, /### Shape & Ideate/);
   assert.match(result.text, /bmad-forge-idea/);
   assert.match(result.text, /never report ready while the store is empty/);
-  assert.match(result.text, /query\.py curate/);
+  assert.match(result.text, /node \.upf-tools\/bin\/maks curate/);
+  assert.match(result.text, /node \.upf-tools\/bin\/maks find --project \./);
+  assert.match(result.text, /node \.upf-tools\/bin\/maks fetch --project \./);
 });

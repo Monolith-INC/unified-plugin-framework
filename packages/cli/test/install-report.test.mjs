@@ -156,3 +156,17 @@ test('a planned but unsaved handoff does not claim that first-session work is qu
   assert.doesNotMatch(result.message, /Needs setup in your next session:/);
   assert.match(result.message, /Next: Check the private state directory, then rerun the installer\.$/);
 });
+
+test('a pending Codex journal is reported as continuity and does not hide verified knowledge', () => {
+  const continuity = { step: 'knowledge-server', status: 'action-required', failure: {
+    code: 'continuity-setup-needed', class: 'hand-off', message: 'The project journal is not ready.',
+  } };
+  const result = receipt([{ step: 'knowledge-content', status: 'ready' }], {
+    hosts: [{ ...readyHost('codex'), status: 'action-required', tooling: { steps: [continuity] } }],
+    handoffs: ['continuity-setup'], pendingTasks: '/tmp/test-project-template/.upf-tools/pending-tasks.json',
+  });
+  assert.equal(result.exitCode, 2);
+  assert.match(result.message, /Verified for this project: project knowledge/);
+  assert.match(result.message, /Needs setup in your next session: session continuity/);
+  assert.doesNotMatch(result.message, /project knowledge server/);
+});

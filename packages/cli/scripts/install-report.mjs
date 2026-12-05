@@ -16,6 +16,8 @@ const HOST_CHECKS = Object.freeze(['skills', 'dependencies', 'host-discovery']);
 const labelHost = (host) => HOST_LABELS[host] ?? clean(host);
 const labelStep = (step) => STEP_LABELS[step] ?? clean(step);
 const ready = ({ status }) => status === 'ready';
+const continuityPending = ({ step, failure }) => step === 'knowledge-server' && failure?.code === 'continuity-setup-needed';
+const outcomeLabel = (step) => labelStep(continuityPending(step) ? 'continuity' : step.step);
 const unique = (values) => [...new Set(values)];
 const lineFor = (label, values) => values.length === 0 ? [] : [`${label}: ${values.join(', ')}`];
 const summaryClass = (step) => step.failure?.class ?? 'stop';
@@ -48,7 +50,7 @@ const hostLines = (value) => [
 const projectChecks = (value) => {
   const checks = value.project?.steps ?? [];
   const knowledgeReady = checks.some((step) => step.step === 'knowledge-content' && ready(step))
-    && (value.hosts ?? []).some(({ tooling }) => tooling?.steps?.some((step) => step.step === 'knowledge-server' && ready(step)));
+    && (value.hosts ?? []).some(({ tooling }) => tooling?.steps?.some((step) => step.step === 'knowledge-server' && (ready(step) || continuityPending(step))));
   return [...checks.filter((step) => ['tracker', 'review'].includes(step.step) && ready(step)).map(({ step }) => labelStep(step)),
     ...(knowledgeReady ? ['project knowledge'] : [])];
 };
@@ -61,7 +63,7 @@ const preservedPath = ({ step, failure }) => {
 };
 const detailsFor = (step, handoffFailed) => {
   const failure = step.failure ?? {};
-  const subject = step.host === undefined ? labelStep(step.step) : `${labelHost(step.host)}: ${labelStep(step.step)}`;
+  const subject = step.host === undefined ? outcomeLabel(step) : `${labelHost(step.host)}: ${outcomeLabel(step)}`;
   const path = preservedPath(step);
   const description = [clean(failure.message), ...(path === null ? [] : [`Kept ${path} unchanged.`])].filter(Boolean).join(' ');
   const command = failure.code === 'host-sign-in-needed' ? LOGIN_COMMANDS[step.host] : undefined;
@@ -108,7 +110,7 @@ const finishValue = (value, { strict, version, project, log, bootstrapFailed }) 
       ...(project === undefined ? [] : [`Project: ${clean(basename(project))}`]),
       ...hostLines(value),
       ...lineFor('Verified for this project', projectChecks(value)),
-      ...lineFor('Needs setup in your next session', unique(deferred.map(({ step }) => labelStep(step)))),
+      ...lineFor('Needs setup in your next session', unique(deferred.map(outcomeLabel))),
       ...blockers.map(({ issue }) => `Needs attention: ${issue}`),
       ...diagnosticLines(value, log, project),
       ...actions.map((action) => `Next: ${action}`),

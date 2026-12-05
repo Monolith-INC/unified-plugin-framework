@@ -1,0 +1,65 @@
+import { spawnSync } from "node:child_process";
+import { object } from "@agent-plugins/project";
+
+const launcher = "node .upf-tools/bin/maks";
+const hookCommands = new Set(["orient", "inject", "gate"]);
+const observedReads = new Set(["find", "fetch"]);
+const hintFields = new Set(["query_command", "reminder", "suggested_command"]);
+const upstreamLauncher = /(?:python3\.12 (?:\.monolithic-agent-knowledge-store\/)?scripts\/query\.py|\.monolithic-agent-knowledge-store\/bin\/maks)(?=\s|`|$)/u;
+
+// Read-only Codex can read the store even when Python cannot open any temporary directory.
+// In that case there is no query receipt. The query-first gate still requires a recorded read.
+const readKnowledge = `
+import runpy
+import sys
+import tempfile
+from pathlib import Path
+
+sys.argv = sys.argv[1:]
+script = Path(sys.argv[0])
+sys.path.insert(0, str(script.parent))
+
+try:
+    tempfile.gettempdir()
+except FileNotFoundError:
+    from maks import agent_hooks
+
+    def unrecorded_query(*args, **kwargs):
+        print("Knowledge read only: no writable session scratch directory; query not recorded.", file=sys.stderr)
+
+    agent_hooks.record_observed_query = unrecorded_query
+
+runpy.run_path(str(script), run_name="__main__")
+`;
+
+const projectHint = (value: string): string => value.replace(upstreamLauncher, launcher);
+
+const parseReply = (stdout: string): unknown => {
+  try { return JSON.parse(stdout); }
+  catch { return null; } // Preserve CLI output when it is not a structured hook reply.
+};
+
+const hookOutput = (stdout: string, stderr: string): readonly [string, string] => {
+  const reply = parseReply(stdout);
+  if (!object(reply)) return [stdout, stderr];
+  const fields = Object.fromEntries(Object.entries(reply).map(([key, value]) =>
+    [key, typeof value === "string" && hintFields.has(key) ? projectHint(value) : value]));
+  const suggestion = reply.suggested_command;
+  const block = typeof suggestion === "string" && stderr.startsWith("Blocked: ")
+    ? stderr.replace(suggestion, () => projectHint(suggestion)) : stderr;
+  return [`${JSON.stringify(fields, null, 2)}\n`, block];
+};
+
+/** Run the staged knowledge CLI without writing Python bytecode into plugin source trees. */
+export const runMaks = (python: string, script: string, args: readonly string[]): number => {
+  const subcommand = args[0] ?? "";
+  const pythonArgs = observedReads.has(subcommand) ? ["-B", "-c", readKnowledge, script, ...args] : ["-B", script, ...args];
+  if (!hookCommands.has(subcommand)) return spawnSync(python, pythonArgs, { stdio: "inherit" }).status ?? 1;
+
+  // Adapt only the hook's command hints. Leave snippets, decisions, and exit status intact.
+  const result = spawnSync(python, pythonArgs, { encoding: "utf8", stdio: ["inherit", "pipe", "pipe"] });
+  const [stdout, stderr] = hookOutput(result.stdout ?? "", result.stderr ?? "");
+  process.stdout.write(stdout);
+  process.stderr.write(stderr);
+  return result.status ?? 1;
+};
