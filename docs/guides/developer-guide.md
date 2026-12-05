@@ -1,0 +1,73 @@
+# UPF developer guide
+
+> Developer-facing source-backed guide. Source baseline: `d844975a1c20ff6a6842a0c4159c0d4c84b799d3` (main after AGE-239).
+
+## 1. Setup and working agreements
+
+Clone the repository; use Node.js >=22 and pnpm 10.14.0 as declared in the root package manifest. Follow `AGENTS.md`, including mandatory functional rules, one ticket at a time and scoped Linear work. The existing ticket flow helper is `scripts/dev-hooks/ticket-flow.py`. Use an independent target project to dogfood installation, never this source checkout.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm build
+pnpm typecheck
+pnpm test
+pnpm payloads:verify
+```
+
+See [quality gates](../quality-gates.md) for the authoritative checks and [AS-IS architecture](../architecture/as-is.md) for package responsibilities. During implementation run focused checks; before pushing, follow the full clean-clone verification and review rules in `AGENTS.md`. Do not commit generated vendor payloads or host-specific local config.
+
+## 2. Choose the correct boundary
+
+| Change | Start here |
+| --- | --- |
+| Portable manifest/skills/MCP schema and diagnostics | `packages/core/src/index.ts` |
+| Canonical model, hashes, bundle verification, adapter contract | `packages/compiler/src/index.ts` |
+| Host-specific payload, registration, native question behavior | Relevant `packages/adapter-*` |
+| Installer locking, journaling, rollback | `packages/installer/src/index.ts` |
+| Typed workflow operations, adapter composition, readiness | `packages/workflows/src/` |
+| Project settings/local/Linear operations | `packages/project/src/` |
+| CLI dispatch, acquisition, integration/runtime | `packages/cli/src/` |
+| Shared test fixtures | `packages/testing/`, `fixtures/` |
+
+Keep deterministic transformations pure. Return typed results; isolate effects in explicit boundaries and inject them for tests. Use immutable records and ADTs, exhaustive transitions, lawful aggregations and the project's documented functional style. Do not move provider-specific logic into portable contracts.
+
+## 3. Add or change a workflow
+
+1. Identify existing contract and approved requirement; prefer new provider mapping over changing a stable operation.
+2. Define the `as const` operation list and derived type/version; implement a frozen `WorkflowAdapter<Operation>` with total, non-empty mappings.
+3. Register the adapter in `packages/workflows/src/index.ts`; if adding a workflow, update workflow names in core and relevant manifest/registry checks.
+4. Add/update the matching root `skills/<operation>/SKILL.md` template without hard-coded provider names. Use assembly placeholders and existing protocol. If using content-view, retain original source identity, digest, attribution and exact selected content.
+5. Declare onboarded dependencies in `plugin.json`. Follow existing upgrade-check and source-binding process; do not invent lock checksums or inherit approval across source versions. Shared plugin sources have separate workflow bindings in lock v2.
+6. Add focused contract typechecks, readiness/failure recovery, assembly and binding tests. Run relevant package build/test and existing payload verification. Generated payloads are release artifacts, not committed sources.
+7. Document changes and evidence. Deliberate contract version changes require compatibility review; provider swaps alone must not silently alter the contract.
+
+Reference: [ADR-001](../adr/ADR-001-workflow-adapter-interface.md), `packages/workflows/src/adapter.ts`, `assemble.ts`, `lock.ts`, `release.ts` under that package.
+
+## 4. CLI and plugin development
+
+The existing CLI is exposed as `pnpm agent-plugin` after build. Examples (placeholders need real paths):
+
+```sh
+pnpm agent-plugin validate .
+pnpm agent-plugin inspect .
+pnpm agent-plugin adapter-check discovery --framework . --project /path/to/test-project
+pnpm agent-plugin install --source . --vendor claude --target /path/to/test-project
+```
+
+`adapter-check` needs observed installed/plugin-root facts to pass readiness; an empty test project is not expected to qualify automatically. `upgrade-check` checks candidate plugin roots against the adapter and writes pins; use only approved versions with explicit source evidence. `install --source` is a development-only compilation path. The distribution path acquires verified bundles and keeps installation transactional.
+
+Project operation contract: `packages/project/src/model.ts`, routing through `service.ts`, `settings.ts` and `node.ts`. Avoid direct tracker provider writes from workflow templates. Reuse local/Linear adapters and read back effects before reporting success. `project describe|status|skill-source|setup|request|bootstrap` are existing CLI families; inspect command-specific docs/source before invoking writes.
+
+## 5. Interaction and persistence
+
+`question-channel.ts` supplies existing question/response/capability contracts. `discovery-next.ts` supplies pure state transitions. `packages/cli/src/discovery-runtime.ts` scopes the host runtime to a project; `question-session.ts` implements versioned-by-filename immutable Discovery records. Add real host-shaped tests and actual live evidence for supported continuations. Do not invent native control support or bypass consent. See [TO-BE](../architecture/to-be.md) for approved evolution; its schema/enforcement proposals are not yet implemented.
+
+## 6. Documentation and release
+
+Current docs and ADRs are authoritative within their recorded scope. Use `docs/work-items/` for plans/specifications. Correct source facts, cite paths and label verification evidence. Proposed architecture scripts will enforce dependency boundaries and generated-doc consistency; until implemented, do not list their commands as current CLI capabilities.
+
+The repository's release docs helper traverses README/CHANGELOG links and copies Markdown. Source-only guides/diagrams/JSON need explicit packaging treatment if exposed in public release docs. See [integration notes](../architecture/integration.md). Existing CI, release and provenance mechanisms remain in place.
+
+## 7. Verification boundary
+
+A manifest graph is not proof of actual import purity, a passing build is not a live host check, and a checksum is not proof of authenticated origin. Record what was actually run, source commit, version/platform and any deferred verification. See [verification strategy](../architecture/verification-strategy.md).

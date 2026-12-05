@@ -1,0 +1,13 @@
+{
+  "feature": "AGE-246",
+  "story": "AGE-247",
+  "adr": "docs/work-items/2026-12-05-architecture-reference/adr.md",
+  "specs": ["docs/work-items/2026-12-05-architecture-reference/spec.md"],
+  "plan": "docs/work-items/2026-12-05-architecture-reference/plan.md",
+  "tasks": [
+    {
+      "id": "AGE-248",
+      "requirements": ["FR-001", "FR-002", "FR-003", "NFR-C-001"]
+    }
+  ]
+}

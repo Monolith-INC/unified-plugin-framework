@@ -1,0 +1,20 @@
+@startuml
+skinparam shadowing false
+title Proposed milestone dependency graph
+left to right direction
+rectangle "M1\nArchitecture fitness" as M1
+rectangle "M2\nCodex native handoff delivered" as M2
+rectangle "M3\nDurable continuity" as M3
+rectangle "M4\nDocs-as-Code" as M4
+rectangle "M5\nHost qualification" as M5
+rectangle "M6\nIntegration / release" as M6
+M1 --> M4
+M2 --> M3
+M2 --> M5
+M4 --> M5
+M3 --> M6
+M5 --> M6
+note bottom of M2
+  Qualify additional host surfaces separately.
+end note
+@enduml

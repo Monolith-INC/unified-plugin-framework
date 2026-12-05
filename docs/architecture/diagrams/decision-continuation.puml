@@ -1,0 +1,46 @@
+@startuml
+skinparam shadowing false
+title Native answer and durable continuation (TO-BE)
+actor Human
+participant "Host adapter" as Host
+participant "Project runtime" as Runtime
+participant "Pure question / transition contract" as Core
+database "Immutable local records" as Store
+participant "Protected effect boundary" as Effect
+Runtime -> Store : load current decision
+Runtime -> Core : prepare capable channel
+Core --> Runtime : pending instance and stable keys
+Runtime -> Host : present prepared question
+Host -> Human : native or fallback
+Human --> Host : response or dismissal
+Host -> Runtime : neutral response
+Runtime -> Core : normalize against current pending instance
+alt stale, duplicate, invalid or dismissed
+  Core --> Runtime : ignore / typed recovery
+  Runtime --> Host : recover without protected action
+else valid matching response
+  Core --> Runtime : next state and guidance
+  Runtime -> Store : compare expected version; publish
+  alt lost race / storage error
+    Store --> Runtime : recovery
+  else accepted state
+    Store --> Runtime : success
+    opt authorized protected effect required
+      Runtime -> Store : publish durable claim
+      alt claim won and approval material unchanged
+        Runtime -> Effect : execute with stable operation identity
+        alt outcome confirmed
+          Effect --> Runtime : verified result
+          Runtime -> Store : append completed receipt
+        else ambiguous outcome
+          Runtime -> Store : preserve uncertain receipt
+          Runtime -> Effect : reconcile / read back, never blind replay
+        end
+      else stale material or lost claim
+        Runtime --> Host : re-authorize or recover
+      end
+    end
+    Runtime --> Host : next guidance or recovery
+  end
+end
+@enduml

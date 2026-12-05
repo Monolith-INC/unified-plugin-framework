@@ -1,0 +1,28 @@
+@startuml
+skinparam shadowing false
+title Required architecture gates (TO-BE)
+start
+:Proposed source change;
+:Existing build, tests and conformance;
+if (Current quality gates pass?) then (yes)
+  :Check graph, boundary, contract and functional rules;
+  if (Architecture policy passes?) then (yes)
+    :Regenerate factual docs in memory;
+    if (Committed output matches?) then (yes)
+      :Validate release scope and capability evidence when qualifying;
+      if (Required evidence present?) then (yes)
+        :Eligible for review and merge / release;
+      else (no)
+        :Reject unqualified claim or required gate;
+      endif
+    else (no)
+      :Reject documentation drift;
+    endif
+  else (no)
+    :Reject new policy violation;
+  endif
+else (no)
+  :Reject existing quality gate failure;
+endif
+stop
+@enduml

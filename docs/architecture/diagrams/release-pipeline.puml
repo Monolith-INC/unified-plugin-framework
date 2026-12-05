@@ -1,0 +1,29 @@
+@startuml
+skinparam shadowing false
+title Release and installation (AS-IS logical)
+start
+partition "Release" {
+  :Read portable source, typed adapters and lock;
+  :Assemble skills in temporary source;
+  :Compile canonical model using vendor adapter;
+  :Verify bundle, source and payload digests;
+  :Pack release assets and complete distribution;
+  :Publish checksums and provenance;
+}
+partition "Installation" {
+  :Acquire release distribution / verified bundle;
+  :Validate integrity and setup scope;
+  :Apply transactional installer;
+  if (Verified installation?) then (yes)
+    :Configure / verify selected hosts;
+  else (no)
+    :Rollback or preserve conflict with recovery;
+    stop
+  endif
+}
+partition "Runtime" {
+  :Agent invokes installed skill;
+  :Use recorded project choices and contracts;
+}
+stop
+@enduml
