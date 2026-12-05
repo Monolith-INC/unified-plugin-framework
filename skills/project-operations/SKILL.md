@@ -13,7 +13,7 @@ For a request such as “I want to work on backlog item DAY-002”, use the inst
 
 - `entry-choice`: follow the adapter's returned channel. Let the canvas submit its answer. Wait for the adapter tool to return a native answer. If the adapter returns text, preserve the displayed rows and send the original reply through the same tool with `session` and `response: {channel: 'text', instance, value}`. Use the reported pending instance. If the canvas is unavailable, send `session` and `fallback` with that instance. Keep routing diagnostics and identifiers internal.
 - `selected`: use the recorded mode to load the matching Discovery skill and resume through the same adapter tool using `operation: 'next'` and the saved session. The optional choices are already recorded. After grounding the item, send the event that advances the storyboard before asking delegated questions.
-- `linked-design` or `resume-work`: continue from the current project's linked records and the user's request.
+- `linked-design` or `resume-work`: continue from the current project's verified records and the user's request. When recovery lists competing designs, show their titles and revisions, ask which to use, then submit the item `ref` and chosen `approvedRevision` through the same entry route.
 - `recovery`: follow its guidance and resume from the recorded session.
 
 If the adapter tool is unavailable, use `node .upf-tools/bin/agent-plugin question route <json>` from the project root with the same request. This uses the adapter's CLI transport. Keep the project and session associated with the returned decision. Give the user the next relevant action in plain language.

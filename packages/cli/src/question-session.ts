@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { sha256 } from "@agent-plugins/compiler";
-import type { DiscoveryState } from "@agent-plugins/workflows";
+import { nextDiscovery, type DiscoveryState } from "@agent-plugins/workflows";
 
 import { isDiscoveryEntry, type DiscoveryEntry } from "./discovery-entry-state.js";
 
@@ -109,6 +109,47 @@ export const savedDesign = (project: string, designPath: string): SavedDesign | 
     return undefined;
   }
 };
+export type LocalDesignApproval = {
+  readonly kind: "approved-design";
+  readonly title: string;
+  readonly revision: string;
+  readonly material: string;
+  readonly content?: string;
+};
+
+const approvalFromSession = (project: string, directory: string, ref: string, decode: DecodeState): readonly LocalDesignApproval[] => {
+  try {
+    if (!lstatSync(directory).isDirectory()) return [];
+    const record = readSession(directory, decode)?.record;
+    const state = record === undefined ? undefined : stateOf(record.state);
+    const design = record?.design;
+    if (record?.entry?.step !== "selected" || record.entry.ref !== ref || state?.phase !== "active"
+      || state.node !== "complete" || sha256(state.session) !== basename(directory)
+      || design === undefined || nextDiscovery(state).kind !== "ready" || !verifyDesign(project, record)) return [];
+    const bytes = readFileSync(join(project, design.designPath));
+    const content = bytes.toString("utf8");
+    return `sha256:${sha256(bytes)}` === design.revision
+      ? [{ kind: "approved-design", title: design.designPath, revision: design.revision, material: design.material,
+        ...(bytes.equals(Buffer.from(content, "utf8")) ? { content } : {}) }]
+      : [];
+  } catch {
+    return []; // A missing or damaged record cannot attest to an approval.
+  }
+};
+
+/** Discover already-approved versions without creating a session or publishing to the tracker. */
+export const localDesignApprovals = (project: string, ref: string, decode: DecodeState): readonly LocalDesignApproval[] => {
+  try {
+    const tools = join(realpathSync(project), ".upf-tools");
+    const sessions = join(tools, "discovery-sessions");
+    if (![tools, sessions].every((path) => lstatSync(path).isDirectory())) return [];
+    return readdirSync(sessions).filter((name) => /^[a-f0-9]{64}$/.test(name))
+      .flatMap((name) => approvalFromSession(project, join(sessions, name), ref, decode));
+  } catch {
+    return [];
+  }
+};
+
 export const DESIGN_RECOVERY = "Read the saved project design with question design. Show its link and new revision, then register that revision before requesting approval.";
 export const verifyDesign = (project: string, record: SessionRecord): boolean =>
   record.design === undefined ? stateOf(record.state).revision === undefined

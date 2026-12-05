@@ -19,7 +19,7 @@ const tool = {
     type: 'object', required: ['project'], properties: {
       project: { type: 'string' }, operation: { enum: ['entry', 'next', 'design'] }, ref: { type: 'string' }, title: { type: 'string' }, mode: { type: 'string' },
       session: { type: 'string' }, state: { type: 'object' }, event: { type: 'object' }, path: { type: 'string' }, language: { type: 'string' },
-      fallback: { type: 'string' }, response: { type: 'object' },
+      approvedRevision: { type: 'string' }, fallback: { type: 'string' }, response: { type: 'object' },
     },
   },
 } satisfies Tool;

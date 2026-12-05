@@ -1,0 +1,29 @@
+{
+  "feature": "AGE-240",
+  "story": "AGE-239",
+  "adr": "docs/work-items/2026-12-05-workflow-handoffs/adr.md",
+  "specs": [
+    "docs/work-items/2026-12-05-workflow-handoffs/spec.md"
+  ],
+  "plan": "docs/work-items/2026-12-05-workflow-handoffs/plan.md",
+  "tasks": [
+    {
+      "id": "AGE-241",
+      "requirements": [
+        "FR-001"
+      ]
+    },
+    {
+      "id": "AGE-242",
+      "requirements": [
+        "FR-002"
+      ]
+    },
+    {
+      "id": "AGE-243",
+      "requirements": [
+        "FR-003"
+      ]
+    }
+  ]
+}

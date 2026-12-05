@@ -4,7 +4,7 @@ import { fail, isArtifact, isState, nodeProjectIO, object, operate, text, type A
 import { entryChoice, extrasQuestion, isDiscoveryOperation, modeQuestion, nextDiscovery, normalizeQuestionAnswer,
   type DiscoveryOperation, type DiscoveryState, type QuestionCapabilities, type QuestionResponse } from '@agent-plugins/workflows';
 import { discoveryState, questionResponse } from './question-command.js';
-import { openDiscovery, saveDiscovery, type OpenSession } from './question-session.js';
+import { localDesignApprovals, openDiscovery, saveDiscovery, type LocalDesignApproval, type OpenSession } from './question-session.js';
 import type { DiscoveryEntry } from './discovery-entry-state.js';
 
 export const textEntry: QuestionCapabilities = { native: null, canvas: null, reply: true };
@@ -15,16 +15,30 @@ const readProject = (project: ProjectIO, operation: 'get_work_item' | 'list_arti
   operate(project, { operation, ref, ...(cursor === undefined ? {} : { cursor }) })();
 const lookupError = (reply: Awaited<ReturnType<typeof readProject>>) => reply.ok
   ? recover('Finish project-operations setup and retry this work item in the current project.') : recover(reply.error.recovery);
-const approvedDesign = async (project: ProjectIO, ref: string, seen: readonly string[] = []): Promise<{ readonly kind: 'approved'; readonly artifact: Artifact } | null | ReturnType<typeof recover>> => {
+const linkedApprovals = async (project: ProjectIO, ref: string, found: readonly Artifact[] = [], seen: readonly string[] = []):
+  Promise<readonly Artifact[] | ReturnType<typeof recover>> => {
   const reply = await readProject(project, 'list_artifacts', ref, seen.at(-1));
   if (!reply.ok || reply.value.status !== 'completed') return lookupError(reply);
   const value = reply.value.value;
   if (!object(value) || !Array.isArray(value.items) || !value.items.every(isArtifact)) return recover('The tracker did not return a valid artifact list.');
-  const approved = value.items.find(receipt);
-  if (approved !== undefined) return { kind: 'approved', artifact: approved };
-  if (value.hasMore !== true) return null;
-  return text(value.cursor) && !seen.includes(value.cursor) ? approvedDesign(project, ref, [...seen, value.cursor])
+  const approvals = [...found, ...value.items.filter(receipt)];
+  if (value.hasMore !== true) return approvals;
+  return text(value.cursor) && !seen.includes(value.cursor) ? linkedApprovals(project, ref, approvals, [...seen, value.cursor])
     : recover('The tracker did not return a usable artifact cursor.');
+};
+
+const resolveApproval = (candidates: readonly (Artifact | LocalDesignApproval)[], approvedRevision?: string) => {
+  const distinct = [...new Map(candidates.map((design) => [design.revision, design])).values()]
+    .sort((left, right) => left.revision.localeCompare(right.revision));
+  const [only] = distinct;
+  const chosen = approvedRevision === undefined ? (distinct.length === 1 ? only : undefined)
+    : distinct.find(({ revision }) => revision === approvedRevision);
+  switch (true) {
+    case chosen !== undefined: return { kind: 'approved' as const, artifact: chosen };
+    case approvedRevision === undefined && distinct.length === 0: return null;
+    default: return { ...recover('Ask which approved revision to use, then send the ticket ref and the selected approvedRevision. Only a currently verified revision can continue.'),
+      designs: distinct.map(({ title, revision }) => ({ title, revision })) };
+  }
 };
 
 const entryInstance = (session: string, ordinal: number): string => JSON.stringify([session, 'entry', ordinal]);
@@ -54,14 +68,16 @@ const openNew = (root: string, item: Pick<WorkItem, 'id' | 'title'>, language: s
   return 'kind' in opened ? opened : openMode(opened, item, language, mode, capabilities);
 };
 const workItem = (value: unknown): value is WorkItem => object(value) && text(value.id) && text(value.title) && isState(value.state);
-export const startEntry = async (root: string, ref: string, mode: DiscoveryOperation | undefined, capabilities: QuestionCapabilities) => {
+export const startEntry = async (root: string, ref: string, mode: DiscoveryOperation | undefined, capabilities: QuestionCapabilities, approvedRevision?: string) => {
   const project = nodeProjectIO(root);
   const reply = await readProject(project, 'get_work_item', ref);
   if (!reply.ok || reply.value.status !== 'completed') return lookupError(reply);
   const item = reply.value.value;
   if (!workItem(item)) return recover('The current tracker did not return a usable work item.');
   if (item.state !== 'backlog') return { kind: 'resume-work', ref: item.id, state: item.state } as const;
-  const design = await approvedDesign(project, item.id);
+  const linked = await linkedApprovals(project, item.id);
+  if ('kind' in linked) return linked;
+  const design = resolveApproval([...linked, ...localDesignApprovals(root, item.id, discoveryState)], approvedRevision);
   if (design?.kind === 'recovery') return design;
   if (design?.kind === 'approved') return { kind: 'linked-design', ref: item.id, design: design.artifact } as const;
   return openNew(root, item, reply.value.language, mode, capabilities);
@@ -124,8 +140,9 @@ export const continueEntry = (root: string, session: string, action?: { readonly
 };
 export const entryRequest = (root: string, input: unknown, capabilities = textEntry) => {
   if (!object(input)) return invalid();
-  if (text(input.ref) && input.session === undefined && (input.mode === undefined || isDiscoveryOperation(input.mode)))
-    return startEntry(root, input.ref, input.mode, capabilities);
+  if (text(input.ref) && input.session === undefined && (input.mode === undefined || isDiscoveryOperation(input.mode))
+    && (input.approvedRevision === undefined || text(input.approvedRevision)))
+    return startEntry(root, input.ref, input.mode, capabilities, input.approvedRevision);
   if (input.ref === undefined && input.session === undefined && text(input.title) && isDiscoveryOperation(input.mode))
     return openNew(root, { id: 'idea', title: input.title }, text(input.language) ? input.language : 'en', input.mode, capabilities);
   if (!text(input.session)) return invalid();

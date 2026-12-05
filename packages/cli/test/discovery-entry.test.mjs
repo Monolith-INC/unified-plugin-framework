@@ -50,6 +50,21 @@ test('the current tracker owns the entry and Quick remains a recommendation unti
   assert.deepEqual(question(current, 'next', { session: begun.state.session }).state, accepted.state);
 });
 
+test('ticket entry requires an explicit revision when valid linked approvals disagree', (t) => {
+  const artifact = (content) => ({ kind: 'approved-design', title: content, content,
+    revision: `sha256:${createHash('sha256').update(content).digest('hex')}` });
+  const first = artifact('First approved design');
+  const current = artifact('Revised approved design');
+  const { root } = fixture(t, { ...item, artifacts: [first, current, first] });
+  const conflict = entry(root, { ref: item.id });
+  assert.equal(conflict.kind, 'recovery');
+  assert.deepEqual(new Set(conflict.designs.map(({ revision }) => revision)), new Set([first.revision, current.revision]));
+  const selected = entry(root, { ref: item.id, approvedRevision: current.revision });
+  assert.equal(selected.kind, 'linked-design');
+  assert.equal(selected.design.revision, current.revision);
+  assert.equal(entry(root, { ref: item.id, approvedRevision: 'unverified' }).kind, 'recovery');
+});
+
 test('an explicit approach skips its picker and excludes already required steps', (t) => {
   const { root } = fixture(t, { ...item, artifacts: [{ kind: 'approved-design', title: 'Stale', content: 'changed', revision: 'old' }] });
   const current = entry(root, { ref: item.id, mode: 'discover-thorough' });
@@ -218,6 +233,13 @@ test('canvas approval separates its prompt from its revision-bound material', as
   assert.deepEqual(approval.choice.review, { material: receipt.material, revision: receipt.revision });
   const approved = await submit(canvas, approval, ['complete']);
   assert.equal(approved.state.approvedInstance, approval.choice.instance);
+  assert.equal((await step({ kind: 'pause' })).state.phase, 'paused');
+  const restarted = await call(canvas, 'upf_discovery_entry', { project: root, ref: item.id });
+  assert.equal(restarted.kind, 'linked-design');
+  assert.equal(restarted.design.revision, receipt.revision);
+  assert.equal(restarted.design.content, '# Due dates');
+  writeFileSync(path, '# Changed due date design');
+  assert.equal(entry(root, { ref: item.id }).kind, 'entry-choice');
 });
 
 test('the legacy CLI wrapper preserves native controls and no-reply recovery', async (t) => {
