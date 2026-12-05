@@ -387,22 +387,48 @@ const savePlanAndBootstrap=async(root,project,plan,args,io,finishInstall,log,loc
  const saved=created.ok ? await writeText(project,input,JSON.stringify(planFile(plan),null,2),kept,plan.python) : created;
  return !saved.ok ? stop(saved.error.message) : bootstrap(root,project,input,args,io,finishInstall,log,lock);
 };
+// The bootstrap report must survive environments that drop Node's piped stdout.
+const BOOTSTRAP_CHILD = `
+ import {writeFileSync} from 'node:fs';
+ import {pathToFileURL} from 'node:url';
+ const [,reportPath,entry,...args]=process.argv;
+ process.argv.length=1; // Import the CLI without triggering its direct entry point.
+ const {run,NODE_CLI_IO}=await import(pathToFileURL(entry).href);
+ process.exitCode=await run(args,{
+  ...NODE_CLI_IO,
+  out:report=>writeFileSync(reportPath,report,{mode:0o600,flag:'wx'}),
+ });
+`;
+const REPORT_LIMIT=16*1024*1024;
+const readBootstrapReport=async path=>{
+ const info=await stat(path).catch(()=>null);
+ return info?.isFile() && info.size<=REPORT_LIMIT ? readFile(path,'utf8') : '';
+};
 const bootstrap=async(root,project,input,args,io,finishInstall,log,lock)=>{
- const commandArgs=[join(root,'packages/cli/dist/index.js'),'project','bootstrap','--project',project,'--input',input,'--apply',...(log===null?[]:['--log',log])];
- const result=await runChild(process.execPath,commandArgs,project,io,lock);
- return [0,1,2].includes(result.status) ? bootstrapReport(result.stdout,root,project,result.status,args,io,finishInstall,log)
-  : stop(`Setup stopped before returning a report.${log===null?'':' Log: '+log}`);
+ const scratch=await mkdtemp(join(tmpdir(),'upf-bootstrap-report-'));
+ const reportPath=join(scratch,'report.json');
+ const commandArgs=['--input-type=module','--eval',BOOTSTRAP_CHILD,'--',reportPath,join(root,'packages/cli/dist/index.js'),
+  'project','bootstrap','--project',project,'--input',input,'--apply',...(log===null?[]:['--log',log])];
+ try {
+  const result=await runChild(process.execPath,commandArgs,project,io,lock);
+  return result.signal===null && [0,1,2].includes(result.status)
+   ? bootstrapReport(await readBootstrapReport(reportPath),root,project,result.status,args,io,finishInstall,log)
+   : stop(`Setup stopped before returning a report.${log===null?'':' Log: '+log}`);
+ } finally {
+  await rm(scratch,{recursive:true,force:true});
+ }
 };
 const runChild=(command,arguments_,cwd,io,lock)=>new Promise((resolveResult,rejectResult)=>{
- const child=io.spawn(command,arguments_,{cwd,stdio:['ignore','pipe','pipe'],detached:io.platform!=='win32',env:io.env});
+ const child=io.spawn(command,arguments_,{cwd,stdio:['ignore','ignore','pipe'],detached:io.platform!=='win32',env:io.env});
  const owner=updateLockOwner(lock,value=>({...value,childPid:child.pid}));
- const chunks=[];let size=0;let settled=false;
- const finish=result=>{if(settled)return;settled=true;clearTimeout(timer);resolveResult(result);};
- const timer=setTimeout(()=>{io.killGroup(child.pid,'SIGTERM');setTimeout(()=>io.killGroup(child.pid,'SIGKILL'),5000).unref();finish({status:1,stdout:''});},15*60_000);timer.unref();
- child.stdout.on('data',chunk=>{size+=chunk.length;if(size>16*1024*1024){child.kill('SIGTERM');return finish({status:1,stdout:''});}chunks.push(chunk);});
+ const timer=setTimeout(()=>{
+  io.killGroup(child.pid,'SIGTERM');
+  setTimeout(()=>io.killGroup(child.pid,'SIGKILL'),5000).unref();
+ },15*60_000);
+ timer.unref();
  child.stderr.on('data',chunk=>io.writeStderr(chunk.toString()));
  child.once('error',error=>{clearTimeout(timer);rejectResult(error);});
- child.once('close',async(code,signal)=>{await owner;finish({status:code??1,signal,stdout:Buffer.concat(chunks).toString('utf8')});});
+ child.once('close',async(status,signal)=>{clearTimeout(timer);await owner;resolveResult({status,signal});});
 });
 // Steps an agent completes after installation. A conflict in one of them, or any other unfinished step, means
 // installation itself did not finish and must not read like the routine follow-ups every fresh install reports.
