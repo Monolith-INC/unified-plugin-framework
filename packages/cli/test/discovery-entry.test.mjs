@@ -89,6 +89,10 @@ test('ticket entry requires an explicit revision when valid linked approvals dis
   assert.equal(selected.kind, 'linked-design');
   assert.equal(selected.design.revision, current.revision);
   assert.equal(entry(root, { ref: item.id, approvedRevision: 'unverified' }).kind, 'recovery');
+  const expired = entry(fixture(t).root, { ref: item.id, approvedRevision: current.revision });
+  assert.equal(expired.reason, 'stale-approved-revision');
+  assert.match(expired.instruction, /start Discovery again/);
+  assert.equal(expired.designs, undefined);
 });
 
 test('an explicit approach skips its picker and excludes already required steps', (t) => {

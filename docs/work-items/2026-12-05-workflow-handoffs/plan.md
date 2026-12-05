@@ -8,6 +8,8 @@
 2. AGE-242. Separate core readiness and optional rendering. Offer the walkthrough once when review completes. [FR-002](adr.md#fr-002) Test core and companion checks, generated review steps, and local rendering using non-GitHub review evidence.
 3. AGE-243. Use project language when presenting entry choices. [FR-003](adr.md#fr-003) Exercise CLI and a connected host using the same recorded choices for each language.
 
+4. AGE-244. Preserve the walkthrough decision across sessions and give actionable recovery for expired approvals and unavailable companion sources. [FR-001](adr.md#fr-001) · [FR-002](adr.md#fr-002) Verify the decision across CLI processes and cover both recovery paths.
+
 ## Verification and rollout
 
 Review and close each task in order. Verify the integration on the branch, run the full project checks, merge through its pull request, and refresh main in the regular checkout. If a regression ships, revert the pull request and keep project records.

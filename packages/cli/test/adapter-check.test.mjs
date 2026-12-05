@@ -169,6 +169,14 @@ test("core review is ready without the optional canvas, while its check requires
   assert.equal(JSON.parse(pinned.stdout).pluginRoot, canvas);
 });
 
+test("a broken release inventory reports how to recover the bundled companion", () => {
+  const root = frameworkPinning(fakeToolkit(TOOLKIT_SKILLS));
+  writeJson(join(root, "distribution.json"), { format: "upf-distribution/1", plugins: [] });
+  const result = check(["--project", project(), "--companion", "pr-review-canvas"], root);
+  assert.equal(result.exitCode, 1);
+  assert.match(JSON.parse(result.stderr).recovery.message, /Reinstall a verified complete release/);
+});
+
 test("adapter-check rejects a changed canvas asset under its published version", () => {
   const toolkit = fakeToolkit(TOOLKIT_SKILLS);
   const candidate = fakeCanvas();

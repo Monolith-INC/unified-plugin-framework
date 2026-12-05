@@ -92,7 +92,9 @@ test("completed postflight offers the companion once and renders only accepted p
   assert.match(readiness, /Available:.*review-story-preflight.*review-story-postflight/);
   assert.doesNotMatch(readiness, /pr-review-canvas/);
   assert.match(companion, /offer the walkthrough once/);
-  assert.match(companion, /already accepted or declined/);
+  assert.match(companion, /review-walkthrough offer/);
+  assert.match(companion, /review-walkthrough answer/);
+  assert.match(companion, /Honor saved answers across sessions/);
   assert.match(companion, /node \.upf-tools\/bin\/agent-plugin adapter-check code-review --companion pr-review-canvas/);
   assert.match(companion, /get_pull_request_diff/);
   assert.match(companion, /files\.json/);

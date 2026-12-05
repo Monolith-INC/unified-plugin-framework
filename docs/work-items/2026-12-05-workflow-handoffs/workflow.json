@@ -24,6 +24,13 @@
       "requirements": [
         "FR-003"
       ]
+    },
+    {
+      "id": "AGE-244",
+      "requirements": [
+        "FR-001",
+        "FR-002"
+      ]
     }
   ]
 }

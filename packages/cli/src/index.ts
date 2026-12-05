@@ -20,6 +20,7 @@ import {
 import type { Diagnostic } from "@agent-plugins/core";
 import { installVendorBundle } from "@agent-plugins/installer";
 
+import { runReviewWalkthrough } from "./review-walkthrough.js";
 import { runBmadDesignHandoff } from "./bmad-design-handoff.js";
 import { NODE_ADAPTER_CHECK_IO, runAdapterCheck } from "./adapter-check.js";
 import { bundleResolver, type BundleSource, type ResolvedBundle } from "./bundle-source.js";
@@ -50,6 +51,8 @@ Commands:
                                     Check candidate plugin versions against the adapter and pin them
   project describe|status|skill-source|setup|request|bootstrap
                                     Use project operations or plan/apply accepted tooling setup
+  review-walkthrough offer|answer <json>
+                                    Save the walkthrough decision for a reviewed pull request
   design-handoff record|inspect|select|finish
                                     Save and resume a BMAD visual design handoff
   question route <json>             Dispatch a Discovery operation through the host adapter
@@ -103,6 +106,8 @@ export function run(argv: readonly string[], io: CliIo = NODE_CLI_IO): number | 
         default: return serveEntryHost(io.cwd(), true, questionKnowledge(launcher, io.cwd(), process.execPath)); // fp-allow: no-ambient-effect -- CLI process boundary
       }
     }
+    case "review-walkthrough":
+      return runReviewWalkthrough(rest, io);
     case "design-handoff":
       return runBmadDesignHandoff(rest, io);
     case "project":

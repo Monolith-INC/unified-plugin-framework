@@ -36,7 +36,12 @@ const resolveApproval = (candidates: readonly (Artifact | LocalDesignApproval)[]
   switch (true) {
     case chosen !== undefined: return { kind: 'approved' as const, artifact: chosen };
     case approvedRevision === undefined && distinct.length === 0: return null;
-    default: return { ...recover('Ask which approved revision to use, then send the ticket ref and the selected approvedRevision. Only a currently verified revision can continue.'),
+    case distinct.length === 0: return { ...recover('The selected approval is no longer valid. Reopen the ticket without an approvedRevision to start Discovery again.'),
+      reason: 'stale-approved-revision' as const };
+    default: return { ...recover(approvedRevision === undefined
+      ? 'Ask which approved revision to use, then send the ticket ref and the selected approvedRevision.'
+      : 'The selected approval is no longer valid. Show the remaining verified revisions and ask which one to use.'),
+      ...(approvedRevision === undefined ? {} : { reason: 'stale-approved-revision' as const }),
       designs: distinct.map(({ title, revision }) => ({ title, revision })) };
   }
 };

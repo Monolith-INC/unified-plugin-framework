@@ -26,7 +26,7 @@ The skills in `skills/` are templates: they hold the contract and name no plugin
 
 ### On-request walkthrough
 
-After story postflight, the agent offers an interactive HTML walkthrough once for the same pull request. If you accept, the agent verifies the pinned [PR Review Canvas](https://github.com/Monolith-INC/pr-review-canvas) assets and renders the review locally using evidence from the configured provider. Ordinary review setup requires only the review toolkit and shared project knowledge. Complete distributions include the companion for on-demand use. Comment posting still requires its own confirmation.
+After story postflight, the agent offers an interactive HTML walkthrough once for the same pull request. A project-local receipt preserves that decision across chats. If you accept, the agent verifies the pinned [PR Review Canvas](https://github.com/Monolith-INC/pr-review-canvas) assets and renders the review locally using evidence from the configured provider. Ordinary review setup requires only the review toolkit and shared project knowledge. Complete distributions include the companion for on-demand use. Comment posting still requires its own confirmation.
 
 ## Readiness and recovery
 

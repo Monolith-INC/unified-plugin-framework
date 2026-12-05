@@ -24,6 +24,7 @@ import {
 } from "./plugin-facts.js";
 import { corePluginRoots, rootPluginName, sourcesFor } from "./dependency-sources.js";
 import { bundledRoots } from "./distribution.js";
+import { ok, type Result } from "@agent-plugins/project";
 import { NODE_PLUGIN_FACTS_IO } from "./plugin-reader.js";
 import { FRAMEWORK_ROOT } from "./tooling-host.js";
 
@@ -183,19 +184,21 @@ const report = (io: AdapterCheckIo, adapter: WorkflowAdapter<string>, readiness:
   }
 };
 
-const companionRoots = (io: AdapterCheckIo, request: CheckRequest, scope: { readonly companion: string }): readonly PluginRootArg[] => {
+const companionRoots = (io: AdapterCheckIo, request: CheckRequest, scope: { readonly companion: string }): Result<readonly PluginRootArg[]> => {
   const { adapter, framework, project, pluginRoots } = request;
   const explicit = pluginRoots.filter((root) => rootPluginName(io, root) === scope.companion);
   const staged = withStagedPluginRoots(io, project, [scope.companion], explicit);
-  if (staged.length > 0) return staged;
+  if (staged.length > 0) return ok(staged);
   const sources = sourcesFor(io, framework, [adapter.workflow], [], scope);
-  const bundled = sources.ok ? bundledRoots(framework, sources.value) : null;
-  return bundled?.ok === true ? bundled.value : [];
+  return sources.ok ? bundledRoots(framework, sources.value) ?? ok([]) : sources;
 };
 
 const checkCompanion = (io: AdapterCheckIo, request: CheckRequest, companion: string): number => {
   const scope: BindingScope = { companion };
-  const roots = companionRoots(io, request, scope);
+  const found = companionRoots(io, request, scope);
+  if (!found.ok) return report(io, request.adapter, { status: "not-ready", step: "installed", reason: found.error.message,
+    recovery: { action: "ask-user", message: found.error.recovery } });
+  const roots = found.value;
   const binding = gatherBinding(io, request.adapter, request.framework, roots);
   if (binding.kind === "config-error") return configError(io, binding.problems);
   const readiness = checkCompanionReadiness({ ...binding.facts, scope });
