@@ -4,7 +4,7 @@ import { fail, isArtifact, isState, nodeProjectIO, object, operate, text, type A
 import { entryChoice, extrasQuestion, isDiscoveryOperation, modeQuestion, nextDiscovery, normalizeQuestionAnswer,
   type DiscoveryOperation, type DiscoveryState, type QuestionCapabilities, type QuestionResponse } from '@agent-plugins/workflows';
 import { discoveryState, questionResponse } from './question-command.js';
-import { openDiscovery, saveDiscovery, type OpenSession } from './question-session.js';
+import { localDesignApprovals, openDiscovery, saveDiscovery, type LocalDesignApproval, type OpenSession } from './question-session.js';
 import type { DiscoveryEntry } from './discovery-entry-state.js';
 
 export const textEntry: QuestionCapabilities = { native: null, canvas: null, reply: true };
@@ -15,16 +15,35 @@ const readProject = (project: ProjectIO, operation: 'get_work_item' | 'list_arti
   operate(project, { operation, ref, ...(cursor === undefined ? {} : { cursor }) })();
 const lookupError = (reply: Awaited<ReturnType<typeof readProject>>) => reply.ok
   ? recover('Finish project-operations setup and retry this work item in the current project.') : recover(reply.error.recovery);
-const approvedDesign = async (project: ProjectIO, ref: string, seen: readonly string[] = []): Promise<{ readonly kind: 'approved'; readonly artifact: Artifact } | null | ReturnType<typeof recover>> => {
+const linkedApprovals = async (project: ProjectIO, ref: string, found: readonly Artifact[] = [], seen: readonly string[] = []):
+  Promise<readonly Artifact[] | ReturnType<typeof recover>> => {
   const reply = await readProject(project, 'list_artifacts', ref, seen.at(-1));
   if (!reply.ok || reply.value.status !== 'completed') return lookupError(reply);
   const value = reply.value.value;
   if (!object(value) || !Array.isArray(value.items) || !value.items.every(isArtifact)) return recover('The tracker did not return a valid artifact list.');
-  const approved = value.items.find(receipt);
-  if (approved !== undefined) return { kind: 'approved', artifact: approved };
-  if (value.hasMore !== true) return null;
-  return text(value.cursor) && !seen.includes(value.cursor) ? approvedDesign(project, ref, [...seen, value.cursor])
+  const approvals = [...found, ...value.items.filter(receipt)];
+  if (value.hasMore !== true) return approvals;
+  return text(value.cursor) && !seen.includes(value.cursor) ? linkedApprovals(project, ref, approvals, [...seen, value.cursor])
     : recover('The tracker did not return a usable artifact cursor.');
+};
+
+const resolveApproval = (candidates: readonly (Artifact | LocalDesignApproval)[], approvedRevision?: string) => {
+  const distinct = [...new Map(candidates.map((design) => [design.revision, design])).values()]
+    .sort((left, right) => left.revision.localeCompare(right.revision));
+  const [only] = distinct;
+  const chosen = approvedRevision === undefined ? (distinct.length === 1 ? only : undefined)
+    : distinct.find(({ revision }) => revision === approvedRevision);
+  switch (true) {
+    case chosen !== undefined: return { kind: 'approved' as const, artifact: chosen };
+    case approvedRevision === undefined && distinct.length === 0: return null;
+    case distinct.length === 0: return { ...recover('The selected approval is no longer valid. Reopen the ticket without an approvedRevision to start Discovery again.'),
+      reason: 'stale-approved-revision' as const };
+    default: return { ...recover(approvedRevision === undefined
+      ? 'Ask which approved revision to use, then send the ticket ref and the selected approvedRevision.'
+      : 'The selected approval is no longer valid. Show the remaining verified revisions and ask which one to use.'),
+      ...(approvedRevision === undefined ? {} : { reason: 'stale-approved-revision' as const }),
+      designs: distinct.map(({ title, revision }) => ({ title, revision })) };
+  }
 };
 
 const entryInstance = (session: string, ordinal: number): string => JSON.stringify([session, 'entry', ordinal]);
@@ -37,7 +56,7 @@ const save = (opened: OpenSession, entry: DiscoveryEntry, state = opened.record.
 };
 const extras = (opened: OpenSession, base: ReturnType<typeof scope>, mode: DiscoveryOperation, capabilities: QuestionCapabilities) => {
   const state = opened.record.state;
-  const question = extrasQuestion(mode);
+  const question = extrasQuestion(mode, base.language);
   const decision = state.phase === 'paused' || question === null ? null : entryChoice(question, entryInstance(state.session, base.ordinal), capabilities);
   return decision === null ? recover('The Discovery extras decision could not be prepared.') : save(opened, { ...base, step: 'extras', mode, decision });
 };
@@ -45,7 +64,7 @@ const openMode = (opened: OpenSession, item: Pick<WorkItem, 'id' | 'title'>, lan
   const base = { ref: item.id, title: item.title, language, ordinal: 0 };
   const state = opened.record.state;
   if (mode !== undefined) return extras(opened, base, mode, capabilities);
-  const decision = state.phase === 'paused' ? null : entryChoice(modeQuestion(item.id, item.title), entryInstance(state.session, 0), capabilities);
+  const decision = state.phase === 'paused' ? null : entryChoice(modeQuestion(item.id, item.title, language), entryInstance(state.session, 0), capabilities);
   return decision === null ? recover('The Discovery approach decision could not be prepared.') : save(opened, { ...base, step: 'mode', decision });
 };
 const openNew = (root: string, item: Pick<WorkItem, 'id' | 'title'>, language: string, mode: DiscoveryOperation | undefined, capabilities: QuestionCapabilities) => {
@@ -54,14 +73,16 @@ const openNew = (root: string, item: Pick<WorkItem, 'id' | 'title'>, language: s
   return 'kind' in opened ? opened : openMode(opened, item, language, mode, capabilities);
 };
 const workItem = (value: unknown): value is WorkItem => object(value) && text(value.id) && text(value.title) && isState(value.state);
-export const startEntry = async (root: string, ref: string, mode: DiscoveryOperation | undefined, capabilities: QuestionCapabilities) => {
+export const startEntry = async (root: string, ref: string, mode: DiscoveryOperation | undefined, capabilities: QuestionCapabilities, approvedRevision?: string) => {
   const project = nodeProjectIO(root);
   const reply = await readProject(project, 'get_work_item', ref);
   if (!reply.ok || reply.value.status !== 'completed') return lookupError(reply);
   const item = reply.value.value;
   if (!workItem(item)) return recover('The current tracker did not return a usable work item.');
   if (item.state !== 'backlog') return { kind: 'resume-work', ref: item.id, state: item.state } as const;
-  const design = await approvedDesign(project, item.id);
+  const linked = await linkedApprovals(project, item.id);
+  if ('kind' in linked) return linked;
+  const design = resolveApproval([...linked, ...localDesignApprovals(root, item.id, discoveryState)], approvedRevision);
   if (design?.kind === 'recovery') return design;
   if (design?.kind === 'approved') return { kind: 'linked-design', ref: item.id, design: design.artifact } as const;
   return openNew(root, item, reply.value.language, mode, capabilities);
@@ -122,12 +143,20 @@ export const continueEntry = (root: string, session: string, action?: { readonly
   if (entry === undefined) return recover('Use question entry to start a work item from the current project.');
   return action === undefined ? viewEntry(state, entry) : 'response' in action ? answered(opened, entry, action.response) : fallback(opened, entry, action.fallback);
 };
+const projectLanguage = (root: string, fallback: string): Promise<string> =>
+  operate(nodeProjectIO(root), null)().then((reply) =>
+    reply.ok && reply.value.status === 'completed' ? reply.value.language : fallback);
+
 export const entryRequest = (root: string, input: unknown, capabilities = textEntry) => {
   if (!object(input)) return invalid();
-  if (text(input.ref) && input.session === undefined && (input.mode === undefined || isDiscoveryOperation(input.mode)))
-    return startEntry(root, input.ref, input.mode, capabilities);
-  if (input.ref === undefined && input.session === undefined && text(input.title) && isDiscoveryOperation(input.mode))
-    return openNew(root, { id: 'idea', title: input.title }, text(input.language) ? input.language : 'en', input.mode, capabilities);
+  if (text(input.ref) && input.session === undefined && (input.mode === undefined || isDiscoveryOperation(input.mode))
+    && (input.approvedRevision === undefined || text(input.approvedRevision)))
+    return startEntry(root, input.ref, input.mode, capabilities, input.approvedRevision);
+  if (input.ref === undefined && input.session === undefined && text(input.title) && isDiscoveryOperation(input.mode)) {
+    const { title, mode, language } = input;
+    return projectLanguage(root, text(language) ? language : 'en').then((selected) =>
+      openNew(root, { id: 'idea', title }, selected, mode, capabilities));
+  }
   if (!text(input.session)) return invalid();
   if (questionResponse(input.response) && (input.response.channel === 'text' || input.response.channel === 'dismissed'))
     return continueEntry(root, input.session, { response: input.response });

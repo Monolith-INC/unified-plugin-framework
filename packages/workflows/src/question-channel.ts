@@ -65,7 +65,7 @@ const numberedRows = (context: DecisionContext): readonly NumberedQuestionRow[] 
     ? displayedKeys.map((key) => ({ key, label: key === context.acceptKey ? question.acceptLabel : question.declineLabel }))
     : displayedKeys.flatMap((key) => question.options.filter((option) => option.key === key));
   const skip = question.kind === 'several' && context.allowNone === true && context.numberedNone === true;
-  return numberedQuestionRows(options, question.kind !== 'confirm', skip ? continueLabelFor(question) : undefined);
+  return numberedQuestionRows(options, question.kind !== 'confirm', skip ? continueLabelFor(question) : undefined, question.language);
 };
 
 const withChannel = (context: DecisionContext, channel: QuestionChannel, displayedKeys: readonly string[]): PreparedQuestion => {

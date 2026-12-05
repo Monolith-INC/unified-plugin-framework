@@ -119,10 +119,11 @@ test("a failed or crashed fetch is reported and leaves no partial checkout", asy
 
 test("a fresh project without plugin roots reports its dependencies as missing, to be fetched", async () => {
   const project = mkdtempSync(join(tmpdir(), "upf-fresh-"));
-  const input = { host: "codex", python: "python3.12", workflows: ["code-review"], pluginRoots: [],
+  const input = { host: "codex", python: "python3.12", workflows: ["code-review"], pluginRoots: [`pr-review-canvas@0.0.3=${join(project, "removed")}`],
     knowledge: { knowledgeRoot: "knowledge", documentMode: "shared", docsRoot: "docs", vaultRoot: "docs" } };
   const observed = await nodeToolingIO(project, input, { claudeState: join(project, '.claude.json') }).inspect("dependencies")();
   assert.equal(observed.ok, true, JSON.stringify(observed));
   assert.equal(observed.value.status, "missing");
   assert.match(observed.value.recovery, /monolithic-code-review-toolkit/);
+  assert.doesNotMatch(observed.value.recovery, /pr-review-canvas/);
 });

@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { collect, fail, ok, type Result } from "@agent-plugins/project";
-import { adapterPlugins, findWorkflow, LOCK_FILE, pinMatches, type OnboardedLock, type WorkflowAdapter } from "@agent-plugins/workflows";
+import { adapterPlugins, findWorkflow, LOCK_FILE, pinMatches, type BindingScope, type OnboardedLock, type WorkflowAdapter } from "@agent-plugins/workflows";
 import type { OnboardedPlugin } from "@agent-plugins/core";
 import { gatherBinding, lockFrom, type PluginFactsIo, type PluginRootArg } from "./plugin-facts.js";
 
@@ -33,15 +33,22 @@ export const parseSource = (plugin: string, version: string, declared: string): 
 };
 
 /** The onboarded plugins the selected workflows need, each once. */
-export const selectedPlugins = (workflows: readonly string[]): readonly string[] => [...new Set(workflows.flatMap((name) => {
+export const selectedPlugins = (workflows: readonly string[], scope: BindingScope = "all"): readonly string[] => [...new Set(workflows.flatMap((name) => {
   const adapter = findWorkflow(name);
-  return adapter === undefined ? [] : adapterPlugins(adapter);
+  return adapter === undefined ? [] : adapterPlugins(adapter, scope);
 }))];
 
 /** The plugin a root provides: the name given, else its own manifest's; `undefined` when neither says. */
 export const rootPluginName = (io: PluginFactsIo, root: PluginRootArg): string | undefined => {
   const read = root.name === undefined ? io.readPlugin(root.path) : undefined;
   return root.name ?? (read?.ok === true ? read.value.name : undefined);
+};
+
+/** Roots used only for on-request companions do not participate in core setup and readiness. */
+export const corePluginRoots = (io: PluginFactsIo, workflows: readonly string[], roots: readonly PluginRootArg[]): readonly PluginRootArg[] => {
+  const required = selectedPlugins(workflows, "core");
+  const optional = new Set(selectedPlugins(workflows).filter((name) => !required.includes(name)));
+  return optional.size === 0 ? roots : roots.filter((root) => !optional.has(rootPluginName(io, root) ?? ""));
 };
 
 const unfetchable = (plugin: string): Result<never> => fail("dependency-source", `${plugin} has no fetchable pinned source.`,
@@ -70,12 +77,12 @@ const explicitPlugins = (io: PluginFactsIo, roots: readonly PluginRootArg[]): Re
 
 /** The fetch plan for a framework and its selected workflows, read through `io`. */
 export const sourcesFor = (io: PluginFactsIo, framework: string, workflows: readonly string[],
-  roots: readonly PluginRootArg[]): Result<readonly DependencySource[]> => {
+  roots: readonly PluginRootArg[], scope: BindingScope = "all"): Result<readonly DependencySource[]> => {
   const lock = lockFrom(io, framework);
-  const explicit = explicitPlugins(io, roots);
+  const explicit = explicitPlugins(io, scope === "core" ? corePluginRoots(io, workflows, roots) : roots);
   return lock.kind === "config-error" ? fail("dependency-source", lock.problems.join(" "), `Restore a valid ${LOCK_FILE} beside the framework manifest.`)
     : !explicit.ok ? explicit
-      : plannedSources(io.inspectPlugin(framework).onboardedPlugins ?? [], lock.facts, selectedPlugins(workflows), explicit.value);
+      : plannedSources(io.inspectPlugin(framework).onboardedPlugins ?? [], lock.facts, selectedPlugins(workflows, scope), explicit.value);
 };
 
 /** A source's cached checkout, keyed by plugin and pinned version. */

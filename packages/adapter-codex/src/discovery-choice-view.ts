@@ -73,7 +73,7 @@ export const choiceHtml = `<!doctype html>
       input.value = key;
       if (customOption) input.dataset.customOption = 'true';
       const texts = node('span');
-      texts.append(node('strong', label + (recommended ? ' · Recommended' : '')));
+      texts.append(node('strong', label + (recommended ? ' · ' + (choice.recommendedLabel || 'Recommended') : '')));
       if (description) texts.append(node('small', description));
       row.append(input, texts);
       return row;

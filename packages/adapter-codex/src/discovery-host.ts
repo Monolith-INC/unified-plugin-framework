@@ -19,7 +19,7 @@ const tool = {
     type: 'object', required: ['project'], properties: {
       project: { type: 'string' }, operation: { enum: ['entry', 'next', 'design'] }, ref: { type: 'string' }, title: { type: 'string' }, mode: { type: 'string' },
       session: { type: 'string' }, state: { type: 'object' }, event: { type: 'object' }, path: { type: 'string' }, language: { type: 'string' },
-      fallback: { type: 'string' }, response: { type: 'object' },
+      approvedRevision: { type: 'string' }, fallback: { type: 'string' }, response: { type: 'object' },
     },
   },
 } satisfies Tool;
@@ -109,7 +109,8 @@ const nativeDelivery = async (dispatch: (message: DiscoveryMessage) => Promise<D
   const { state, decision } = delivery;
   if (decision?.kind !== 'native' || state === undefined) return delivery;
   const session = sessionId(state);
-  const port = codexQuestionPort((form, requestSignal) => server.elicitInput(form, { signal: requestSignal }), labels);
+  const port = codexQuestionPort((form, requestSignal) => server.elicitInput(form, { signal: requestSignal }),
+    decision.question.language === undefined ? labels : formLabels({ language: decision.question.language }) ?? formLabels({}));
   const timeout = AbortSignal.timeout(timeoutMs);
   const response = await port.ask(decision, AbortSignal.any([signal, timeout]))();
   if (response === null || response.channel === 'dismissed') {

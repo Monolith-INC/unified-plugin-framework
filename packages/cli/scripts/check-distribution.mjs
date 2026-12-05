@@ -293,10 +293,18 @@ const skill=join(project,'.upf-tools/plugins/superpowers/source/skills/brainstor
 const original=await readFile(skill,'utf8');await writeFile(skill,`${original}\nchanged`);
 assert.equal((await host.stageDependencies(project,plan,denied)).ok,false,'staged drift cannot be accepted by its marker');
 await writeFile(skill,original);
-const file=join(root,'dependencies',`${plugin.plugin}@${plugin.version}`,canvasAssembler.path);
-await writeFile(file,'tampered');
-assert.equal((await host.pendingSources(project,plan)).ok,false);
-assert.equal((await host.stageDependencies(project,plan,denied)).ok,false);
+const companionRoot=join(root,'dependencies',`${plugin.plugin}@${plugin.version}`);
+const checkCompanion=()=>spawnSync(process.execPath,[join(root,'packages/cli/dist/index.js'),
+ 'adapter-check','code-review','--project',project,'--companion',plugin.plugin],{encoding:'utf8'});
+const readyCompanion=checkCompanion();
+assert.equal(readyCompanion.status,0,readyCompanion.stderr);
+assert.equal(JSON.parse(readyCompanion.stdout).pluginRoot,companionRoot);
+await writeFile(join(companionRoot,canvasAssembler.path),'tampered');
+assert.equal((await host.pendingSources(project,plan)).ok,true,'an optional renderer cannot block core setup');
+assert.equal((await host.stageDependencies(project,plan,denied)).ok,true,'core setup does not stage the optional renderer');
+const brokenCompanion=checkCompanion();
+assert.equal(brokenCompanion.status,1,brokenCompanion.stderr);
+assert.match(JSON.parse(brokenCompanion.stderr).recovery.message,/Reinstall a verified complete release/);
 await rename(join(root,'distribution.json'),join(root,'distribution.hidden'));
 assert.equal((await host.pendingSources(project,plan)).ok,false);
 process.stdout.write(`Artifact install, CLI, both payloads for every setup host, all declared dependencies, re-entry and drift refusal passed: ${project}\n`);

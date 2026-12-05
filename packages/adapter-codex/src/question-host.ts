@@ -24,14 +24,18 @@ const selected = (pending: Pending, keys: readonly string[], custom?: string): N
 });
 const dismissed = (pending: Pending): QuestionResponse => ({ instance: pending.instance, channel: 'dismissed' });
 
-const choiceForm = (pending: Pending, labels: FormLabels, options: readonly { readonly key?: string; readonly label: string }[]): ElicitRequestFormParams => ({
+const entryOptionTitle = (pending: Pending, option: { readonly label: string; readonly description?: string } | undefined, key: string): string =>
+  pending.question.language !== undefined && option?.description !== undefined
+    ? `${option.label} — ${option.description}` : option?.label ?? key;
+
+const choiceForm = (pending: Pending, labels: FormLabels, options: readonly { readonly key?: string; readonly label: string; readonly description?: string }[]): ElicitRequestFormParams => ({
   mode: 'form', message: pending.question.explanation,
   requestedSchema: {
     type: 'object',
     properties: {
       choice: {
         type: 'string', title: labels.answer, oneOf: [
-          ...pending.displayedKeys.map((key) => ({ const: optionId(key), title: options.find((option) => option.key === key)?.label ?? key })),
+          ...pending.displayedKeys.map((key) => ({ const: optionId(key), title: entryOptionTitle(pending, options.find((option) => option.key === key), key) })),
           { const: other, title: labels.other },
         ],
       },

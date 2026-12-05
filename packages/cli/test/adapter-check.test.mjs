@@ -157,12 +157,34 @@ test("adapter-check refuses two plugin roots that provide the same plugin", () =
   assert.match(result.stderr, /More than one --plugin-root provides monolithic-code-review-toolkit/);
 });
 
+test("core review is ready without the optional canvas, while its check requires the pin", () => {
+  const toolkit = fakeToolkit(TOOLKIT_SKILLS);
+  const root = frameworkPinning(toolkit, canvas);
+  const args = ["--plugin-root", toolkit, "--project", project()];
+  assert.equal(check(args, root).exitCode, 0);
+  assert.equal(check([...args, "--plugin-root", `pr-review-canvas@0.0.3=${join(canvas, "removed")}`], root).exitCode, 0);
+  assert.equal(check([...args, "--companion", "pr-review-canvas"], root).exitCode, 1);
+  const pinned = check([...args, "--companion", "pr-review-canvas", "--plugin-root", canvas], root);
+  assert.equal(pinned.exitCode, 0);
+  assert.equal(JSON.parse(pinned.stdout).pluginRoot, canvas);
+});
+
+test("a broken release inventory reports how to recover the bundled companion", () => {
+  const root = frameworkPinning(fakeToolkit(TOOLKIT_SKILLS));
+  writeJson(join(root, "distribution.json"), { format: "upf-distribution/1", plugins: [] });
+  const result = check(["--project", project(), "--companion", "pr-review-canvas"], root);
+  assert.equal(result.exitCode, 1);
+  assert.match(JSON.parse(result.stderr).recovery.message, /Reinstall a verified complete release/);
+});
+
 test("adapter-check rejects a changed canvas asset under its published version", () => {
   const toolkit = fakeToolkit(TOOLKIT_SKILLS);
   const candidate = fakeCanvas();
   const root = frameworkPinning(toolkit, candidate);
   writeJson(join(candidate, "skills/pr-review-canvas/renderer.js"), "different renderer");
-  const result = check(["--plugin-root", toolkit, "--plugin-root", candidate, "--project", project()], root);
+  const args = ["--plugin-root", toolkit, "--plugin-root", candidate, "--project", project()];
+  assert.equal(check(args, root).exitCode, 0);
+  const result = check([...args, "--companion", "pr-review-canvas"], root);
   assert.equal(result.exitCode, 1);
   const report = JSON.parse(result.stderr);
   assert.equal(report.step, "installed");

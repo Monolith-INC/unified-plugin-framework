@@ -7,11 +7,11 @@ import test from 'node:test';
 import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { cli, discoveryTestProject, latestDiscoveryRecord, waitForForm } from './discovery-test-project.mjs';
 const item = { id: 'DAY-002', title: 'Add due dates', description: 'Clarify before planning.', kind: 'feature', state: 'backlog', parent: '', url: '', artifacts: [] };
-const fixture = (t, target = item) => {
+const fixture = (t, target = item, language = 'en') => {
   const project = discoveryTestProject(t, 'upf-entry-');
   const { root } = project;
   mkdirSync(join(root, '.unified-plugin-framework'));
-  writeFileSync(join(root, '.unified-plugin-framework.json'), JSON.stringify({ language: 'en', artifactsPath: 'docs/work-items', tracker: { adapter: 'local', values: {} } }));
+  writeFileSync(join(root, '.unified-plugin-framework.json'), JSON.stringify({ language, artifactsPath: 'docs/work-items', tracker: { adapter: 'local', values: {} } }));
   writeFileSync(join(root, '.unified-plugin-framework', 'items.json'), JSON.stringify([target]));
   return project;
 };
@@ -48,6 +48,51 @@ test('the current tracker owns the entry and Quick remains a recommendation unti
   assert.deepEqual(accepted.state.work, { mode: 'discover-quick', selected: [], results: [] });
   assert.equal(textAnswer(current, extras, skip).kind, 'ignored');
   assert.deepEqual(question(current, 'next', { session: begun.state.session }).state, accepted.state);
+});
+
+test('Discovery preserves localized entry choices across the project CLI and connected host', async (t) => {
+  const cases = [
+    ['en', 'Quick Discovery', 'Explore the experience', 'Continue without extra steps'],
+    ['pt-BR', 'Exploração rápida', 'Explorar a experiência', 'Continuar sem etapas extras'],
+  ];
+  await Promise.all(cases.map(async ([language, quick, ux, skip]) => {
+    const { root, connect } = fixture(t, item, language);
+    const client = await connect(appExtension);
+    const begun = entry(root, { ref: item.id });
+    const app = await call(client, 'upf_discovery_entry', { project: root, ref: item.id });
+    assert.equal(app.choice.options[0].label, quick);
+    assert.equal(app.choice.options[0].key, 'discover-quick');
+    assert.equal(app.choice.options[0].description, begun.entry.decision.question.options[0].description);
+    const extras = await submit(client, app, ['discover-quick']);
+    const saved = textAnswer(root, begun, '1');
+    const option = extras.choice.options.find(({ key }) => key === 'bmad-ux');
+    assert.equal(option.label, ux);
+    assert.equal(option.description, saved.entry.decision.question.options.find(({ key }) => key === 'bmad-ux').description);
+    assert.equal(extras.choice.skipLabel, skip);
+    assert.equal(entry(root, { title: 'Idea', mode: 'discover-quick' }).entry.decision.question.continueLabel, skip);
+    const fallback = entry(root, { session: app.state.session, fallback: extras.choice.instance });
+    assert.equal(fallback.entry.decision.numbered.find(({ kind }) => kind === 'none').label, skip);
+    assert.deepEqual(textAnswer(root, fallback, position(fallback, ({ kind }) => kind === 'none')).state.work.selected, []);
+  }));
+});
+
+test('ticket entry requires an explicit revision when valid linked approvals disagree', (t) => {
+  const artifact = (content) => ({ kind: 'approved-design', title: content, content,
+    revision: `sha256:${createHash('sha256').update(content).digest('hex')}` });
+  const first = artifact('First approved design');
+  const current = artifact('Revised approved design');
+  const { root } = fixture(t, { ...item, artifacts: [first, current, first] });
+  const conflict = entry(root, { ref: item.id });
+  assert.equal(conflict.kind, 'recovery');
+  assert.deepEqual(new Set(conflict.designs.map(({ revision }) => revision)), new Set([first.revision, current.revision]));
+  const selected = entry(root, { ref: item.id, approvedRevision: current.revision });
+  assert.equal(selected.kind, 'linked-design');
+  assert.equal(selected.design.revision, current.revision);
+  assert.equal(entry(root, { ref: item.id, approvedRevision: 'unverified' }).kind, 'recovery');
+  const expired = entry(fixture(t).root, { ref: item.id, approvedRevision: current.revision });
+  assert.equal(expired.reason, 'stale-approved-revision');
+  assert.match(expired.instruction, /start Discovery again/);
+  assert.equal(expired.designs, undefined);
 });
 
 test('an explicit approach skips its picker and excludes already required steps', (t) => {
@@ -218,6 +263,13 @@ test('canvas approval separates its prompt from its revision-bound material', as
   assert.deepEqual(approval.choice.review, { material: receipt.material, revision: receipt.revision });
   const approved = await submit(canvas, approval, ['complete']);
   assert.equal(approved.state.approvedInstance, approval.choice.instance);
+  assert.equal((await step({ kind: 'pause' })).state.phase, 'paused');
+  const restarted = await call(canvas, 'upf_discovery_entry', { project: root, ref: item.id });
+  assert.equal(restarted.kind, 'linked-design');
+  assert.equal(restarted.design.revision, receipt.revision);
+  assert.equal(restarted.design.content, '# Due dates');
+  writeFileSync(path, '# Changed due date design');
+  assert.equal(entry(root, { ref: item.id }).kind, 'entry-choice');
 });
 
 test('the legacy CLI wrapper preserves native controls and no-reply recovery', async (t) => {

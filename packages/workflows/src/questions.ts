@@ -37,7 +37,10 @@ export interface ConfirmQuestion {
 }
 
 /** Closed union of fixed-answer session questions; open-ended questions stay typed and are not modelled here. */
-export type Question = SingleQuestion | SeveralQuestion | ConfirmQuestion;
+export type Question = (SingleQuestion | SeveralQuestion | ConfirmQuestion) & { readonly language?: string };
+
+export const brazilianPortuguese = (language: string | undefined): boolean =>
+  /^(?:pt|pt-br)$/iu.test(language?.trim() ?? "");
 
 /** A group of at most `maxPerGroup` options for hosts with per-question option limits. */
 export interface OptionGroup {
@@ -149,8 +152,8 @@ export const orderRecommendedFirst = (options: readonly QuestionOption[]): reado
   ...options.filter((option) => option.recommended !== true),
 ];
 
-const formatOptionLabel = (option: QuestionOption): string =>
-  `${option.recommended === true ? `${option.label} (Recommended)` : option.label}${option.description === undefined ? "" : ` — ${option.description}`}`;
+const formatOptionLabel = (option: QuestionOption, recommended = "Recommended"): string =>
+  `${option.recommended === true ? `${option.label} (${recommended})` : option.label}${option.description === undefined ? "" : ` — ${option.description}`}`;
 
 const renderGroupedNative = (groups: readonly OptionGroup[]): readonly string[] =>
   groups.flatMap((group) => [
@@ -201,12 +204,12 @@ export type NumberedQuestionRow =
   | { readonly number: number; readonly label: string; readonly kind: "choice"; readonly key?: string }
   | { readonly number: number; readonly label: string; readonly kind: "none" | "other" };
 
-export const numberedQuestionRows = (options: readonly QuestionOption[], other: boolean, continueLabel?: string): readonly NumberedQuestionRow[] => [
+export const numberedQuestionRows = (options: readonly QuestionOption[], other: boolean, continueLabel?: string, language?: string): readonly NumberedQuestionRow[] => [
   ...options.map((option, index): NumberedQuestionRow => ({
-    number: index + 1, label: formatOptionLabel(option), kind: "choice", ...(option.key === undefined ? {} : { key: option.key }),
+    number: index + 1, label: formatOptionLabel(option, brazilianPortuguese(language) ? "Recomendado" : "Recommended"), kind: "choice", ...(option.key === undefined ? {} : { key: option.key }),
   })),
   ...(continueLabel === undefined ? [] : [{ number: options.length + 1, label: continueLabel, kind: "none" as const }]),
-  ...(other ? [{ number: options.length + (continueLabel === undefined ? 1 : 2), label: "Other (type your own answer)", kind: "other" as const }] : []),
+  ...(other ? [{ number: options.length + (continueLabel === undefined ? 1 : 2), label: brazilianPortuguese(language) ? "Outra opção (digite sua resposta)" : "Other (type your own answer)", kind: "other" as const }] : []),
 ];
 export const continueLabelFor = (question: SeveralQuestion): string => question.continueLabel ?? "Continue without extra steps";
 
@@ -215,7 +218,7 @@ export const renderNumberedFallback = (question: Question): string => {
   switch (question.kind) {
     case "single": {
       const ordered = orderRecommendedFirst(question.options);
-      const rows = numberedQuestionRows(ordered, true);
+      const rows = numberedQuestionRows(ordered, true, undefined, question.language);
       const otherIndex = rows.length;
       return [
         question.explanation,
@@ -227,7 +230,7 @@ export const renderNumberedFallback = (question: Question): string => {
     }
     case "several": {
       const ordered = orderRecommendedFirst(question.options);
-      const rows = numberedQuestionRows(ordered, true, question.allowNone ? continueLabelFor(question) : undefined);
+      const rows = numberedQuestionRows(ordered, true, question.allowNone ? continueLabelFor(question) : undefined, question.language);
       return [
         question.explanation,
         "",
