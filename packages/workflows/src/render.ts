@@ -2,6 +2,7 @@ import {
   PROJECT_KNOWLEDGE_DISCOVER,
   PROJECT_KNOWLEDGE_SETUP,
   projectSkillName,
+  type CatalogSkillRef,
   type NonEmpty,
   type PluginKnowledgeStore,
   type PluginSkillRef,
@@ -83,8 +84,12 @@ const sameEntry = (x: PluginSkillRef) => (y: PluginSkillRef): boolean =>
   x.plugin === y.plugin && x.skill === y.skill && x.use === y.use;
 
 /** The catalog entries this operation does not already use, each with its own `use`. */
-const offeredCatalog = (adapter: WorkflowAdapter<string>, served: readonly PluginSkillRef[]): readonly PluginSkillRef[] =>
-  adapter.catalog.filter((entry) => !served.some(sameEntry(entry)));
+const offeredCatalog = (
+  adapter: WorkflowAdapter<string>,
+  operation: string,
+  served: readonly PluginSkillRef[],
+): readonly CatalogSkillRef<string>[] => adapter.catalog.filter((entry) =>
+  (entry.onRequestFor === undefined || entry.onRequestFor === operation) && !served.some(sameEntry(entry)));
 
 const groupedCatalogLines = (qualify: Qualify, offered: readonly PluginSkillRef[], discovery: boolean): readonly string[] => {
   const groups = groupOptions(
@@ -102,7 +107,7 @@ const groupedCatalogLines = (qualify: Qualify, offered: readonly PluginSkillRef[
   ]);
 };
 
-const catalogBlock = (qualify: Qualify, offered: readonly PluginSkillRef[], discovery: boolean): string => {
+const offeredCatalogBlock = (qualify: Qualify, offered: readonly PluginSkillRef[], discovery: boolean): string => {
   const hasGroups = offered.some((ref) => ref.group !== undefined);
   return offered.length === 0
     ? ""
@@ -116,6 +121,22 @@ const catalogBlock = (qualify: Qualify, offered: readonly PluginSkillRef[], disc
       ]
         .join("\n")
         .trimEnd();
+};
+
+const catalogBlock = (qualify: Qualify, catalog: readonly CatalogSkillRef<string>[], discovery: boolean): string => {
+  const offered = catalog.filter((entry) => entry.onRequestFor === undefined);
+  const onRequest = catalog.filter((entry) => entry.onRequestFor !== undefined);
+  return [
+    offeredCatalogBlock(qualify, offered, discovery),
+    ...(onRequest.length === 0 ? [] : [[
+      "## On-request companions",
+      "",
+      "Run these only on explicit request. Skip them and do not offer them proactively otherwise.",
+      "Check availability only after the requested companion's stage conditions are met. If it is missing, explain how to restore it without blocking the main workflow.",
+      "",
+      ...listed(qualify, onRequest),
+    ].join("\n")]),
+  ].filter(Boolean).join("\n\n");
 };
 
 /** The skills to look for: every one the operation runs, plus one offered skill of each other required plugin. */
@@ -199,15 +220,17 @@ type Inputs = {
   readonly adapter: WorkflowAdapter<string>;
   readonly operation: string;
   readonly served: NonEmpty<PluginSkillRef>;
-  readonly offered: readonly PluginSkillRef[];
+  readonly offered: readonly CatalogSkillRef<string>[];
   readonly pins: readonly PluginPin[];
 };
 
 const sections = ({ adapter, operation, served, offered, pins }: Inputs): ReadonlyMap<string, string> => {
   const qualify = qualifiedBy(adapter);
+  const checked = checkedSkills(served, offered.filter((entry) => entry.onRequestFor === undefined));
+  const readinessPlugins = uniquePlugins(checked);
   return new Map([
     ["generated", generated(adapter, operation)],
-    ["readiness", readiness(adapter, qualify, checkedSkills(served, offered), pins)],
+    ["readiness", readiness(adapter, qualify, checked, pins.filter(({ plugin }) => readinessPlugins.includes(plugin)))],
     ["delegate", delegate(adapter, qualify, served)],
     ["catalog", catalogBlock(qualify, offered, adapter.workflow === "discovery")],
     ...(adapter.protocol === undefined ? [] : [["protocol", adapter.protocol] as const]),
@@ -243,8 +266,8 @@ const templateProblem = (template: string, inputs: Inputs, known: ReadonlyMap<st
 /** Fills a skill template from the adapter's mapping for one operation and the framework's lock. Pure. */
 export const renderSkill = (template: string, adapter: WorkflowAdapter<string>, operation: string, lock: OnboardedLock): Rendered => {
   const served = (adapter.fulfil as Readonly<Record<string, NonEmpty<PluginSkillRef> | undefined>>)[operation];
-  const offered = served === undefined ? [] : offeredCatalog(adapter, served);
-  // Every plugin a session may use is required: the operation's and the catalog's, each installed and pinned.
+  const offered = served === undefined ? [] : offeredCatalog(adapter, operation, served);
+  // Every plugin a session may use needs a release pin, including on-request companions.
   const required = served === undefined ? [] : uniquePlugins([...served, ...offered]);
   const pins = required.flatMap((plugin) => pinFor(lock, plugin, adapter.workflow) ?? []);
   const unpinned = required.filter((plugin) => pinFor(lock, plugin, adapter.workflow) === undefined);

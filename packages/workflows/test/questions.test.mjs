@@ -185,9 +185,15 @@ test("checkQuestionWording passes clean plain-language questions and flags defec
 test("ask-user version recoveries carry a clean structured single-choice Question", () => {
   const result = checkAdapterReadiness({
     adapter: reviewToolkitAdapter,
-    onboarded: [{ name: "monolithic-code-review-toolkit", version: "^0.6.0", source: "github:x/y", adapter: "code-review" }],
+    onboarded: [
+      { name: "monolithic-code-review-toolkit", version: "^0.6.0", source: "github:x/y", adapter: "code-review" },
+      { name: "pr-review-canvas", version: "0.0.3", source: "local:pr-review-canvas", adapter: "code-review" },
+    ],
     lock,
-    installed: new Map([["monolithic-code-review-toolkit", { version: "0.7.0", checksum: "abc", skills: ["review-task", "review-story-preflight", "review-story-postflight", "review-feature", "review-setup"] }]]),
+    installed: new Map([
+      ["monolithic-code-review-toolkit", { version: "0.7.0", checksum: "abc", skills: ["review-task", "review-story-preflight", "review-story-postflight", "review-feature", "review-setup"] }],
+      ["pr-review-canvas", { version: "0.0.3", checksum: lock.plugins.find(({ plugin }) => plugin === "pr-review-canvas").checksum, skills: ["pr-review-canvas"] }],
+    ]),
     projectStore: "/repo/Project_Knowledge",
     pluginStores: new Map(),
   });

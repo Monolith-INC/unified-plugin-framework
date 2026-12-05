@@ -27,8 +27,21 @@ export const reviewToolkitAdapter: CodeReviewAdapter = Object.freeze({
     ] as const),
     "review-feature": Object.freeze([toolkit("review-feature")] as const),
   }),
-  catalog: Object.freeze([]),
-  bareSkillPlugins: Object.freeze([]),
+  catalog: Object.freeze([
+    Object.freeze({
+      plugin: "pr-review-canvas",
+      skill: "pr-review-canvas",
+      onRequestFor: "review-story",
+      files: Object.freeze([
+        "skills/pr-review-canvas/assemble.py",
+        "skills/pr-review-canvas/renderer.js",
+        "skills/pr-review-canvas/styles.css",
+        "skills/pr-review-canvas/template.html",
+      ]),
+      use: "Only after postflight completes for an open GitHub pull request, and only when the user explicitly requests an interactive HTML walkthrough, invoke this skill with the same pull request. Keep the walkthrough separate from findings and comment posting.",
+    } as const),
+  ]),
+  bareSkillPlugins: Object.freeze(["pr-review-canvas"]),
   knowledgeStores: Object.freeze([
     Object.freeze({ plugin: TOOLKIT, file: ".monolithic-code-review/sources.json", key: ["knowledge", "root"] as const, setup: "review-setup" }),
   ]),
