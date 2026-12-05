@@ -109,7 +109,8 @@ const nativeDelivery = async (dispatch: (message: DiscoveryMessage) => Promise<D
   const { state, decision } = delivery;
   if (decision?.kind !== 'native' || state === undefined) return delivery;
   const session = sessionId(state);
-  const port = codexQuestionPort((form, requestSignal) => server.elicitInput(form, { signal: requestSignal }), labels);
+  const port = codexQuestionPort((form, requestSignal) => server.elicitInput(form, { signal: requestSignal }),
+    decision.question.language === undefined ? labels : formLabels({ language: decision.question.language }) ?? formLabels({}));
   const timeout = AbortSignal.timeout(timeoutMs);
   const response = await port.ask(decision, AbortSignal.any([signal, timeout]))();
   if (response === null || response.channel === 'dismissed') {

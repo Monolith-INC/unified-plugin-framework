@@ -1,6 +1,6 @@
 import { brainstormingDiscoveryAdapter, DISCOVERY_OPERATIONS, discoveryLayerKey, type DiscoveryOperation } from './discovery.js';
 import { prepareRenderedQuestion, type QuestionCapabilities } from './question-channel.js';
-import type { Question } from './questions.js';
+import { brazilianPortuguese, type Question } from './questions.js';
 import type { PendingChoice } from './presentation/blueprints/choice.js';
 
 const approaches = Object.freeze({
@@ -10,12 +10,21 @@ const approaches = Object.freeze({
   'discover-research': { label: 'Research first', description: 'Gather evidence for uncertain decisions before writing the design.' },
 });
 
+const approachesPtBr = {
+  'discover-quick': { label: 'Exploração rápida', description: 'Resolva as decisões em aberto e escreva um esboço curto do produto.' },
+  'discover-thorough': { label: 'Exploração detalhada', description: 'Questione as suposições e procure lacunas e casos extremos no projeto.' },
+  'discover-comprehensive': { label: 'Exploração abrangente', description: 'Compare várias perspectivas e escreva um resumo do produto ou seus requisitos.' },
+  'discover-research': { label: 'Pesquisar primeiro', description: 'Reúna evidências antes de decidir os pontos em aberto do projeto.' },
+} as const;
+
 export const isDiscoveryOperation = (value: unknown): value is DiscoveryOperation => DISCOVERY_OPERATIONS.some((mode) => value === mode);
-const approachOption = (key: DiscoveryOperation) => ({ key, ...approaches[key] });
-export const modeQuestion = (ref: string, title: string): Question => {
+const approachOption = (key: DiscoveryOperation, ptBr: boolean) => ({ key, ...approaches[key], ...(ptBr ? approachesPtBr[key] : {}) });
+export const modeQuestion = (ref: string, title: string, language = 'en'): Question => {
+  const ptBr = brazilianPortuguese(language);
   const [first, ...rest] = DISCOVERY_OPERATIONS;
-  return { kind: 'single', explanation: `${ref} — ${title}. How would you like to explore this item?`, allowOther: true,
-    options: [approachOption(first), ...rest.map(approachOption)] };
+  const prompt = ptBr ? 'Como você quer explorar este item?' : 'How would you like to explore this item?';
+  return { kind: 'single', language: ptBr ? 'pt-BR' : 'en', explanation: `${ref} — ${title}. ${prompt}`, allowOther: true,
+    options: [approachOption(first, ptBr), ...rest.map((key) => approachOption(key, ptBr))] };
 };
 
 const labels: Readonly<Record<string, string>> = Object.freeze({
@@ -26,13 +35,32 @@ const labels: Readonly<Record<string, string>> = Object.freeze({
   'bmad-review:verification-gap': 'Check the evidence', 'bmad-product-brief': 'Write a product brief', 'bmad-prd': 'Write formal requirements',
 });
 
-export const extrasQuestion = (mode: DiscoveryOperation): Question | null => {
+const extrasPtBr: Readonly<Record<string, { readonly label: string; readonly description: string }>> = {
+  'bmad-brainstorming': { label: 'Gerar mais ideias', description: 'Amplie as opções com técnicas de criação de ideias.' },
+  'bmad-spec': { label: 'Escrever uma especificação curta', description: 'Resuma o projeto em uma especificação que oriente as próximas etapas.' },
+  'bmad-ux': { label: 'Explorar a experiência', description: 'Descreva a aparência do produto e como ele se comporta.' },
+  'bmad-advanced-elicitation': { label: 'Questionar uma decisão', description: 'Durante a conversa, examine as suposições e imagine o que pode dar errado antes de fechar uma decisão.' },
+  'bmad-party-mode': { label: 'Comparar várias perspectivas', description: 'Durante a conversa, traga outros pontos de vista para a questão mais difícil.' },
+  'bmad-deep-recon': { label: 'Pesquisar questões em aberto', description: 'Pesquise as decisões pendentes e mostre as fontes antes de pedir uma escolha.' },
+  'bmad-forge-idea': { label: 'Testar a ideia', description: 'Antes de escrever o projeto, teste a ideia até ser possível decidir se vale a pena seguir.' },
+  'bmad-prfaq': { label: 'Partir das necessidades do cliente', description: 'Antes de escrever o projeto, redija o anúncio e responda às perguntas difíceis do ponto de vista do cliente.' },
+  'bmad-review:adversarial+edge-case-hunter': { label: 'Revisar lacunas e casos extremos', description: 'Depois de escrever o projeto, procure problemas e revise o documento junto com a pessoa responsável.' },
+  'bmad-review:verification-gap': { label: 'Verificar as evidências', description: 'Depois de escrever o projeto, confira se cada afirmação importante cita uma fonte.' },
+  'bmad-product-brief': { label: 'Escrever um resumo do produto', description: 'Depois de escrever o projeto, prepare um resumo se esse nível de detalhe for suficiente.' },
+  'bmad-prd': { label: 'Escrever requisitos formais', description: 'Depois de escrever o projeto, prepare um documento de requisitos quando o trabalho precisar de mais detalhe.' },
+};
+
+export const extrasQuestion = (mode: DiscoveryOperation, language = 'en'): Question | null => {
+  const ptBr = brazilianPortuguese(language);
   const [first, ...rest] = brainstormingDiscoveryAdapter.catalog.filter((ref) => !brainstormingDiscoveryAdapter.fulfil[mode].includes(ref))
-    .map((ref) => ({ key: discoveryLayerKey(ref), label: labels[discoveryLayerKey(ref)] ?? ref.skill,
-      ...(ref.use === undefined ? {} : { description: ref.use }) }));
+    .map((ref) => {
+      const key = discoveryLayerKey(ref);
+      return { key, label: labels[key] ?? ref.skill, ...(ref.use === undefined ? {} : { description: ref.use }), ...(ptBr ? extrasPtBr[key] : {}) };
+    });
+  const prompt = ptBr ? 'Quer incluir alguma etapa de exploração?' : 'Add any discovery steps?';
   return first === undefined ? null : {
-    kind: 'several', explanation: `${approaches[mode].label}. Add any discovery steps?`, allowOther: true,
-    allowNone: true, continueLabel: 'Continue without extra steps', options: [first, ...rest],
+    kind: 'several', language: ptBr ? 'pt-BR' : 'en', explanation: `${approachOption(mode, ptBr).label}. ${prompt}`, allowOther: true,
+    allowNone: true, continueLabel: ptBr ? 'Continuar sem etapas extras' : 'Continue without extra steps', options: [first, ...rest],
   };
 };
 

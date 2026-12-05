@@ -7,11 +7,11 @@ import test from 'node:test';
 import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { cli, discoveryTestProject, latestDiscoveryRecord, waitForForm } from './discovery-test-project.mjs';
 const item = { id: 'DAY-002', title: 'Add due dates', description: 'Clarify before planning.', kind: 'feature', state: 'backlog', parent: '', url: '', artifacts: [] };
-const fixture = (t, target = item) => {
+const fixture = (t, target = item, language = 'en') => {
   const project = discoveryTestProject(t, 'upf-entry-');
   const { root } = project;
   mkdirSync(join(root, '.unified-plugin-framework'));
-  writeFileSync(join(root, '.unified-plugin-framework.json'), JSON.stringify({ language: 'en', artifactsPath: 'docs/work-items', tracker: { adapter: 'local', values: {} } }));
+  writeFileSync(join(root, '.unified-plugin-framework.json'), JSON.stringify({ language, artifactsPath: 'docs/work-items', tracker: { adapter: 'local', values: {} } }));
   writeFileSync(join(root, '.unified-plugin-framework', 'items.json'), JSON.stringify([target]));
   return project;
 };
@@ -48,6 +48,32 @@ test('the current tracker owns the entry and Quick remains a recommendation unti
   assert.deepEqual(accepted.state.work, { mode: 'discover-quick', selected: [], results: [] });
   assert.equal(textAnswer(current, extras, skip).kind, 'ignored');
   assert.deepEqual(question(current, 'next', { session: begun.state.session }).state, accepted.state);
+});
+
+test('Discovery preserves localized entry choices across the project CLI and connected host', async (t) => {
+  const cases = [
+    ['en', 'Quick Discovery', 'Explore the experience', 'Continue without extra steps'],
+    ['pt-BR', 'Exploração rápida', 'Explorar a experiência', 'Continuar sem etapas extras'],
+  ];
+  await Promise.all(cases.map(async ([language, quick, ux, skip]) => {
+    const { root, connect } = fixture(t, item, language);
+    const client = await connect(appExtension);
+    const begun = entry(root, { ref: item.id });
+    const app = await call(client, 'upf_discovery_entry', { project: root, ref: item.id });
+    assert.equal(app.choice.options[0].label, quick);
+    assert.equal(app.choice.options[0].key, 'discover-quick');
+    assert.equal(app.choice.options[0].description, begun.entry.decision.question.options[0].description);
+    const extras = await submit(client, app, ['discover-quick']);
+    const saved = textAnswer(root, begun, '1');
+    const option = extras.choice.options.find(({ key }) => key === 'bmad-ux');
+    assert.equal(option.label, ux);
+    assert.equal(option.description, saved.entry.decision.question.options.find(({ key }) => key === 'bmad-ux').description);
+    assert.equal(extras.choice.skipLabel, skip);
+    assert.equal(entry(root, { title: 'Idea', mode: 'discover-quick' }).entry.decision.question.continueLabel, skip);
+    const fallback = entry(root, { session: app.state.session, fallback: extras.choice.instance });
+    assert.equal(fallback.entry.decision.numbered.find(({ kind }) => kind === 'none').label, skip);
+    assert.deepEqual(textAnswer(root, fallback, position(fallback, ({ kind }) => kind === 'none')).state.work.selected, []);
+  }));
 });
 
 test('ticket entry requires an explicit revision when valid linked approvals disagree', (t) => {

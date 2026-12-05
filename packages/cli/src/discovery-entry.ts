@@ -51,7 +51,7 @@ const save = (opened: OpenSession, entry: DiscoveryEntry, state = opened.record.
 };
 const extras = (opened: OpenSession, base: ReturnType<typeof scope>, mode: DiscoveryOperation, capabilities: QuestionCapabilities) => {
   const state = opened.record.state;
-  const question = extrasQuestion(mode);
+  const question = extrasQuestion(mode, base.language);
   const decision = state.phase === 'paused' || question === null ? null : entryChoice(question, entryInstance(state.session, base.ordinal), capabilities);
   return decision === null ? recover('The Discovery extras decision could not be prepared.') : save(opened, { ...base, step: 'extras', mode, decision });
 };
@@ -59,7 +59,7 @@ const openMode = (opened: OpenSession, item: Pick<WorkItem, 'id' | 'title'>, lan
   const base = { ref: item.id, title: item.title, language, ordinal: 0 };
   const state = opened.record.state;
   if (mode !== undefined) return extras(opened, base, mode, capabilities);
-  const decision = state.phase === 'paused' ? null : entryChoice(modeQuestion(item.id, item.title), entryInstance(state.session, 0), capabilities);
+  const decision = state.phase === 'paused' ? null : entryChoice(modeQuestion(item.id, item.title, language), entryInstance(state.session, 0), capabilities);
   return decision === null ? recover('The Discovery approach decision could not be prepared.') : save(opened, { ...base, step: 'mode', decision });
 };
 const openNew = (root: string, item: Pick<WorkItem, 'id' | 'title'>, language: string, mode: DiscoveryOperation | undefined, capabilities: QuestionCapabilities) => {
@@ -138,13 +138,20 @@ export const continueEntry = (root: string, session: string, action?: { readonly
   if (entry === undefined) return recover('Use question entry to start a work item from the current project.');
   return action === undefined ? viewEntry(state, entry) : 'response' in action ? answered(opened, entry, action.response) : fallback(opened, entry, action.fallback);
 };
+const projectLanguage = (root: string, fallback: string): Promise<string> =>
+  operate(nodeProjectIO(root), null)().then((reply) =>
+    reply.ok && reply.value.status === 'completed' ? reply.value.language : fallback);
+
 export const entryRequest = (root: string, input: unknown, capabilities = textEntry) => {
   if (!object(input)) return invalid();
   if (text(input.ref) && input.session === undefined && (input.mode === undefined || isDiscoveryOperation(input.mode))
     && (input.approvedRevision === undefined || text(input.approvedRevision)))
     return startEntry(root, input.ref, input.mode, capabilities, input.approvedRevision);
-  if (input.ref === undefined && input.session === undefined && text(input.title) && isDiscoveryOperation(input.mode))
-    return openNew(root, { id: 'idea', title: input.title }, text(input.language) ? input.language : 'en', input.mode, capabilities);
+  if (input.ref === undefined && input.session === undefined && text(input.title) && isDiscoveryOperation(input.mode)) {
+    const { title, mode, language } = input;
+    return projectLanguage(root, text(language) ? language : 'en').then((selected) =>
+      openNew(root, { id: 'idea', title }, selected, mode, capabilities));
+  }
   if (!text(input.session)) return invalid();
   if (questionResponse(input.response) && (input.response.channel === 'text' || input.response.channel === 'dismissed'))
     return continueEntry(root, input.session, { response: input.response });

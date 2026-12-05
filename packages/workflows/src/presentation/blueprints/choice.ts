@@ -1,3 +1,4 @@
+import { brazilianPortuguese } from '../../questions.js';
 import type { PreparedQuestion } from '../../question-channel.js';
 
 export type PendingChoice = Extract<PreparedQuestion, { readonly continuation: unknown }>;
@@ -24,6 +25,7 @@ export interface ChoiceView {
   readonly customLabel: string | null;
   readonly continueLabel: string;
   readonly skipLabel: string | null;
+  readonly recommendedLabel?: string;
 }
 
 /** Rendering is a host effect. Answer normalization and persistence remain in the workflow. */
@@ -33,6 +35,9 @@ export interface ChoiceCanvasPort<A> {
 
 export const bindChoice = (decision: PendingChoice): ChoiceView | null => {
   const { question, continuation, instance, displayedKeys } = decision;
+  const ptBr = brazilianPortuguese(question.language);
+  const singleSubmit = ptBr ? 'Continuar' : 'Continue';
+  const multipleSubmit = ptBr ? 'Continuar com as etapas selecionadas' : 'Continue with selected steps';
   const slots: ChoiceSlots = {
     title: question.explanation,
     options: question.kind === 'confirm' ? displayedKeys.map((key) => ({ key,
@@ -40,14 +45,15 @@ export const bindChoice = (decision: PendingChoice): ChoiceView | null => {
       : displayedKeys.flatMap((key) => question.options.filter((option) => option.key === key)
       .map(({ label, description, recommended }) => ({ key, label, ...(description === undefined ? {} : { description }),
         ...(recommended === undefined ? {} : { recommended }) }))),
-    'custom-label': question.kind === 'confirm' ? null : 'Describe another option',
-    'continue-label': question.kind === 'several' ? 'Continue with selected steps' : 'Continue',
+    'custom-label': question.kind === 'confirm' ? null : ptBr ? 'Descreva outra opção' : 'Describe another option',
+    'continue-label': question.kind === 'several' ? multipleSubmit : singleSubmit,
     'skip-label': continuation.allowNone ? question.kind === 'several' && question.continueLabel || 'Continue without extra steps' : null,
   };
   return {
     blueprint: choiceBlueprint.id, version: choiceBlueprint.version, instance,
     title: bind(slots, choiceBlueprint.heading) ?? '', options: bind(slots, choiceBlueprint.list),
     multiple: question.kind === 'several', customLabel: bind(slots, choiceBlueprint.custom),
-    continueLabel: bind(slots, choiceBlueprint.submit) ?? 'Continue', skipLabel: bind(slots, choiceBlueprint.skip),
+    continueLabel: bind(slots, choiceBlueprint.submit) ?? singleSubmit, skipLabel: bind(slots, choiceBlueprint.skip),
+    ...(ptBr ? { recommendedLabel: 'Recomendado' } : {}),
   };
 };
