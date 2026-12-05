@@ -93,6 +93,23 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  architecture:
+    name: Architecture fitness
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.14.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm architecture:verify
+
   hooks:
     name: ubuntu-latest / hook tests
     runs-on: ubuntu-latest

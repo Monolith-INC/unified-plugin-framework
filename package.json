@@ -17,7 +17,8 @@
     "test": "pnpm -r --no-bail --filter \"./packages/*\" test",
     "specs:verify": "node scripts/check-host-specs.mjs",
     "specs:check-upstream": "node scripts/check-host-specs.mjs --upstream",
-    "release:distribution": "node packages/cli/scripts/release-distribution.mjs"
+    "release:distribution": "node packages/cli/scripts/release-distribution.mjs",
+    "architecture:verify": "pnpm build && node scripts/architecture/check.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
