@@ -30,6 +30,12 @@
           "adapter": "code-review"
         },
         {
+          "name": "pr-review-canvas",
+          "version": "0.0.1",
+          "source": "github:Monolith-INC/pr-review-canvas#58990762c56e85c68fbb846e74ee28d95aa64e56",
+          "adapter": "code-review"
+        },
+        {
           "name": "superpowers",
           "version": "^7.0.0",
           "source": "github:obra/superpowers",

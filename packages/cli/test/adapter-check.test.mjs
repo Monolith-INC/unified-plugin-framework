@@ -10,6 +10,7 @@ import { run } from "../dist/index.js";
 import {
   capture,
   digestOf,
+  fakeCanvas,
   fakeToolkit,
   framework,
   frameworkPinning,
@@ -23,7 +24,8 @@ import {
 const check = (args, root = framework) => capture(() => run(["adapter-check", "code-review", "--framework", root, ...args]));
 
 /** adapter-check against a toolkit the framework's lock pins. */
-const checkPinned = (toolkit, args) => check(["--plugin-root", toolkit, ...args], frameworkPinning(toolkit));
+const canvas = fakeCanvas();
+const checkPinned = (toolkit, args) => check(["--plugin-root", toolkit, "--plugin-root", canvas, ...args], frameworkPinning(toolkit, canvas));
 
 test("adapter-check reports ready when the pinned toolkit provides every mapped skill and shares the store", () => {
   const result = checkPinned(fakeToolkit(TOOLKIT_SKILLS), ["--project", project()]);
@@ -130,7 +132,7 @@ test("adapter-check writes only through its injected console", () => {
 test("adapter-check names the plugin and both checksums when the installed toolkit differs from the lock", () => {
   const pinnedToolkit = fakeToolkit(TOOLKIT_SKILLS);
   const changed = fakeToolkit([...TOOLKIT_SKILLS, "review-extra"]);
-  const result = check(["--plugin-root", changed, "--project", project()], frameworkPinning(pinnedToolkit));
+  const result = check(["--plugin-root", changed, "--plugin-root", canvas, "--project", project()], frameworkPinning(pinnedToolkit, canvas));
   assert.equal(result.exitCode, 1);
   const report = JSON.parse(result.stderr);
   assert.equal(report.step, "installed");
@@ -153,4 +155,16 @@ test("adapter-check refuses two plugin roots that provide the same plugin", () =
   const result = check(["--plugin-root", toolkit, "--plugin-root", fakeToolkit(TOOLKIT_SKILLS), "--project", project()], frameworkPinning(toolkit));
   assert.equal(result.exitCode, 2);
   assert.match(result.stderr, /More than one --plugin-root provides monolithic-code-review-toolkit/);
+});
+
+test("adapter-check rejects a changed canvas asset under its published version", () => {
+  const toolkit = fakeToolkit(TOOLKIT_SKILLS);
+  const candidate = fakeCanvas();
+  const root = frameworkPinning(toolkit, candidate);
+  writeJson(join(candidate, "skills/pr-review-canvas/renderer.js"), "different renderer");
+  const result = check(["--plugin-root", toolkit, "--plugin-root", candidate, "--project", project()], root);
+  assert.equal(result.exitCode, 1);
+  const report = JSON.parse(result.stderr);
+  assert.equal(report.step, "installed");
+  assert.match(report.reason, /pr-review-canvas 0\.0\.1 .* pins 0\.0\.1/);
 });

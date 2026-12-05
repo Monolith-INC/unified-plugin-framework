@@ -65,12 +65,29 @@
         {
           "adapter": "code-review",
           "contractVersion": "1.0.0",
-          "mappingDigest": "98c193cec36c01c4500f109af874b8db11a3083ce4cf114101178e1be17e0822"
+          "mappingDigest": "2758965a9793c7611c6c672c382e2a741e8039cb7baa2a0b7f7ec59bb2f5d4e2"
         }
       ],
       "checksum": "fb6ce6fa82be37782146a46d8b17f1bdb1f4982a9b49621d637a4dca10828395",
       "plugin": "monolithic-code-review-toolkit",
       "version": "0.6.0"
+    },
+    {
+      "bindings": [
+        {
+          "adapter": "code-review",
+          "contractVersion": "1.0.0",
+          "files": {
+            "skills/pr-review-canvas/renderer.js": "d78d36a46b0aeae755e2edd9b712970fd181183bb1c320d10caa8d9f776695c6",
+            "skills/pr-review-canvas/styles.css": "3c3ff002dd3bfe7f4fdbda521fce05e336c4a7922f4bd4d848f6566a961ceb19",
+            "skills/pr-review-canvas/template.html": "88af6b9c665dda7bdd974590cee16aa479007d0420b41e89a8e8a447df82bceb"
+          },
+          "mappingDigest": "2758965a9793c7611c6c672c382e2a741e8039cb7baa2a0b7f7ec59bb2f5d4e2"
+        }
+      ],
+      "checksum": "51039eb7e8abb8a16478e2461ce1b8906a59620f85f3fa6277108d7d0b2bfaa2",
+      "plugin": "pr-review-canvas",
+      "version": "0.0.1"
     },
     {
       "bindings": [

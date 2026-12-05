@@ -19,3 +19,5 @@ Before starting, suggest the skill that fits the story's state and let the user 
 Pass along the user's request and any flags. Quality lenses: when the story is large or structural, suggest `--lenses maintainability` before starting. Mention `--lenses typescript` only for TypeScript changes that would not already be covered. Run a lens only if the user agrees.
 
 Ground the review in the shared project knowledge store, and cite each recorded decision a finding relies on, with its source.
+
+{{catalog}}

@@ -207,13 +207,18 @@ export const gatherBinding = (
 };
 
 /** Retain previously pinned references so selection changes cannot hide altered source files. */
-const contentPaths = (adapter: WorkflowAdapter<string>, lock: OnboardedLock): ReadonlyMap<string, readonly string[]> =>
-  new Map([...new Set([
-    ...(adapter.contentViews ?? []).map(({ plugin }) => plugin),
+const contentPaths = (adapter: WorkflowAdapter<string>, lock: OnboardedLock): ReadonlyMap<string, readonly string[]> => {
+  const declared = [
+    ...(adapter.contentViews ?? []),
+    ...adapter.catalog.flatMap(({ plugin, files }) => (files ?? []).map((path) => ({ plugin, path }))),
+  ];
+  return new Map([...new Set([
+    ...declared.map(({ plugin }) => plugin),
     ...lock.plugins.filter((pin) => bindingPins(pin).some((binding) => binding.contentSource !== undefined)).map(({ plugin }) => plugin),
   ])].map((plugin) => [plugin,
     [...new Set([
-      ...(adapter.contentViews ?? []).filter((view) => view.plugin === plugin).map(({ path }) => path),
+      ...declared.filter((file) => file.plugin === plugin).map(({ path }) => path),
       ...lock.plugins.filter((pin) => pin.plugin === plugin).flatMap(bindingPins).flatMap((pin) => Object.keys(pin.contentSource?.files ?? {})),
     ])],
   ]));
+};

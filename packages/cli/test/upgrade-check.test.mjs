@@ -10,8 +10,10 @@ import { run } from "../dist/index.js";
 import { runUpgradeCheck } from "../dist/upgrade-check.js";
 import {
   capture,
+  canvasContent,
   copyFrameworkAllowlist,
   digestOf,
+  fakeCanvas,
   fakeToolkit,
   framework,
   frameworkPinning,
@@ -22,22 +24,27 @@ import {
   writeJson,
 } from "./onboarded-helpers.mjs";
 
-const check = (args, root) => capture(() => run(["adapter-check", "code-review", "--framework", root, ...args]));
+const canvas = fakeCanvas();
+const pinningReview = (toolkit) => frameworkPinning(toolkit, canvas);
+const check = (args, root) => capture(() => run(["adapter-check", "code-review", "--framework", root, "--plugin-root", canvas, ...args]));
 
 const upgrade = (root, toolkits) =>
-  capture(() => run(["upgrade-check", "code-review", "--framework", root, ...toolkits.flatMap((toolkit) => ["--plugin-root", toolkit])]));
+  capture(() => run(["upgrade-check", "code-review", "--framework", root, ...[...toolkits, canvas].flatMap((toolkit) => ["--plugin-root", toolkit])]));
 
 const lockAt = (root) => readFileSync(join(root, "io.github.monolith-inc.upf", "onboarded.lock.json"), "utf8");
 
 test("upgrade-check pins a newer release that passes the adapter's checks, and adapter-check then accepts it", () => {
-  const root = frameworkPinning(fakeToolkit(TOOLKIT_SKILLS));
+  const root = pinningReview(fakeToolkit(TOOLKIT_SKILLS));
   const candidate = fakeToolkit(TOOLKIT_SKILLS, "0.6.3");
   const result = upgrade(root, [candidate]);
   assert.equal(result.exitCode, 0, result.stderr);
   const report = JSON.parse(result.stdout);
   assert.equal(report.changed, true);
-  assert.deepEqual(report.pinned, [{ plugin: "monolithic-code-review-toolkit", version: "0.6.3", checksum: digestOf(candidate) }]);
-  const [pin] = JSON.parse(lockAt(root)).plugins;
+  assert.deepEqual(report.pinned, [
+    { plugin: "monolithic-code-review-toolkit", version: "0.6.3", checksum: digestOf(candidate) },
+    { plugin: "pr-review-canvas", version: "0.0.1", checksum: canvasContent(canvas).checksum },
+  ]);
+  const pin = JSON.parse(lockAt(root)).plugins.find(({ plugin }) => plugin === "monolithic-code-review-toolkit");
   assert.deepEqual(pin, {
     adapter: "code-review",
     checksum: digestOf(candidate),
@@ -51,7 +58,7 @@ test("upgrade-check pins a newer release that passes the adapter's checks, and a
 });
 
 test("upgrade-check leaves the lock unchanged and names the failing check for a release that breaks the adapter", () => {
-  const root = frameworkPinning(fakeToolkit(TOOLKIT_SKILLS));
+  const root = pinningReview(fakeToolkit(TOOLKIT_SKILLS));
   const before = lockAt(root);
   const cases = [
     [fakeToolkit(TOOLKIT_SKILLS.filter((skill) => skill !== "review-feature"), "0.6.3"), "bound", /monolithic-code-review-toolkit:review-feature \(review-feature\)/],
@@ -81,7 +88,7 @@ test("upgrade-check rejects bad input with exit 2 and prints usage for --help", 
 
 test("upgrade-check refuses new content under the version the lock already pins, leaving the lock unchanged", () => {
   const pinnedToolkit = fakeToolkit(TOOLKIT_SKILLS);
-  const root = frameworkPinning(pinnedToolkit);
+  const root = pinningReview(pinnedToolkit);
   const before = lockAt(root);
   const tampered = fakeToolkit(TOOLKIT_SKILLS);
   appendFileSync(join(tampered, "skills", "review-task", "SKILL.md"), "Also do something else.\n");
@@ -102,12 +109,20 @@ const injected = ({ version = "0.6.3", skills = TOOLKIT_SKILLS, write = () => ({
     inspectPlugin: () => ({
       manifest: { name: "unified-plugin-framework", version: "0.1.0" },
       diagnostics: [],
-      onboardedPlugins: [{ name: "monolithic-code-review-toolkit", version: "^0.6.0", source: "github:x/y", adapter: "code-review" }],
+      onboardedPlugins: [
+        { name: "monolithic-code-review-toolkit", version: "^0.6.0", source: "github:x/y", adapter: "code-review" },
+        { name: "pr-review-canvas", version: "0.0.1", source: "local:pr-review-canvas", adapter: "code-review" },
+      ],
     }),
-    readPlugin: () => ({ ok: true, value: { name: "monolithic-code-review-toolkit", version, checksum: "e".repeat(64), skills } }),
+    readPlugin: (path) => ({
+      ok: true,
+      value: path === "/canvas"
+        ? { name: "pr-review-canvas", version: "0.0.1", checksum: "c".repeat(64), skills: ["pr-review-canvas"] }
+        : { name: "monolithic-code-review-toolkit", version, checksum: "e".repeat(64), skills },
+    }),
     writeText: (path, text) => (writes.push([path, text]), write(path, text)),
   });
-  return { ...recorded, writes, run: () => runUpgradeCheck(recorded.io, ["code-review", "--framework", "/framework", "--plugin-root", "/toolkit"], "/cwd") };
+  return { ...recorded, writes, run: () => runUpgradeCheck(recorded.io, ["code-review", "--framework", "/framework", "--plugin-root", "/toolkit", "--plugin-root", "/canvas"], "/cwd") };
 };
 
 test("upgrade-check writes the lock once, through its injected effect, only when every check passes", () => {
@@ -115,7 +130,7 @@ test("upgrade-check writes the lock once, through its injected effect, only when
   assert.equal(passing.run(), 0);
   assert.equal(passing.writes.length, 1);
   assert.equal(passing.writes[0][0], resolve("/framework", "io.github.monolith-inc.upf", "onboarded.lock.json"));
-  assert.equal(JSON.parse(passing.writes[0][1]).plugins[0].version, "0.6.3");
+  assert.equal(JSON.parse(passing.writes[0][1]).plugins.find(({ plugin }) => plugin === "monolithic-code-review-toolkit").version, "0.6.3");
   const failing = injected({ skills: ["review-task"] });
   assert.equal(failing.run(), 1);
   assert.deepEqual(failing.writes, []);

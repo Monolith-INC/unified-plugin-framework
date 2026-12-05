@@ -8,7 +8,7 @@ import { checkoutDir, parseSource, rootArg, sourcesFor, verifySource } from "../
 import { fetchSources } from "../dist/dependency-fetch.js";
 import { NODE_PLUGIN_FACTS_IO } from "../dist/plugin-reader.js";
 import { nodeToolingIO } from "../dist/tooling-node.js";
-import { TOOLKIT_SKILLS, fakeToolkit, framework, frameworkPinning } from "./onboarded-helpers.mjs";
+import { TOOLKIT_SKILLS, fakeCanvas, fakeToolkit, framework, frameworkPinning } from "./onboarded-helpers.mjs";
 
 const WORKFLOWS = ["code-review", "discovery", "project-tracking", "continuity", "implementation", "knowledge"];
 
@@ -31,7 +31,8 @@ const context = (fetcher, frameworkRoot) => {
   const project = mkdtempSync(join(tmpdir(), "upf-fetch-"));
   return { project, cache: join(project, ".upf-tools/sources"), verify: verifySource(NODE_PLUGIN_FACTS_IO, frameworkRoot, ["code-review"]), fetcher };
 };
-const reviewSources = (frameworkRoot) => sourcesFor(NODE_PLUGIN_FACTS_IO, frameworkRoot, ["code-review"], []).value;
+const canvasRoot = { path: fakeCanvas(), name: "pr-review-canvas", version: "0.0.1" };
+const reviewSources = (frameworkRoot) => sourcesFor(NODE_PLUGIN_FACTS_IO, frameworkRoot, ["code-review"], [canvasRoot]).value;
 
 test("a github source maps its pin to the v<version> tag unless it names a ref, and keeps the plugin folder", () => {
   assert.deepEqual(parseSource("kit", "1.2.3", "github:owner/repo"),
@@ -58,8 +59,8 @@ test("the framework declares a fetchable source at the locked version for every 
 
 test("an explicit plugin root overrides fetching that plugin; an unreadable unnamed root is reported, not fetched around", () => {
   const toolkit = fakeToolkit(TOOLKIT_SKILLS);
-  assert.deepEqual(sourcesFor(NODE_PLUGIN_FACTS_IO, framework, ["code-review"], [{ path: toolkit, name: undefined, version: undefined }]).value, []);
-  assert.deepEqual(sourcesFor(NODE_PLUGIN_FACTS_IO, framework, ["code-review"], [{ path: toolkit, name: "monolithic-code-review-toolkit", version: undefined }]).value, []);
+  assert.deepEqual(sourcesFor(NODE_PLUGIN_FACTS_IO, framework, ["code-review"], [{ path: toolkit, name: undefined, version: undefined }, canvasRoot]).value, []);
+  assert.deepEqual(sourcesFor(NODE_PLUGIN_FACTS_IO, framework, ["code-review"], [{ path: toolkit, name: "monolithic-code-review-toolkit", version: undefined }, canvasRoot]).value, []);
   const typo = sourcesFor(NODE_PLUGIN_FACTS_IO, framework, ["code-review"], [{ path: join(toolkit, "missing"), name: undefined, version: undefined }]);
   assert.equal(typo.ok, false);
   assert.equal(typo.error.code, "dependency-source");

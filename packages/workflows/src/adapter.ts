@@ -14,6 +14,12 @@ export type PluginSkillRef = {
   readonly group?: string;
 };
 
+/** An on-request entry appears only in its named operation and is not offered proactively. */
+export type CatalogSkillRef<Operation extends string> = PluginSkillRef & {
+  readonly onRequestFor?: Operation;
+  readonly files?: readonly string[];
+};
+
 /** At least one value. */
 export type NonEmpty<A> = readonly [A, ...A[]];
 
@@ -55,7 +61,7 @@ export type WorkflowAdapter<Operation extends string> = {
   readonly contractVersion: string;
   readonly composition: SkillComposition;
   readonly fulfil: Readonly<Record<Operation, NonEmpty<PluginSkillRef>>>;
-  readonly catalog: readonly PluginSkillRef[];
+  readonly catalog: readonly CatalogSkillRef<Operation>[];
   readonly bareSkillPlugins: readonly string[];
   readonly knowledgeStores: readonly PluginKnowledgeStore[];
   readonly supportSkills?: readonly PluginSkillRef[];
@@ -149,7 +155,7 @@ const refs = (adapter: WorkflowAdapter<string>): readonly (readonly [string, Plu
 
 /** The optional skills the user may add, labelled like operations. */
 const catalogRefs = (adapter: WorkflowAdapter<string>): readonly (readonly [string, PluginSkillRef])[] =>
-  adapter.catalog.map((ref) => ["catalog", ref] as const);
+  adapter.catalog.map((ref) => [ref.onRequestFor ?? "catalog", ref] as const);
 
 /** The setup skills the adapter's readiness recovery relies on, labelled like operations. */
 const setupRefs = (adapter: WorkflowAdapter<string>): readonly (readonly [string, PluginSkillRef])[] =>

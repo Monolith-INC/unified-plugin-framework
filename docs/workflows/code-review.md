@@ -24,6 +24,10 @@ The skills in `skills/` are templates: they hold the contract and name no plugin
 | `review-story` | `review-story-preflight`, `review-story-postflight` |
 | `review-feature` | `review-feature` |
 
+### On-request walkthrough
+
+After postflight on an open GitHub pull request, an explicit request for an interactive HTML walkthrough uses [PR Review Canvas](https://github.com/Monolith-INC/pr-review-canvas) for the same PR. The walkthrough uses read-only GitHub CLI calls and a local HTML renderer. Comment posting still requires its own confirmation. Setup installs the pinned companion alongside the toolkit. The rendered instructions for task review and feature review omit it.
+
 ## Readiness and recovery
 
 Each step is checked in order. A failing step never just stops the review: it carries a recovery action, which the skill takes before continuing.
@@ -46,6 +50,7 @@ From a checkout, check readiness with:
 pnpm --filter @agent-plugins/cli exec agent-plugin adapter-check code-review \
   --framework . \
   --plugin-root <installed-toolkit>/plugins/monolithic-code-review-toolkit \
+  --plugin-root <pinned-pr-review-canvas> \
   --project <project>
 ```
 
@@ -53,12 +58,13 @@ It prints `{"ok":true,...}` and exits `0` when ready. Otherwise it prints the fa
 
 ## Pinning and upgrading the review plugin
 
-The lock pins each onboarded plugin's exact version and content checksum, together with the adapter, its contract version and a digest of the contract version and mapping. The checksum is the compiler's source digest: it covers the plugin manifest, each skill's `SKILL.md`, the MCP configuration and the framework extension, not other files such as scripts beside a skill. To move to a new toolkit release, check out that release and run:
+The lock pins each onboarded plugin's exact version and content checksum, together with the adapter, its contract version and a digest of the contract version and mapping. The compiler's source digest covers canonical plugin data including the manifest and each `SKILL.md`. The code-review adapter additionally pins the canvas template, CSS, and renderer by file digest. To move to a new toolkit release, check out that release and run:
 
 ```sh
 pnpm --filter @agent-plugins/cli exec agent-plugin upgrade-check code-review \
   --framework . \
-  --plugin-root <candidate-toolkit>/plugins/monolithic-code-review-toolkit
+  --plugin-root <candidate-toolkit>/plugins/monolithic-code-review-toolkit \
+  --plugin-root <pinned-pr-review-canvas>
 ```
 
 It runs the plugin side of readiness against the candidate: declared with a supported range, installed inside it, no new content under the version the lock already pins, and every mapped skill present. When all pass it writes the new pin and exits `0`; commit the updated lock. When one fails it prints the step, the reason and the recovery, leaves the lock unchanged, and exits `1`. Invalid arguments, unreadable plugins, two plugin roots for one plugin, or a lock it cannot write exit `2`. A release outside the declared range needs the range widened in the manifest first. A changed contract version or mapping also needs `upgrade-check`, because the lock records what it was checked against; a test fails until it is re-pinned.

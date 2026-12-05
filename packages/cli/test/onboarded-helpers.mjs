@@ -8,6 +8,8 @@ import { fileURLToPath } from "node:url";
 import { normalizeCanonicalPlugin } from "@agent-plugins/compiler";
 import { mappingDigest, reviewToolkitAdapter } from "@agent-plugins/workflows";
 
+import { NODE_PLUGIN_FACTS_IO } from "../dist/plugin-reader.js";
+
 
 export const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 export const framework = repoRoot;
@@ -31,6 +33,25 @@ export const fakeToolkit = (skills, version = "0.6.0") => {
   return root;
 };
 
+export const fakeCanvas = () => {
+  const root = mkdtempSync(join(tmpdir(), "upf-canvas-"));
+  writeJson(join(root, "plugin.json"), {
+    $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+    name: "pr-review-canvas",
+    version: "0.0.1",
+  });
+  writeJson(join(root, "skills", "pr-review-canvas", "SKILL.md"), "---\nname: pr-review-canvas\ndescription: Test skill.\n---\n");
+  canvasFiles.map((file) => writeJson(join(root, file), "fixture asset"));
+  return root;
+};
+
+const canvasFiles = reviewToolkitAdapter.catalog.find(({ plugin }) => plugin === "pr-review-canvas").files;
+export const canvasContent = (root) => {
+  const result = NODE_PLUGIN_FACTS_IO.readPlugin(root, new Map([["pr-review-canvas", canvasFiles]]));
+  assert.equal(result.ok, true);
+  return result.value;
+};
+
 export const digestOf = (root) => {
   const canonical = normalizeCanonicalPlugin(root);
   assert.equal(canonical.ok, true);
@@ -46,11 +67,20 @@ export const copyFrameworkAllowlist = (dest, { unpinned = false } = {}) => {
 };
 
 /** A copy of the framework plugin whose lock pins `toolkit` against the current code review mapping. */
-export const frameworkPinning = (toolkit) => {
+export const frameworkPinning = (toolkit, canvas = fakeCanvas()) => {
   const root = copyFrameworkAllowlist(join(mkdtempSync(join(tmpdir(), "upf-framework-")), "unified-plugin-framework"), { unpinned: true });
   writeJson(join(root, "io.github.monolith-inc.upf", "onboarded.lock.json"), {
     lockVersion: 1,
     plugins: [
+      {
+        plugin: "pr-review-canvas",
+        version: "0.0.1",
+        checksum: canvasContent(canvas).checksum,
+        contentSource: canvasContent(canvas).contentSource,
+        adapter: "code-review",
+        contractVersion: "1.0.0",
+        mappingDigest: mappingDigest(reviewToolkitAdapter),
+      },
       {
         plugin: "monolithic-code-review-toolkit",
         version: JSON.parse(readFileSync(join(toolkit, "plugin.json"), "utf8")).version,
