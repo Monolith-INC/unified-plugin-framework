@@ -2,7 +2,7 @@
 
 > Approved governance; proposed executable implementation. Consultation baseline: `502b4c2d5b58c781f119bcae0cfb678155900c1f` (`upf-source.zip`).
 
-The rules below formalize approved architecture constraints. Some already have test coverage; the proposed dedicated gate is not yet implemented.
+The rules below formalize the approved architecture constraints. The M1 architecture fitness check covers the workspace policy, declared cycles, resolved imports, configured pure modules, and workflow contracts and lock bindings. Documentation regeneration and release capability qualification have their own roadmap milestones.
 
 | ID | Invariant | Fitness mechanism / accountable boundary |
 | --- | --- | --- |
@@ -19,11 +19,15 @@ The rules below formalize approved architecture constraints. Some already have t
 | INV-011 | Generated docs match authoritative facts | FIT-007: in-memory deterministic regeneration versus committed bytes |
 | INV-012 | Advertised capability claims have evidence | FIT-010: schema/coverage checks plus release qualification |
 
-## Policy and implementation proposal
+## Running the architecture fitness check
 
-`docs/architecture/policy.json` will hold a schemaVersion, an allowed production/development workspace dependency map, explicit pure module patterns and forbidden-import rules, baseline exceptions, and rule IDs. The [baseline inventory](generated/baseline-inventory.md) supplies the observed graph for initial review; it is not a live allow-list or executable policy.
+Run `pnpm install --frozen-lockfile` and `pnpm architecture:verify` from the source checkout. The command builds the workspace and runs the static checks and existing type, contract, and law tests. After building, run `node scripts/architecture/check.mjs --json` for machine-readable diagnostics. The GitHub **Architecture fitness** check runs the same command for pull requests, main, and the release workflow.
 
-Use `scripts/architecture/check.mjs`, `dependencies.mjs`, `functional-rules.mjs`, `inventory.mjs` and focused tests, integrated into the existing Node 22 / TypeScript 5.9 / pnpm 10.14.0 toolchain. Reuse TypeScript's installed compiler API to parse and resolve imports (including export-from, type-only imports, literal dynamic imports and require); report unresolved/internal ambiguous edges, not false success. Distinguish tests/dev-only edges from production. No new runtime dependency is needed.
+## Policy and implementation
+
+`docs/architecture/policy.json` holds a schemaVersion, an allowed production/development workspace dependency map, explicit pure module patterns and forbidden-import rules, baseline exceptions, and rule IDs. The [baseline inventory](generated/baseline-inventory.md) supplies the observed graph for initial review; it is not a live allow-list or executable policy.
+
+The checker uses `scripts/architecture/check.mjs`, `dependencies.mjs`, `imports.mjs`, `functional-rules.mjs` and focused tests with the existing Node 22 / TypeScript 5.9 / pnpm 10.14.0 toolchain. Reuse TypeScript's installed compiler API to parse and resolve imports (including export-from, type-only imports, literal dynamic imports and require); report unresolved/internal ambiguous edges, not false success. Distinguish tests/dev-only edges from production. No new runtime dependency is needed.
 
 Algorithm:
 
