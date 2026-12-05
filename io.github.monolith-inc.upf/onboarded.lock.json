@@ -65,7 +65,7 @@
         {
           "adapter": "code-review",
           "contractVersion": "1.0.0",
-          "mappingDigest": "3da89a9a9381f42d40d335d1226c3d112fc8c104f3f531aa3ec6608f1eab5dcd"
+          "mappingDigest": "6829ede84b84cc94f3fa9609f8f891d670b7b734cafc44bcee112a7540f0eaa9"
         }
       ],
       "checksum": "fb6ce6fa82be37782146a46d8b17f1bdb1f4982a9b49621d637a4dca10828395",
@@ -83,7 +83,7 @@
             "skills/pr-review-canvas/styles.css": "3c3ff002dd3bfe7f4fdbda521fce05e336c4a7922f4bd4d848f6566a961ceb19",
             "skills/pr-review-canvas/template.html": "88af6b9c665dda7bdd974590cee16aa479007d0420b41e89a8e8a447df82bceb"
           },
-          "mappingDigest": "3da89a9a9381f42d40d335d1226c3d112fc8c104f3f531aa3ec6608f1eab5dcd"
+          "mappingDigest": "6829ede84b84cc94f3fa9609f8f891d670b7b734cafc44bcee112a7540f0eaa9"
         }
       ],
       "checksum": "d00fba2bfdc9cdb11273fdd94a5d9a6ea883302b89b3dc2757d4e5ce354ba1ee",

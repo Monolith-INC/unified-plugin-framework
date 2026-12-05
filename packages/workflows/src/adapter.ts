@@ -99,12 +99,15 @@ export interface InstalledPlugin {
   readonly contentSource?: ContentSource;
 }
 
+export type BindingScope = "all" | "core" | { readonly companion: string };
+
 /** What the plugin side of a check needs: the adapter, the framework's declarations and lock, and each installed plugin. */
 export interface BindingFacts {
   readonly adapter: WorkflowAdapter<string>;
   readonly onboarded: readonly OnboardedPlugin[];
   readonly lock: OnboardedLock;
   readonly installed: ReadonlyMap<string, InstalledPlugin>;
+  readonly scope?: BindingScope;
 }
 
 /**
@@ -153,9 +156,14 @@ const askUser = (message: string, question?: Question): Recovery =>
 const refs = (adapter: WorkflowAdapter<string>): readonly (readonly [string, PluginSkillRef])[] =>
   Object.entries(adapter.fulfil).flatMap(([operation, served]) => served.map((ref) => [operation, ref] as const));
 
-/** The optional skills the user may add, labelled like operations. */
-const catalogRefs = (adapter: WorkflowAdapter<string>): readonly (readonly [string, PluginSkillRef])[] =>
-  adapter.catalog.map((ref) => [ref.onRequestFor ?? "catalog", ref] as const);
+const catalogRefs = (adapter: WorkflowAdapter<string>, scope: BindingScope): readonly (readonly [string, PluginSkillRef])[] =>
+  adapter.catalog.filter(({ onRequestFor, plugin }) => {
+    switch (scope) {
+      case "all": return true;
+      case "core": return onRequestFor === undefined;
+      default: return onRequestFor !== undefined && plugin === scope.companion;
+    }
+  }).map((ref) => [ref.onRequestFor ?? "catalog", ref] as const);
 
 /** The setup skills the adapter's readiness recovery relies on, labelled like operations. */
 const setupRefs = (adapter: WorkflowAdapter<string>): readonly (readonly [string, PluginSkillRef])[] =>
@@ -165,17 +173,17 @@ const setupRefs = (adapter: WorkflowAdapter<string>): readonly (readonly [string
 const supportRefs = (adapter: WorkflowAdapter<string>): readonly (readonly [string, PluginSkillRef])[] =>
   (adapter.supportSkills ?? []).map((ref) => ["support", ref] as const);
 
-/** Every plugin skill a session of this adapter may use: its operations, its catalog, its recovery setup skills and support skills. */
-const requiredRefs = (adapter: WorkflowAdapter<string>): readonly (readonly [string, PluginSkillRef])[] => [
-  ...refs(adapter),
-  ...catalogRefs(adapter),
-  ...setupRefs(adapter),
-  ...supportRefs(adapter),
-];
+const requiredRefs = (adapter: WorkflowAdapter<string>, scope: BindingScope): readonly (readonly [string, PluginSkillRef])[] => {
+  switch (scope) {
+    case "all":
+    case "core": return [...refs(adapter), ...catalogRefs(adapter, scope), ...setupRefs(adapter), ...supportRefs(adapter)];
+    default: return catalogRefs(adapter, scope);
+  }
+};
 
-/** Each plugin an adapter needs, once, in first-reference order. */
-export const adapterPlugins = (adapter: WorkflowAdapter<string>): readonly string[] => [
-  ...new Set(requiredRefs(adapter).map(([, { plugin }]) => plugin)),
+/** Each plugin needed for the requested scope, once, in first-reference order. */
+export const adapterPlugins = (adapter: WorkflowAdapter<string>, scope: BindingScope = "all"): readonly string[] => [
+  ...new Set(requiredRefs(adapter, scope).map(([, { plugin }]) => plugin)),
 ];
 
 /** "name version from source" for each plugin, using the framework's declaration when there is one. */
@@ -194,8 +202,8 @@ export const mappingDigest = (adapter: WorkflowAdapter<string>): string => sha25
 const UPGRADE_CHECK = (workflow: string): string =>
   `\`agent-plugin upgrade-check ${workflow} --framework <framework plugin> --plugin-root <candidate plugin>\``;
 
-const checkDeclared = ({ adapter, onboarded }: BindingFacts): Readiness => {
-  const undeclared = adapterPlugins(adapter).filter((plugin) => declaration(adapter, onboarded, plugin) === undefined);
+const checkDeclared = ({ adapter, onboarded, scope }: BindingFacts): Readiness => {
+  const undeclared = adapterPlugins(adapter, scope).filter((plugin) => declaration(adapter, onboarded, plugin) === undefined);
   return undeclared.length === 0
     ? READY
     : notReady(
@@ -206,8 +214,8 @@ const checkDeclared = ({ adapter, onboarded }: BindingFacts): Readiness => {
 };
 
 /** A declared range this framework cannot read is a manifest problem, not an installed version outside it. */
-const checkRangeSyntax = ({ adapter, onboarded }: BindingFacts): Readiness => {
-  const unreadable = adapterPlugins(adapter).flatMap((plugin) => {
+const checkRangeSyntax = ({ adapter, onboarded, scope }: BindingFacts): Readiness => {
+  const unreadable = adapterPlugins(adapter, scope).flatMap((plugin) => {
     const declared = declaration(adapter, onboarded, plugin);
     return declared === undefined || parseRange(declared.version) !== undefined ? [] : [`${plugin} "${declared.version}"`];
   });
@@ -220,8 +228,8 @@ const checkRangeSyntax = ({ adapter, onboarded }: BindingFacts): Readiness => {
       );
 };
 
-const checkInstalled = ({ adapter, onboarded, installed }: BindingFacts): Readiness => {
-  const missing = adapterPlugins(adapter).filter((plugin) => (installed.get(plugin)?.skills ?? []).length === 0);
+const checkInstalled = ({ adapter, onboarded, installed, scope }: BindingFacts): Readiness => {
+  const missing = adapterPlugins(adapter, scope).filter((plugin) => (installed.get(plugin)?.skills ?? []).length === 0);
   return missing.length === 0
     ? READY
     : notReady(
@@ -232,8 +240,8 @@ const checkInstalled = ({ adapter, onboarded, installed }: BindingFacts): Readin
 };
 
 /** "plugin version (declared range)" for each installed plugin outside the range the framework declares for it. */
-const outsideRange = ({ adapter, onboarded, installed }: BindingFacts): readonly string[] =>
-  adapterPlugins(adapter).flatMap((plugin) => {
+const outsideRange = ({ adapter, onboarded, installed, scope }: BindingFacts): readonly string[] =>
+  adapterPlugins(adapter, scope).flatMap((plugin) => {
     const declared = declaration(adapter, onboarded, plugin);
     const range = declared === undefined ? undefined : parseRange(declared.version);
     const version = installed.get(plugin)?.version;
@@ -326,7 +334,7 @@ const PIN_RECOVERY: ReadonlyMap<PinProblem["kind"], (workflow: string) => string
 ]);
 
 const checkPinned = (facts: BindingFacts): Readiness => {
-  const problems = adapterPlugins(facts.adapter).flatMap((plugin) => pinProblem(facts)(plugin) ?? []);
+  const problems = adapterPlugins(facts.adapter, facts.scope).flatMap((plugin) => pinProblem(facts)(plugin) ?? []);
   const [first] = problems;
   return first === undefined
     ? READY
@@ -342,7 +350,7 @@ const checkPinned = (facts: BindingFacts): Readiness => {
 
 /** The upgrade gate refuses a candidate whose content changed under the version the lock already pins. */
 const checkSameVersionContent = (facts: BindingFacts): Readiness => {
-  const changed = adapterPlugins(facts.adapter).flatMap((plugin) => {
+  const changed = adapterPlugins(facts.adapter, facts.scope).flatMap((plugin) => {
     const found = facts.installed.get(plugin);
     return found === undefined ? [] : facts.lock.plugins.filter((pin) => pin.plugin === plugin).flatMap(bindingPins)
       .filter((pin) => contentChanged(pin, found) && !sourceMatches(pin, found)).map((pin) => contentChangedText(plugin, pin, found));
@@ -358,8 +366,8 @@ const checkSameVersionContent = (facts: BindingFacts): Readiness => {
       );
 };
 
-const checkMappedSkills = ({ adapter, onboarded, installed }: BindingFacts): Readiness => {
-  const missing = requiredRefs(adapter).filter(
+const checkMappedSkills = ({ adapter, onboarded, installed, scope }: BindingFacts): Readiness => {
+  const missing = requiredRefs(adapter, scope ?? "all").filter(
     ([, { plugin, skill }]) => !(installed.get(plugin)?.skills ?? []).includes(skill),
   );
   return missing.length === 0
@@ -371,8 +379,8 @@ const checkMappedSkills = ({ adapter, onboarded, installed }: BindingFacts): Rea
       );
 };
 
-const checkContentViews = ({ adapter, installed }: BindingFacts): Readiness => {
-  const changed = (adapter.contentViews ?? []).filter((view) => installed.get(view.plugin)?.contentSource?.files[view.path] !== view.sourceDigest);
+const checkContentViews = ({ adapter, installed, scope }: BindingFacts): Readiness => {
+  const changed = (adapter.contentViews ?? []).filter(({ plugin }) => adapterPlugins(adapter, scope).includes(plugin)).filter((view) => installed.get(view.plugin)?.contentSource?.files[view.path] !== view.sourceDigest);
   return changed.length === 0 ? READY : notReady("bound",
     `Published content differs from the reviewed view: ${changed.map(({ path }) => path).join(", ")}.`,
     askUser("Use the pinned release, or rebuild and review the content selections from the new release before re-pinning. Keep the draft and resume afterwards."));
@@ -416,7 +424,7 @@ const BINDING_CHECKS: readonly ((facts: BindingFacts) => Readiness)[] = [
 ];
 
 // Listed in full rather than appended to BINDING_CHECKS: the pin check belongs to the installed step, before bound.
-const READINESS_CHECKS: readonly ((facts: ReadinessFacts) => Readiness)[] = [
+const PINNED_BINDING_CHECKS: readonly ((facts: BindingFacts) => Readiness)[] = [
   checkDeclared,
   checkRangeSyntax,
   checkInstalled,
@@ -424,7 +432,6 @@ const READINESS_CHECKS: readonly ((facts: ReadinessFacts) => Readiness)[] = [
   checkPinned,
   checkMappedSkills,
   checkContentViews,
-  checkKnowledge,
 ];
 
 /**
@@ -434,4 +441,8 @@ const READINESS_CHECKS: readonly ((facts: ReadinessFacts) => Readiness)[] = [
 export const checkPluginBinding = (facts: BindingFacts): Readiness => firstOf(BINDING_CHECKS, facts);
 
 /** Checks each readiness step in order, including the lock and the knowledge stores, and reports the first failure. Pure. */
-export const checkAdapterReadiness = (facts: ReadinessFacts): Readiness => firstOf(READINESS_CHECKS, facts);
+export const checkAdapterReadiness = (facts: ReadinessFacts): Readiness => firstOf([...PINNED_BINDING_CHECKS, checkKnowledge], facts);
+
+/** The companion is checked against the same mapping and pin, without a second knowledge-store check. */
+export const checkCompanionReadiness = (facts: BindingFacts): Readiness =>
+  firstOf(PINNED_BINDING_CHECKS, facts);

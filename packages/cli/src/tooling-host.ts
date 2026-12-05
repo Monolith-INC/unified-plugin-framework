@@ -6,7 +6,7 @@ import { codexDiscoveryRegistration } from "@agent-plugins/adapter-codex";
 import { sha256 } from "@agent-plugins/compiler";
 import { fail, object, ok, type Result } from "@agent-plugins/project";
 import { adapterPlugins, checkPluginBinding, findWorkflow, LOCK_FILE, parseLock, pinMatches, projectSkillName, WORKFLOWS, type BindingFacts, type PluginSkillRef } from "@agent-plugins/workflows";
-import { rootArg, rootPluginName, selectedPlugins, sourcesFor, verifySource, type DependencySource, type SourceFetcher } from "./dependency-sources.js";
+import { corePluginRoots, rootArg, rootPluginName, selectedPlugins, sourcesFor, verifySource, type DependencySource, type SourceFetcher } from "./dependency-sources.js";
 import { fetchSources, GIT_FETCHER, unfetched, type FetchContext } from "./dependency-fetch.js";
 import { bundledRoots } from "./distribution.js";
 import type { BootstrapInput } from "./tooling-input.js";
@@ -22,7 +22,7 @@ import { directory, readText, safePath, setupFailure, withSetupStage, writeText 
 export const FRAMEWORK_ROOT = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
 export const toolsRoot = (project: string): string => join(project, ".upf-tools");
 export const pluginTarget = (project: string, name: string): string => join(toolsRoot(project), "plugins", name);
-export const pluginNames = (input: BootstrapInput): readonly string[] => selectedPlugins(input.workflows);
+export const pluginNames = (input: BootstrapInput): readonly string[] => selectedPlugins(input.workflows, "core");
 const FRAMEWORK_PLUGIN = FRAMEWORK_ROOT;
 
 /** All workflow contract operation names owned by `unified-plugin-framework`. */
@@ -39,7 +39,7 @@ export const sourcesRoot = (project: string): string => join(toolsRoot(project),
 /** Selected plugins without an explicit root, each with its declared source at the pinned version. */
 export const dependencySources = (project: string, input: BootstrapInput): Result<readonly DependencySource[]> => {
   const roots = parseRootArgs(project, input.pluginRoots);
-  return roots.ok ? sourcesFor(NODE_PLUGIN_FACTS_IO, FRAMEWORK_PLUGIN, input.workflows, roots.roots) : setupFailure(roots.message);
+  return roots.ok ? sourcesFor(NODE_PLUGIN_FACTS_IO, FRAMEWORK_PLUGIN, input.workflows, roots.roots, "core") : setupFailure(roots.message);
 };
 
 const includedRoots = (project: string, input: BootstrapInput, mode: "verify" | "resolve" = "verify"): Result<readonly PluginRootArg[]> | null => {
@@ -71,19 +71,20 @@ const fetchDependencies = (project: string, input: BootstrapInput, fetcher: Sour
 
 export const pluginBindings = (project: string, input: BootstrapInput): Result<readonly BindingFacts[]> => {
   const parsed = parseRootArgs(project, input.pluginRoots);
+  const roots = parsed.ok ? corePluginRoots(NODE_PLUGIN_FACTS_IO, input.workflows, parsed.roots) : [];
   const bindings = input.workflows.map((name) => {
     const adapter = findWorkflow(name);
     return parsed.ok && adapter !== undefined ? gatherBinding(NODE_PLUGIN_FACTS_IO, adapter,
-      FRAMEWORK_PLUGIN, parsed.roots) : undefined;
+      FRAMEWORK_PLUGIN, roots) : undefined;
   });
   const problem = bindings.find((binding) => binding?.kind !== "facts");
   return !parsed.ok || problem !== undefined || bindings.some((binding) => binding === undefined)
     ? fail("dependency-source", "A selected dependency root is missing or unreadable.", "Provide clean published roots for every selected workflow using the same syntax as adapter-check; preserve dependency sources.")
-    : checkedBindings(bindings.flatMap((binding) => binding?.kind === "facts" ? [binding.facts] : []));
+    : checkedBindings(bindings.flatMap((binding) => binding?.kind === "facts" ? [{ ...binding.facts, scope: "core" as const }] : []));
 };
 const checkedBindings = (bindings: readonly BindingFacts[]): Result<readonly BindingFacts[]> => {
   const failed = bindings.map(checkPluginBinding).find((result) => result.status !== "ready");
-  const unpinned = bindings.flatMap(({ adapter, installed, lock }) => adapterPlugins(adapter)
+  const unpinned = bindings.flatMap(({ adapter, installed, lock, scope }) => adapterPlugins(adapter, scope)
     .filter((name) => !pinMatches(lock, adapter.workflow, name, installed.get(name))));
   return failed?.status === "not-ready" ? fail("dependency-binding", failed.reason,
     failed.recovery.action === "ask-user" ? failed.recovery.message : failed.recovery.goal)
@@ -99,7 +100,7 @@ export interface MaterializedSkillSpec {
 
 const dependencyRefs = (adapter: BindingFacts["adapter"]): readonly PluginSkillRef[] => [
   ...Object.values(adapter.fulfil).flat(),
-  ...adapter.catalog,
+  ...adapter.catalog.filter(({ onRequestFor }) => onRequestFor === undefined),
   ...(adapter.supportSkills ?? []),
   ...adapter.knowledgeStores.map(({ plugin, setup }) => ({ plugin, skill: setup })),
 ];

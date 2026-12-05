@@ -131,8 +131,8 @@ const catalogBlock = (qualify: Qualify, catalog: readonly CatalogSkillRef<string
     ...(onRequest.length === 0 ? [] : [[
       "## On-request companions",
       "",
-      "Run these only on explicit request. Skip them and do not offer them proactively otherwise.",
-      "Check availability only after the requested companion's stage conditions are met. If it is missing, explain how to restore it without blocking the main workflow.",
+      "Run a companion only after the user accepts or explicitly requests it.",
+      "Check availability only after acceptance and after the companion’s stage conditions are met. If it is missing, explain how to restore it without blocking the main workflow.",
       "",
       ...listed(qualify, onRequest),
     ].join("\n")]),

@@ -48,6 +48,8 @@ export { resolveQuestion, type CatalogResult, type DirectionQuestionInput, type 
 export {
   adapterPlugins,
   checkAdapterReadiness,
+  checkCompanionReadiness,
+  type BindingScope,
   checkPluginBinding,
   mappingDigest,
   firstFailure,

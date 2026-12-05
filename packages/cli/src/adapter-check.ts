@@ -3,6 +3,8 @@ import { join, resolve } from "node:path";
 import {
   adapterPlugins,
   checkAdapterReadiness,
+  checkCompanionReadiness,
+  type BindingScope,
   findWorkflow,
   type PluginKnowledgeStore,
   type Readiness,
@@ -20,13 +22,17 @@ import {
   type PluginFactsIo,
   type PluginRootArg,
 } from "./plugin-facts.js";
+import { corePluginRoots, rootPluginName, sourcesFor } from "./dependency-sources.js";
+import { bundledRoots } from "./distribution.js";
 import { NODE_PLUGIN_FACTS_IO } from "./plugin-reader.js";
 import { FRAMEWORK_ROOT } from "./tooling-host.js";
 
-export const ADAPTER_CHECK_USAGE = `Usage: agent-plugin adapter-check <workflow> [--framework <dir>] [--plugin-root [<plugin>[@<version>]=]<dir>]... [--project <dir>]
+export const ADAPTER_CHECK_USAGE = `Usage: agent-plugin adapter-check <workflow> [--framework <dir>] [--plugin-root [<plugin>[@<version>]=]<dir>]... [--project <dir>] [--companion <plugin>]
 
 Name a plugin that has no manifest, such as a bare skills folder, as <plugin>=<dir>, and give its release as <plugin>@<version>=<dir>.
 When --framework is omitted, the installed framework root is used; staged dependencies under <project>/.upf-tools/plugins/<plugin>/source are discovered automatically when not passed via --plugin-root.
+
+Use --companion to verify the exact pin and return the source path of an on-request companion.
 
 Exit codes: 0 ready, 1 not ready (prints the failing step), 2 invalid arguments or configuration.`;
 
@@ -41,6 +47,7 @@ interface CheckRequest {
   readonly framework: string;
   readonly project: string;
   readonly pluginRoots: readonly PluginRootArg[];
+  readonly companion: string | undefined;
 }
 
 type Parsed =
@@ -52,23 +59,18 @@ const OPTIONS = {
   framework: { type: "string" },
   project: { type: "string" },
   "plugin-root": { type: "string", multiple: true },
+  companion: { type: "string" },
   help: { type: "boolean", short: "h" },
 } as const;
-
-const explicitPluginName = (io: AdapterCheckIo, root: PluginRootArg): string | undefined => {
-  if (root.name !== undefined) return root.name;
-  const read = io.readPlugin(root.path);
-  return read.ok ? read.value.name : undefined;
-};
 
 const withStagedPluginRoots = (
   io: AdapterCheckIo,
   project: string,
-  adapter: WorkflowAdapter<string>,
+  plugins: readonly string[],
   explicit: readonly PluginRootArg[],
 ): readonly PluginRootArg[] => {
-  const provided = new Set(explicit.map((root) => explicitPluginName(io, root)).filter((name): name is string => name !== undefined));
-  const discovered = adapterPlugins(adapter).flatMap((plugin) => {
+  const provided = new Set(explicit.map((root) => rootPluginName(io, root)).filter((name): name is string => name !== undefined));
+  const discovered = plugins.flatMap((plugin) => {
     if (provided.has(plugin)) return [];
     const source = join(project, ".upf-tools", "plugins", plugin, "source");
     return io.readPlugin(source).ok ? [Object.freeze({ name: plugin, version: undefined, path: source })] : [];
@@ -78,7 +80,7 @@ const withStagedPluginRoots = (
 
 const toRequest = (
   positionals: readonly string[],
-  values: { readonly framework?: string; readonly project?: string; readonly "plugin-root"?: readonly string[] },
+  values: { readonly framework?: string; readonly project?: string; readonly "plugin-root"?: readonly string[]; readonly companion?: string },
   cwd: string,
 ): Parsed => {
   const [workflow, ...extra] = positionals;
@@ -89,6 +91,8 @@ const toRequest = (
     ? { kind: "invalid", message: `Unexpected arguments: ${extra.join(" ")}.` }
     : adapter === undefined
       ? { kind: "invalid", message: `Unknown workflow ${JSON.stringify(workflow ?? "")}.` }
+      : values.companion !== undefined && !adapterPlugins(adapter, { companion: values.companion }).length
+        ? { kind: "invalid", message: `Unknown companion ${JSON.stringify(values.companion)} for ${adapter.workflow}.` }
       : !roots.ok
         ? { kind: "invalid", message: roots.message }
         : {
@@ -98,6 +102,7 @@ const toRequest = (
               framework: values.framework === undefined ? FRAMEWORK_ROOT : resolve(cwd, values.framework),
               project,
               pluginRoots: roots.roots,
+              companion: values.companion,
             },
           };
 };
@@ -129,7 +134,9 @@ const unreadable = (files: readonly JsonFile[]): readonly string[] =>
 
 /** The binding facts plus the project's knowledge stores (supporting canonical `project-knowledge.json` and legacy `.project-knowledge.json`). */
 const gather = (io: AdapterCheckIo, { adapter, framework, project, pluginRoots }: CheckRequest): Gathered<ReadinessFacts> => {
-  const binding = gatherBinding(io, adapter, framework, withStagedPluginRoots(io, project, adapter, pluginRoots));
+  const core = corePluginRoots(io, [adapter.workflow], pluginRoots);
+  const roots = withStagedPluginRoots(io, project, adapterPlugins(adapter, "core"), core);
+  const binding = gatherBinding(io, adapter, framework, roots);
   const visibleFile = io.readJson(resolve(project, "project-knowledge.json"));
   const legacyFile = io.readJson(resolve(project, ".project-knowledge.json"));
   const visibleStore = storePath(project, visibleFile, ["knowledgeRoot"]);
@@ -149,6 +156,7 @@ const gather = (io: AdapterCheckIo, { adapter, framework, project, pluginRoots }
         kind: "facts",
         facts: {
           ...binding.facts,
+          scope: "core",
           projectStore: visibleStore ?? legacyStore,
           pluginStores: new Map(storeFiles.map(([store, file]) => [store.plugin, storePath(project, file, store.key)])),
         },
@@ -175,7 +183,29 @@ const report = (io: AdapterCheckIo, adapter: WorkflowAdapter<string>, readiness:
   }
 };
 
+const companionRoots = (io: AdapterCheckIo, request: CheckRequest, scope: { readonly companion: string }): readonly PluginRootArg[] => {
+  const { adapter, framework, project, pluginRoots } = request;
+  const explicit = pluginRoots.filter((root) => rootPluginName(io, root) === scope.companion);
+  const staged = withStagedPluginRoots(io, project, [scope.companion], explicit);
+  if (staged.length > 0) return staged;
+  const sources = sourcesFor(io, framework, [adapter.workflow], [], scope);
+  const bundled = sources.ok ? bundledRoots(framework, sources.value) : null;
+  return bundled?.ok === true ? bundled.value : [];
+};
+
+const checkCompanion = (io: AdapterCheckIo, request: CheckRequest, companion: string): number => {
+  const scope: BindingScope = { companion };
+  const roots = companionRoots(io, request, scope);
+  const binding = gatherBinding(io, request.adapter, request.framework, roots);
+  if (binding.kind === "config-error") return configError(io, binding.problems);
+  const readiness = checkCompanionReadiness({ ...binding.facts, scope });
+  if (readiness.status === "not-ready") return report(io, request.adapter, readiness);
+  io.out(JSON.stringify({ ok: true, workflow: request.adapter.workflow, companion, pluginRoot: roots[0]?.path }));
+  return 0;
+};
+
 const checkRequest = (io: AdapterCheckIo, request: CheckRequest): number => {
+  if (request.companion !== undefined) return checkCompanion(io, request, request.companion);
   const gathered = gather(io, request);
   switch (gathered.kind) {
     case "config-error":

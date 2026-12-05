@@ -26,7 +26,7 @@ The skills in `skills/` are templates: they hold the contract and name no plugin
 
 ### On-request walkthrough
 
-After postflight on an open GitHub pull request, an explicit request for an interactive HTML walkthrough uses [PR Review Canvas](https://github.com/Monolith-INC/pr-review-canvas) for the same PR. The walkthrough uses read-only GitHub CLI calls and a local HTML renderer. Comment posting still requires its own confirmation. Setup installs the pinned companion alongside the toolkit. Story review checks its availability only after postflight finishes and the user requests the walkthrough. The rendered instructions for task review and feature review omit it.
+After story postflight, the agent offers an interactive HTML walkthrough once for the same pull request. If you accept, the agent verifies the pinned [PR Review Canvas](https://github.com/Monolith-INC/pr-review-canvas) assets and renders the review locally using evidence from the configured provider. Ordinary review setup requires only the review toolkit and shared project knowledge. Complete distributions include the companion for on-demand use. Comment posting still requires its own confirmation.
 
 ## Readiness and recovery
 
@@ -50,11 +50,12 @@ From a checkout, check readiness with:
 pnpm --filter @agent-plugins/cli exec agent-plugin adapter-check code-review \
   --framework . \
   --plugin-root <installed-toolkit>/plugins/monolithic-code-review-toolkit \
-  --plugin-root <pinned-pr-review-canvas> \
   --project <project>
 ```
 
 It prints `{"ok":true,...}` and exits `0` when ready. Otherwise it prints the failing step, the reason and the recovery action, and exits `1`. Invalid arguments, an unknown workflow, or configuration it cannot read (a missing or broken manifest, a folder that is not a plugin, invalid JSON) print the problem and exit `2`. When `--framework` is omitted, the installed framework root is used; `--help` prints the usage.
+
+For a source checkout, check the companion after acceptance with `agent-plugin adapter-check code-review --companion pr-review-canvas --framework . --plugin-root <pinned-pr-review-canvas>`. The command returns the verified source path on success. An installed complete release can use its bundled source without `--plugin-root`.
 
 ## Pinning and upgrading the review plugin
 
