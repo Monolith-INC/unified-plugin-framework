@@ -86,7 +86,7 @@ const runHost = async (host: HostName, context: DiscoveryRun): Promise<Result<st
   if (!signedIn(host, auth)) return { signedOut: supported };
   const discovery = await run(headlessDiscovery(host, { project, python, queryScript, knowledgeRoot: root, isolatedDirectory: scratch }), 180_000);
   return discovery.ok && discovery.value.trim() === DISCOVERY_COMPLETE
-    ? boundedOutput(python, [queryScript, "catalog", "--project", project, "--root", root], scratch, 60_000, env)
+    ? boundedOutput(python, ["-B", queryScript, "catalog", "--project", project, "--root", root], scratch, 60_000, env)
         .then((checked) => checked.ok && checked.value.trim().split("\n").length > 1 ? checked : pending("catalog remained empty after headless discovery"))
     : pending(discovery.ok ? "headless discovery did not finish with completion marker" : discovery.error.message);
 };

@@ -173,10 +173,20 @@ const readOnlySession=['--session','artifact-read-only'];
 const readOnlyFind=launchKnowledge('find',[...readOnlySession,'walking journal labels'],readOnlyEnv);
 assert.equal(readOnlyFind.status,0,readOnlyFind.stderr);
 assert.equal(JSON.parse(readOnlyFind.stdout).hits[0].unit_id,'identity/purpose');
-assert.match(readOnlyFind.stderr,/query not recorded/);
+assert.match(readOnlyFind.stderr,/session query could not be recorded/);
+await writeFile(join(noScratch,'sitecustomize.py'),`from errno import EACCES
+from pathlib import Path
+original_mkdir = Path.mkdir
+def mkdir(path, *args, **kwargs):
+    if path.name == "maks-gate":
+        raise PermissionError(EACCES, "Session scratch is not writable", str(path))
+    return original_mkdir(path, *args, **kwargs)
+Path.mkdir = mkdir
+`);
 const readOnlyFetch=launchKnowledge('fetch',[...readOnlySession,'identity/purpose'],readOnlyEnv);
 assert.equal(readOnlyFetch.status,0,readOnlyFetch.stderr);
 assert.match(readOnlyFetch.stdout,/Trail Notes formats walking journal labels/);
+assert.match(readOnlyFetch.stderr,/session query could not be recorded/);
 const gateAfterReadOnly=launchKnowledge('gate',[...readOnlySession,'--action','Bash','--target','git status']);
 assert.equal(gateAfterReadOnly.status,2,gateAfterReadOnly.stderr);
 assert.equal(JSON.parse(gateAfterReadOnly.stdout).reason,'query_required');

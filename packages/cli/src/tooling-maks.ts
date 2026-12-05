@@ -12,23 +12,26 @@ const upstreamLauncher = /(?:python3\.12 (?:\.monolithic-agent-knowledge-store\/
 const readKnowledge = `
 import runpy
 import sys
-import tempfile
+from errno import EACCES, ENOENT, EPERM, EROFS
 from pathlib import Path
 
 sys.argv = sys.argv[1:]
 script = Path(sys.argv[0])
 sys.path.insert(0, str(script.parent))
 
-try:
-    tempfile.gettempdir()
-except FileNotFoundError:
-    from maks import agent_hooks
+from maks import agent_hooks
 
-    def unrecorded_query(*args, **kwargs):
-        print("Knowledge read only: no writable session scratch directory; query not recorded.", file=sys.stderr)
+record_query = agent_hooks.record_observed_query
 
-    agent_hooks.record_observed_query = unrecorded_query
+def try_record_query(*args, **kwargs):
+    try:
+        record_query(*args, **kwargs)
+    except OSError as error:
+        if not isinstance(error, FileNotFoundError) and error.errno not in {EACCES, ENOENT, EPERM, EROFS}:
+            raise
+        print("Knowledge read only: session query could not be recorded in scratch space.", file=sys.stderr)
 
+agent_hooks.record_observed_query = try_record_query
 runpy.run_path(str(script), run_name="__main__")
 `;
 
@@ -53,7 +56,7 @@ const hookOutput = (stdout: string, stderr: string): readonly [string, string] =
 /** Run the staged knowledge CLI without writing Python bytecode into plugin source trees. */
 export const runMaks = (python: string, script: string, args: readonly string[]): number => {
   const subcommand = args[0] ?? "";
-  const pythonArgs = observedReads.has(subcommand) ? ["-B", "-c", readKnowledge, script, ...args] : ["-B", script, ...args];
+  const pythonArgs = observedReads.has(subcommand) ? ["-B", "-P", "-c", readKnowledge, script, ...args] : ["-B", script, ...args];
   if (!hookCommands.has(subcommand)) return spawnSync(python, pythonArgs, { stdio: "inherit" }).status ?? 1;
 
   // Adapt only the hook's command hints. Leave snippets, decisions, and exit status intact.
