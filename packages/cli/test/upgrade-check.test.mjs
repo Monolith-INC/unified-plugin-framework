@@ -42,7 +42,7 @@ test("upgrade-check pins a newer release that passes the adapter's checks, and a
   assert.equal(report.changed, true);
   assert.deepEqual(report.pinned, [
     { plugin: "monolithic-code-review-toolkit", version: "0.6.3", checksum: digestOf(candidate) },
-    { plugin: "pr-review-canvas", version: "0.0.1", checksum: canvasContent(canvas).checksum },
+    { plugin: "pr-review-canvas", version: "0.0.2", checksum: canvasContent(canvas).checksum },
   ]);
   const pin = JSON.parse(lockAt(root)).plugins.find(({ plugin }) => plugin === "monolithic-code-review-toolkit");
   assert.deepEqual(pin, {
@@ -111,13 +111,13 @@ const injected = ({ version = "0.6.3", skills = TOOLKIT_SKILLS, write = () => ({
       diagnostics: [],
       onboardedPlugins: [
         { name: "monolithic-code-review-toolkit", version: "^0.6.0", source: "github:x/y", adapter: "code-review" },
-        { name: "pr-review-canvas", version: "0.0.1", source: "local:pr-review-canvas", adapter: "code-review" },
+        { name: "pr-review-canvas", version: "0.0.2", source: "local:pr-review-canvas", adapter: "code-review" },
       ],
     }),
     readPlugin: (path) => ({
       ok: true,
       value: path === resolve("/cwd", "/canvas")
-        ? { name: "pr-review-canvas", version: "0.0.1", checksum: "c".repeat(64), skills: ["pr-review-canvas"] }
+        ? { name: "pr-review-canvas", version: "0.0.2", checksum: "c".repeat(64), skills: ["pr-review-canvas"] }
         : { name: "monolithic-code-review-toolkit", version, checksum: "e".repeat(64), skills },
     }),
     writeText: (path, text) => (writes.push([path, text]), write(path, text)),

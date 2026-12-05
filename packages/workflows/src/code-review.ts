@@ -33,6 +33,7 @@ export const reviewToolkitAdapter: CodeReviewAdapter = Object.freeze({
       skill: "pr-review-canvas",
       onRequestFor: "review-story",
       files: Object.freeze([
+        "skills/pr-review-canvas/assemble.py",
         "skills/pr-review-canvas/renderer.js",
         "skills/pr-review-canvas/styles.css",
         "skills/pr-review-canvas/template.html",

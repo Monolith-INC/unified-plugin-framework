@@ -6,7 +6,7 @@ The standard story postflight remains the first step for an open pull request. W
 
 ## Package and pin
 
-The [portable MIT package](https://github.com/Monolith-INC/pr-review-canvas/releases/tag/v0.0.1) preserves the Cursor Team Kit license and attribution. The framework manifest identifies the release commit. The code-review lock binds the manifest and skill along with the HTML template, CSS, and JavaScript renderer. Source bootstrap fetches and verifies the package. The complete distribution carries the same source tree for offline installations.
+The [portable MIT package](https://github.com/Monolith-INC/pr-review-canvas/releases/tag/v0.0.2) preserves the Cursor Team Kit license and attribution. The framework manifest identifies the release commit. The code-review lock binds the manifest and skill along with the assembly script, HTML template, CSS, and JavaScript renderer. Source bootstrap fetches and verifies the package. The complete distribution carries the same source tree for offline installations.
 
 ## Acceptance checks
 

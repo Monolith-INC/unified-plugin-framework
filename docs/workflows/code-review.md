@@ -58,7 +58,7 @@ It prints `{"ok":true,...}` and exits `0` when ready. Otherwise it prints the fa
 
 ## Pinning and upgrading the review plugin
 
-The lock pins each onboarded plugin's exact version and content checksum, together with the adapter, its contract version and a digest of the contract version and mapping. The compiler's source digest covers canonical plugin data including the manifest and each `SKILL.md`. The code-review adapter additionally pins the canvas template, CSS, and renderer by file digest. To move to a new toolkit release, check out that release and run:
+The lock pins each onboarded plugin's exact version and content checksum, together with the adapter, its contract version and a digest of the contract version and mapping. The compiler's source digest covers canonical plugin data including the manifest and each `SKILL.md`. The code-review adapter additionally pins the canvas assembly script, template, CSS, and renderer by file digest. To move to a new toolkit release, check out that release and run:
 
 ```sh
 pnpm --filter @agent-plugins/cli exec agent-plugin upgrade-check code-review \

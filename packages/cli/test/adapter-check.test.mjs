@@ -166,5 +166,5 @@ test("adapter-check rejects a changed canvas asset under its published version",
   assert.equal(result.exitCode, 1);
   const report = JSON.parse(result.stderr);
   assert.equal(report.step, "installed");
-  assert.match(report.reason, /pr-review-canvas 0\.0\.1 .* pins 0\.0\.1/);
+  assert.match(report.reason, /pr-review-canvas 0\.0\.2 .* pins 0\.0\.2/);
 });
