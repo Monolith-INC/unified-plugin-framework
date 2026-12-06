@@ -4,7 +4,7 @@
 
 ## 1. Setup and working agreements
 
-Clone the repository; use Node.js >=22 and pnpm 10.14.0 as declared in the root package manifest. Follow `AGENTS.md`, including mandatory functional rules, one ticket at a time and scoped Linear work. The existing ticket flow helper is `scripts/dev-hooks/ticket-flow.py`. Use an independent target project to dogfood installation, never this source checkout.
+Use the primary repository checkout and Node.js >=22 and pnpm 10.14.0 as declared in the root package manifest. Follow `AGENTS.md`, including mandatory functional rules, one ticket at a time and scoped Linear work. The existing ticket flow helper is `scripts/dev-hooks/ticket-flow.py`. Use an independent target project to dogfood installation, never this source checkout.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -14,7 +14,39 @@ pnpm test
 pnpm payloads:verify
 ```
 
-See [quality gates](../quality-gates.md) for the authoritative checks and [AS-IS architecture](../architecture/as-is.md) for package responsibilities. During implementation run focused checks; before pushing, follow the full clean-clone verification and review rules in `AGENTS.md`. Do not commit generated vendor payloads or host-specific local config.
+See [quality gates](../quality-gates.md) for the authoritative checks and [AS-IS architecture](../architecture/as-is.md) for package responsibilities. During implementation run focused checks; before pushing, follow the full verification and review rules in `AGENTS.md`. Do not commit generated vendor payloads or host-specific local config.
+
+### Single-checkout guard
+
+Keep the project in its original folder; select an in-place agent session, not
+worktree mode. Install the guard into the primary checkout's Git hooks
+directory so it stays available when you switch to an older branch:
+
+```sh
+install -m 0644 scripts/dev-hooks/single-checkout.py "$(git rev-parse --git-path hooks)/upf-single-checkout.py"
+```
+
+In Codex's project `.codex/hooks.json` and Claude Code's project
+`.claude/settings.json`, append this entry inside `hooks.PreToolUse`. Keep all
+existing handlers. Replace the example path with the absolute path to the
+owner's primary checkout.
+
+```json
+{
+  "hooks": [
+    {
+      "type": "command",
+      "command": "python3 -B /path/to/primary/checkout/.git/hooks/upf-single-checkout.py"
+    }
+  ]
+}
+```
+
+Trust the project hook in the host and start a fresh session. The guard rejects
+direct checkout-creation commands and native create/restore calls that reach
+the hook. It does not control desktop actions taken before a session starts,
+other applications, or commands in an ordinary terminal. Keep new agent
+sessions in the existing project folder.
 
 ## 2. Choose the correct boundary
 
