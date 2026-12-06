@@ -21,3 +21,5 @@ The evidence, preview, checkpoint, packaging, and onboarding changes were review
 The [final review fix](https://linear.app/agentical-monolithics/issue/AGE-272) checks that a work-item or commit reference identifies the unfinished claim before using its status. A regression investigation that mentions a landed commit remains unfinished, while an explicit request to land the same commit can be superseded. See the [preview regression test](../../../packages/cli/test/reconciliation-preview.test.mjs).
 
 The first hosted Windows run found that setup receipts never passed the Unix mode check on Windows. The Windows check now verifies the file owner and access rules before trusting a receipt. The onboarding claim test checks that the installer issued a receipt before exercising the claim.
+
+The [Windows follow-up](https://linear.app/agentical-monolithics/issue/AGE-273) reads the permission descriptor directly and exercises the handoff in the Windows user profile. The ownership and write-access checks remain in force.

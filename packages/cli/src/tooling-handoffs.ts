@@ -54,8 +54,13 @@ const inside = (root: string, candidate: string): boolean => {
 const windowsReceiptPermissions = `
 $ErrorActionPreference = 'Stop'
 $trusted = @([System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value, 'S-1-5-18', 'S-1-5-32-544')
-$acl = Get-Acl -LiteralPath $env:UPF_RECEIPT_ACL_PATH
-$descriptor = [System.Security.AccessControl.RawSecurityDescriptor]::new($acl.Sddl)
+$path = $env:UPF_RECEIPT_ACL_PATH
+$acl = if ([System.IO.Directory]::Exists($path)) {
+  [System.IO.Directory]::GetAccessControl($path)
+} else {
+  [System.IO.File]::GetAccessControl($path)
+}
+$descriptor = [System.Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
 if ($trusted -notcontains $descriptor.Owner.Value -or $null -eq $descriptor.DiscretionaryAcl) { exit 1 }
 # Generic write/all, delete, ACL/owner changes, and file or directory writes.
 $changes = 0x500D0156
@@ -70,8 +75,8 @@ const windowsPrivate = (path: string): Promise<boolean> => {
   if (system === undefined || !isAbsolute(system)) return Promise.resolve(false);
   const powershell = join(system, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
   const command = Buffer.from(windowsReceiptPermissions, "utf16le").toString("base64");
-  return new Promise((settle) => execFile(powershell, ["-NoProfile", "-NonInteractive", "-EncodedCommand", command],
-    { env: { ...process.env, UPF_RECEIPT_ACL_PATH: path }, timeout: 10_000, windowsHide: true }, (error) => settle(error === null)));
+  return new Promise((settle) => execFile(powershell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", command],
+    { env: { ...process.env, UPF_RECEIPT_ACL_PATH: path }, timeout: 45_000, windowsHide: true }, (error) => settle(error === null)));
 };
 const privateEntry = async (path: string, directory: boolean): Promise<boolean> => lstat(path).then((info) => {
   if (!(directory ? info.isDirectory() : info.isFile())) return false;

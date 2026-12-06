@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { parseBootstrap } from '../dist/tooling-input.js';
 import { recordHandoffs, manageHandoffs, handoffReady } from '../dist/tooling-handoffs.js';
 
-const fixture = async () => {
-  const temp = await mkdtemp(join(tmpdir(), 'upf-handoffs-'));
+const fixture = async (parent = tmpdir()) => {
+  const temp = await mkdtemp(join(parent, 'upf-handoffs-'));
   const project = join(temp, 'project');
   const state = join(temp, 'state');
   await mkdir(project);
@@ -105,7 +105,7 @@ test('continuity-setup is a valid handoff task kind that can be recorded and com
 
 
 test('optional offer waits for knowledge, retries, and finishes once without requiring readiness', async () => {
-  const { project, state, plan } = await fixture();
+  const { project, state, plan } = await fixture(process.platform === 'win32' ? homedir() : tmpdir());
   const task = 'reconciliation-offer';
   const issued = await recordHandoffs(project, state, plan, [task]);
   assert.equal(issued.ok, true, JSON.stringify(issued));
