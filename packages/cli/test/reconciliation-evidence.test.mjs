@@ -19,7 +19,7 @@ test('collects bounded local evidence without modifying sources and classifies o
     await writeFile(join(root, 'notes', 'one.md'), note);
     await writeFile(join(root, 'explicit.md'), '# Decisions\n- Explicit choice\n');
     await writeFile(join(root, 'sessions', folder, 'one.json'), journal);
-    await symlink(join(root, 'notes'), join(root, 'linked'));
+    await symlink(join(root, 'notes'), join(root, 'linked'), process.platform === 'win32' ? 'junction' : 'dir');
     const sources = await collectReconciliationSources({ checkout: root, journalRoot: 'sessions', sourceRoots: ['notes', 'linked', '../escape'], notes: ['explicit.md', 'missing.md'] });
     assert.deepEqual(sources.files.map((file) => file.path), ['explicit.md', 'notes/one.md', `sessions/${folder}/one.json`]);
     assert.equal(sources.notes.length, 3);

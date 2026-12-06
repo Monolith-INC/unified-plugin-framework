@@ -28,6 +28,7 @@ import { RELEASE_VERSION } from "./release-asset.js";
 import { nodeFetchBytes, releaseBaseUrl } from "./release-download.js";
 import { NODE_UPGRADE_CHECK_IO, runUpgradeCheck } from "./upgrade-check.js";
 import { runQuestion } from "./question-command.js";
+import { runReconciliation } from "./reconciliation-command.js";
 import { questionKnowledge, recoveryLauncher } from "./question-knowledge.js";
 import { dispatchDiscoveryCommand, serveEntryHost } from "./discovery-runtime.js";
 import { parseJson } from "@agent-plugins/project";
@@ -51,6 +52,8 @@ Commands:
                                     Check candidate plugin versions against the adapter and pin them
   project describe|status|skill-source|setup|request|bootstrap
                                     Use project operations or plan/apply accepted tooling setup
+  reconcile preview --input <request.json>
+                                    Preview reconciliation of local session evidence
   review-walkthrough offer|answer <json>
                                     Save the walkthrough decision for a reviewed pull request
   design-handoff record|inspect|select|finish
@@ -92,6 +95,7 @@ export function run(argv: readonly string[], io: CliIo = NODE_CLI_IO): number | 
   const [command, ...rest] = argv;
 
   switch (command) {
+    case "reconcile": return runReconciliation(rest, io);
     case "question": {
       const launcher = recoveryLauncher(rest);
       switch (true) {

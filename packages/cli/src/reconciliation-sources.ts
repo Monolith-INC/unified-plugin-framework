@@ -21,6 +21,7 @@ export const collectReconciliationSources = async (request: SourceRequest): Prom
   if (checkout === null) return failed();
   return new Promise((settle) => {
     const child = spawn(request.python ?? "python3", ["-I", script], { stdio: ["pipe", "pipe", "ignore"] });
+    const timer = setTimeout(() => child.kill("SIGKILL"), 30_000);
     const chunks: Buffer[] = [];
     let size = 0;
     child.stdout.on("data", (chunk: Buffer) => {
@@ -28,13 +29,18 @@ export const collectReconciliationSources = async (request: SourceRequest): Prom
       if (size > 8 * 1024 * 1024) child.kill();
       else chunks.push(chunk);
     });
-    child.on("error", () => settle(failed()));
-    child.stdin.on("error", () => settle(failed()));
+    child.on("error", () => { clearTimeout(timer); settle(failed()); });
+    child.stdin.on("error", () => { clearTimeout(timer); child.kill(); settle(failed()); });
     child.on("close", (code) => {
+      clearTimeout(timer);
       try {
         if (code !== 0) { settle(failed()); return; }
         const result = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { files: readonly { path: string; kind: "markdown" | "journal"; sha256: string; bytes: string }[]; notes: readonly SourceNote[] };
-        settle({ files: result.files.map(({ bytes, ...file }) => ({ ...file, content: Buffer.from(bytes, "base64").toString("utf8") })), notes: result.notes });
+        const decoded = result.files.map(({ bytes, ...file }) => {
+          try { return { file: { ...file, content: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Buffer.from(bytes, "base64")) }, note: null }; }
+          catch { return { file: null, note: { path: file.path, reason: "invalid UTF-8 source" } }; }
+        });
+        settle({ files: decoded.flatMap(({ file }) => file === null ? [] : [file]), notes: [...result.notes, ...decoded.flatMap(({ note }) => note === null ? [] : [note])] });
       } catch { settle(failed()); }
     });
     child.stdin.end(JSON.stringify({ ...request, checkout, sourceRoots: request.sourceRoots ?? [], notes: request.notes ?? [] }));

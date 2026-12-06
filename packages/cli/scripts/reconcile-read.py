@@ -62,6 +62,8 @@ def collect_windows(request):
                 data = native.read_handle(handle, info)
                 total += len(data)
                 files.append({'path': path, 'kind': kind, 'sha256': hashlib.sha256(data).hexdigest(), 'bytes': base64.b64encode(data).decode('ascii')})
+        except FileNotFoundError:
+            note(path, 'missing journal root' if kind == 'journal' and depth == 0 else 'unreadable or unsafe source')
         except (OSError, ValueError):
             note(path, 'unreadable or unsafe source')
 
@@ -102,6 +104,9 @@ def collect(request):
         count += 1
         try:
             fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+        except FileNotFoundError:
+            note(path, 'missing journal root' if kind == 'journal' and depth == 0 else 'unreadable or unsafe source')
+            return
         except OSError:
             note(path, 'unreadable or unsafe source')
             return
@@ -158,6 +163,8 @@ def collect(request):
                 os.close(handle)
                 handle = next_handle
             visit(handle, parts[-1], path, kind, 0, [])
+        except FileNotFoundError:
+            note(path, 'missing journal root' if kind == 'journal' else 'unreadable or unsafe source')
         except OSError:
             note(path, 'unreadable or unsafe source')
         finally:
