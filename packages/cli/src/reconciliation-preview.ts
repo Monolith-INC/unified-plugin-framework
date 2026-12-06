@@ -5,7 +5,7 @@ import type { PreviewRuntime } from './reconciliation-runtime.js';
 
 export interface PreviewRequest { readonly chat: string; readonly notes?: readonly string[]; readonly python?: string }
 export interface SourceFingerprint { readonly path: string; readonly kind: 'markdown' | 'journal'; readonly sha256: string }
-export interface ApplyProposal { readonly checkout: string; readonly chat: string; readonly revision: string; readonly journalRoot: string; readonly sourceRoots: readonly string[]; readonly notes: readonly string[]; readonly sources: readonly SourceFingerprint[]; readonly progress: Progress; readonly approvalId: string }
+export interface ApplyProposal { readonly checkout: string; readonly chat: string; readonly revision: string; readonly journalRoot: string; readonly sourceRoots: readonly string[]; readonly notes: readonly string[]; readonly sources: readonly SourceFingerprint[]; readonly authority: readonly Authority[]; readonly progress: Progress; readonly approvalId: string }
 export const hashProposal = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const cited = (text: string, path: string, line?: number): string => `${text} (${path}${line === undefined ? '' : `:${line}`})`;
 const commitAuthorities = async (refs: readonly string[], checkout: string, runtime: PreviewRuntime, index = 0): Promise<readonly Authority[]> => {
@@ -15,6 +15,15 @@ const commitAuthorities = async (refs: readonly string[], checkout: string, runt
   const state = await runtime.commit(checkout, reference) === true ? 'complete' : 'unavailable';
   return [{ reference, state }, ...await commitAuthorities(refs, checkout, runtime, index + 1)];
 };
+const isCommit = (reference: string): boolean => /^[a-f0-9]{40}$/.test(reference);
+
+/** Resolve only exact references through the configured read capabilities. */
+export const readReconciliationStatuses = async (references: readonly string[], checkout: string, runtime: PreviewRuntime): Promise<readonly Authority[]> => {
+  const refs = [...new Set(references)].sort();
+  const tracker = await readReconciliationAuthority(refs.filter((ref) => !isCommit(ref)), (ref) => () => runtime.workItem(checkout, ref));
+  return [...tracker, ...await commitAuthorities(refs.filter(isCommit), checkout, runtime)];
+};
+
 /** Produce a deterministic proposal; all effects are supplied at the entry boundary. */
 export const previewReconciliation = async (request: PreviewRequest, runtime: PreviewRuntime) => {
   const checkout = await runtime.checkout();
@@ -30,11 +39,9 @@ export const previewReconciliation = async (request: PreviewRequest, runtime: Pr
   const ownPrefix = `${settings.journalRoot}/${ownFolder}/`;
   const historical = { ...sources, files: sources.files.filter((file) => file.kind !== 'journal' || !file.path.startsWith(ownPrefix)) };
   const extraction = extractReconciliationEvidence(historical, checkout);
-  const refs = [...new Set(extraction.evidence.flatMap((item) => item.references))].sort();
-  const tracker = await readReconciliationAuthority(refs.filter((ref) => !/^[a-f0-9]{40}$/.test(ref)), (ref) => () => runtime.workItem(checkout, ref));
-  const commits = await commitAuthorities(refs.filter((ref) => /^[a-f0-9]{40}$/.test(ref)), checkout, runtime);
+  const authority = await readReconciliationStatuses(extraction.evidence.flatMap((item) => item.references), checkout, runtime);
   const base: Progress = journal?.progress ?? { orientation: [], decisions: [], evidence: [], unfinished: [] };
-  const classified = classifyReconciliationEvidence(extraction.evidence, base, [...tracker, ...commits]).map((item) => {
+  const classified = classifyReconciliationEvidence(extraction.evidence, base, authority).map((item) => {
     const saved = item.kind === 'decision' ? base.decisions : base.unfinished;
     return item.status === 'proposed' && saved.includes(cited(item.text, item.source.path, item.source.line))
       ? { ...item, status: 'existing' as const, reason: 'already in active progress' } : item;
@@ -49,7 +56,9 @@ export const previewReconciliation = async (request: PreviewRequest, runtime: Pr
   const fingerprints: readonly SourceFingerprint[] = historical.files.map(({ path, kind, sha256 }) => ({ path, kind, sha256 }));
   const journalIssues = sources.notes.filter((note) => note.reason !== 'missing journal root');
   const applicable = before !== null && before === after && journal !== null && journal.revision === before && journal.bad.length === 0 && journalIssues.length === 0 && !isDeepStrictEqual(base, progress);
-  const payload = { checkout, chat: request.chat, revision: before ?? '', journalRoot: settings.journalRoot, sourceRoots: settings.sourceRoots, notes: request.notes ?? [], sources: fingerprints, progress };
+  const usedReferences = new Set([...unfinished, ...superseded].flatMap((item) => item.references));
+  const usedAuthority = authority.filter(({ reference }) => usedReferences.has(reference));
+  const payload = { checkout, chat: request.chat, revision: before ?? '', journalRoot: settings.journalRoot, sourceRoots: settings.sourceRoots, notes: request.notes ?? [], sources: fingerprints, authority: usedAuthority, progress };
   const proposal: ApplyProposal | null = applicable ? { ...payload, approvalId: hashProposal(payload) } : null;
   return { ok: true as const, decisions, unfinished, superseded, unresolved, diagnostics: [...extraction.notes, ...(journal?.bad ?? []).map((path) => ({ path, reason: 'damaged journal' }))],
     eligibility: applicable ? 'applicable' as const : 'read-only' as const, proposal };

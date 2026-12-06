@@ -20,7 +20,7 @@ export const collectReconciliationSources = async (request: SourceRequest): Prom
   const checkout = await realpath(request.checkout).catch(() => null);
   if (checkout === null) return failed();
   return new Promise((settle) => {
-    const child = spawn(request.python ?? "python3", ["-I", script], { stdio: ["pipe", "pipe", "ignore"] });
+    const child = spawn(request.python ?? "python3", ["-I", "-B", script], { stdio: ["pipe", "pipe", "ignore"] });
     const timer = setTimeout(() => child.kill("SIGKILL"), 30_000);
     const chunks: Buffer[] = [];
     let size = 0;

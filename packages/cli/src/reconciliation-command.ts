@@ -4,7 +4,7 @@ import { object } from '@agent-plugins/project';
 import type { CliIo } from './index.js';
 import { previewReconciliation, type PreviewRequest } from './reconciliation-preview.js';
 import { applyReconciliation } from './reconciliation-apply.js';
-import { checkpointReconciliation, nodePreviewRuntime } from './reconciliation-runtime.js';
+import { checkpointReconciliation, nodePreviewRuntime, readReconciliationReplay } from './reconciliation-runtime.js';
 
 const request = (value: unknown): PreviewRequest | null => object(value) && typeof value.chat === 'string' && value.chat.trim() !== ''
   && (value.python === undefined || typeof value.python === 'string' && value.python.trim() !== '')
@@ -18,7 +18,7 @@ export const runReconciliation = async (args: readonly string[], io: CliIo): Pro
       const bytes = Buffer.alloc(1024 * 1024 + 1);
       const size = await handle.read(bytes, 0, bytes.length, 0).finally(() => handle.close());
       if (size.bytesRead > 1024 * 1024) { io.err('Proposal is too large.'); return 2; }
-      const result = await applyReconciliation(JSON.parse(bytes.subarray(0, size.bytesRead).toString('utf8')), args[4], args[6], { ...nodePreviewRuntime(io.cwd()), checkpoint: checkpointReconciliation }, args[8] ?? 'python3');
+      const result = await applyReconciliation(JSON.parse(bytes.subarray(0, size.bytesRead).toString('utf8')), args[4], args[6], { ...nodePreviewRuntime(io.cwd()), checkpoint: checkpointReconciliation, replay: readReconciliationReplay }, args[8] ?? 'python3');
       io.out(JSON.stringify(result));
       return result.ok ? 0 : 1;
     } catch { io.err('Could not read reconciliation proposal.'); return 2; }

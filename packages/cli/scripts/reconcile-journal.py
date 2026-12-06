@@ -2,12 +2,11 @@
 import json
 import sys
 from dataclasses import asdict
-from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, sys.argv[1])
-from session_codec import decode, session
-from session_model import Failure, Session, latest, identity
+from session_codec import decode, request as decode_request, session
+from session_model import Ready, Session, existing_event, latest, identity
 from session_store import revision_token
 from session_model import Request
 
@@ -29,6 +28,10 @@ def main(data):
         if valid and record.checkout == data['checkout']:
             parsed.append(record)
     own = tuple(s for s in parsed if s.chat == data['chat'])
+    if 'checkpoint' in data:
+        checkpoint = decode_request(data['checkpoint'])
+        replay = existing_event(checkpoint, own) if isinstance(checkpoint, Request) else None
+        return {'sessionId': replay.session.id if isinstance(replay, Ready) else None}
     ids = {s.id for s in own}
     ancestors = [s.previous for s in own if s.previous]
     external = {s.id for s in parsed if s.chat != data['chat']}

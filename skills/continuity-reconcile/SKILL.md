@@ -25,4 +25,4 @@ After approval, use the same checkout, calling chat ID, proposal and approval ID
 node .upf-tools/bin/agent-plugin reconcile apply --input <absolute-proposal-path> --approve <approval-ID> --chat <stable-chat-ID>
 ```
 
-If the preview is stale because the source or same-chat journal changed, do not retry Apply; make a fresh preview and request approval again. Report the actual result: receipt recorded, already recorded, or the returned failure. Never call an unconditional checkpoint for reconciliation.
+If the preview is stale because a source, verified work status, or the calling chat journal changed, do not retry Apply; make a fresh preview and request approval again. Report the actual result: receipt recorded, already recorded, or the returned failure. Never call an unconditional checkpoint for reconciliation.

@@ -48,10 +48,14 @@ const revision = async (checkout: string, config: RuntimeSettings, chat: string,
   const result = await processJson(python, ['-E', '-s', '-X', 'utf8', path, '--project', checkout, '--root', config.journalRoot], checkout, { operation: 'revision', chat, checkout });
   return object(result) && result.ok === true && typeof result.revision === 'string' && /^[a-f0-9]{64}$/.test(result.revision) ? result.revision : null;
 };
-const journal = async (checkout: string, chat: string, sources: SourceCollection, python: string): Promise<JournalView | null> => {
+const inspectJournal = async (checkout: string, chat: string, sources: SourceCollection, python: string, checkpoint?: unknown): Promise<unknown> => {
   const path = await runtimePath(checkout);
   if (path === null) return null;
-  const result = await processJson(python, ['-E', '-s', '-X', 'utf8', '-B', bridge, dirname(path)], checkout, { checkout, chat, files: sources.files.filter((file) => file.kind === 'journal') });
+  return processJson(python, ['-E', '-s', '-X', 'utf8', '-B', bridge, dirname(path)], checkout,
+    { checkout, chat, files: sources.files.filter((file) => file.kind === 'journal'), checkpoint });
+};
+const journal = async (checkout: string, chat: string, sources: SourceCollection, python: string): Promise<JournalView | null> => {
+  const result = await inspectJournal(checkout, chat, sources, python);
   return object(result) && typeof result.revision === 'string' && Array.isArray(result.bad) && result.bad.every((x: unknown) => typeof x === 'string') && object(result.progress)
     && ['orientation', 'decisions', 'evidence', 'unfinished'].every((key) => Array.isArray((result.progress as Record<string, unknown>)[key]) && ((result.progress as Record<string, unknown>)[key] as unknown[]).every((x) => typeof x === 'string')) ? result as unknown as JournalView : null;
 };
@@ -78,6 +82,17 @@ export const nodePreviewRuntime = (cwd: string): PreviewRuntime => ({ checkout: 
   sources: (checkout, config, notes, python) => collectReconciliationSources({ checkout, ...config, notes, python }), revision, journal, workItem,
   commit });
 
+const reconciliationRequest = (checkout: string, chat: string, revision: string, approvalId: string, progress: Progress) =>
+  ({ operation: 'checkpoint', chat, checkout, expectedRevision: revision,
+    event: { id: `reconcile:${approvalId}`, kind: 'task', outcome: 'succeeded', progress } });
+
+/** Look up an exact recorded event in already-confined bytes without acquiring a writer lock. */
+export const readReconciliationReplay = async (checkout: string, chat: string, sources: SourceCollection, revision: string,
+  approvalId: string, progress: Progress, python: string): Promise<string | null> => {
+  const result = await inspectJournal(checkout, chat, sources, python, reconciliationRequest(checkout, chat, revision, approvalId, progress));
+  return object(result) && typeof result.sessionId === 'string' && result.sessionId !== '' ? result.sessionId : null;
+};
+
 /** The installed runtime owns locking and conditional checkpointing. */
 export const checkpointReconciliation = async (checkout: string, config: RuntimeSettings, chat: string, revisionToken: string, approvalId: string, progress: Progress, python = 'python3'): Promise<unknown> => {
   const path = await runtimePath(checkout);
@@ -86,5 +101,5 @@ export const checkpointReconciliation = async (checkout: string, config: Runtime
   const probe = await processJson(python, args, checkout, { operation: 'revision', chat, checkout, expectedRevision: revisionToken });
   if (!object(probe) || probe.ok !== false || probe.code !== 'invalid-revision') return null;
   return processJson(python, args, checkout,
-    { operation: 'checkpoint', chat, checkout, expectedRevision: revisionToken, event: { id: `reconcile:${approvalId}`, kind: 'task', outcome: 'succeeded', progress } });
+    reconciliationRequest(checkout, chat, revisionToken, approvalId, progress));
 };

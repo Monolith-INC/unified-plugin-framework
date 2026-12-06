@@ -1,6 +1,6 @@
 # AGE-235 staging evidence
 
-The product tree verified here is `d66208d8516debd33365c54a2e89ca24413b2091`. The complete local archive used for installed qualification was `unified-plugin-framework-0.0.0-dev.tar.gz` with SHA-256 `8546a627a4e474d5ea7608e254e3a958f43f73ce3c45954e5b3d6dcc0e2b5cdb`. The final fixture changes affect the test runner, which is external to the installed archive.
+The initial staging tree was `d66208d8516debd33365c54a2e89ca24413b2091`. The initial local archive was `unified-plugin-framework-0.0.0-dev.tar.gz` with SHA-256 `8546a627a4e474d5ea7608e254e3a958f43f73ce3c45954e5b3d6dcc0e2b5cdb`. The final fixture changes affect the test runner, which is external to the installed archive.
 
 | Requirement | Result | Reviewed evidence |
 | --- | --- | --- |
@@ -13,3 +13,7 @@ The product tree verified here is `d66208d8516debd33365c54a2e89ca24413b2091`. Th
 Local verification passed on Linux with Node 22, Python 3.12 and the Claude Code validator pinned by CI. It covered locked install, type checking, build, tests, architecture fitness, plugin validation, host specs, payload verification, hook tests, release assets and the installed distribution.
 
 Hosted checks are required on the implementation pull request before merge. The installed trial called the packaged launcher and pinned journal runtime directly. The host inventories were checked separately from interactive host behavior.
+
+## Review record
+
+The evidence, preview, checkpoint, packaging, and onboarding changes were reviewed on their exact staged trees before being committed. The integrated requirement review covers all five results above and the recovery instructions in the [Continuity guide](../../workflows/continuity.md). The review found that a reopened ticket could be removed using stale tracker status. Apply now binds and rechecks the tracker and Git statuses used for proposed work changes. A previously recorded exact retry returns its receipt through a read-only journal check. The regression test exercises a reopened ticket and a retry after later journal progress in [the Apply tests](../../../packages/cli/test/reconciliation-apply.test.mjs). The build, automated checks, host payloads, and installed distribution were rerun against the fix. Hosted checks run on the pull request. The final diff is reviewed before merge.
