@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Ship the on-demand `continuity-reconcile` skill in Codex, Claude Code and Cursor inventories, with a no-write preview, separate approval and receipt-based apply guidance.
+
 ### Fixed
 
 - Review setup accepts PR and tracker capabilities explicitly marked unsupported, allowing the installer handoff to finish without inventing provider bindings.

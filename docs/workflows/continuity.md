@@ -10,6 +10,10 @@ Continuity restores project orientation, decisions, evidence and unfinished work
 
 The adapter maps these outcomes to Agent Continuity's `session-continue`, `session-checkpoint` and `session-recover` skills. The dependency owns the journal runtime; the framework owns project choices, workflow routing and the shared knowledge integration. The dependency is pinned to [v0.14.0](https://github.com/Monolith-INC/agent-continuity/releases/tag/v0.14.0), commit `78b14553780d4b61e75c02cfda8516e6bcef30b9`.
 
+## Reconcile earlier session evidence
+
+Invoke the shipped `continuity-reconcile` skill when requested. It scans configured project-relative `continuity.sourceRoots` and any individually named project-relative Markdown notes. Raw notes remain local. The skill runs `node .upf-tools/bin/agent-plugin reconcile preview --input <absolute-request-path>` first; preview does not write journals or locks and reports decisions, unfinished work, supported superseded claims and unresolved evidence with source links. It keeps the proposal private and asks for separate, current approval of that exact proposal before running Apply. Apply rechecks the source and calling-chat revision, conditionally saves through the pinned runtime and reports the actual receipt. Changed evidence requires a new preview and approval. A repeated exact Apply reports the existing receipt without adding a duplicate checkpoint. When setup selected a Python executable, include it as the request's `python` property and pass that same path with Apply's `--python <executable>` option. Host inventory checks cover Codex, Claude Code and Cursor; installed command behavior is qualified separately with the packaged CLI and pinned dependency in a disposable checkout.
+
 ## Project setup
 
 Reuse the project's saved language, document location and shared knowledge store. The journal location is `continuity.journalRoot` in `.unified-plugin-framework.json`. When missing, bootstrap proposes `<artifactsPath>/sessions` with the other missing choices and saves the accepted path through the existing project settings service. Existing journals and unrelated choices are preserved.
