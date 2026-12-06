@@ -242,8 +242,8 @@ export const nextDiscovery = (state: DiscoveryState | undefined, event?: Discove
     || state.choiceScope === undefined && state.node === 'review' && missingDiscoveryWork(state.work, state) !== undefined))
     return { kind: 'recovery', state, instruction: 'Restore the decision shown for this session and revision.' };
   if (event?.kind === 'pause') return unchanged({ phase: 'paused', previous: state }, result.node, 'paused');
-  if (event?.kind === 'review-revision' && state.node === 'review' && hasMaterial(event) && (event.revision !== state.revision || event.material !== state.material))
-    return nextDiscovery({ ...savedWork(state), session: state.session, occurrence: state.occurrence + 1, node: state.node, phase: 'active', revision: event.revision, material: event.material,
+  if (event?.kind === 'review-revision' && (state.node === 'review' || state.node === 'complete') && hasMaterial(event) && (event.revision !== state.revision || event.material !== state.material))
+    return nextDiscovery({ ...savedWork(state), session: state.session, occurrence: state.occurrence + 1, node: 'review', phase: 'active', revision: event.revision, material: event.material,
       ...(state.work === undefined ? {} : { work: invalidateWrittenResults(state.work) }) });
   if (state.phase === 'waiting') {
     if (event?.kind === 'retry') {

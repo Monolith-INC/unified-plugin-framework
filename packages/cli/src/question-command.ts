@@ -1,6 +1,6 @@
 import { isDiscoveryChoiceScope, isDiscoveryWork, isSelection, isSkillEvidence, nextDiscovery, normalizeQuestionAnswer, prepareQuestion, type DecisionContext, type DiscoveryEvent, type DiscoveryState, type Question, type QuestionCapabilities, type QuestionResponse, type QuestionWording } from "@agent-plugins/workflows";
 
-import { DESIGN_RECOVERY, discoveryRecovery, openDiscovery, reviewRecord, savedDesign, saveDiscovery, verifyDesign, type OpenSession } from "./question-session.js";
+import { DESIGN_RECOVERY, discoveryRecovery, openDiscovery, previewHandoff, readLocalApproval, reviewRecord, savedDesign, saveDiscovery, verifyDesign, type OpenSession } from "./question-session.js";
 import { FORGE_RECORD_RECOVERY, hasCompletedForgeRecord } from "./question-forge-record.js";
 
 type RecordValue = Readonly<Record<string, unknown>>;
@@ -72,7 +72,7 @@ const verifiedEvent = (root: string, event: DiscoveryEvent | undefined): Discove
     : event;
 const sessionOf = (state: DiscoveryState): string => state.phase === "paused" ? state.previous.session : state.session;
 const designEvent = (state: DiscoveryState, event: DiscoveryEvent | undefined) =>
-  event?.kind === "review-revision" && state.phase !== "paused" && state.node === "review" ? event
+  event?.kind === "review-revision" && state.phase !== "paused" && (state.node === "review" || state.node === "complete") ? event
     : event?.kind === "advance" && state.phase === "active" && state.node === "design" ? event : undefined;
 type DiscoveryVisit = Exclude<DiscoveryState, { readonly phase: "paused" }>;
 const invalidateApproval = (visit: DiscoveryVisit): DiscoveryVisit => {
@@ -84,8 +84,7 @@ const recoverDesign = (opened: OpenSession, resume = false) => {
   const { state } = opened.record;
   const visit = invalidateApproval(state.phase === "paused" ? state.previous : state);
   const next: DiscoveryState = state.phase === "paused" && !resume ? { ...state, previous: visit } : visit;
-  const instruction = visit.node === "complete" ? "The approved design has changed. Start a new Discovery session to review the new file." : DESIGN_RECOVERY;
-  return saveDiscovery(opened, reviewRecord(next, opened.record), discoveryState) ?? discoveryRecovery(next, instruction);
+  return saveDiscovery(opened, reviewRecord(next, opened.record), discoveryState) ?? discoveryRecovery(next, DESIGN_RECOVERY);
 };
 const nextFromDisk = (root: string, session: string | undefined, supplied: DiscoveryState | undefined, event: DiscoveryEvent | undefined): unknown => {
   if (session === undefined || session.trim().length === 0 || supplied !== undefined && sessionOf(supplied) !== session)
@@ -105,7 +104,11 @@ const nextFromDisk = (root: string, session: string | undefined, supplied: Disco
   const result = nextDiscovery(state, verifiedEvent(root, event));
   const next = discoveryState(result.state) ? reviewRecord(result.state, opened.record, design ?? opened.record.design) : opened.record;
   if (!verifyDesign(root, next)) return recoverDesign(opened);
-  return saveDiscovery(opened, next, discoveryState) ?? result;
+  const saved = saveDiscovery(opened, next, discoveryState);
+  if (saved !== undefined) return saved;
+  if (result.kind !== "ready" || next.state.phase !== "active" || next.state.node !== "complete" || next.design === undefined) return result;
+  const approved = readLocalApproval(root, next.design);
+  return approved === undefined ? discoveryRecovery(next.state, DESIGN_RECOVERY) : { ...result, ...previewHandoff(approved) };
 };
 
 /** Parse one recorded-runtime request with capabilities selected by the host adapter. */

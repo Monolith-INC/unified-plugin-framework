@@ -4,7 +4,7 @@ import { fail, isArtifact, isState, nodeProjectIO, object, operate, text, type A
 import { entryChoice, extrasQuestion, isDiscoveryOperation, modeQuestion, nextDiscovery, normalizeQuestionAnswer,
   type DiscoveryOperation, type DiscoveryState, type QuestionCapabilities, type QuestionResponse } from '@agent-plugins/workflows';
 import { discoveryState, questionResponse } from './question-command.js';
-import { localDesignApprovals, openDiscovery, saveDiscovery, type LocalDesignApproval, type OpenSession } from './question-session.js';
+import { localDesignApprovals, openDiscovery, previewHandoff, saveDiscovery, type LocalDesignApproval, type OpenSession } from './question-session.js';
 import type { DiscoveryEntry } from './discovery-entry-state.js';
 
 export const textEntry: QuestionCapabilities = { native: null, canvas: null, reply: true };
@@ -84,7 +84,7 @@ export const startEntry = async (root: string, ref: string, mode: DiscoveryOpera
   if ('kind' in linked) return linked;
   const design = resolveApproval([...linked, ...localDesignApprovals(root, item.id, discoveryState)], approvedRevision);
   if (design?.kind === 'recovery') return design;
-  if (design?.kind === 'approved') return { kind: 'linked-design', ref: item.id, design: design.artifact } as const;
+  if (design?.kind === 'approved') return { kind: 'linked-design', ref: item.id, design: design.artifact, ...previewHandoff(design.artifact) } as const;
   return openNew(root, item, reply.value.language, mode, capabilities);
 };
 const capabilitiesOf = (entry: Exclude<DiscoveryEntry, { readonly step: 'selected' }>) =>

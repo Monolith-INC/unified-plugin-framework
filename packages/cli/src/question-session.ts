@@ -117,6 +117,24 @@ export type LocalDesignApproval = {
   readonly content?: string;
 };
 
+export const readLocalApproval = (project: string, design: SavedDesign): LocalDesignApproval | undefined => {
+  try {
+    const bytes = readFileSync(join(project, design.designPath));
+    const content = bytes.toString("utf8");
+    return `sha256:${sha256(bytes)}` === design.revision
+      ? { kind: "approved-design", title: design.designPath, revision: design.revision, material: design.material,
+        ...(bytes.equals(Buffer.from(content, "utf8")) ? { content } : {}) }
+      : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+export const previewHandoff = (design: { readonly title: string; readonly revision: string; readonly content?: string }) =>
+  design.content === undefined ? { instruction: "The approved design must be readable as text before preparing a preview." }
+    : { handoff: { kind: "prepare-work-item-preview" as const, title: design.title, revision: design.revision, content: design.content,
+      instruction: "Use this approved revision to prepare the work-item preview in this conversation. Tracker publication requires separate approval." } };
+
 const approvalFromSession = (project: string, directory: string, ref: string, decode: DecodeState): readonly LocalDesignApproval[] => {
   try {
     if (!lstatSync(directory).isDirectory()) return [];
@@ -126,12 +144,8 @@ const approvalFromSession = (project: string, directory: string, ref: string, de
     if (record?.entry?.step !== "selected" || record.entry.ref !== ref || state?.phase !== "active"
       || state.node !== "complete" || sha256(state.session) !== basename(directory)
       || design === undefined || nextDiscovery(state).kind !== "ready" || !verifyDesign(project, record)) return [];
-    const bytes = readFileSync(join(project, design.designPath));
-    const content = bytes.toString("utf8");
-    return `sha256:${sha256(bytes)}` === design.revision
-      ? [{ kind: "approved-design", title: design.designPath, revision: design.revision, material: design.material,
-        ...(bytes.equals(Buffer.from(content, "utf8")) ? { content } : {}) }]
-      : [];
+    const approval = readLocalApproval(project, design);
+    return approval === undefined ? [] : [approval];
   } catch {
     return []; // A missing or damaged record cannot attest to an approval.
   }

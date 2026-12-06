@@ -263,13 +263,29 @@ test('canvas approval separates its prompt from its revision-bound material', as
   assert.deepEqual(approval.choice.review, { material: receipt.material, revision: receipt.revision });
   const approved = await submit(canvas, approval, ['complete']);
   assert.equal(approved.state.approvedInstance, approval.choice.instance);
+  assert.equal(approved.handoff.kind, 'prepare-work-item-preview');
+  assert.equal(approved.handoff.revision, receipt.revision);
+  assert.equal(approved.handoff.content, '# Due dates');
   assert.equal((await step({ kind: 'pause' })).state.phase, 'paused');
   const restarted = await call(canvas, 'upf_discovery_entry', { project: root, ref: item.id });
   assert.equal(restarted.kind, 'linked-design');
   assert.equal(restarted.design.revision, receipt.revision);
   assert.equal(restarted.design.content, '# Due dates');
+  assert.deepEqual(restarted.handoff, approved.handoff);
   writeFileSync(path, '# Changed due date design');
-  assert.equal(entry(root, { ref: item.id }).kind, 'entry-choice');
+  const changed = await step({ kind: 'resume' });
+  assert.equal(changed.kind, 'recovery');
+  assert.equal(changed.handoff, undefined);
+  const reopened = entry(root, { ref: item.id });
+  assert.equal(reopened.kind, 'entry-choice');
+  assert.equal(reopened.handoff, undefined);
+  const revised = await call(canvas, 'upf_discovery_entry', { project: root, operation: 'design', path });
+  const pending = await step({ kind: 'review-revision', ...revised });
+  assert.equal(pending.state.node, 'review');
+  assert.equal(pending.handoff, undefined);
+  const reapproved = await submit(canvas, await step({ kind: 'ask' }), ['complete']);
+  assert.equal(reapproved.handoff.revision, revised.revision);
+  assert.equal(reapproved.handoff.content, '# Changed due date design');
 });
 
 test('the legacy CLI wrapper preserves native controls and no-reply recovery', async (t) => {
