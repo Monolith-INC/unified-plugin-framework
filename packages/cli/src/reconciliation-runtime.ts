@@ -17,7 +17,7 @@ const processJson = (executable: string, args: readonly string[], cwd: string, i
   child.stdout.on('data', (chunk: Buffer) => { size += chunk.length; if (size > 8 * 1024 * 1024) child.kill('SIGKILL'); else chunks.push(chunk); });
   child.on('error', () => { clearTimeout(timer); resolve(null); });
   child.stdin.on('error', () => { clearTimeout(timer); child.kill(); resolve(null); });
-  child.on('close', (code) => { clearTimeout(timer); try { resolve(code === 0 && size <= 8 * 1024 * 1024 ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : null); } catch { resolve(null); } });
+  child.on('close', (code) => { clearTimeout(timer); try { resolve(code !== null && size <= 8 * 1024 * 1024 ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : null); } catch { resolve(null); } });
   child.stdin.end(JSON.stringify(input));
 });
 export interface RuntimeSettings { readonly journalRoot: string; readonly sourceRoots: readonly string[] }
@@ -77,3 +77,14 @@ const commit = async (checkout: string, ref: string): Promise<boolean | null> =>
 export const nodePreviewRuntime = (cwd: string): PreviewRuntime => ({ checkout: () => realpath(cwd).catch(() => null), settings,
   sources: (checkout, config, notes, python) => collectReconciliationSources({ checkout, ...config, notes, python }), revision, journal, workItem,
   commit });
+
+/** The installed runtime owns locking and conditional checkpointing. */
+export const checkpointReconciliation = async (checkout: string, config: RuntimeSettings, chat: string, revisionToken: string, approvalId: string, progress: Progress, python = 'python3'): Promise<unknown> => {
+  const path = await runtimePath(checkout);
+  if (path === null || !await safePath(checkout, join(checkout, config.journalRoot))) return null;
+  const args = ['-E', '-s', '-X', 'utf8', path, '--project', checkout, '--root', config.journalRoot];
+  const probe = await processJson(python, args, checkout, { operation: 'revision', chat, checkout, expectedRevision: revisionToken });
+  if (!object(probe) || probe.ok !== false || probe.code !== 'invalid-revision') return null;
+  return processJson(python, args, checkout,
+    { operation: 'checkpoint', chat, checkout, expectedRevision: revisionToken, event: { id: `reconcile:${approvalId}`, kind: 'task', outcome: 'succeeded', progress } });
+};

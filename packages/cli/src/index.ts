@@ -53,6 +53,7 @@ Commands:
   project describe|status|skill-source|setup|request|bootstrap
                                     Use project operations or plan/apply accepted tooling setup
   reconcile preview --input <request.json>
+  reconcile apply --input <proposal.json> --approve <approval-id> --chat <chat-id> [--python <executable>]
                                     Preview reconciliation of local session evidence
   review-walkthrough offer|answer <json>
                                     Save the walkthrough decision for a reviewed pull request

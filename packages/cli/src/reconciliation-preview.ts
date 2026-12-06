@@ -6,7 +6,7 @@ import type { PreviewRuntime } from './reconciliation-runtime.js';
 export interface PreviewRequest { readonly chat: string; readonly notes?: readonly string[]; readonly python?: string }
 export interface SourceFingerprint { readonly path: string; readonly kind: 'markdown' | 'journal'; readonly sha256: string }
 export interface ApplyProposal { readonly checkout: string; readonly chat: string; readonly revision: string; readonly journalRoot: string; readonly sourceRoots: readonly string[]; readonly notes: readonly string[]; readonly sources: readonly SourceFingerprint[]; readonly progress: Progress; readonly approvalId: string }
-const hash = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+export const hashProposal = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const cited = (text: string, path: string, line?: number): string => `${text} (${path}${line === undefined ? '' : `:${line}`})`;
 const commitAuthorities = async (refs: readonly string[], checkout: string, runtime: PreviewRuntime, index = 0): Promise<readonly Authority[]> => {
   const reference = refs[index];
@@ -43,13 +43,14 @@ export const previewReconciliation = async (request: PreviewRequest, runtime: Pr
   const unfinished = classified.filter((item) => item.kind === 'unfinished' && item.status === 'proposed');
   const superseded = classified.filter((item) => item.status === 'superseded');
   const unresolved = classified.filter((item) => item.status === 'unresolved');
-  const progress: Progress = { ...base, decisions: [...new Set([...base.decisions, ...decisions.map((item) => cited(item.text, item.source.path, item.source.line))])],
-    unfinished: [...new Set([...base.unfinished.filter((text) => !superseded.some((item) => item.text === text || cited(item.text, item.source.path, item.source.line) === text)), ...unfinished.map((item) => cited(item.text, item.source.path, item.source.line))])] };
+  const appendNew = (saved: readonly string[], added: readonly string[]): readonly string[] => [...saved, ...[...new Set(added)].filter((text) => !saved.includes(text))];
+  const progress: Progress = { ...base, decisions: appendNew(base.decisions, decisions.map((item) => cited(item.text, item.source.path, item.source.line))),
+    unfinished: appendNew(base.unfinished.filter((text) => !superseded.some((item) => item.text === text || cited(item.text, item.source.path, item.source.line) === text)), unfinished.map((item) => cited(item.text, item.source.path, item.source.line)) ) };
   const fingerprints: readonly SourceFingerprint[] = historical.files.map(({ path, kind, sha256 }) => ({ path, kind, sha256 }));
-  const journalIssues = sources.notes.filter((note) => note.path === '.' || note.path === settings.journalRoot || note.path.startsWith(`${settings.journalRoot}/`)).filter((note) => note.reason !== 'missing journal root');
+  const journalIssues = sources.notes.filter((note) => note.reason !== 'missing journal root');
   const applicable = before !== null && before === after && journal !== null && journal.revision === before && journal.bad.length === 0 && journalIssues.length === 0 && !isDeepStrictEqual(base, progress);
   const payload = { checkout, chat: request.chat, revision: before ?? '', journalRoot: settings.journalRoot, sourceRoots: settings.sourceRoots, notes: request.notes ?? [], sources: fingerprints, progress };
-  const proposal: ApplyProposal | null = applicable ? { ...payload, approvalId: hash(payload) } : null;
+  const proposal: ApplyProposal | null = applicable ? { ...payload, approvalId: hashProposal(payload) } : null;
   return { ok: true as const, decisions, unfinished, superseded, unresolved, diagnostics: [...extraction.notes, ...(journal?.bad ?? []).map((path) => ({ path, reason: 'damaged journal' }))],
     eligibility: applicable ? 'applicable' as const : 'read-only' as const, proposal };
 };

@@ -49,13 +49,14 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { nodePreviewRuntime } from '../dist/reconciliation-runtime.js';
 import { run } from '../dist/index.js';
-const upstream = '/tmp/upf-age-235-pin/unified-plugin-framework-0.9.0/dependencies/agent-continuity@0.14.0/skills/session-continue/scripts';
+// Set UPF_TEST_CONTINUITY_RUNTIME to the installed scripts directory to run this smoke test.
+const upstream = process.env.UPF_TEST_CONTINUITY_RUNTIME ?? '';
 const tree = async (root, relative = '') => Object.fromEntries((await Promise.all((await readdir(join(root, relative), { withFileTypes: true })).map(async (entry) => {
   const path = join(relative, entry.name);
   return entry.isDirectory() ? Object.entries(await tree(root, path)) : [[path, (await readFile(join(root, path))).toString('base64')]];
 }))).flat());
 
-test('installed runtime preserves fresh and seeded calling-chat journals byte for byte', { skip: !existsSync(join(upstream, 'session.py')) }, async () => {
+test('installed runtime preserves fresh and seeded calling-chat journals byte for byte', { skip: upstream === '' || !existsSync(join(upstream, 'session.py')) }, async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'reconcile-runtime-')));
   try {
     const scripts = join(root, '.upf-tools/plugins/agent-continuity/source/skills/session-continue/scripts');
@@ -80,5 +81,40 @@ test('installed runtime preserves fresh and seeded calling-chat journals byte fo
     assert.equal(second.eligibility, 'applicable', JSON.stringify(second));
     assert.deepEqual(second.proposal.progress.orientation, ['preserved']);
     assert.deepEqual(await tree(root), before);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('preserves duplicate unrelated progress', async () => {
+  const saved = { ...progress, decisions: ['same', 'same'], unfinished: ['keep', 'keep', 'AGE-10 old'] };
+  const result = await previewReconciliation({ chat: 'calling-chat' }, view({ journal: async () => ({ revision: 'a'.repeat(64), progress: saved, bad: [] }) }));
+  assert.deepEqual(result.proposal.progress.decisions.slice(0, 2), ['same', 'same']);
+  assert.deepEqual(result.proposal.progress.unfinished.slice(0, 2), ['keep', 'keep']);
+});
+
+test('installed runtime applies and retries after later progress in two chats', { skip: upstream === '' || !existsSync(join(upstream, 'session.py')) }, async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'reconcile-apply-')));
+  try {
+    const scripts = join(root, '.upf-tools/plugins/agent-continuity/source/skills/session-continue/scripts');
+    await mkdir(dirname(scripts), { recursive: true });
+    await cp(upstream, scripts, { recursive: true });
+    await writeFile(join(root, '.unified-plugin-framework.json'), JSON.stringify({ schemaVersion: 1, language: 'en', artifactsPath: 'docs', tracker: { adapter: 'local', values: {} }, continuity: { journalRoot: 'sessions' } }));
+    await writeFile(join(root, 'note.md'), '# Decisions\n- Keep this choice\n');
+    const session = (request) => JSON.parse(execFileSync('python3', ['-E', '-s', '-X', 'utf8', join(scripts, 'session.py'), '--project', root, '--root', 'sessions'], { input: JSON.stringify(request), encoding: 'utf8' }));
+    for (const chat of ['first', 'second']) {
+      const initial = { orientation: ['preserved'], decisions: [], evidence: ['proof'], unfinished: ['later'] };
+      session({ operation: 'checkpoint', chat, checkout: root, event: { id: `initial:${chat}`, kind: 'task', outcome: 'succeeded', progress: initial } });
+      const preview = await previewReconciliation({ chat, notes: ['note.md'] }, nodePreviewRuntime(root));
+      assert.equal(preview.eligibility, 'applicable', JSON.stringify(preview));
+      await writeFile(join(root, 'proposal.json'), JSON.stringify(preview.proposal));
+      const output = [];
+      const call = () => run(['reconcile', 'apply', '--input', 'proposal.json', '--approve', preview.proposal.approvalId, '--chat', chat], { cwd: () => root, out: (line) => output.push(JSON.parse(line)), err: (line) => { throw Error(line); }, claudeState: () => '' });
+      assert.equal(await call(), 0, JSON.stringify(output));
+      assert.equal(output.at(-1).disposition, 'recorded');
+      session({ operation: 'checkpoint', chat, checkout: root, event: { id: `later:${chat}`, kind: 'task', outcome: 'succeeded', progress: { ...preview.proposal.progress, unfinished: ['later progress'] } } });
+      const before = await tree(root);
+      assert.equal(await call(), 0, JSON.stringify(output));
+      assert.equal(output.at(-1).disposition, 'already-recorded');
+      assert.deepEqual(await tree(root), before);
+    }
   } finally { await rm(root, { recursive: true, force: true }); }
 });
