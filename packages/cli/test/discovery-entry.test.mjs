@@ -283,7 +283,20 @@ test('canvas approval separates its prompt from its revision-bound material', as
   const pending = await step({ kind: 'review-revision', ...revised });
   assert.equal(pending.state.node, 'review');
   assert.equal(pending.handoff, undefined);
-  const reapproved = await submit(canvas, await step({ kind: 'ask' }), ['complete']);
+  const revisionDecision = await step({ kind: 'ask' });
+  const oldDesign = { kind: 'approved-design', title: 'Due dates', revision: receipt.revision, content: '# Due dates' };
+  writeFileSync(join(root, '.unified-plugin-framework', 'items.json'), JSON.stringify([{ ...item, artifacts: [oldDesign] }]));
+  const pendingReopen = await call(canvas, 'upf_discovery_entry', { project: root, ref: item.id });
+  assert.equal(pendingReopen.kind, 'recovery');
+  assert.equal(pendingReopen.session, session);
+  assert.equal(pendingReopen.state.revision, revised.revision);
+  assert.equal(pendingReopen.state.phase, 'waiting');
+  assert.equal(pendingReopen.handoff, undefined);
+  assert.equal(entry(root, { ref: item.id, approvedRevision: receipt.revision }).handoff, undefined);
+
+  const resumed = await step();
+  assert.equal(resumed.choice.instance, revisionDecision.choice.instance);
+  const reapproved = await submit(canvas, resumed, ['complete']);
   assert.equal(reapproved.handoff.revision, revised.revision);
   assert.equal(reapproved.handoff.content, '# Changed due date design');
 });

@@ -135,30 +135,40 @@ export const previewHandoff = (design: { readonly title: string; readonly revisi
     : { handoff: { kind: "prepare-work-item-preview" as const, title: design.title, revision: design.revision, content: design.content,
       instruction: "Use this approved revision to prepare the work-item preview in this conversation. Tracker publication requires separate approval." } };
 
-const approvalFromSession = (project: string, directory: string, ref: string, decode: DecodeState): readonly LocalDesignApproval[] => {
+type LocalDesignRecord =
+  | { readonly kind: "approved"; readonly design: LocalDesignApproval }
+  | { readonly kind: "pending-review"; readonly state: DiscoveryState; readonly session: string; readonly revision: string };
+
+const designFromSession = (project: string, directory: string, ref: string, decode: DecodeState): readonly LocalDesignRecord[] => {
   try {
     if (!lstatSync(directory).isDirectory()) return [];
     const record = readSession(directory, decode)?.record;
-    const state = record === undefined ? undefined : stateOf(record.state);
-    const design = record?.design;
-    if (record?.entry?.step !== "selected" || record.entry.ref !== ref || state?.phase !== "active"
-      || state.node !== "complete" || sha256(state.session) !== basename(directory)
-      || design === undefined || nextDiscovery(state).kind !== "ready" || !verifyDesign(project, record)) return [];
-    const approval = readLocalApproval(project, design);
-    return approval === undefined ? [] : [approval];
+    if (record?.entry?.step !== "selected" || record.entry.ref !== ref || record.design === undefined) return [];
+    const state = stateOf(record.state);
+    if (sha256(state.session) !== basename(directory)) return [];
+    switch (state.node) {
+      case "review":
+        return [{ kind: "pending-review", state: record.state, session: state.session, revision: record.design.revision }];
+      case "complete": {
+        if (state.phase !== "active" || nextDiscovery(state).kind !== "ready" || !verifyDesign(project, record)) return [];
+        const design = readLocalApproval(project, record.design);
+        return design === undefined ? [] : [{ kind: "approved", design }];
+      }
+      default: return [];
+    }
   } catch {
     return []; // A missing or damaged record cannot attest to an approval.
   }
 };
 
-/** Discover already-approved versions without creating a session or publishing to the tracker. */
-export const localDesignApprovals = (project: string, ref: string, decode: DecodeState): readonly LocalDesignApproval[] => {
+/** Read pending reviews and approved versions from the ticket’s local Discovery sessions. */
+export const localDesignRecords = (project: string, ref: string, decode: DecodeState): readonly LocalDesignRecord[] => {
   try {
     const tools = join(realpathSync(project), ".upf-tools");
     const sessions = join(tools, "discovery-sessions");
     if (![tools, sessions].every((path) => lstatSync(path).isDirectory())) return [];
     return readdirSync(sessions).filter((name) => /^[a-f0-9]{64}$/.test(name))
-      .flatMap((name) => approvalFromSession(project, join(sessions, name), ref, decode));
+      .flatMap((name) => designFromSession(project, join(sessions, name), ref, decode));
   } catch {
     return [];
   }
