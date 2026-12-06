@@ -18,4 +18,4 @@ Shape the user's starting material into an approved design through one focused c
 
 Ground the session in the shared project knowledge store: read what the project already records before asking, and write the decisions the user reaches back to it when the session ends.
 
-End with the written design the user approved, and name where it is saved.
+Name the saved design the user approved. Follow the returned preview handoff in the same conversation using its exact revision and content.
