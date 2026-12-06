@@ -49,6 +49,25 @@ test('missing, invalid and conflicting inputs return recoverable results', () =>
   assert.deepEqual(next(initial).state, initial);
 });
 
+test('plain text approves only the design and revision awaiting that decision', () => {
+  const review = { ...initial, node: 'review', revision: 'r1', material, work: quickWork };
+  const pending = connect(next(review, ask).state);
+  const first = pending.pending.instance;
+  const approve = 'I approve this design.';
+  assert.equal(next(pending, answer(first, 'I approve this design if you add headers.', 'r1')).kind, 'needs-clarification');
+  assert.equal(next(pending, answer(first, 'Do I approve this design?', 'r1')).kind, 'needs-clarification');
+  assert.equal(next(pending, answer(first, approve, 'r2')).kind, 'invalid-event');
+  const approved = next(pending, answer(first, approve, 'r1')).state;
+  assert.equal(approved.node, 'complete');
+  const revised = next(approved, { kind: 'review-revision', revision: 'r2', material }).state;
+  const fresh = connect(next(revised, ask).state);
+  assert.equal(next(fresh, answer(first, approve, 'r2')).kind, 'invalid-event');
+  const reapproved = next(fresh, answer(fresh.pending.instance, 'I approve the revised design.', 'r2')).state;
+  assert.equal(reapproved.node, 'complete');
+  assert.equal(reapproved.session, approved.session);
+  assert.equal(reapproved.revision, 'r2');
+});
+
 test('single directions advance only on an event and changed reviews invalidate prior answers', () => {
   const design = { ...initial, node: 'design', work: quickWork };
   assert.deepEqual(next(design).state, design);

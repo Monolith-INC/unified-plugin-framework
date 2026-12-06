@@ -181,18 +181,29 @@ const customFollowup = (state: DiscoveryWaiting, node: DiscoveryNode, keys: read
   return Number.isSafeInteger(next.occurrence) ? unchanged({ ...next, pending }, node, 'needs-custom')
     : unchanged(state, node, 'invalid-event');
 };
+const explicitDesignApprovals: ReadonlySet<string> = new Set([
+  'approve this design', 'i approve this design', 'i approve the design',
+  'i approve the revised design', 'i approve this revised design',
+]);
+const acceptsDesignText = (state: DiscoveryWaiting, response: QuestionResponse, custom: string): boolean =>
+  state.node === 'review' && state.choiceScope === undefined && response.channel === 'text'
+  && state.pending.continuation.pendingCustomKeys === undefined
+  && explicitDesignApprovals.has(custom.trim().toLowerCase().replace(/[.!]$/, ''));
+
 const respond = (state: DiscoveryWaiting, node: DiscoveryNode, event: Extract<DiscoveryEvent, { kind: 'answer' }>): DiscoveryNext => {
   const answer = normalizeQuestionAnswer(state.pending.continuation, event.response);
-  const target = answer.kind === 'answer' && answer.custom === null && answer.keys.length === 1 ? answer.keys[0] : undefined;
+  const target = answer.kind !== 'answer' ? undefined
+    : answer.custom === null ? answer.keys.length === 1 ? answer.keys[0] : undefined
+      : acceptsDesignText(state, event.response, answer.custom) ? 'complete' : undefined;
   const valid = event.revision === state.revision && target !== undefined && node.directions.some((item) => item.target === target);
   switch (true) {
     case event.revision !== state.revision: return unchanged(state, node, 'invalid-event');
     case answer.kind === 'needs-custom': return customFollowup(state, node, answer.keys);
     case state.choiceScope !== undefined && answer.kind === 'answer': return answerChoice(state, node, { scope: state.choiceScope, answer });
-    case answer.kind === 'answer' && answer.custom !== null: return { kind: 'needs-clarification', state: { ...state, clarification: answer.custom }, guidance: guidance(node), custom: answer.custom };
     case valid: return nextDiscovery({ ...savedWork(state), session: state.session, occurrence: state.occurrence + 1, node: target, phase: 'active',
       ...(node.id === 'review' && target === 'design' && state.work !== undefined ? { work: invalidateWrittenResults(state.work) } : {}),
       ...(target === 'complete' ? { ...savedMaterial(state), approvedInstance: state.pending.instance } : {}) });
+    case answer.kind === 'answer' && answer.custom !== null: return { kind: 'needs-clarification', state: { ...state, clarification: answer.custom }, guidance: guidance(node), custom: answer.custom };
     default: return unchanged(state, node, 'invalid-event');
   }
 };
