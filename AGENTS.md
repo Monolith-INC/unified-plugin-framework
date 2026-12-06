@@ -29,8 +29,8 @@ around it. After shipping the pull request, return to local `main`, pull
 `origin main` with `--ff-only`, and confirm that the checkout is clean and
 matches `origin/main` before starting anything else.
 
-Use the [single-checkout guard](docs/guides/developer-guide.md#single-checkout-guard)
-in supported agent hosts. Run tests here or from a temporary source export
+Use the single-checkout guard in supported agent hosts. See the source-only
+installation instructions in `docs/guides/developer-guide.md`. Run tests here or from a temporary source export
 without Git metadata; never create a second checkout for validation.
 
 ## One ticket at a time
