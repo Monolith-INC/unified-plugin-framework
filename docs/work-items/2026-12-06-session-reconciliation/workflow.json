@@ -1,0 +1,62 @@
+{
+  "feature": "AGE-269",
+  "story": "AGE-235",
+  "adr": "docs/work-items/2026-12-06-session-reconciliation/decision.md",
+  "specs": [
+    "docs/work-items/2026-12-06-session-reconciliation/spec.md"
+  ],
+  "plan": "docs/work-items/2026-12-06-session-reconciliation/plan.md",
+  "tasks": [
+    {
+      "id": "AGE-261",
+      "requirements": [
+        "FR-001"
+      ]
+    },
+    {
+      "id": "AGE-262",
+      "requirements": [
+        "FR-001",
+        "FR-002"
+      ]
+    },
+    {
+      "id": "AGE-263",
+      "requirements": [
+        "FR-003"
+      ]
+    },
+    {
+      "id": "AGE-264",
+      "requirements": [
+        "FR-004"
+      ]
+    },
+    {
+      "id": "AGE-268",
+      "requirements": [
+        "FR-005"
+      ]
+    },
+    {
+      "id": "AGE-265",
+      "requirements": [
+        "FR-001",
+        "FR-002",
+        "FR-003",
+        "FR-004",
+        "FR-005"
+      ]
+    },
+    {
+      "id": "AGE-266",
+      "requirements": [
+        "FR-001",
+        "FR-002",
+        "FR-003",
+        "FR-004",
+        "FR-005"
+      ]
+    }
+  ]
+}
