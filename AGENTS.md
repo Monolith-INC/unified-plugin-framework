@@ -16,13 +16,30 @@ Scope issue searches and new work to this project. Do not create a replacement p
 
 Follow the linked Linear implementation plan. Keep pure planning separate from filesystem, network and process effects. Preserve immutable inputs and return explicit results. Reuse inherited toolkit behavior rather than creating duplicate implementations. Keep original dependency source files unchanged.
 
+## One checkout per project
+
+Work in the owner's original UPF checkout. For this project it is
+`~/projects/unified-plugin-framework`. A branch is not another folder. Do not
+create Git clones, linked worktrees, or duplicate repository folders, including
+through an agent's worktree mode. Switch branches in place.
+
+Preserve local work before switching. If uncommitted changes or a branch in use
+block the switch, report the blocker. Do not stash, reset or move files to get
+around it. After shipping the pull request, return to local `main`, pull
+`origin main` with `--ff-only`, and confirm that the checkout is clean and
+matches `origin/main` before starting anything else.
+
+Use the [single-checkout guard](docs/guides/developer-guide.md#single-checkout-guard)
+in supported agent hosts. Run tests here or from a temporary source export
+without Git metadata; never create a second checkout for validation.
+
 ## One ticket at a time
 
 After planning and ticket creation, take one ticket through delivery before starting the next. Check the current work session, working tree, branch and any open pull request for the active ticket. Resume unfinished work on its existing branch. If pre-existing work makes it unclear which ticket to finish first, surface the conflict and ask for the order before starting another. Preserve all existing work while resolving it.
 
-1. **Start from the current default branch.** With a clean checkout on `main`, run `python3 scripts/dev-hooks/ticket-flow.py start feature/{key}-{slug}`. It pulls with `--ff-only`, checks `origin/main` and unfinished work, and creates the ticket branch. If you are taking over an existing ticket branch, switch to it and use `ticket-flow.py resume`. For an older branch, use the helper by absolute path from a refreshed `main` checkout. Bring the updated hooks into that branch before resuming implementation. Use the existing work session for the ticket.
+1. **Start from the current default branch.** With a clean checkout on `main`, run `python3 scripts/dev-hooks/ticket-flow.py start feature/{key}-{slug}`. It pulls with `--ff-only`, checks `origin/main` and unfinished work, and creates the ticket branch. If you are taking over an existing ticket branch, switch to it and use `ticket-flow.py resume`. For an older branch, use the helper by absolute path from the primary project folder. Bring the updated hooks into that branch before resuming implementation. Use the existing work session for the ticket.
 2. **Finish the active ticket.** Keep implementation, checks, review, and any fixes on its branch. Use a pull request to deliver changes to protected `main`. When merging with `gh`, put the PR number immediately after `gh pr merge` so the hook can verify it. An open draft, a queued merge, or a closed pull request without delivery leaves the work unfinished.
-3. **Close out before moving on.** Run `python3 scripts/dev-hooks/ticket-flow.py closeout <PR>` on the ticket checkout. It verifies the merged PR matches the branch tip and refreshes `main` in its checkout. Mark the ticket Done in Linear, confirm the update, and run `ticket-flow.py finish --done <TICKET>` using the same script path. This closes a bound harness session and tells you which `main` checkout to use for the next ticket. The checks are shared by Claude Code and Codex and apply within this clone and its linked worktrees. Branch deletion requires `CODEX DELETION AUTHORIZED`.
+3. **Close out before moving on.** Run `python3 scripts/dev-hooks/ticket-flow.py closeout <PR>` on the ticket checkout. It verifies the merged PR matches the branch tip and refreshes `main` in its checkout. Mark the ticket Done in Linear, confirm the update, and run `ticket-flow.py finish --done <TICKET>` using the same script path. This closes a bound harness session and tells you which `main` checkout to use for the next ticket. The checks are shared by Claude Code and Codex and apply in the primary checkout. Branch deletion requires `CODEX DELETION AUTHORIZED`.
 
 ## Checks
 
@@ -38,7 +55,7 @@ Resources are limited: every review, check and sub-agent must add quality, not r
    - Apply all findings in one round of fixes. Do not review the fixes again unless they change behaviour.
 2. **Sub-agents run on a mid-tier model.** Launch reviewers and other sub-agents on a mid-tier model, not the most capable tier, overriding any top-tier default in their definitions. Use the top tier only when the user asks for it.
 3. **Low reasoning effort for routine steps.** Pushing, committing, status checks, ticket updates and small edits need no deep reasoning; keep replies and tool use short.
-4. **Full checks once, before pushing.** While working, run only the narrow check that answers the question at hand: build the touched package, run its own tests. Run the full suite (install, typecheck, build, test, `payloads:verify`, hook tests, in a clean clone) once, when the work is done and before asking to push. Re-run it only if code changed after that run.
+4. **Full checks once, before pushing.** While working, run only the narrow check that answers the question at hand: build the touched package, run its own tests. Run the full suite (install, typecheck, build, test, `payloads:verify`, hook tests, in the primary checkout or a source export without Git metadata) once, when the work is done and before asking to push. Re-run it only if code changed after that run.
 
 # Functional programming rules
 
