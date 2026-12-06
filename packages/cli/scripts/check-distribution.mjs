@@ -128,9 +128,15 @@ const knowledgePlan=join(knowledgeProject,'plan.json');
 await writeFile(knowledgePlan,JSON.stringify({
  ...planFields,hosts:['codex'],workflows:['knowledge','continuity'],
  answers:{language:'en',artifactsPath:'docs/work-items',tracker:{adapter:'local',values:{}}},
- steps:['settings','cli','skills','dependencies','knowledge-runtime','knowledge-settings','knowledge-content','knowledge-server','host-discovery'],
+ steps:undefined,consent:{headlessDiscovery:false},
 }));
 await writeFile(join(knowledgeProject,'README.md'),'# Trail Notes\n\nFormats walking journal labels.\n');
+await mkdir(join(knowledgeProject,'.monolithic-code-review'));
+await writeFile(join(knowledgeProject,'.monolithic-code-review/sources.json'),JSON.stringify({version:2,
+ scm:{provider:'none',capabilities:{},unsupported:['get_pull_request','get_pull_request_diff']},
+ tracker:{capabilities:{},unsupported:['fetch_work_item','fetch_parent','list_linked_artifacts']},
+ knowledge:{root:planFields.knowledge.knowledgeRoot},
+}));
 const knowledgeEnv={...process.env,XDG_STATE_HOME:await fixture(),PYTHONDONTWRITEBYTECODE:'',PYTHONPYCACHEPREFIX:''};
 const knowledgeInstall=()=>spawnSync(process.execPath,installArgs(knowledgeProject,knowledgePlan),{encoding:'utf8',env:knowledgeEnv});
 const firstKnowledgeInstall=knowledgeInstall();
@@ -198,11 +204,36 @@ const bytecode=(await readdir(knowledgeTools,{recursive:true,withFileTypes:true}
 assert.deepEqual(bytecode,[],'knowledge commands must not write Python bytecode inside installed tooling');
 const settingsPath=join(knowledgeProject,'.unified-plugin-framework.json');
 const settings=JSON.parse(await readFile(settingsPath,'utf8'));
-await mkdir(join(knowledgeProject,'docs/sessions'),{recursive:true});
-await writeFile(settingsPath,JSON.stringify({...settings,continuity:{journalRoot:'docs/sessions'}}));
+await writeFile(settingsPath,JSON.stringify({...settings,continuity:{journalRoot:'docs/sessions',sourceRoots:['legacy']}}));
 const knowledgeRerun=knowledgeInstall();
 assert.equal(knowledgeRerun.status,0,knowledgeRerun.stderr);
 assert.deepEqual(JSON.parse(knowledgeRerun.stdout).result.value.handoffs,[]);
+assert.equal(JSON.parse(knowledgeRerun.stdout).result.value.optionalHandoff,false,'no notes means no first-session offer');
+const assertNoJournal=()=>assert.rejects(readdir(join(knowledgeProject,'docs/sessions')),{code:'ENOENT'});
+await assertNoJournal();
+
+await mkdir(join(knowledgeProject,'legacy'));
+await writeFile(join(knowledgeProject,'legacy/notes.md'),'# Decisions\n- Keep the walking journal labels\n');
+const withEvidence=knowledgeInstall();
+assert.equal(withEvidence.status,0,withEvidence.stderr);
+assert.equal(JSON.parse(withEvidence.stdout).result.value.optionalHandoff,true);
+const runOnboarding=(args)=>JSON.parse(execFileSync(process.execPath,[join(knowledgeTools,'bin/agent-plugin'),...args],
+ {cwd:knowledgeProject,encoding:'utf8',env:knowledgeEnv}));
+const claimOffer=()=>runOnboarding(['project','handoffs','--claim','reconciliation-offer']).value;
+const offered=claimOffer();
+assert.equal(offered.status,'claimed');
+assert.equal(claimOffer().status,'busy','an active offer cannot be claimed by another chat');
+const onboardingInputs=await fixture();
+const onboardingRequest=join(onboardingInputs,'preview.json');
+await writeFile(onboardingRequest,JSON.stringify({chat:'first-run-chat',python:planFields.python}));
+const onboardingPreview=()=>runOnboarding(['reconcile','preview','--input',onboardingRequest]);
+assert.equal(onboardingPreview().eligibility,'applicable');
+await assertNoJournal();
+assert.equal(runOnboarding(['project','handoffs','--task','reconciliation-offer','--finish',offered.token]).value.status,'done');
+assert.equal(claimOffer().status,'ready','a completed or skipped offer is shown only once');
+await assertNoJournal();
+assert.equal(onboardingPreview().eligibility,'applicable','the on-demand preview remains available after onboarding');
+await assertNoJournal();
 await writeFile(join(knowledgeTools,'distributions',version,'LICENSE'),'edited packaged content');
 const integrityFailure=knowledgeInstall();
 assert.equal(integrityFailure.status,1,integrityFailure.stderr);

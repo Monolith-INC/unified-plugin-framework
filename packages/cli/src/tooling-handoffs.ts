@@ -1,3 +1,6 @@
+import { collectReconciliationSources } from "./reconciliation-sources.js";
+import { extractReconciliationEvidence } from "./reconciliation-evidence.js";
+import { nodePreviewRuntime } from "./reconciliation-runtime.js";
 import { continuityJournalReady } from "./tooling-continuity.js";
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, realpath, rename, unlink, writeFile } from "node:fs/promises";
@@ -105,7 +108,7 @@ const decodeManifest = (text: string): Manifest | null => {
   const plan = parseBootstrap(data.value.plan);
   return plan.ok ? { tasks, plan: plan.value, identity: digest(JSON.stringify(planFile(plan.value))) } : null;
 };
-const claimPath = (project: string, manifest: Manifest, task: TaskKind): string => join(project, CLAIMS, `${manifest.identity}-${task}.json`);
+const claimPath = (project: string, manifest: Manifest, task: TaskKind): string => join(project, CLAIMS, `${task === "reconciliation-offer" ? "first-run" : manifest.identity}-${task}.json`);
 const readClaim = (text: string | null): Claim | null => {
   const parsed = parseJson(text ?? "");
   if (!parsed.ok || !object(parsed.value)) return null;
@@ -136,12 +139,13 @@ const perform = async (project: string, manifest: Manifest, action: Exclude<Hand
   if (previous.value !== null && claim === null) return invalid();
   if (action.kind === "finish") {
     if (!active(claim, now) || claim.token !== action.token) return ok({ status: "not-claimed" });
-    return await ready(action.task, manifest.plan)
+    return action.task === "reconciliation-offer" || await ready(action.task, manifest.plan)
       ? updateClaim(project, manifest, action.task, { status: "done" }, previous.value, { status: "done" })
       : ok({ status: "not-ready" });
   }
   if (claim?.status === "done") return ok({ status: "ready" });
   if (active(claim, now)) return ok({ status: "busy" });
+  if (action.task === "reconciliation-offer" && !await ready("knowledge-discovery", manifest.plan)) return ok({ status: "not-ready" });
   if (await ready(action.task, manifest.plan)) {
     return updateClaim(project, manifest, action.task, { status: "done" }, previous.value, { status: "ready" });
   }
@@ -173,14 +177,24 @@ export const manageHandoffs = async (directoryPath: string, state: string, actio
   }
 };
 
+/** Inspect only the accepted project's configured reconciliation sources. */
+export const reconciliationEvidenceAvailable = async (project: string, python: string): Promise<boolean> => {
+  const settings = await nodePreviewRuntime(project).settings(project);
+  if (settings === null) return false;
+  const sources = await collectReconciliationSources({ checkout: project, ...settings, python });
+  return extractReconciliationEvidence(sources, project).evidence.length > 0;
+};
+
 const PROBES: Readonly<Record<TaskKind, readonly ToolingStep[]>> = {
   "knowledge-discovery": ["knowledge-runtime", "knowledge-content", "knowledge-server"],
   "review-setup": ["review"],
   "continuity-setup": ["settings"],
   "host-sign-in": ["host-discovery"],
+  "reconciliation-offer": [],
 };
 export const handoffReady = (project: string, environment: HostEnvironment): Ready => async (task, plan) => {
   if (task === "continuity-setup") return continuityJournalReady(project, plan.python);
+  if (task === "reconciliation-offer") return !await reconciliationEvidenceAvailable(project, plan.python);
   const steps = PROBES[task];
   const programs = new Map(task === "review-setup" ? [] : await Promise.all(plan.hosts.map(async (host) =>
     [host, await prepareHostCli(project, host, plan.python, false)] as const)));

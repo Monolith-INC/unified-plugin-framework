@@ -100,9 +100,9 @@ const finishValue = (value, { strict, version, project, log, bootstrapFailed }) 
   const passedHosts = (value.hosts ?? []).filter(hostChecksPassed).map(({ host }) => labelHost(host)).join(' or ');
   const actions = unique([
     ...blockers.map(({ recovery }) => recovery).filter(Boolean),
-    ...(deferred.length === 0 ? [] : [nextSession(passedHosts)]),
+    ...(deferred.length === 0 && !value.optionalHandoff ? [] : [nextSession(passedHosts)]),
     ...(bootstrapFailed && steps.every((step) => !terminalFailure(step)) && value.next ? [clean(value.next)] : []),
-    ...(steps.length === 0 && !bootstrapFailed && value.status === 'ready' ? [initialAction(value, passedHosts || 'your agent')] : []),
+    ...(steps.length === 0 && !bootstrapFailed && !value.optionalHandoff && value.status === 'ready' ? [initialAction(value, passedHosts || 'your agent')] : []),
   ]);
   return {
     message: [

@@ -66,7 +66,8 @@ export const continuityJournalReady = async (project: string, python: string): P
     ? parsed.value.continuity.journalRoot : null;
   if (typeof journal !== "string" || journal.trim() === "" || isAbsolute(journal)) return false;
   const path = join(project, journal);
-  return await safePath(project, path) && await lstat(path).then((entry) => entry.isDirectory()).catch(() => false);
+  return await safePath(project, path) && await lstat(path).then((entry) => entry.isDirectory()).catch((error: unknown) =>
+    object(error) && error.code === "ENOENT");
 };
 
 const hookPlan = async (project: string, path: string, python: string) => {

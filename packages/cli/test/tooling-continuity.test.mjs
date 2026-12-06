@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { continuityJournalReady } from "../dist/tooling-continuity.js";
 import { fileURLToPath } from "node:url";
 
 const cli = fileURLToPath(new URL("../dist/index.js", import.meta.url));
@@ -95,3 +96,19 @@ test("reinstalling with another Python path replaces the managed hooks in place"
     assert.deepEqual(after.Stop[0], before.Stop[0]);
     assert.ok(after.Stop[1].hooks[0].command.startsWith("'" + python + "'"));
   });
+
+
+test("a missing safe journal path is ready, while a file or escaping path is rejected", async () => {
+  const project = await mkdtemp(join(tmpdir(), "upf-journal-ready-"));
+  const settings = join(project, ".unified-plugin-framework.json");
+  const save = (journalRoot) => writeFile(settings, JSON.stringify({ continuity: { journalRoot } }));
+  await save("new/sessions");
+  assert.equal(await continuityJournalReady(project, "python3"), true);
+  await assert.rejects(readFile(join(project, "new")));
+  await writeFile(join(project, "file"), "preserve");
+  await save("file");
+  assert.equal(await continuityJournalReady(project, "python3"), false);
+  await save("../outside");
+  assert.equal(await continuityJournalReady(project, "python3"), false);
+  assert.equal(await readFile(join(project, "file"), "utf8"), "preserve");
+});
