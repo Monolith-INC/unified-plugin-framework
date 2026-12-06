@@ -10,9 +10,15 @@ Start from the approved design or an existing approved work item. If approval is
 
 {{readiness}}
 
-{{protocol}}
+## Generate drafts from an approved design
 
-## Deliver the work-item tree
+{{designhandoff}}
+
+Stop here for user review. Continue with the existing-item planning workflow below only when the user separately requests that work.
+
+## Plan an existing work item
+
+{{protocol}}
 
 {{delegate}}
 

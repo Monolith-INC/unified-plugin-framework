@@ -4,7 +4,7 @@
 
 This repository is Unified Plugin Framework, a fork of Monolith-INC/agent-plugins-toolkit.
 
-Track project work in the UPF local tracker. Use the Agile Backlog Toolkit templates for work items and their documentation under `docs/work-items/`. Use a local key such as `UPF-1` for the ticket branch and record the local adapter's item ID in the ticket. Historical AGE references identify design sources and delivered work.
+Track project work in the UPF local tracker. Use the Agile Backlog Toolkit templates for work items and their documentation under `docs/work-items/`. Use a local key such as `UPF-1` for the ticket branch and record the local adapter's item ID in the ticket. Keep the live tracker in the ignored `.unified-plugin-framework/` directory in the owner's checkout. Commit the ticket and its supporting documents under `docs/work-items/`. When an existing checkout still switches through branches that predate the ignore rule, also list `/.unified-plugin-framework/` in its Git `info/exclude` file. Historical AGE references identify design sources and delivered work.
 
 ## Implementation principles
 

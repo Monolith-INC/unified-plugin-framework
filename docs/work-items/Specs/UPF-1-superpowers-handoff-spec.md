@@ -13,7 +13,7 @@ source: [AGE-271-workflow-redesign-plan.md, superpowers@7.0.0]
 
 ## Problem
 
-Superpowers concludes software design by starting implementation planning. In UPF Discovery, the user wants to review proposed work items first.
+Superpowers delivers a written design. Its standalone software workflow proceeds to implementation planning after approval. The approved UPF design hands the revision to Agile Backlog Toolkit to generate proposals for review. Tracker publication requires separate approval.
 
 ## Technical details to preserve
 
@@ -22,7 +22,7 @@ Use the original onboarded brainstorming skill for discovery. UPF owns the retur
 ## Expected behavior
 
 - Save and present the design, then wait for approval.
-- On approval, present the editable work-item hierarchy in the same chat.
+- On approval, hand the approved revision to Agile Backlog Toolkit. Present the drafts it produces for review in the same chat.
 - A design edit requires fresh approval. Publishing requires a separate decision.
 
 ## Tech stack
@@ -44,7 +44,7 @@ The pinned brainstorming skill routes approved software designs to writing-plans
 
 [Approved design](../AGE-271-workflow-redesign-plan.md) · [Pinned Superpowers skill](https://github.com/obra/superpowers/blob/v7.0.0/skills/brainstorming/SKILL.md)
 
-## Installed Codex walkthrough
+## Initial walkthrough before native drafting
 
 Codex CLI 0.172.0 opened the installed Superpowers 7.0.0 brainstorming skill from an idea about copying meeting decisions into an email. The installed skill matched the pinned file byte for byte. All six turns used chat `01a24c9f-9919-7dc3-8b33-0e71e5183cf6`.
 
@@ -58,9 +58,33 @@ Codex CLI 0.172.0 opened the installed Superpowers 7.0.0 brainstorming skill fro
 
 The local tracker stayed empty. A filesystem monitor recorded zero tracker writes, and the transcript showed no invocation of writing-plans. The fixture's missing knowledge launcher prevented a separate knowledge-store update. It did not block design review or the preview.
 
+## Native generator walkthrough
+
+In installed Codex chat `01a24cbf-fae4-7693-bc92-f422504d67e7`, the fixture had an existing meeting notebook story BOOK-3 under BOOK-2. The original generator could resolve that parent through the local tracker. Quick Discovery offered optional BMad steps; the fixture chose none.
+
+- Superpowers produced design revision `64248914`. On “I approve this design,” Codex opened the original staged Agile Backlog Toolkit `generate-work-item/SKILL.md`, its task template, workflow references and spec blueprint.
+- That approval turn produced two task drafts and two supporting specs. Both task files recorded `parent_id: "BOOK-3"`. Codex linked them in its reply and showed their shared parent.
+- Asking for a meeting date in the first CSV column produced revision `ee7932b5`. Discovery returned to waiting. Only the revised design file changed in that turn.
+- “I approve the revised design” completed that revision and updated the export draft to include the date column.
+
+The tracker monitor observed zero writes throughout. The tracker file matched its original bytes. Codex used the installed CLI text route. The final packaged direct entry rendered the native generator handoff, and its Discovery response matched the live distribution's handoff exactly.
+
+## Work-item generation boundary
+
+The Discovery approval handoff invokes Agile Backlog Toolkit’s installed `generate-work-item` skill with the approved revision and project context. The toolkit prepares drafts for user review. If it needs a parent reference, it requests one. Tracker publication and starting implementation each require separate approval.
+
+## Local tracker closeout verification
+
+A single disposable Git checkout started on a main revision that predated the tracker ignore rule. It used a local bare remote, a simulated merged PR response, the real ticket-flow script, and the installed local tracker adapter.
+
+1. Created the fixture ticket and marked it In Progress.
+2. Ran `closeout` and confirmed the ticket still existed after switching to refreshed main.
+3. Transitioned the ticket to Done through the local adapter and read it back. Git reported a clean checkout.
+4. Ran `finish --done UPF-1` and verified that the active binding cleared, the item still read Done, and main matched origin/main.
+
 ## Open questions
 
-None.
+The pinned generator requires a resolvable parent for non-epic items. When it cannot resolve a proposed parent, the handoff must surface its request for input.
 
 ## Original description
 

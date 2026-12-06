@@ -67,7 +67,7 @@ jobs:
         run: |
           pnpm agent-plugin validate .
           pnpm specs:verify
-          test -z "$(git ls-files .claude .codex .cursor .agents .agent-plugins .harness)"
+          test -z "$(git ls-files .claude .codex .cursor .agents .agent-plugins .harness .unified-plugin-framework)"
 
       # The Claude adapter's payload:verify also runs Claude Code's own validator on every built payload.
       # The version is pinned so a Claude Code release cannot change the verdict between runs.

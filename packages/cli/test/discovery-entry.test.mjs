@@ -266,6 +266,8 @@ test('canvas approval separates its prompt from its revision-bound material', as
   assert.equal(approved.handoff.kind, 'prepare-work-item-preview');
   assert.equal(approved.handoff.revision, receipt.revision);
   assert.equal(approved.handoff.content, '# Due dates');
+  assert.match(approved.handoff.instruction, /source\/skills\/generate-work-item\/SKILL\.md/);
+  assert.match(approved.handoff.instruction, /Present the toolkit's returned drafts for review/);
   assert.equal((await step({ kind: 'pause' })).state.phase, 'paused');
   const restarted = await call(canvas, 'upf_discovery_entry', { project: root, ref: item.id });
   assert.equal(restarted.kind, 'linked-design');

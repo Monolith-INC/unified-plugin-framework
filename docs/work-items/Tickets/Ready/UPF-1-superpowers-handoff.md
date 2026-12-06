@@ -18,7 +18,7 @@ Let a user who approves a written design review the proposed work items in the s
 
 ## 📋 Expected Behavior
 
-Superpowers leads the design conversation. UPF carries its written design through revision-specific approval to an editable hierarchy. Publication requires separate approval.
+Superpowers leads the design conversation. UPF passes the approved revision to Agile Backlog Toolkit. Its original generator drafts the work items and returns them for user review. Publication requires separate approval.
 
 ## ✅ Acceptance Criteria
 

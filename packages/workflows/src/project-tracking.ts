@@ -13,7 +13,7 @@ export const TRACKING_CONTRACT_VERSION = "1.0.0";
 
 const ref = (skill: string): PluginSkillRef => Object.freeze({ plugin: "agile-backlog-toolkit", skill });
 
-/** Reviewed content only; native tracker conductors are never delegated to. */
+/** Content views for existing-item planning. The approved-design entry hands drafting to the pinned generator. */
 export const backlogTrackingAdapter: TrackingAdapter = Object.freeze({
   workflow: "project-tracking",
   contractVersion: TRACKING_CONTRACT_VERSION,

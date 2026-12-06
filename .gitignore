@@ -27,3 +27,6 @@ release-assets/
 /.project-knowledge/
 /.project-knowledge.json
 /.unified-plugin-framework.json
+
+# Mutable local tracker records and transaction files.
+/.unified-plugin-framework/

@@ -1,3 +1,4 @@
+import { DESIGN_DRAFT_HANDOFF } from "./tracking-protocol.js";
 import {
   PROJECT_KNOWLEDGE_DISCOVER,
   PROJECT_KNOWLEDGE_SETUP,
@@ -51,7 +52,7 @@ const DISCOVERY_FACILITATION_RULES: readonly string[] = Object.freeze([
   "- **One focused question at a time:** ask one concrete question per turn and never bundle multiple broad questions. When clear answers exist, send their options and **Other** through the Discovery adapter.",
   "- **Never silently downgrade a selected skill:** if a required layer or user-selected optional skill cannot activate because its project runtime or prerequisites are missing, run its recovery step or hand over to `repair-workflow` — never silently substitute an ad-hoc web search or shallow summary.",
   "- **Resume the selected work:** use the saved mode and extras. Run the installed lead skill within the recorded storyboard. Send a skill-result event with status completed for each observed outcome or status failed with its recovery. Use the state returned by the adapter for every answer and delegated result.",
-  "- **Superpowers handoff:** open and follow the installed `brainstorming` skill to explore the idea and write the design. Return the saved file to Discovery for the review below. In this workflow its software exit to `writing-plans` is replaced by revision-specific design approval. A conversational agreement during brainstorming does not complete that approval. When the adapter returns complete, follow its work-item preview handoff immediately in the same chat. Keep publication a separate decision.",
+  "- **Superpowers handoff:** open and follow the installed `brainstorming` skill to explore the idea and write the design. Return the saved file to Discovery for the review below. In this workflow its software exit to `writing-plans` is replaced by revision-specific design approval. A conversational agreement during brainstorming does not complete that approval. When the adapter returns complete, follow its work-item preview handoff immediately in the same chat. Agile Backlog Toolkit generates the drafts from the approved design; present its results for review. Keep publication a separate decision.",
   "- **Forge Idea:** when selected, activate the installed skill, resume or initialize its session, append decisions as it runs, and follow its exit steps. Record its outcome and report with skill-result, step bmad-forge-idea, and sessionRecord containing the project-local completed .memlog.md path. The CLI checks it and the adjacent forge-report.html. If initialization fails, disclose the failure and record the in-chat session as the skill directs, then record the persistence failure with its recovery.",
   "- **Review:** stage the saved design and invoke each requested lens using the installed skill. Read each returned result. Send a skill-result for each lens with the exact revision and material sent to that lens and its findings or explicit empty result. If a lens is unavailable, record status failed with its recovery. Report completion only for steps with an observed result.",
   "- **Show stage progress:** as each stage completes, briefly recap the settled decisions and name the next stage until the user approves the written design file.",
@@ -233,6 +234,7 @@ const sections = ({ adapter, operation, served, offered, pins }: Inputs): Readon
     ["generated", generated(adapter, operation)],
     ["readiness", readiness(adapter, qualify, checked, pins.filter(({ plugin }) => readinessPlugins.includes(plugin)))],
     ["delegate", delegate(adapter, qualify, served)],
+    ...(operation === "track-from-design" ? [["designhandoff", DESIGN_DRAFT_HANDOFF] as const] : []),
     ["catalog", catalogBlock(qualify, offered, adapter.workflow === "discovery")],
     ...(adapter.protocol === undefined ? [] : [["protocol", adapter.protocol] as const]),
   ]);

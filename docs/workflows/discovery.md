@@ -28,6 +28,10 @@ Every mode also offers, once at the start, the optional skills of the catalog th
 
 The catalog adds `bmad-brainstorming`, `bmad-spec` and `bmad-ux` to these. BMad Method installs its skills without a plugin prefix, so the adapter lists it in `bareSkillPlugins` and the skills name them bare. The framework declares `superpowers` `^7.0.0` and `bmad-method` `^6.12.0`; the lock pins `7.0.0` and `6.12.0`.
 
+## Approved design to work-item drafts
+
+Superpowers leads Discovery and the selected BMad skills harden the design. When the user approves the saved revision, UPF passes that revision and project context to Agile Backlog Toolkit’s original `generate-work-item` skill. The toolkit drafts the work items. The user then reviews those drafts and their parent links. A design edit requires fresh approval before the toolkit drafts against the new revision. Publication and starting implementation require separate authorization.
+
 ## Visual design handoff
 
 Use `bmad-design-handoff` in a BMAD UX workspace to explore a screen with BMAD's configured visual tools. The handoff saves the displayed choices in the workspace, so the user can return in a new chat, pick the same option number, and import that exact mockup. Both design documents link to it.
