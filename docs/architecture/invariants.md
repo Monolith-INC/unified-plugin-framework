@@ -21,7 +21,7 @@ The rules below formalize the approved architecture constraints. The M1 architec
 
 ## Running the architecture fitness check
 
-Run `pnpm install --frozen-lockfile` and `pnpm architecture:verify` from the source checkout. The command builds the workspace and runs the static checks and existing type, contract, and law tests. After building, run `node scripts/architecture/check.mjs --json` for machine-readable diagnostics. The GitHub **Architecture fitness** check runs the same command for pull requests, main, and the release workflow.
+Run `pnpm install --frozen-lockfile` and `pnpm architecture:verify` from the source checkout. The command builds the workspace and runs the static checks and existing type, contract, and law tests. After building, run `node scripts/architecture/check.mjs --json` for machine-readable diagnostics. The GitHub **Architecture fitness** check runs the same command for pull requests, main, and the release workflow. It is required on protected main. See the [hosted verification evidence](../work-items/2026-12-05-architecture-fitness/protection-evidence.md).
 
 ## Policy and implementation
 

@@ -48,6 +48,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `pnpm architecture:verify` verifies workspace dependency policy, detects cycles and prohibited imports and effects, and reuses the existing workflow contract and law checks. GitHub requires **Architecture fitness** on protected main and runs the same checks before release publication ([AGE-249](https://linear.app/agentical-monolithics/issue/AGE-249)).
+
 - `@agent-plugins/compiler/railway`: `andThen`, `andThenAsync`, `failureOf`, `fromDiagnostics`, `sequenceResults`, the `resultListMonoid` and `isRecord`.
 - `buildVendorBundle` in `@agent-plugins/workflows` builds one host's bundle from a source directory in memory and reports a missing directory as `release.source.unreadable`.
 
