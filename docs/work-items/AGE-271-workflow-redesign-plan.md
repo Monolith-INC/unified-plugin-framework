@@ -170,10 +170,36 @@ record where the agent stopped and verify that it created no substitute ticket
 and started no implementation. Retain the installed host and plugin versions,
 the actual skill source opened, and the story identity in the evidence.
 
-## Begin work
+## Session-agent brief: start AGE-271
 
-Review package 1 and agree on the first host and tracker. Plan native setup
-(package 2) before the workflow slice (package 3). Give each implementation
-story its own linked requirements document.
-Derive its tasks from those requirements and accept the story only after
-reviewing verification evidence. Do not open all later work packages at once.
+1. Open the original UPF checkout at `~/projects/unified-plugin-framework`.
+   Read `AGENTS.md`, the design linked above, and the
+   [AGE-271 intent and requirements brief](https://linear.app/agentical-monolithics/document/age-271-upf-product-intention-and-drift-review-8033f155243a).
+   Start from synced `main` once this docs PR is merged. Check the active ticket
+   and any existing implementation story before creating a branch or issue.
+   Do not create another clone or worktree. If the docs delivery still holds
+   the active ticket slot, flag it before starting a separate ticket. Do not
+   mark AGE-271 Done just to clear the slot.
+2. Start with work package 1. Draft one workflow description format and use
+   one saved, approved design to show the handoff into backlog refinement.
+   State the entry condition, ordered steps, exact native skill or command,
+   inputs, output, approval to advance, and stop or resume behavior. The agent
+   calls the skill; the workflow does not execute it. Do not trace the old
+   system end to end or introduce a new execution engine.
+3. Agree on one supported host and tracker project. Draft the first
+   implementation story against the relevant work package. Link a requirements
+   document with stable IDs, map each task to its requirement, and state the
+   evidence needed to accept it. Reuse a matching issue if one exists. Confirm
+   scope and obtain approval before publishing tracker items or changing
+   runtime behavior. Do not open the later work packages all at once.
+4. Verify native setup before exercising the first slice. Use Agile Backlog
+   Toolkit's actual orchestrator MCP and Codex Workflows' native bootstrap and
+   bindings. Prove both see the same test project and issue. Then take the
+   saved design through drafting, top-down enrichment, and native
+   `/start-ticket` with the same existing ready ticket and its requirements.
+   If setup fails, bindings differ, or requirements are unreadable, stop
+   and record why. Do not create a substitute ticket or start implementation.
+
+The first session should leave a workflow example, a scoped story and
+requirements draft, and a host/tracker choice for review. This docs merge
+does not complete the feature or authorize later implementation stages.
