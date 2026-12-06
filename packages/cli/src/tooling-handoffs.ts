@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import { collectReconciliationSources } from "./reconciliation-sources.js";
 import { extractReconciliationEvidence } from "./reconciliation-evidence.js";
 import { nodePreviewRuntime } from "./reconciliation-runtime.js";
@@ -49,9 +50,34 @@ const inside = (root: string, candidate: string): boolean => {
   const path = relative(root, candidate);
   return path === "" || (path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path));
 };
-const privateEntry = async (path: string, directory: boolean): Promise<boolean> => lstat(path).then((info) =>
-  (directory ? info.isDirectory() : info.isFile()) && (info.mode & 0o077) === 0
-  && (process.getuid === undefined || info.uid === process.getuid())).catch(() => false);
+// Windows does not expose access-control entries through Node's Unix mode bits.
+const windowsReceiptPermissions = `
+$ErrorActionPreference = 'Stop'
+$trusted = @([System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value, 'S-1-5-18', 'S-1-5-32-544')
+$acl = Get-Acl -LiteralPath $env:UPF_RECEIPT_ACL_PATH
+$descriptor = [System.Security.AccessControl.RawSecurityDescriptor]::new($acl.Sddl)
+if ($trusted -notcontains $descriptor.Owner.Value -or $null -eq $descriptor.DiscretionaryAcl) { exit 1 }
+# Generic write/all, delete, ACL/owner changes, and file or directory writes.
+$changes = 0x500D0156
+foreach ($rule in $descriptor.DiscretionaryAcl) {
+  if ($rule.AceQualifier -eq 'AccessAllowed' -and ($rule.AccessMask -band $changes) -ne 0 -and
+      $trusted -notcontains $rule.SecurityIdentifier.Value) { exit 1 }
+}
+exit 0
+`;
+const windowsPrivate = (path: string): Promise<boolean> => {
+  const system = process.env.SystemRoot;
+  if (system === undefined || !isAbsolute(system)) return Promise.resolve(false);
+  const powershell = join(system, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const command = Buffer.from(windowsReceiptPermissions, "utf16le").toString("base64");
+  return new Promise((settle) => execFile(powershell, ["-NoProfile", "-NonInteractive", "-EncodedCommand", command],
+    { env: { ...process.env, UPF_RECEIPT_ACL_PATH: path }, timeout: 10_000, windowsHide: true }, (error) => settle(error === null)));
+};
+const privateEntry = async (path: string, directory: boolean): Promise<boolean> => lstat(path).then((info) => {
+  if (!(directory ? info.isDirectory() : info.isFile())) return false;
+  return process.platform === "win32" ? windowsPrivate(path)
+    : (info.mode & 0o077) === 0 && (process.getuid === undefined || info.uid === process.getuid());
+}).catch(() => false);
 const receiptPath = async (project: string, state: string): Promise<string | null> => {
   const root = await realpath(state).catch(() => null);
   return root === null || inside(project, root) || !await privateEntry(state, true) ? null : join(root, digest(project));

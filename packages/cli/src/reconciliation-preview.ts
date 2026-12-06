@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { classifyReconciliationEvidence, extractReconciliationEvidence, readReconciliationAuthority, type Authority, type Progress } from './reconciliation-evidence.js';
+import { classifyReconciliationEvidence, extractReconciliationEvidence, readReconciliationAuthority, workStatusReference, type Authority, type Progress } from './reconciliation-evidence.js';
 import type { PreviewRuntime } from './reconciliation-runtime.js';
 
 export interface PreviewRequest { readonly chat: string; readonly notes?: readonly string[]; readonly python?: string }
@@ -39,7 +39,8 @@ export const previewReconciliation = async (request: PreviewRequest, runtime: Pr
   const ownPrefix = `${settings.journalRoot}/${ownFolder}/`;
   const historical = { ...sources, files: sources.files.filter((file) => file.kind !== 'journal' || !file.path.startsWith(ownPrefix)) };
   const extraction = extractReconciliationEvidence(historical, checkout);
-  const authority = await readReconciliationStatuses(extraction.evidence.flatMap((item) => item.references), checkout, runtime);
+  const references = extraction.evidence.flatMap((item) => workStatusReference(item) ?? []);
+  const authority = await readReconciliationStatuses(references, checkout, runtime);
   const base: Progress = journal?.progress ?? { orientation: [], decisions: [], evidence: [], unfinished: [] };
   const classified = classifyReconciliationEvidence(extraction.evidence, base, authority).map((item) => {
     const saved = item.kind === 'decision' ? base.decisions : base.unfinished;

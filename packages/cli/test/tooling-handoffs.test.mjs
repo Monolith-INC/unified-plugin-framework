@@ -107,7 +107,8 @@ test('continuity-setup is a valid handoff task kind that can be recorded and com
 test('optional offer waits for knowledge, retries, and finishes once without requiring readiness', async () => {
   const { project, state, plan } = await fixture();
   const task = 'reconciliation-offer';
-  await recordHandoffs(project, state, plan, [task]);
+  const issued = await recordHandoffs(project, state, plan, [task]);
+  assert.equal(issued.ok, true, JSON.stringify(issued));
   const calls = [];
   const probe = async (kind) => { calls.push(kind); return kind === 'knowledge-discovery' ? false : assert.fail('scanned before knowledge'); };
   assert.equal((await manageHandoffs(project, state, { kind: 'claim', task }, probe)).value.status, 'not-ready');

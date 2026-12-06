@@ -58,13 +58,25 @@ export const extractReconciliationEvidence = (sources: SourceCollection, checkou
   const extracted = sources.files.map((file) => file.kind === "markdown" ? { evidence: markdown(file), notes: [] } : journal(file, checkout));
   return { evidence: extracted.flatMap((item) => item.evidence), notes: [...sources.notes, ...extracted.flatMap((item) => item.notes)] };
 };
+const landingClaim = /^(?:land|merge)\s+(?:([0-9a-f]{40})|`([0-9a-f]{40})`)\.?$/i;
+const workItemClaim = /^(?:(?:finish|complete|close|resolve)\s+)?(?:\[)?([A-Z][A-Z0-9]*-\d+)(?=$|[\s:\]—])/i;
+
+/** A contextual reference alone does not identify the work claimed by a note. */
+export const workStatusReference = ({ kind, text, references }: Evidence): string | null => {
+  if (kind !== "unfinished" || references.length !== 1) return null;
+  const landing = landingClaim.exec(text.trim());
+  const identity = landing?.[1] ?? landing?.[2] ?? workItemClaim.exec(text.trim())?.[1];
+  return identity === references[0] ? identity ?? null : null;
+};
+
 const classify = (item: Evidence, progress: Progress, authority: readonly Authority[]): ClassifiedEvidence => {
   const existing = item.kind === "decision" ? progress.decisions : progress.unfinished;
-  const states = item.references.flatMap((ref) => authority.filter((entry) => entry.reference === ref).map((entry) => entry.state));
+  const reference = workStatusReference(item);
+  const states = authority.filter((entry) => entry.reference === reference).map((entry) => entry.state);
   const base = { ...item };
   if (item.kind === "decision") return existing.includes(item.text) ? { ...base, status: "existing", reason: "already in active progress" }
     : { ...base, status: "proposed", reason: "decision recorded in source" };
-  if (item.references.length !== 1 || states.length === 0 || states.includes("unavailable") || new Set(states).size !== 1) return { ...base, status: "unresolved", reason: "identity or authoritative status is missing or conflicting" };
+  if (reference === null || states.length === 0 || states.includes("unavailable") || new Set(states).size !== 1) return { ...base, status: "unresolved", reason: "identity or authoritative status is missing or conflicting" };
   if (states[0] === "complete" || states[0] === "canceled") return { ...base, status: "superseded", reason: states[0] === "complete" ? "authoritative status is complete" : "authoritative status is canceled" };
   return existing.includes(item.text) ? { ...base, status: "existing", reason: "already in active progress" }
     : { ...base, status: "proposed", reason: "authoritative status is open" };

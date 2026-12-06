@@ -22,6 +22,26 @@ test('proposal preserves progress, cites sources, and separates uncertain claims
   assert.deepEqual(result, await previewReconciliation({ chat: 'calling-chat' }, view()));
 });
 
+test('a landed commit supersedes only an explicit request to land it', async () => {
+  const commit = 'a'.repeat(40);
+  const investigation = `Investigate the regression introduced by ${commit}`;
+  const related = 'Investigate the change described in AGE-10';
+  const merge = `Merge ${commit}`;
+  const content = `# Unfinished\n- ${investigation}\n- ${related}\n- ${merge}\n`;
+  const saved = { ...progress, unfinished: [investigation, related, merge] };
+  const runtime = view({
+    sources: async () => ({ files: [{...file, content}], notes: [] }),
+    journal: async () => ({ revision: 'a'.repeat(64), progress: saved, bad: [] }),
+    commit: async () => true,
+    workItem: async () => assert.fail('a contextual work-item reference is not a status lookup'),
+  });
+  const result = await previewReconciliation({ chat: 'calling-chat' }, runtime);
+  assert.deepEqual(result.unresolved.map(({ text }) => text), [investigation, related]);
+  assert.deepEqual(result.superseded.map(({ text }) => text), [merge]);
+  assert.deepEqual(result.proposal.progress.unfinished, [investigation, related]);
+  assert.deepEqual(result.proposal.authority, [{ reference: commit, state: 'complete' }]);
+});
+
 test('moving, unsupported, damaged and incomplete observations have no approval', async () => {
   let calls = 0;
   for (const runtime of [view({ revision: async () => ++calls === 1 ? 'a'.repeat(64) : 'b'.repeat(64) }), view({ revision: async () => null }),
