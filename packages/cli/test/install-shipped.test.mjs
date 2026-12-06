@@ -40,6 +40,7 @@ test("the framework plugin installs each host's assembled skills, naming the onb
       "bmad-design-handoff",
       "continuity-checkpoint",
       "continuity-continue",
+      "continuity-reconcile",
       "continuity-recover",
       "discover-comprehensive",
       "discover-quick",

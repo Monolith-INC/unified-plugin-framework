@@ -14,7 +14,7 @@ export const EXIT_CODES: Readonly<Record<RecoveryClass, ExitCode>> = Object.free
 });
 
 /** Tasks the first agent session may run; a closed set, so a hand-off file can never carry free text. */
-export const TASK_KINDS = Object.freeze(["knowledge-discovery", "review-setup", "continuity-setup", "host-sign-in"] as const);
+export const TASK_KINDS = Object.freeze(["knowledge-discovery", "review-setup", "continuity-setup", "host-sign-in", "reconciliation-offer"] as const);
 export type TaskKind = (typeof TASK_KINDS)[number];
 
 export type RecoveryAction =

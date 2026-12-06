@@ -1,7 +1,8 @@
 // Artifact-only integration check: the same installer, CLI, bootstrap staging and payload installer users receive.
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {execFileSync,spawn,spawnSync} from 'node:child_process';
-import {cp,mkdir,mkdtemp,readdir,readFile,writeFile,rename} from 'node:fs/promises';
+import {cp,mkdir,mkdtemp,readdir,readFile,writeFile,rename,rm} from 'node:fs/promises';
 import {dirname,join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import {pathToFileURL} from 'node:url';
@@ -127,9 +128,15 @@ const knowledgePlan=join(knowledgeProject,'plan.json');
 await writeFile(knowledgePlan,JSON.stringify({
  ...planFields,hosts:['codex'],workflows:['knowledge','continuity'],
  answers:{language:'en',artifactsPath:'docs/work-items',tracker:{adapter:'local',values:{}}},
- steps:['settings','cli','skills','dependencies','knowledge-runtime','knowledge-settings','knowledge-content','knowledge-server','host-discovery'],
+ steps:undefined,consent:{headlessDiscovery:false},
 }));
 await writeFile(join(knowledgeProject,'README.md'),'# Trail Notes\n\nFormats walking journal labels.\n');
+await mkdir(join(knowledgeProject,'.monolithic-code-review'));
+await writeFile(join(knowledgeProject,'.monolithic-code-review/sources.json'),JSON.stringify({version:2,
+ scm:{provider:'none',capabilities:{},unsupported:['get_pull_request','get_pull_request_diff']},
+ tracker:{capabilities:{},unsupported:['fetch_work_item','fetch_parent','list_linked_artifacts']},
+ knowledge:{root:planFields.knowledge.knowledgeRoot},
+}));
 const knowledgeEnv={...process.env,XDG_STATE_HOME:await fixture(),PYTHONDONTWRITEBYTECODE:'',PYTHONPYCACHEPREFIX:''};
 const knowledgeInstall=()=>spawnSync(process.execPath,installArgs(knowledgeProject,knowledgePlan),{encoding:'utf8',env:knowledgeEnv});
 const firstKnowledgeInstall=knowledgeInstall();
@@ -197,11 +204,36 @@ const bytecode=(await readdir(knowledgeTools,{recursive:true,withFileTypes:true}
 assert.deepEqual(bytecode,[],'knowledge commands must not write Python bytecode inside installed tooling');
 const settingsPath=join(knowledgeProject,'.unified-plugin-framework.json');
 const settings=JSON.parse(await readFile(settingsPath,'utf8'));
-await mkdir(join(knowledgeProject,'docs/sessions'),{recursive:true});
-await writeFile(settingsPath,JSON.stringify({...settings,continuity:{journalRoot:'docs/sessions'}}));
+await writeFile(settingsPath,JSON.stringify({...settings,continuity:{journalRoot:'docs/sessions',sourceRoots:['legacy']}}));
 const knowledgeRerun=knowledgeInstall();
 assert.equal(knowledgeRerun.status,0,knowledgeRerun.stderr);
 assert.deepEqual(JSON.parse(knowledgeRerun.stdout).result.value.handoffs,[]);
+assert.equal(JSON.parse(knowledgeRerun.stdout).result.value.optionalHandoff,false,'no notes means no first-session offer');
+const assertNoJournal=()=>assert.rejects(readdir(join(knowledgeProject,'docs/sessions')),{code:'ENOENT'});
+await assertNoJournal();
+
+await mkdir(join(knowledgeProject,'legacy'));
+await writeFile(join(knowledgeProject,'legacy/notes.md'),'# Decisions\n- Keep the walking journal labels\n');
+const withEvidence=knowledgeInstall();
+assert.equal(withEvidence.status,0,withEvidence.stderr);
+assert.equal(JSON.parse(withEvidence.stdout).result.value.optionalHandoff,true);
+const runOnboarding=(args)=>JSON.parse(execFileSync(process.execPath,[join(knowledgeTools,'bin/agent-plugin'),...args],
+ {cwd:knowledgeProject,encoding:'utf8',env:knowledgeEnv}));
+const claimOffer=()=>runOnboarding(['project','handoffs','--claim','reconciliation-offer']).value;
+const offered=claimOffer();
+assert.equal(offered.status,'claimed');
+assert.equal(claimOffer().status,'busy','an active offer cannot be claimed by another chat');
+const onboardingInputs=await fixture();
+const onboardingRequest=join(onboardingInputs,'preview.json');
+await writeFile(onboardingRequest,JSON.stringify({chat:'first-run-chat',python:planFields.python}));
+const onboardingPreview=()=>runOnboarding(['reconcile','preview','--input',onboardingRequest]);
+assert.equal(onboardingPreview().eligibility,'applicable');
+await assertNoJournal();
+assert.equal(runOnboarding(['project','handoffs','--task','reconciliation-offer','--finish',offered.token]).value.status,'done');
+assert.equal(claimOffer().status,'ready','a completed or skipped offer is shown only once');
+await assertNoJournal();
+assert.equal(onboardingPreview().eligibility,'applicable','the on-demand preview remains available after onboarding');
+await assertNoJournal();
 await writeFile(join(knowledgeTools,'distributions',version,'LICENSE'),'edited packaged content');
 const integrityFailure=knowledgeInstall();
 assert.equal(integrityFailure.status,1,integrityFailure.stderr);
@@ -252,6 +284,7 @@ const servedSkills=async name=>{
  assert.equal(await runtime.installedSkills(project,name),true,name);
  const served=host.frameworkSkills(project,name).map(({name,source})=>({name,path:join(source,'SKILL.md'),scope:'repo'}));
  assert.equal(served.some(({name})=>name==='implement-work'),true,name);
+ assert.equal(served.some(({name})=>name==='continuity-reconcile'),true,`${name}: reconciliation skill is in the installed host inventory`);
  assert.equal(await host.frameworkSkillsMatch(project,served,name),true,name);
  assert.equal(await host.frameworkSkillsMatch(project,served.slice(1),name),false,`${name}: a framework skill the host does not serve is not ready`);
  const cached=join(await mkdtemp(join(tmpdir(),'upf-cached-')),'skill');
@@ -261,6 +294,10 @@ const servedSkills=async name=>{
 // Distribution itself must be a directly loadable Agent Plugins v1.0.0 package with pre-assembled skills (zero raw placeholders).
 const distSkill=await readFile(join(root,'skills/discover-quick/SKILL.md'),'utf8');
 assert.equal(/\{\{[a-z]+\}\}/.test(distSkill),false,'distribution skills must be pre-assembled without raw template placeholders');
+const reconcileSkill=await readFile(join(root,'skills/continuity-reconcile/SKILL.md'),'utf8');
+assert.match(reconcileSkill,/name: continuity-reconcile/);
+assert.match(reconcileSkill,/reconcile preview --input <absolute-request-path>/);
+assert.match(reconcileSkill,/reconcile apply --input <absolute-proposal-path>/);
 const distManifest=JSON.parse(await readFile(join(root,'plugin.json'),'utf8'));
 assert.equal(distManifest.version,version,'distribution plugin.json version must match release version');
 await HOST_NAMES.reduce((previous,name)=>previous.then(()=>servedSkills(name)),Promise.resolve());
@@ -276,6 +313,52 @@ assert.deepEqual(manifest.plugins.map(({plugin})=>plugin).sort(),
  distManifest.extensions['io.github.monolith-inc.upf'].onboardedPlugins.map(({name})=>name).sort());
 assert.equal((await readFile(join(root,'dependencies/monolithic-agent-knowledge-store@0.4.1/scripts/query.py'),'utf8')).includes('Standalone stdlib Python 3.12+ CLI'),true);
 assert.equal((await readFile(join(root,'dependencies/monolithic-code-review-toolkit@0.6.0/LICENSE'),'utf8')).length>0,true);
+// Exercise the packaged CLI with its pinned dependency in an isolated checkout.
+const reconcileProject=await mkdtemp(join(tmpdir(),'upf-reconcile-installed-'));
+const reconcileInputs=await mkdtemp(join(tmpdir(),'upf-reconcile-inputs-'));
+const continuity=join(root,'dependencies/agent-continuity@0.14.0');
+assert.equal((await readFile(join(continuity,'skills/session-continue/scripts/session.py'),'utf8')).length>0,true);
+await cp(continuity,join(reconcileProject,'.upf-tools/plugins/agent-continuity/source'),{recursive:true});
+await writeFile(join(reconcileProject,'.unified-plugin-framework.json'),JSON.stringify({schemaVersion:1,language:'en',artifactsPath:'docs',tracker:{adapter:'local',values:{}},continuity:{journalRoot:'sessions',sourceRoots:['notes']}}));
+await mkdir(join(reconcileProject,'notes'));
+await writeFile(join(reconcileProject,'notes/history.md'),'# Decisions\n- Keep the local release qualification choice\n');
+const sourceHash=createHash('sha256').update(await readFile(join(reconcileProject,'notes/history.md'))).digest('hex');
+const packagedRuntime=await importFromArchive('packages/cli/dist/tooling-runtime.js');
+assert.equal((await packagedRuntime.wireCli(reconcileProject)).ok,true);
+const launcher=join(reconcileProject,'.upf-tools/bin/agent-plugin');
+const runReconcile=(args)=>JSON.parse(execFileSync(process.execPath,[launcher,...args],{cwd:reconcileProject,encoding:'utf8'}));
+const reconcileTree=async(path,prefix='')=>Object.fromEntries((await Promise.all((await readdir(path,{withFileTypes:true})).map(async entry=>{
+ const child=join(path,entry.name);const key=prefix?`${prefix}/${entry.name}`:entry.name;
+ return entry.isDirectory()?Object.entries(await reconcileTree(child,key)):[[key,(await readFile(child)).toString('base64')]];
+}))).flat());
+const chatTree=async(chat)=>Object.fromEntries(Object.entries(await reconcileTree(join(reconcileProject,'sessions'))).filter(([path,bytes])=>path.endsWith('.json')&&JSON.parse(Buffer.from(bytes,'base64').toString('utf8')).chat===chat));
+const requestPath=join(reconcileInputs,'request.json');
+const proposalPath=join(reconcileInputs,'proposal.json');
+await writeFile(requestPath,JSON.stringify({chat:'installed-chat-one',python:planFields.python}));
+const emptyBefore=await reconcileTree(reconcileProject);
+const firstPreview=runReconcile(['reconcile','preview','--input',requestPath]);
+assert.equal(firstPreview.eligibility,'applicable',JSON.stringify(firstPreview));
+assert.deepEqual(await reconcileTree(reconcileProject),emptyBefore,'packaged preview leaves checkout bytes unchanged');
+await writeFile(proposalPath,JSON.stringify(firstPreview.proposal));
+const firstReceipt=runReconcile(['reconcile','apply','--input',proposalPath,'--approve',firstPreview.proposal.approvalId,'--chat','installed-chat-one','--python',planFields.python]);
+assert.equal(firstReceipt.disposition,'recorded',JSON.stringify(firstReceipt));
+const firstChatBytes=await chatTree('installed-chat-one');
+await writeFile(join(reconcileProject,'notes/history-later.md'),'# Decisions\n- Preserve the later verified release qualification choice\n');
+await writeFile(requestPath,JSON.stringify({chat:'installed-chat-two',python:planFields.python}));
+const secondPreview=runReconcile(['reconcile','preview','--input',requestPath]);
+assert.equal(secondPreview.eligibility,'applicable',JSON.stringify(secondPreview));
+await writeFile(proposalPath,JSON.stringify(secondPreview.proposal));
+const secondReceipt=runReconcile(['reconcile','apply','--input',proposalPath,'--approve',secondPreview.proposal.approvalId,'--chat','installed-chat-two','--python',planFields.python]);
+assert.equal(secondReceipt.disposition,'recorded',JSON.stringify(secondReceipt));
+assert.deepEqual(await chatTree('installed-chat-one'),firstChatBytes,'another chat apply preserves the first chat journal bytes');
+const secondJournalBytes=await reconcileTree(join(reconcileProject,'sessions'));
+assert.equal(runReconcile(['reconcile','apply','--input',proposalPath,'--approve',secondPreview.proposal.approvalId,'--chat','installed-chat-two','--python',planFields.python]).disposition,'already-recorded');
+assert.deepEqual(await reconcileTree(join(reconcileProject,'sessions')),secondJournalBytes,'exact replay does not add a checkpoint');
+assert.equal(createHash('sha256').update(await readFile(join(reconcileProject,'notes/history.md'))).digest('hex'),sourceHash,'apply preserves source bytes');
+const sessionScript=join(reconcileProject,'.upf-tools/plugins/agent-continuity/source/skills/session-continue/scripts/session.py');
+const resumed=JSON.parse(execFileSync(planFields.python,['-E','-s','-X','utf8',sessionScript,'--project',reconcileProject,'--root','sessions'],{cwd:reconcileProject,encoding:'utf8',input:JSON.stringify({operation:'continue',chat:'installed-chat-one',checkout:reconcileProject})}));
+assert.ok(resumed.session.progress.decisions.includes('Keep the local release qualification choice (notes/history.md:2)'),JSON.stringify(resumed));
+await rm(reconcileInputs,{recursive:true,force:true});
 const relocated=join(await mkdtemp(join(tmpdir(),'upf-relocated-')),'distribution');
 await cp(root,relocated,{recursive:true,verbatimSymlinks:true});
 const movedHost=await import(pathToFileURL(join(relocated,'packages/cli/dist/tooling-host.js')).href);

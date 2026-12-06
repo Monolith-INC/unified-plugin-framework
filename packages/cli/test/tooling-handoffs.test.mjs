@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { parseBootstrap } from '../dist/tooling-input.js';
-import { recordHandoffs, manageHandoffs } from '../dist/tooling-handoffs.js';
+import { recordHandoffs, manageHandoffs, handoffReady } from '../dist/tooling-handoffs.js';
 
-const fixture = async () => {
-  const temp = await mkdtemp(join(tmpdir(), 'upf-handoffs-'));
+const fixture = async (parent = tmpdir()) => {
+  const temp = await mkdtemp(join(parent, 'upf-handoffs-'));
   const project = join(temp, 'project');
   const state = join(temp, 'state');
   await mkdir(project);
@@ -101,4 +101,37 @@ test('continuity-setup is a valid handoff task kind that can be recorded and com
   assert.equal(claimed.value.status, 'claimed');
   const finished = await manageHandoffs(project, state, { kind: 'finish', task: 'continuity-setup', token: claimed.value.token }, ready);
   assert.equal(finished.value.status, 'done');
+});
+
+
+test('optional offer waits for knowledge, retries, and finishes once without requiring readiness', async () => {
+  const { project, state, plan } = await fixture(process.platform === 'win32' ? homedir() : tmpdir());
+  const task = 'reconciliation-offer';
+  const issued = await recordHandoffs(project, state, plan, [task]);
+  assert.equal(issued.ok, true, JSON.stringify(issued));
+  const calls = [];
+  const probe = async (kind) => { calls.push(kind); return kind === 'knowledge-discovery' ? false : assert.fail('scanned before knowledge'); };
+  assert.equal((await manageHandoffs(project, state, { kind: 'claim', task }, probe)).value.status, 'not-ready');
+  assert.deepEqual(calls, ['knowledge-discovery']);
+  const eligible = async (kind) => kind === 'knowledge-discovery';
+  const first = await manageHandoffs(project, state, { kind: 'claim', task }, eligible, 0);
+  assert.equal(first.value.status, 'claimed');
+  assert.equal((await manageHandoffs(project, state, { kind: 'claim', task }, eligible, 1)).value.status, 'busy');
+  const retry = await manageHandoffs(project, state, { kind: 'claim', task }, eligible, 2_000_000);
+  assert.equal(retry.value.status, 'claimed');
+  assert.equal((await manageHandoffs(project, state, { kind: 'finish', task, token: retry.value.token }, missing, 2_000_001)).value.status, 'done');
+  assert.deepEqual((await manageHandoffs(project, state, list, missing)).value.tasks, []);
+  await recordHandoffs(project, state, { ...plan, python: 'python3' }, [task]);
+  assert.equal((await manageHandoffs(project, state, { kind: 'claim', task }, missing)).value.status, 'ready');
+});
+
+test('availability reads configured sources without creating a journal', async () => {
+  const { project, plan } = await fixture();
+  await writeFile(join(project, '.unified-plugin-framework.json'), JSON.stringify({ schemaVersion: 1, language: 'en', artifactsPath: 'docs', tracker: { adapter: 'local', values: {} }, continuity: { journalRoot: 'sessions', sourceRoots: ['notes'] } }));
+  await mkdir(join(project, 'notes'));
+  const check = handoffReady(project, {});
+  assert.equal(await check('reconciliation-offer', plan), true);
+  await writeFile(join(project, 'notes', 'old.md'), '# Decisions\n- Keep the earlier choice\n');
+  assert.equal(await check('reconciliation-offer', plan), false);
+  await assert.rejects(readFile(join(project, 'sessions')));
 });
