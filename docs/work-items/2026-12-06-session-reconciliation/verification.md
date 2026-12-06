@@ -1,0 +1,15 @@
+# AGE-235 staging evidence
+
+The product tree verified here is `d66208d8516debd33365c54a2e89ca24413b2091`. The complete local archive used for installed qualification was `unified-plugin-framework-0.0.0-dev.tar.gz` with SHA-256 `8546a627a4e474d5ea7608e254e3a958f43f73ce3c45954e5b3d6dcc0e2b5cdb`. The final fixture changes affect the test runner, which is external to the installed archive.
+
+| Requirement | Result | Reviewed evidence |
+| --- | --- | --- |
+| [FR-001](decision.md#fr-001) | Pass | [Evidence tests](../../../packages/cli/test/reconciliation-evidence.test.mjs) cover a sourced decision, verified stale work, uncertain status, unsafe paths, and preserved sources. |
+| [FR-002](decision.md#fr-002) | Pass | [Preview tests](../../../packages/cli/test/reconciliation-preview.test.mjs) and the [distribution check](../../../packages/cli/scripts/check-distribution.mjs) cover missing, populated, and moving journal state, source citations, unresolved evidence, and a byte-for-byte unchanged checkout on installed preview. |
+| [FR-003](decision.md#fr-003) | Pass | [Apply tests](../../../packages/cli/test/reconciliation-apply.test.mjs), pinned runtime qualification, and the [distribution check](../../../packages/cli/scripts/check-distribution.mjs) cover exact approval, source drift, concurrent checkpoints, replay, preserved progress, and separate chats. |
+| [FR-004](decision.md#fr-004) | Pass | [Host inventory test](../../../packages/cli/test/install-shipped.test.mjs) verified the skill in Codex, Claude Code, and Cursor. The Linux distribution check used the installed launcher and actual Agent Continuity 0.14.0 to preview, apply, replay and resume. |
+| [FR-005](decision.md#fr-005) | Pass | [Handoff tests](../../../packages/cli/test/tooling-handoffs.test.mjs) and the [distribution check](../../../packages/cli/scripts/check-distribution.mjs) verify a full installer plan with and without evidence, once-only offering, skip and preview with no journal, and later on-demand access. |
+
+Local verification passed on Linux with Node 22, Python 3.12 and the Claude Code validator pinned by CI. It covered locked install, type checking, build, tests, architecture fitness, plugin validation, host specs, payload verification, hook tests, release assets and the installed distribution.
+
+Hosted checks are required on the implementation pull request before merge. The installed trial called the packaged launcher and pinned journal runtime directly. The host inventories were checked separately from interactive host behavior.
