@@ -44,7 +44,10 @@ const tracker = (value: unknown): Result<TrackerSettings> => {
 const trackerObject = (value: JsonObject): Result<TrackerSettings> => {
   const values = strings(value.values) ? value.values : {};
   switch (value.adapter) {
-    case "local": return ok({ ...value, adapter: "local", values });
+    case "local": return object(value.values) && Object.hasOwn(value.values, "localProvider")
+      && (!strings(value.values) || value.values.localProvider !== "codex-workflows")
+      ? fail("invalid-settings", "The shared local tracker settings are invalid.", "Use localProvider codex-workflows and string tracker values.")
+      : ok({ ...value, adapter: "local", values });
     case "linear": return ["team", "project"].every((key) => uuid(values[key]))
       && (value.connection === undefined || connectionValid(value.connection))
       ? ok({ ...value, adapter: "linear", values, connection: value.connection ?? LINEAR.connection } as TrackerSettings)
