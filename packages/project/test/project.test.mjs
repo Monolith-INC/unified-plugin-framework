@@ -113,3 +113,17 @@ test('an unavailable local storage directory returns a recovery without throwing
   assert.equal(result.error.code, 'storage-error');
   assert.equal(await readFile(path, 'utf8'), 'preserve this existing file');
 });
+
+test('shared reads never create legacy storage, including on failed reads and write requests', async () => {
+  const {mkdtemp, writeFile, readdir} = await import('node:fs/promises');
+  const {tmpdir} = await import('node:os');
+  const {join} = await import('node:path');
+  const {nodeProjectIO} = await import('../dist/index.js');
+  const root = await mkdtemp(join(tmpdir(), 'upf-read-only-'));
+  const configured = {...settings, tracker: {adapter: 'local', values: {localProvider: 'codex-workflows'}}};
+  await writeFile(join(root, '.unified-plugin-framework.json'), JSON.stringify(configured));
+  const operations = nodeProjectIO(root);
+  assert.equal((await operate(operations, create)()).error.code, 'read-only');
+  assert.equal((await operate(operations, {operation:'get_work_item', ref:'STORY-0001'})()).error.code, 'provider-unavailable');
+  assert.deepEqual(await readdir(root), ['.unified-plugin-framework.json']);
+});
