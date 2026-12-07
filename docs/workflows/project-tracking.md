@@ -6,7 +6,7 @@ Turn an approved design into enriched, validated work items, implementation plan
 
 | Framework skill | Outcome |
 | --- | --- |
-| `track-from-design` | Size an approved design and carry it through the complete path below |
+| `track-from-design` | Hand an approved design to the original toolkit to draft work items for review |
 | `track-enrich` | Fill gaps using the team's template and known source facts |
 | `track-validate` | Check template, hierarchy and source/AC coverage; repair supported issues |
 | `track-decompose` | Derive correctly parented features or deliverable stories |
@@ -14,7 +14,7 @@ Turn an approved design into enriched, validated work items, implementation plan
 | `track-breakdown` | Produce an implementation plan and atomic, verifiable tasks |
 | `track-amend` | Apply agreed corrections across affected items, plans and tasks |
 
-The full path is size → enrich → validate → decompose or split as needed → break down → publish. Entry points can also run independently. A small deliverable can begin from one approved design; the workflow does not require a Vision Doc, PRD, UI specification and ADR for every change.
+After Discovery approval, Agile Backlog Toolkit generates draft work items. The user reviews the drafts before authorizing tracker publication. Separately requested planning of an existing item can proceed through enrichment, validation, decomposition or splitting, and breakdown. Entry points can also run independently. A small deliverable can begin from one approved design; the workflow does not require a Vision Doc, PRD, UI specification and ADR for every change.
 
 All entry points share one protocol. Read project settings and the relevant knowledge, item tree and artifacts; reuse accepted facts and completed sections; ask only about material gaps. Use the project's supplied template or an accepted example. Prepare a reviewable change set and a requirement-to-story-to-task coverage report under `artifactsPath`. Existing authorization is sufficient when it covers the proposed writes. Use `project-operations` for every tracker action. Read back the results and save their refs before reporting completion.
 
@@ -22,11 +22,11 @@ On resume, read saved refs and existing children/artifacts first. Resolve uncert
 
 ## Current adapter and reuse boundary
 
-`backlogTrackingAdapter` uses Agile Backlog Toolkit **0.12.1**, published commit `e7ae82c31771a0ccda22c21858eee066168de1f2`. Its `content-view` composition assembles reviewed public excerpts into the tracking skills. It never invokes the toolkit's native workflow conductors, which contain provider-specific stages. Original dependency files are unchanged.
+`backlogTrackingAdapter` uses Agile Backlog Toolkit **0.12.1**, published commit `e7ae82c31771a0ccda22c21858eee066168de1f2`. Its `content-view` composition assembles reviewed public excerpts into the tracking skills. The approved-design entry delegates drafting to the pinned toolkit’s original `generate-work-item` skill. The existing-item planning operations use the reviewed excerpts. Original dependency files are unchanged.
 
 The source selections are in `scripts/build-tracking-content.mjs`; the committed snapshot is `packages/workflows/src/tracking-content.ts`. Each selection names its source file, contributing skill and full normalized file digest. The snapshot supplies sizing, requirement coverage, enrichment, split patterns, atomic-task and amendment guidance, including the upstream MIT license. The team's template and project language take precedence over upstream defaults. Apply a deterministic checker only when its actual input contract fits; report incompatible fixed-template checks separately rather than claiming they passed. The framework's source coverage, parent links and publication results remain required checks.
 
-The templates contain no dependency or provider names. Rendering inserts only reviewed excerpts and the shared tracking protocol. Missing content or a missing protocol placeholder fails assembly with recovery instructions.
+The templates contain no dependency or provider names. The direct `track-from-design` entry reopens the design through Discovery and follows the returned handoff only after Discovery verifies the current revision. Rendering supplies the shared protocol and excerpts for existing-item planning. Missing content or a missing protocol placeholder fails assembly with recovery instructions.
 
 ## Pinning and upgrading
 

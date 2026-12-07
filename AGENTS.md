@@ -4,17 +4,11 @@
 
 This repository is Unified Plugin Framework, a fork of Monolith-INC/agent-plugins-toolkit.
 
-Use the existing Linear project **Unified Plugin Framework**:
-- Project URL: https://linear.app/agentical-monolithics/project/unified-plugin-framework-fc59ba6d3fd4/overview
-- Project identifier: P-AGE-6
-- Project UUID: 93a112cc-ef52-49f7-9e04-3642a5f78a17
-- Team: Agentical Monolithics Cognitivity (AGE)
-
-Scope issue searches and new work to this project. Do not create a replacement project or mix work with the upstream Agent Plugins Toolkit project. Plans and specifications belong under docs/work-items/.
+Track project work in the UPF local tracker. Use the Agile Backlog Toolkit templates for work items and their documentation under `docs/work-items/`. Use a local key such as `UPF-1` for the ticket branch and record the local adapter's item ID in the ticket. Keep the live tracker in the ignored `.unified-plugin-framework/` directory in the owner's checkout. Commit the ticket and its supporting documents under `docs/work-items/`. When an existing checkout still switches through branches that predate the ignore rule, also list `/.unified-plugin-framework/` in its Git `info/exclude` file. Historical AGE references identify design sources and delivered work.
 
 ## Implementation principles
 
-Follow the linked Linear implementation plan. Keep pure planning separate from filesystem, network and process effects. Preserve immutable inputs and return explicit results. Reuse inherited toolkit behavior rather than creating duplicate implementations. Keep original dependency source files unchanged.
+Follow the linked implementation plan. Keep pure planning separate from filesystem, network and process effects. Preserve immutable inputs and return explicit results. Reuse inherited toolkit behavior rather than creating duplicate implementations. Keep original dependency source files unchanged.
 
 ## One checkout per project
 
@@ -33,13 +27,32 @@ Use the single-checkout guard in supported agent hosts. See the source-only
 installation instructions in `docs/guides/developer-guide.md`. Run tests here or from a temporary source export
 without Git metadata; never create a second checkout for validation.
 
+## Testing in the fixture project
+
+Run UPF installation, upgrade, and end-to-end tests in the existing fixture
+checkout at `~/Projects/Fixtures/unified-plugin-framework-fixture-project`.
+Reuse that repository in place; do not clone it, create a worktree, or substitute
+another project. Use `bash scripts/dev-hooks/fixture-test.sh` from the UPF source
+checkout to start the test branch, run test commands, and finish.
+
+Begin on the fixture repository's clean `develop`. Use the actual issue number,
+padding to at least four digits, the work-item type, and a kebab-case description:
+`feature/0123-feature-description`, `user-story/0123-story-description`, or
+`bugfix/0123-bug-description`. Keep fixture branches local. Save test evidence
+outside the fixture checkout before finishing. Return to `develop` and delete
+only the completed fixture test branch. Preserve dirty files or unmerged commits
+and stop if the branch deletion guard requires approval. Never force deletion.
+
+This rule does not change UPF source delivery from `main` or routine source
+unit tests.
+
 ## One ticket at a time
 
 After planning and ticket creation, take one ticket through delivery before starting the next. Check the current work session, working tree, branch and any open pull request for the active ticket. Resume unfinished work on its existing branch. If pre-existing work makes it unclear which ticket to finish first, surface the conflict and ask for the order before starting another. Preserve all existing work while resolving it.
 
 1. **Start from the current default branch.** With a clean checkout on `main`, run `python3 scripts/dev-hooks/ticket-flow.py start feature/{key}-{slug}`. It pulls with `--ff-only`, checks `origin/main` and unfinished work, and creates the ticket branch. If you are taking over an existing ticket branch, switch to it and use `ticket-flow.py resume`. For an older branch, use the helper by absolute path from the primary project folder. Bring the updated hooks into that branch before resuming implementation. Use the existing work session for the ticket.
 2. **Finish the active ticket.** Keep implementation, checks, review, and any fixes on its branch. Use a pull request to deliver changes to protected `main`. When merging with `gh`, put the PR number immediately after `gh pr merge` so the hook can verify it. An open draft, a queued merge, or a closed pull request without delivery leaves the work unfinished.
-3. **Close out before moving on.** Run `python3 scripts/dev-hooks/ticket-flow.py closeout <PR>` on the ticket checkout. It verifies the merged PR matches the branch tip and refreshes `main` in its checkout. Mark the ticket Done in Linear, confirm the update, and run `ticket-flow.py finish --done <TICKET>` using the same script path. This closes a bound harness session and tells you which `main` checkout to use for the next ticket. The checks are shared by Claude Code and Codex and apply in the primary checkout. Branch deletion requires `CODEX DELETION AUTHORIZED`.
+3. **Close out before moving on.** Run `python3 scripts/dev-hooks/ticket-flow.py closeout <PR>` on the ticket checkout. It verifies the merged PR matches the branch tip and refreshes `main` in its checkout. Mark the ticket Done in the local tracker, confirm the update, and run `ticket-flow.py finish --done <TICKET>` using the same script path. This closes a bound harness session and tells you which `main` checkout to use for the next ticket. The checks are shared by Claude Code and Codex and apply in the primary checkout. Branch deletion requires `CODEX DELETION AUTHORIZED`.
 
 ## Checks
 

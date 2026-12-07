@@ -3,7 +3,7 @@ import { linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { sha256 } from "@agent-plugins/compiler";
-import { nextDiscovery, type DiscoveryState } from "@agent-plugins/workflows";
+import { DESIGN_DRAFT_HANDOFF, nextDiscovery, type DiscoveryState } from "@agent-plugins/workflows";
 
 import { isDiscoveryEntry, type DiscoveryEntry } from "./discovery-entry-state.js";
 
@@ -130,18 +130,10 @@ export const readLocalApproval = (project: string, design: SavedDesign): LocalDe
   }
 };
 
-const PREVIEW_INSTRUCTIONS = [
-  "When this handoff arrives, show the proposed work items in this conversation without waiting for another request. Use the approved revision and content in this handoff as the source.",
-  "Show each item's type, title, short purpose, and immediate parent where applicable. Include only the levels the design needs. Give proposed items stable references for this preview so children can point to unpublished parents. Check that every parent reference resolves and that the hierarchy has no cycles.",
-  "Use the configured project adapter's search_work_items operation to look for existing work. Read all result pages needed to assess a match. Link clear matches by issue reference or URL, flag ambiguous matches for the user, and say when lookup failed. Never present an unverified match as confirmed.",
-  "For proposal-only feedback, update the hierarchy in this conversation under the same design approval. Keep references for retained items, repair links affected by the edit, and show the updated hierarchy. If feedback changes the product requirements, register the revised design with Discovery and wait for its fresh approval and handoff before showing a replacement hierarchy. Recover the pending review by session if needed.",
-  "During preview and edits, use tracker reads only. Tracker publication requires separate approval of the exact items and destination.",
-].join("\n");
-
 export const previewHandoff = (design: { readonly title: string; readonly revision: string; readonly content?: string }) =>
   design.content === undefined ? { instruction: "The approved design must be readable as text before preparing a preview." }
     : { handoff: { kind: "prepare-work-item-preview" as const, title: design.title, revision: design.revision, content: design.content,
-      instruction: PREVIEW_INSTRUCTIONS } };
+      instruction: DESIGN_DRAFT_HANDOFF } };
 
 type LocalDesignRecord =
   | { readonly kind: "approved"; readonly design: LocalDesignApproval }
