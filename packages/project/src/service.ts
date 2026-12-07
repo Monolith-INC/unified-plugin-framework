@@ -5,7 +5,7 @@ import { configure, parseSettings, setupPrompt, type Settings, type TrackerSetti
 export interface ProjectIO {
   readonly readSettings: Task<unknown>;
   readonly saveSettings: (settings: Settings, previous: unknown) => Task<null>;
-  readonly local: (request: Request, settings?: TrackerSettings) => Task<TrackerReply>;
+  readonly local: (request: Request, settings: TrackerSettings) => Task<TrackerReply>;
   readonly remote: (settings: TrackerSettings, request: Request) => Task<TrackerReply>;
 }
 

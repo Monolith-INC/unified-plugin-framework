@@ -109,7 +109,7 @@ test('an unavailable local storage directory returns a recovery without throwing
   const root = await mkdtemp(join(tmpdir(), 'upf-storage-conflict-'));
   const path = join(root, '.unified-plugin-framework');
   await writeFile(path, 'preserve this existing file');
-  const result = await nodeProjectIO(root).local(create)();
+  const result = await nodeProjectIO(root).local(create, settings.tracker)();
   assert.equal(result.error.code, 'storage-error');
   assert.equal(await readFile(path, 'utf8'), 'preserve this existing file');
 });
@@ -124,6 +124,12 @@ test('shared reads never create legacy storage, including on failed reads and wr
   await writeFile(join(root, '.unified-plugin-framework.json'), JSON.stringify(configured));
   const operations = nodeProjectIO(root);
   assert.equal((await operate(operations, create)()).error.code, 'read-only');
-  assert.equal((await operate(operations, {operation:'get_work_item', ref:'STORY-0001'})()).error.code, 'provider-unavailable');
+  assert.equal((await operate(operations, {operation: 'link_development_artifact'})()).error.code, 'read-only');
+  assert.equal((await operations.local(create)()).error.code, 'invalid-settings');
+  assert.equal((await operate(operations, {operation: 'get_work_item', ref: 'STORY-0001'})()).error.code, 'provider-unavailable');
+  await writeFile(join(root, '.unified-plugin-framework.json'), JSON.stringify({
+    ...configured, tracker: {adapter: 'local', values: {localProvider: 'codex-workflows', unexpected: false}},
+  }));
+  assert.equal((await operate(operations, create)()).error.code, 'invalid-settings');
   assert.deepEqual(await readdir(root), ['.unified-plugin-framework.json']);
 });

@@ -233,8 +233,14 @@ export const nodeProjectIO = (project: string): ProjectIO => {
           : fail("settings-changed", "Project choices changed while setup was being completed.", "Reload the saved choices, preserve those changes and apply the missing answers again.");
       }
     })),
-    local: (request, tracker) => tracker?.values.localProvider === "codex-workflows"
-      ? sharedLocalRead(repo, request) : localRequest(repo, request),
+    local: (request, tracker) => {
+      switch (tracker?.values.localProvider) {
+        case "codex-workflows": return sharedLocalRead(repo, request);
+        case undefined: return tracker === undefined ? () => Promise.resolve(fail("invalid-settings",
+          "Local tracker binding is missing.", "Resolve the project settings before using the tracker.")) : localRequest(repo, request);
+        default: return () => Promise.resolve(fail("invalid-settings", "Unknown local tracker provider.", "Check the project settings."));
+      }
+    },
     remote: remoteRequest,
   };
 };
