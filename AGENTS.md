@@ -27,6 +27,25 @@ Use the single-checkout guard in supported agent hosts. See the source-only
 installation instructions in `docs/guides/developer-guide.md`. Run tests here or from a temporary source export
 without Git metadata; never create a second checkout for validation.
 
+## Testing in the fixture project
+
+Run UPF installation, upgrade, and end-to-end tests in the existing fixture
+checkout at `~/Projects/Fixtures/unified-plugin-framework-fixture-project`.
+Reuse that repository in place; do not clone it, create a worktree, or substitute
+another project. Use `bash scripts/dev-hooks/fixture-test.sh` from the UPF source
+checkout to start the test branch, run test commands, and finish.
+
+Begin on the fixture repository's clean `develop`. Use the actual issue number,
+padding to at least four digits, the work-item type, and a kebab-case description:
+`feature/0123-feature-description`, `user-story/0123-story-description`, or
+`bugfix/0123-bug-description`. Keep fixture branches local. Save test evidence
+outside the fixture checkout before finishing. Return to `develop` and delete
+only the completed fixture test branch. Preserve dirty files or unmerged commits
+and stop if the branch deletion guard requires approval. Never force deletion.
+
+This rule does not change UPF source delivery from `main` or routine source
+unit tests.
+
 ## One ticket at a time
 
 After planning and ticket creation, take one ticket through delivery before starting the next. Check the current work session, working tree, branch and any open pull request for the active ticket. Resume unfinished work on its existing branch. If pre-existing work makes it unclear which ticket to finish first, surface the conflict and ask for the order before starting another. Preserve all existing work while resolving it.

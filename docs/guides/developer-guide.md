@@ -16,6 +16,24 @@ pnpm payloads:verify
 
 See [quality gates](../quality-gates.md) for the authoritative checks and [AS-IS architecture](../architecture/as-is.md) for package responsibilities. During implementation run focused checks; before pushing, follow the full verification and review rules in `AGENTS.md`. Do not commit generated vendor payloads or host-specific local config.
 
+### Fixture testing
+
+Use the existing fixture checkout for installation, upgrade, and end-to-end tests.
+From the UPF source checkout, start from a clean fixture `develop`, passing the
+real issue number and a short description:
+
+```bash
+bash scripts/dev-hooks/fixture-test.sh start feature/0123-feature-description
+bash scripts/dev-hooks/fixture-test.sh run -- pwd
+bash scripts/dev-hooks/fixture-test.sh finish
+```
+
+Replace `pwd` with the test command and save the evidence outside the fixture
+before finishing. The helper runs the command at the fixture root, verifies
+that the branch was started from the fixture's `develop`, and refuses to delete
+a branch with unique commits or switch away from uncommitted changes. It never
+pushes a branch. [Project rule](../../AGENTS.md#testing-in-the-fixture-project).
+
 ### Single-checkout guard
 
 Keep the project in its original folder; select an in-place agent session, not
