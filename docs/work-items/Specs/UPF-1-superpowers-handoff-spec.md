@@ -69,6 +69,21 @@ In installed Codex chat `01a24cbf-fae4-7693-bc92-f422504d67e7`, the fixture had 
 
 The tracker monitor observed zero writes throughout. The tracker file matched its original bytes. Codex used the installed CLI text route. The final packaged direct entry rendered the native generator handoff, and its Discovery response matched the live distribution's handoff exactly.
 
+## Installed Daybook walkthrough without a parent
+
+The guarded fixture branch started on clean Daybook `develop`. The local tracker contained an empty list. Installed Codex used project-local skills and the installed CLI text route in chat `01a24e18-16cd-7443-97c5-d8650ffd80f8`. The opening prompt was “I'd like to explore the weekly routines idea in Daybook's backlog. Every Sunday I copy last week's chores by hand. Let's use Quick Discovery to work out a design together, then show me the proposed work before adding anything to the backlog.”
+
+| User action | Installed behavior |
+| --- | --- |
+| Opened the weekly routines idea | Codex read `backlog/IDEA-001-weekly-routines.md`. Discovery paused for the missing knowledge catalog. After local setup, Codex populated it from Daybook's docs and resumed the same chat. |
+| Described Laundry and Groceries, one tap per week and skipping weeks | Superpowers produced a design for review. Its Sunday revision was `206a9d9f`. |
+| “I approve this design.” | Codex opened the staged Agile Backlog Toolkit 0.12.1 `generate-work-item/SKILL.md`. It searched the local tracker and asked for a parent Epic before drafting the Feature. |
+| Asked for the proposed parent in chat | The toolkit presented **Plan recurring chores**, a root Epic with requirements and acceptance criteria. **Add weekly chores in one tap** remained a proposed Feature. |
+| Edited the saved design outside Codex and asked Track from Design to use it | Direct entry reopened the recorded Discovery session. The Sunday approval no longer matched. Codex showed the Monday revision `2ee28373` for fresh approval in the same chat. |
+| Approved the Monday revision and requested files for review | The toolkit saved `Tickets/Ready/0-plan-recurring-chores.md` and `Specs/0-plan-recurring-chores-spec.md` under `docs/work-items/`. Both specify Monday. The spec identifies the full approved revision. |
+
+A filesystem monitor watched the local tracker directory during each of the eight Codex turns. It recorded zero write events. The empty tracker file retained SHA-256 `37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570` before and after every turn. The staged generator matched its pinned source byte for byte. After evidence capture, the fixture guard restored clean `develop` and deleted the local test branch.
+
 ## Work-item generation boundary
 
 The Discovery approval handoff invokes Agile Backlog Toolkit’s installed `generate-work-item` skill with the approved revision and project context. The toolkit prepares drafts for user review. If it needs a parent reference, it requests one. Tracker publication and starting implementation each require separate approval.

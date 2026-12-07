@@ -1,4 +1,3 @@
-import { DESIGN_DRAFT_HANDOFF } from "./tracking-protocol.js";
 import {
   PROJECT_KNOWLEDGE_DISCOVER,
   PROJECT_KNOWLEDGE_SETUP,
@@ -234,7 +233,6 @@ const sections = ({ adapter, operation, served, offered, pins }: Inputs): Readon
     ["generated", generated(adapter, operation)],
     ["readiness", readiness(adapter, qualify, checked, pins.filter(({ plugin }) => readinessPlugins.includes(plugin)))],
     ["delegate", delegate(adapter, qualify, served)],
-    ...(operation === "track-from-design" ? [["designhandoff", DESIGN_DRAFT_HANDOFF] as const] : []),
     ["catalog", catalogBlock(qualify, offered, adapter.workflow === "discovery")],
     ...(adapter.protocol === undefined ? [] : [["protocol", adapter.protocol] as const]),
   ]);

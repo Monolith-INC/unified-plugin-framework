@@ -26,7 +26,7 @@ On resume, read saved refs and existing children/artifacts first. Resolve uncert
 
 The source selections are in `scripts/build-tracking-content.mjs`; the committed snapshot is `packages/workflows/src/tracking-content.ts`. Each selection names its source file, contributing skill and full normalized file digest. The snapshot supplies sizing, requirement coverage, enrichment, split patterns, atomic-task and amendment guidance, including the upstream MIT license. The team's template and project language take precedence over upstream defaults. Apply a deterministic checker only when its actual input contract fits; report incompatible fixed-template checks separately rather than claiming they passed. The framework's source coverage, parent links and publication results remain required checks.
 
-The templates contain no dependency or provider names. Rendering inserts the approved-design handoff in `track-from-design` and the shared protocol and excerpts for existing-item planning. Missing content or a missing protocol placeholder fails assembly with recovery instructions.
+The templates contain no dependency or provider names. The direct `track-from-design` entry reopens the design through Discovery and follows the returned handoff only after Discovery verifies the current revision. Rendering supplies the shared protocol and excerpts for existing-item planning. Missing content or a missing protocol placeholder fails assembly with recovery instructions.
 
 ## Pinning and upgrading
 

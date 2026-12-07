@@ -12,7 +12,9 @@ Start from the approved design or an existing approved work item. If approval is
 
 ## Generate drafts from an approved design
 
-{{designhandoff}}
+Use Discovery to verify the current design before handing it to the toolkit. Call `upf_discovery_entry` with the project, `operation: "next"` and the design's saved session ID, without an event. If only a linked work-item reference is available, use `operation: "entry"` with that reference. The installed CLI fallback is `node .upf-tools/bin/agent-plugin question route <json>` with the same request. If the session or linked reference is unknown, ask for it.
+
+Continue only when the response contains a `prepare-work-item-preview` handoff for the requested design. If the user supplied a file, first read its current receipt with Discovery's `operation: "design"` and verify that its revision matches the handoff revision and its designPath matches the handoff title. Follow the returned handoff instruction with its verified content and revision. If the design changed, approval is pending, or the response has no matching handoff, follow Discovery's review or recovery in this chat and wait for fresh approval before generating drafts.
 
 Stop here for user review. Continue with the existing-item planning workflow below only when the user separately requests that work.
 
