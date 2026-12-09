@@ -113,3 +113,45 @@ test('an unavailable local storage directory returns a recovery without throwing
   assert.equal(result.error.code, 'storage-error');
   assert.equal(await readFile(path, 'utf8'), 'preserve this existing file');
 });
+
+test('a local create reply lost after commit recovers the same UUID and rejects changed input', async (t) => {
+  const {mkdtemp,readFile,rm,writeFile}=await import('node:fs/promises');
+  const {tmpdir}=await import('node:os');
+  const {join}=await import('node:path');
+  const {nodeProjectIO}=await import('../dist/index.js');
+  const root=await mkdtemp(join(tmpdir(),'upf-create-recovery-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  await writeFile(join(root,'.unified-plugin-framework.json'),JSON.stringify(settings));
+  const store=join(root,'.unified-plugin-framework','items.json');
+  const request={...create,requestKey:'a'.repeat(64)};
+  const run=(input)=>operate(nodeProjectIO(root),input)();
+  await run(request); // A client that did not retain the reply can only recover from the saved store.
+  const before=await readFile(store,'utf8');
+  const saved=JSON.parse(before);
+  const replay=await run(request);
+  assert.equal(saved.length,1);
+  assert.equal(replay.value.value.id,saved[0].id);
+  assert.equal(replay.value.value.creation,undefined);
+  assert.equal(await readFile(store,'utf8'),before);
+  assert.equal((await run({...request,title:'Changed title'})).error.code,'create-request-conflict');
+  assert.equal(await readFile(store,'utf8'),before);
+  await run({operation:'update_work_item',ref:saved[0].id,changes:{title:'Edited after creation'}});
+  const drift=await readFile(store,'utf8');
+  assert.equal((await run(request)).error.code,'create-request-conflict');
+  assert.equal((await run({...request,title:'Edited after creation'})).error.code,'create-request-conflict');
+  assert.equal(await readFile(store,'utf8'),drift);
+});
+
+test('local create keys do not silently fall through to a second provider', () => {
+  const tracker={adapter:'linear',values:{team:'team-id',project:'project-id'}};
+  assert.equal(parseRequest({...create,requestKey:'unsafe'}).ok,false);
+  assert.equal(linearCall(tracker,{...create,requestKey:'a'.repeat(64)}).error.code,'unsupported-operation');
+});
+
+test('repeated keys in damaged local receipts block instead of choosing one', () => {
+  const key='b'.repeat(64), digest='c'.repeat(64);
+  const request={...create,requestKey:key};
+  const created=applyLocal([],request,'first',digest).value;
+  const bad=[created.items[0],{...created.items[0],id:'ambiguous'}];
+  assert.equal(applyLocal(bad,request,'third',digest).error.code,'create-request-conflict');
+});

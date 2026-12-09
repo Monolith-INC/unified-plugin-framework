@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { open, readFile, rename, unlink, mkdir, lstat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -47,8 +47,11 @@ const atomicWrite = (path: string, value: unknown): Promise<Result<null>> => {
     .catch(() => unlink(temporary).catch(() => undefined).then(diskFailure));
 };
 
+const createDigest = (request: Request): string | undefined => request.operation !== "create_work_item" || request.requestKey === undefined
+  ? undefined : createHash("sha256").update(JSON.stringify([request.kind, request.title, request.description, request.parent ?? ""])).digest("hex");
+
 const localTransaction = (path: string, request: Request): Task<TrackerReply> => () => readJson(path)().then((raw) => {
-  const changed = flatMap(raw, (value) => flatMap(parseLocal(value), (items) => applyLocal(items, request, randomUUID())));
+  const changed = flatMap(raw, (value) => flatMap(parseLocal(value), (items) => applyLocal(items, request, randomUUID(), createDigest(request))));
   switch (changed.ok) {
     case false: return changed;
     case true: return changed.value.changed ? writeJson(path, changed.value.items)().then((saved) => flatMap(saved, () => ok(changed.value.reply))) : ok(changed.value.reply);

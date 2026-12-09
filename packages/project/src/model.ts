@@ -67,7 +67,7 @@ export const page = <A>(items: readonly A[]): Page<A> => ({ items, hasMore: fals
 export type Request =
   | { readonly operation: "get_work_item" | "list_children" | "list_artifacts"; readonly ref: string; readonly cursor?: string }
   | { readonly operation: "search_work_items"; readonly query: string; readonly cursor?: string }
-  | { readonly operation: "create_work_item"; readonly kind: Kind; readonly title: string; readonly description: string; readonly parent?: string }
+  | { readonly operation: "create_work_item"; readonly kind: Kind; readonly title: string; readonly description: string; readonly parent?: string; readonly requestKey?: string }
   | { readonly operation: "update_work_item"; readonly ref: string; readonly changes: Readonly<Partial<Pick<WorkItem, "title" | "description" | "parent">>> }
   | { readonly operation: "transition_work_item"; readonly ref: string; readonly state: State; readonly expectedState?: State }
   | { readonly operation: "publish_artifact"; readonly ref: string; readonly artifact: Artifact };
@@ -93,7 +93,8 @@ const requestValid = (value: JsonObject): boolean => {
   switch (value.operation) {
     case "get_work_item": case "list_children": case "list_artifacts": return text(value.ref);
     case "search_work_items": return typeof value.query === "string";
-    case "create_work_item": return isKind(value.kind) && text(value.title) && typeof value.description === "string" && (value.parent === undefined || text(value.parent));
+    case "create_work_item": return isKind(value.kind) && text(value.title) && typeof value.description === "string" && (value.parent === undefined || text(value.parent))
+      && (value.requestKey === undefined || typeof value.requestKey === "string" && /^[a-f0-9]{64}$/u.test(value.requestKey));
     case "update_work_item": return text(value.ref) && changesValid(value.changes);
     case "transition_work_item": return text(value.ref) && isState(value.state)
       && (value.expectedState === undefined || isState(value.expectedState));

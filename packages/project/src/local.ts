@@ -1,6 +1,10 @@
 import { fail, flatMap, isArtifact, isKind, isState, object, ok, page, publication, type Artifact, type Request, type Result, type TrackerReply, type WorkItem } from "./model.js";
 
-export interface LocalItem extends WorkItem { readonly artifacts: readonly Artifact[] }
+type CreateReceipt = { readonly key: string; readonly digest: string };
+export interface LocalItem extends WorkItem {
+  readonly artifacts: readonly Artifact[];
+  readonly creation?: CreateReceipt;
+}
 export interface LocalChange {
   readonly items: readonly LocalItem[];
   readonly reply: TrackerReply;
@@ -9,7 +13,9 @@ export interface LocalChange {
 
 const isItem = (value: unknown): value is LocalItem => object(value) && typeof value.id === "string"
   && typeof value.title === "string" && typeof value.description === "string" && isKind(value.kind) && isState(value.state)
-  && typeof value.parent === "string" && typeof value.url === "string" && Array.isArray(value.artifacts) && value.artifacts.every(isArtifact);
+  && typeof value.parent === "string" && typeof value.url === "string" && Array.isArray(value.artifacts) && value.artifacts.every(isArtifact)
+  && (value.creation === undefined || object(value.creation) && isDigest(value.creation.key) && isDigest(value.creation.digest));
+const isDigest = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{64}$/u.test(value);
 
 export const parseLocal = (value: unknown): Result<readonly LocalItem[]> => value === null ? ok([])
   : Array.isArray(value) && value.every(isItem) ? ok(value)
@@ -39,16 +45,35 @@ const publish = (items: readonly LocalItem[], item: LocalItem, artifact: Artifac
   flatMap(publication(item.artifacts, artifact), (decision) => decision.status === "existing" ? read(items, artifact)
     : flatMap(replace(items, { ...item, artifacts: item.artifacts.concat(artifact) }), (change) => ok({ ...change, reply: artifact })));
 
+type Create = Extract<Request, { readonly operation: "create_work_item" }>;
+const createConflict = (): Result<never> => fail("create-request-conflict",
+  "The create key cannot be reconciled with exactly one unchanged work item and its original input.",
+  "Read the saved publication evidence and reconcile the current work item. Do not retry with a new key to work around the conflict.");
+const matchesCreate = (item: LocalItem, request: Create): boolean => item.kind === request.kind
+  && item.title === request.title && item.description === request.description && item.parent === (request.parent ?? "");
+const create = (items: readonly LocalItem[], request: Create, freshId: string, digest?: string): Result<LocalChange> => {
+  if (request.requestKey === undefined) return parentValid(items, freshId, request.parent ?? "")
+    ? append(items, newItem(request, freshId)) : badParent();
+  const matches = items.filter((item) => item.creation?.key === request.requestKey);
+  const [existing] = matches;
+  switch (true) {
+    case !isDigest(request.requestKey) || !isDigest(digest): return createConflict();
+    case matches.length > 1: return createConflict();
+    case existing !== undefined: return existing.creation?.digest === digest && matchesCreate(existing, request)
+      ? read(items, view(existing)) : createConflict();
+    case !parentValid(items, freshId, request.parent ?? ""): return badParent();
+    default: return append(items, { ...newItem(request, freshId), creation: { key: request.requestKey, digest } });
+  }
+};
+
 /** One pure operation path; the storage boundary supplies the snapshot and a fresh id. */
-export const applyLocal = (items: readonly LocalItem[], request: Request, freshId: string): Result<LocalChange> => {
+export const applyLocal = (items: readonly LocalItem[], request: Request, freshId: string, createDigest?: string): Result<LocalChange> => {
   switch (request.operation) {
     case "get_work_item": return withItem(items, request.ref, (item) => read(items, view(item)));
     case "search_work_items": return read(items, page(items.filter((item) => `${item.title}\n${item.description}`.toLowerCase().includes(request.query.toLowerCase())).map(view)));
     case "list_children": return withItem(items, request.ref, () => read(items, page(items.filter(({ parent }) => parent === request.ref).map(view))));
     case "list_artifacts": return withItem(items, request.ref, ({ artifacts }) => read(items, page(artifacts)));
-    case "create_work_item": return parentValid(items, freshId, request.parent ?? "")
-      ? append(items, newItem(request, freshId))
-      : badParent();
+    case "create_work_item": return create(items, request, freshId, createDigest);
     case "update_work_item": return withItem(items, request.ref, (item) => parentValid(items, item.id, request.changes.parent ?? item.parent)
       ? replace(items, { ...item, ...request.changes }) : badParent());
     case "transition_work_item": return withItem(items, request.ref, (item) =>

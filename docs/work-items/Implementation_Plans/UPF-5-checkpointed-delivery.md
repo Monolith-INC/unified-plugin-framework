@@ -111,7 +111,31 @@ reported 9 passed, 0 failed, 1 warning (published hierarchy unavailable).
 The spec links both draft refs and the exact approved design revision;
 neither draft supplied a published provider ID and the one tracker was
 unchanged. This qualifies the Feature-under-draft-Epic exercise with the
-declared fixture context, not Story/Task drafting or authorized publication.
+declared fixture context, not authorized publication.
+
+The next guarded fixture run installed `0.11.1-upf5.context` (archive
+SHA-256 `37037238f3cb1467ec288bb5d7b37cc27394b50ec5748d4d6169130307a75e17`)
+and used the installed local-parent guidance to produce the Story under
+the unpublished Feature, then the Task under that Story. Both passed native
+raw-format checks. The Story needed a fixture-only title clarification to
+satisfy the pinned validator’s more-than-five-words rule. An independent
+recheck reported 9/9/9/10 passes for Epic/Feature/Story/Task, zero failures,
+and one warning per draft for missing published hierarchy. The specs kept
+the exact design revision and the provisional links; the tracker stayed
+unchanged. This is targeted drafting evidence, not a publication pass.
+
+## Publication recovery slice: retry one local creation
+
+Implement optional create retry identity through the existing project adapter
+in `packages/project/src/{model,local,node,linear}.ts`. Record the key and
+digest atomically with the item under the existing store lock. The same key
+and exact original input can recover one provider UUID; a changed request,
+ambiguous matches, or a changed record must stop. Leave ordinary creates
+unchanged; reject keyed creates on adapters without proven support. Cover
+this in the project tests and setup recovery table. This is a primitive
+for approved publication, not authorization to publish. The adapter tests
+cover a discarded first reply followed by same-UUID recovery, changed-input
+and changed-record rejection, ambiguous receipts, and remote rejection.
 
 ## Order of work
 
