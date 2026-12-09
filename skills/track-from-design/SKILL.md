@@ -38,7 +38,11 @@ Before handing local children to native drafting, save the proposed hierarchy as
 }
 ```
 
-Run `node .upf-tools/bin/agent-plugin project draft-tree --input <proposal.json>` from the project root. Continue only on `value.kind: "draft-tree-checked"`. The result checks draft references and kinds against the current approval. It does not check native document rules, approve publication, or turn a provisional reference into a tracker ID. If the installed native entry point requires a provider-resolvable parent and cannot consume this local context, report that blocker and keep the proposal unpublished. Do not send the draft reference to provider lookups or publish a placeholder to proceed.
+Run `node .upf-tools/bin/agent-plugin project draft-tree --input <proposal.json>` from the project root. Continue only on `value.kind: "draft-tree-checked"`. This checks draft references and kinds against the current approval. It does not check native document rules, approve publication, or turn a provisional reference into a tracker ID.
+
+For a user-approved **local draft only**, UPF provides the original generator's Phase 0/1 parent context. Match the checked parent to one existing local Markdown draft under the accepted artifacts folder: verify its exact title and work-item kind and ensure it has no published provider ID. Read the draft’s body, links and acceptance criteria for the native generator, and explicitly label its typed reference as provisional. If the artifact cannot be identified uniquely or disagrees with the checked parent, stop. Use the existing generator’s spec blueprint, raw draft body and native checks; the only substitution is reading the checked local parent instead of looking it up at a provider. A date or other native-approved non-provider filename prefix is not a provider ID. Keep the draft reference, parent artifact link and approved design revision in the spec as provenance, not in `provider_id` or `parent_id`.
+
+If a hard native check still requires a provider ID, report the blocker and keep the proposal unpublished. At separate, authorized publication, use real IDs and check the hierarchy again. Do not send a draft reference to provider lookups or publish a placeholder to proceed.
 
 Stop here for user review. Continue with the existing-item planning workflow below only when the user separately requests that work.
 

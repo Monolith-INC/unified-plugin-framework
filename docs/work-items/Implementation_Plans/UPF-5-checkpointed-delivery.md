@@ -91,8 +91,8 @@ ID. The check returns a typed parent and parent-first order from the saved
 approved design, with no automatic publication or native validation. The
 pinned generator and decomposer still look up provider parents. Do not feed
 them fake IDs or pretend a checked tree qualifies a native skill that has not
-accepted draft context. The next native capability must consume the verified
-parent context while retaining its own drafting and validation behavior.
+accepted draft context. The declared UPF draft-only handoff supplies the verified local parent context
+without changing the native generator or its document checks.
 
 Verified the packaged CLI on the designated fixture using candidate
 `0.11.1-upf5.hierarchy` (archive SHA-256
@@ -101,6 +101,17 @@ It returned Epic → Feature → Story → Task in parent-first order for the
 same saved approval, rejected a stale approval instance and missing or
 wrong-type parents, and left tracker and Discovery bytes unchanged.
 This proves the local reference contract, not native child drafting.
+
+A stock-only Codex run stopped at the pinned generator’s Phase 0/1 provider
+parent prerequisite. A separate fixture run supplied the checked local Epic as
+explicit draft-only context, replacing only that lookup. The original
+generator wrote one local Feature and spec. An independent native validator
+run with the saved artifacts configuration and no environment override
+reported 9 passed, 0 failed, 1 warning (published hierarchy unavailable).
+The spec links both draft refs and the exact approved design revision;
+neither draft supplied a published provider ID and the one tracker was
+unchanged. This qualifies the Feature-under-draft-Epic exercise with the
+declared fixture context, not Story/Task drafting or authorized publication.
 
 ## Order of work
 
