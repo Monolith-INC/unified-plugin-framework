@@ -122,14 +122,21 @@ const finishItem = async (io: ProjectIO, node: PlannedItem, parent: string, plan
     ? ok({ref:node.ref,id,kind:node.kind,parent}) : conflict("The approved spec could not be read back from the new item."));
 };
 
+const partial = (failure:Result<unknown>,confirmed:readonly Bound[],failedRef:string,needsReconciliation:boolean):Result<never> =>
+  failure.ok ? conflict("The publication stopped without a failure diagnostic.")
+    : {ok:false,error:{...failure.error, details:{kind:"publication-incomplete",confirmed,failedRef,needsReconciliation}}};
+
 const applyPlan = (io: ProjectIO, project: string, raw: unknown, plan: Plan, accepted: string): Promise<Result<readonly Bound[]>> =>
   plan.items.reduce<Promise<Result<readonly Bound[]>>>((pending,node) => pending.then(async (result) => {
     if (!result.ok) return result;
     const verified = await prepare(io,project,raw);
-    if (!verified.ok || planDigest(verified.value) !== accepted) return conflict("The approved publication inputs changed before the next write.");
+    if (!verified.ok || planDigest(verified.value) !== accepted)
+      return partial(conflict("The approved publication inputs changed before the next write."),result.value,node.ref,false);
     const parent = node.parent === null ? "" : result.value.find((entry)=>entry.ref === node.parent)?.id;
-    if (parent === undefined) return conflict("The parent does not yet have a verified real provider ID.");
-    return flatMap(await finishItem(io,node,parent,plan),(bound)=>ok([...result.value,bound]));
+    if (parent === undefined)
+      return partial(conflict("The parent does not yet have a verified real provider ID."),result.value,node.ref,false);
+    const next=await finishItem(io,node,parent,plan);
+    return next.ok ? ok([...result.value,next.value]) : partial(next,result.value,node.ref,true);
   }),Promise.resolve(ok([])));
 
 /** Dry run by default; effects use the existing scoped project adapter and durable create keys. */

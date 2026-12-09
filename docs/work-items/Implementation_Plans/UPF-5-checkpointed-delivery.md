@@ -330,3 +330,28 @@ duplicate key or an attempted change of an existing Story’s key is rejected.
 - Build a candidate from the exact revision under review. Exercise the package locally before delivery. Reuse the authorized protected-main PR route; before advertising full support, prove the same behavior with the exact public installer and package that contain the accepted change. Fixture application verification is not evidence of UPF source delivery.
 - For the end-to-end test follow the main-session playbook without a manually published parent, manual key/branch patch, fixture hook repair, hidden start grant, or lockfile change. Record separate approval for design, publication, implementation, and delivery. Verify the same item, final reviewed revision, actual delivery and tracker closeout. If the fixture cannot exercise an authorized delivery path, record the unmet checkpoint and qualify it separately rather than completing it by inference.
 - Close UPF-5 only when accepted requirements and review evidence are linked and its own delivery is verified under `AGENTS.md`. This document authorizes neither a push nor a release.
+
+## Release-candidate evidence
+
+The unpublished Linux/Codex package `0.12.0-rc.1` installed the pinned
+native plugins into a clean fixture without a second tracker or a manual
+key file. From the preserved approved design revision, native drafting and
+the critic accepted all four unpublished Epic, Feature, Story and Task
+drafts. Publication, Ready, and native Start used the same Story ID. Git and
+tracker read-backs confirmed the approved issue branch, and a fresh
+process recovered the Start receipt without repeating the transition.
+
+The qualification Story was implemented as fixture commit `2fbbb02e9670`.
+Flutter 3.44.0 resolved the original lockfile unchanged; all six tests
+passed and analysis reported no issues. The pinned native gateway
+supplied the exact requirements read-only. The local review found no
+requirement gaps. With the final closeout code, an approved, dedicated
+local delivery ref moved from the fixture baseline to the reviewed commit.
+Closeout read the same Story back as Done; a repeated request changed
+nothing. The original Daybook evidence branch and fixture `develop` were
+preserved. No fixture changes were pushed.
+
+This combines a local package run with final source-level closeout. It
+does not establish a single untouched run of the public installer, trusted
+Codex hooks across every checkpoint or GitHub squash delivery. Qualify
+those separately and do not describe them as passed based on this run.

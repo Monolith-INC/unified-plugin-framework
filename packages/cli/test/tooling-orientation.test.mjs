@@ -48,3 +48,21 @@ test('the hook reads canonical guidance on startup and resume, not compaction, f
   assert.deepEqual(invoke('PreToolUse','startup'),{});
   assert.deepEqual(invoke('SessionStart','startup',tmpdir()),{});
 });
+
+test('TOML hooks block a competing JSON registry without writing either file', {skip:process.platform==='win32'}, async(t)=>{
+  const project=await mkdtemp(join(tmpdir(),'upf-orientation-conflict-'));
+  t.after(()=>rm(project,{recursive:true,force:true}));
+  const codex=join(project,'.codex');
+  await mkdir(codex);
+  const hooks=join(codex,'hooks.json');
+  const config=join(codex,'config.toml');
+  const existing='{"hooks":{"Stop":[]}}\n';
+  const toml='[[hooks.SessionStart]]\nmatcher = "startup"\n';
+  await writeFile(hooks,existing);
+  await writeFile(config,toml);
+  const result=await wireOrientation(project,'python3.12');
+  assert.equal(result.ok,false);
+  assert.equal(result.error.code,'host-configuration-conflict');
+  assert.equal(await readFile(hooks,'utf8'),existing);
+  assert.equal(await readFile(config,'utf8'),toml);
+});

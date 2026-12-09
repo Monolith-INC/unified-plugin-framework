@@ -14,7 +14,7 @@ import { isHostName } from "./host-names.js";
 import { readLastInstallLog } from "./install-log.js";
 import { handoffReady, handoffStateRoot, isTaskKind, manageHandoffs, type HandoffAction } from "./tooling-handoffs.js";
 
-const USAGE = "agent-plugin project describe | serve-local-tracker-reads [--approved-start <local-id> [--ready-digest <digest> --expected-branch <branch>]] | status | skill-source <codex|claude> <absolute SKILL.md path> | handoffs | draft-tree --input <draft-proposal.json> | draft-publication --input <proposal.json> [--approve-digest <preview-digest>] | story-readiness --input <ready.json> [--approve-digest <preview-digest>] | native-start --input <start.json> [--approve-digest <preview-digest>] | recover-story-start --input <start.json> | closeout-local-delivery --input <delivery.json> [--approve-digest <preview-digest>] | request --input <request.json> | setup --input <answers.json> [--resume <request.json>] [--project <directory>]";
+const USAGE = "agent-plugin project describe | serve-local-tracker-reads [--approved-start <local-id> --ready-digest <digest> --expected-branch <branch>] | status | skill-source <codex|claude> <absolute SKILL.md path> | handoffs | draft-tree --input <draft-proposal.json> | draft-publication --input <proposal.json> [--approve-digest <preview-digest>] | story-readiness --input <ready.json> [--approve-digest <preview-digest>] | native-start --input <start.json> [--approve-digest <preview-digest>] | recover-story-start --input <start.json> | closeout-local-delivery --input <delivery.json> [--approve-digest <preview-digest>] | request --input <request.json> | setup --input <answers.json> [--resume <request.json>] [--project <directory>]";
 const option = (args: readonly string[], name: string): string | undefined => args[args.indexOf(name) + 1];
 const argument = (args: readonly string[], name: string): string | undefined => args.includes(name) ? option(args, name) : undefined;
 
@@ -60,7 +60,7 @@ const validArgs = (args: readonly string[]): boolean => args.slice(1).length % 2
   && new Set(args.slice(1).filter((_, index) => index % 2 === 0)).size === args.slice(1).length / 2
   && (["draft-publication","story-readiness","closeout-local-delivery","native-start"].includes(args[0] ?? "") || !args.includes("--approve-digest"))
   && (args.includes("--ready-digest")===args.includes("--expected-branch"))
-  && (!args.includes("--ready-digest") || args[0] === "serve-local-tracker-reads" && args.includes("--approved-start"))
+  && (args.includes("--ready-digest")===args.includes("--approved-start"))
   && (args[0] === "serve-local-tracker-reads" || !args.includes("--approved-start"))
   && (args[0] === "setup" || !args.includes("--resume")) && (args[0] !== "describe" || !args.includes("--input"));
 
@@ -108,8 +108,9 @@ const runAction = (args: readonly string[], io: CliIo): Promise<number> => {
     case "draft-tree": return readInput(root, argument(args, "--input")).then((raw) => {
       if (!raw.ok) return respond(io, raw);
       const result = draftTreeRequest(root, raw.value);
-      respond(io, ok(result));
-      return result.kind === "draft-tree-checked" ? 0 : 1;
+      if (result.kind==="draft-tree-checked") return respond(io,ok(result));
+      return respond(io,fail("invalid-request","The draft proposal or approval could not be checked.",
+        "Reconcile the exact approved design and local parent references.",result));
     });
     case "draft-publication": return readInput(root, argument(args, "--input")).then(async (raw) =>
       respond(io, raw.ok ? await draftPublication(root, raw.value, argument(args, "--approve-digest")) : raw));

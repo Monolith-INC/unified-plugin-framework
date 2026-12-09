@@ -1,9 +1,9 @@
 import { isDeepStrictEqual } from "node:util";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { object, ok, parseJson, type Result } from "@agent-plugins/project";
+import { fail, object, ok, parseJson, type Result } from "@agent-plugins/project";
 import type { BootstrapInput } from "./tooling-input.js";
-import { directory, readConfinedText, safePath, setupFailure, writeText } from "./tooling-files.js";
+import { directory, readConfinedText, readToml, safePath, setupFailure, writeText } from "./tooling-files.js";
 
 const script = fileURLToPath(new URL("../scripts/codex-orientation.py", import.meta.url));
 export const needsOrientation = (input:BootstrapInput):boolean => input.host==="codex"
@@ -30,7 +30,21 @@ const owned = (value:unknown, project:string):boolean => {
   return ours&&isDeepStrictEqual(value,group(command));
 };
 
+/** Avoid installing competing hook registries or changing existing host trust. */
+export const checkCodexHookRegistry = async(project:string,python:string):Promise<Result<true>>=>{
+  const path=join(project,".codex","config.toml");
+  if (!await safePath(project,path)) return setupFailure("The Codex configuration path is unsafe.");
+  const config=await readToml(python,path,project);
+  if (!config.ok) return config;
+  const hooks=object(config.value) ? config.value.hooks : undefined;
+  return hooks===undefined || object(hooks) && Object.keys(hooks).length===0 ? ok(true)
+    : fail("host-configuration-conflict","Codex project TOML already declares hooks; UPF will not create a competing .codex/hooks.json registry.",
+      "Reconcile the project hook declarations in .codex/config.toml and .codex/hooks.json, preserving unrelated hooks and reviewing normal host trust.");
+};
+
 const inspect = async(project:string,python:string)=>{
+  const registry=await checkCodexHookRegistry(project,python);
+  if (!registry.ok) return registry;
   const path=join(project,".codex","hooks.json");
   if (!await safePath(project,path)) return setupFailure("The Codex orientation hook path is unsafe.");
   const read=await readConfinedText(project,path,python);

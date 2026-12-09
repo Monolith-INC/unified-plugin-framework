@@ -7,7 +7,7 @@ import { command, scaled } from "./tooling-process.js";
 import { readText, setupFailure } from "./tooling-files.js";
 import { DISCOVERY_MARKER } from "./tooling-recovery.js";
 import { configureNativeCodex, nativeCodexReady, needsNativeCodex } from "./tooling-native-codex.js";
-import { installedOrientation, needsOrientation, wireOrientation } from "./tooling-orientation.js";
+import { checkCodexHookRegistry, installedOrientation, needsOrientation, wireOrientation } from "./tooling-orientation.js";
 import { configureBacklogArtifacts, inspectBacklogArtifacts } from "./tooling-backlog.js";
 import { continuityJournalReady, installedCodexContinuity, needsCodexContinuity, wireCodexContinuity } from "./tooling-continuity.js";
 import { bmadRuntimeReady, discoverHost, driftedSkills, FRAMEWORK_PLUGINS, frameworkSkills, frameworkSkillsMatch, expectedDependencySkills, hostRegistered, installHostPlugins, pendingSources, pluginBindings, pluginNames, pluginTarget, registerHost, resolvedInput, stageDependencies, stagedBindings, toolsRoot } from "./tooling-host.js";
@@ -71,6 +71,9 @@ const configureStep = (project: string, input: BootstrapInput, resolved: Bootstr
     case "knowledge-content": return inputNeeded("knowledge-discovery-needed", "Project knowledge has not been populated.", "Run the installed discover-project-knowledge skill on the accepted root, preserving authored decisions and citing source evidence; then rerun bootstrap.");
     case "knowledge-server": return registerHost(project, input, environment).then(async (registered) => {
       if (!registered.ok) return registered;
+      const registry=needsOrientation(input)||needsCodexContinuity(input)
+        ? await checkCodexHookRegistry(project,input.python) : registered;
+      if (!registry.ok) return registry;
       const knowledge = input.workflows.includes("knowledge") && await hasStagedMaks(project)
         ? await configureMaks(project, input) : registered;
       if (!knowledge.ok) return knowledge;
@@ -129,6 +132,8 @@ const configureMaks = async (project: string, input: BootstrapInput): Promise<Re
 };
 
 const inspectServer = async (project: string, input: BootstrapInput, environment: HostEnvironment): Promise<Result<ToolingObservation>> => {
+  const registry=needsOrientation(input)||needsCodexContinuity(input) ? await checkCodexHookRegistry(project,input.python) : ok(true);
+  if (!registry.ok) return registry;
   const registered = await hostRegistered(project, input, environment);
   if (!registered.ok) return missing("Reconcile the host specification receipt (.agent-plugins/host-specs.json); preserve unrelated entries.");
   if (!registered.value) return missing("Record the pinned host specification receipt in .agent-plugins/host-specs.json.");

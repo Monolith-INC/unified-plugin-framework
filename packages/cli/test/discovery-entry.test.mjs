@@ -252,7 +252,7 @@ test('an unknown draft-tree approval cannot create Discovery or tracker state', 
     items:[{ref:'draft:epic',kind:'epic',title:'A synthetic Epic',parent:null}]}));
   const reply = spawnSync(process.execPath, [cli, 'project', 'draft-tree', '--input', input], { cwd: root, encoding:'utf8' });
   assert.equal(reply.status, 1);
-  assert.equal(JSON.parse(reply.stdout).value.kind, 'recovery');
+  assert.equal(JSON.parse(reply.stdout).error.details.kind, 'recovery');
   assert.equal(existsSync(join(root, '.upf-tools')), false);
   assert.equal(existsSync(join(root, '.unified-plugin-framework')), false);
 });
@@ -295,8 +295,9 @@ test('canvas approval separates its prompt from its revision-bound material', as
     writeFileSync(proposalPath, JSON.stringify(value));
     const executed = spawnSync(process.execPath, [cli, 'project', 'draft-tree', '--input', proposalPath], { cwd: root, encoding: 'utf8' });
     assert.ifError(executed.error);
-    const output = JSON.parse(executed.stdout).value;
-    assert.equal(executed.status, output.kind === 'draft-tree-checked' ? 0 : 1);
+    const envelope=JSON.parse(executed.stdout);
+    const output=envelope.ok ? envelope.value : envelope.error.details;
+    assert.equal(executed.status, envelope.ok ? 0 : 1);
     return output;
   };
   const draftResult = checkDrafts(proposal);

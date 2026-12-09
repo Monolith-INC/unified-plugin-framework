@@ -37,7 +37,7 @@ const contained = (project:string,path:string):boolean => {
 const select = (artifacts: readonly unknown[], kind: Need, expected: string): readonly Artifact[] =>
   artifacts.filter((candidate): candidate is Artifact => isArtifact(candidate) && candidate.kind===kind
     && candidate.revision===expected && hash(candidate.content)===expected);
-const proposal = async (io: ProjectIO, project:string, raw:unknown, recovering=false): Promise<Result<{ readonly snapshot:Snapshot;readonly state:"backlog"|"ready"|"in_progress" }>> => {
+const proposal = async (io: ProjectIO, project:string, raw:unknown, recovering=false): Promise<Result<{ readonly snapshot:Snapshot;readonly state:"backlog"|"ready"|"in_progress";readonly activeRevision?:string }>> => {
   if (!object(raw) || !text(raw.id) || (raw.key!==undefined && !isTicketKey(raw.key)) || !object(raw.artifacts) || !Array.isArray(raw.files) || raw.files.length===0
     || !raw.files.every(file) || !Array.isArray(raw.coverage) || raw.coverage.length===0 || !raw.coverage.every(linked))
     return rejected("Supply an exact Story ID, all three artifact revisions, file inventory and requirement-to-Task coverage.");
@@ -73,8 +73,10 @@ const proposal = async (io: ProjectIO, project:string, raw:unknown, recovering=f
   if (ids.length===0 || new Set(ids).size!==ids.length || ids.some((req)=>!coverage.some((edge)=>edge.requirement===req))
     || coverage.some((edge)=>!ids.includes(edge.requirement)))
     return rejected("List each stable requirement ID followed by a colon, and map all those IDs to the verified Tasks.");
+  const active=available.filter((entry):entry is Artifact=>isArtifact(entry)&&entry.kind===READY_CHECKPOINT_KIND).at(-1);
   return ok({snapshot:{destination:project,id,...(key===undefined?{}:{key}),title:item.title,descriptionDigest:hash(item.description),
-    parent:item.parent,artifacts:verified,files,coverage},state:item.state});
+    parent:item.parent,artifacts:verified,files,coverage},state:item.state,
+    ...(active===undefined?{}:{activeRevision:active.revision})});
 };
 
 const readyArtifact = (snapshot:Snapshot, accepted:string): Artifact => ({
@@ -95,19 +97,18 @@ export const verifyStoryReadiness = async (project:string, raw:unknown, approved
     artifacts:snapshot.artifacts.map(({kind,revision})=>({kind,revision})),coverage:snapshot.coverage});
   if (approved!==approvalDigest) return rejected("Ready approval does not match this Story and exact prerequisites.");
   const artifact=readyArtifact(snapshot,approved);
-  const written=await io.local({operation:"publish_artifact",ref:snapshot.id,artifact})();
+  const written=await io.local({operation:"commit_checkpoint",ref:snapshot.id,from:state,to:"ready",checkpoint:artifact,
+    evidence:snapshot.artifacts,activeKind:READY_CHECKPOINT_KIND,
+    ...(checked.value.activeRevision===undefined?{}:{activeRevision:checked.value.activeRevision}),
+    childIds:[...new Set(snapshot.coverage.map(({task})=>task))],title:snapshot.title,parent:snapshot.parent,
+    descriptionRevision:snapshot.descriptionDigest})();
   if (!written.ok) return written;
   const read=await io.local({operation:"list_artifacts",ref:snapshot.id})();
   if (!read.ok) return read;
-  if (!("items" in read.value) || !read.value.items.some((item)=>isArtifact(item) && item.kind===artifact.kind
-    && item.revision===artifact.revision && item.content===artifact.content)) return rejected("The Ready evidence did not survive read-back.");
-  const current=await proposal(io,root,raw);
-  if (!current.ok || hash(JSON.stringify(current.value.snapshot))!==approvalDigest)
-    return rejected("The Story prerequisites changed before the Ready transition.");
-  if (current.value.state==="backlog") {
-    const changed=await io.local({operation:"transition_work_item",ref:snapshot.id,state:"ready",expectedState:"backlog"})();
-    if (!changed.ok) return changed;
-  }
+  const active="items" in read.value && !read.value.hasMore
+    ? read.value.items.filter((item)=>isArtifact(item)&&item.kind===READY_CHECKPOINT_KIND).at(-1) : undefined;
+  if (!isArtifact(active) || active.revision!==artifact.revision || active.content!==artifact.content)
+    return rejected("The Ready evidence did not survive as the current receipt on read-back.");
   const actual=await io.local({operation:"get_work_item",ref:snapshot.id})();
   return flatMap(actual,(item)=>"id" in item && item.id===snapshot.id && item.state==="ready"
     ? ok({kind:"story-ready-confirmed",id:item.id,approvalDigest})

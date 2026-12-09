@@ -12,6 +12,9 @@ type Proven = {
   readonly reviewedSha:string;
   readonly landedSha:string;
   readonly destination:string;
+  readonly baseSha:string;
+  readonly activeReview:Artifact;
+  readonly tested:Artifact;
   readonly project:string;
 };
 const denied = (message:string):Result<never> => fail("invalid-request",message,
@@ -27,9 +30,9 @@ const document = (artifacts:readonly unknown[],kind:string,value:string):Result<
 
 const inspect = async(io:ProjectIO,root:string,raw:unknown):Promise<Result<Proven>>=>{
   if (!object(raw) || !text(raw.id) || !rev(raw.review) || !rev(raw.verification) || !sha(raw.reviewedSha)
-    || !sha(raw.landedSha) || !text(raw.destination) || !/^refs\/(?:heads|upf-fixture-delivery)\/[A-Za-z0-9][A-Za-z0-9/_-]*$/u.test(raw.destination))
+    || !sha(raw.landedSha) || !sha(raw.baseSha) || !text(raw.destination) || !/^refs\/upf-fixture-delivery\/[A-Za-z0-9][A-Za-z0-9/_-]*$/u.test(raw.destination))
     return denied("Supply the Story, exact verification and review revisions, and approved local Git ref and landed SHA.");
-  const {id,review,verification,reviewedSha,landedSha,destination}=raw;
+  const {id,review,verification,reviewedSha,landedSha,destination,baseSha}=raw;
   const settings=flatMap(await io.readSettings(),parseSettings);
   if (!settings.ok) return settings;
   if (settings.value.tracker.adapter!=="local") return denied("Local closeout requires the configured UPF local tracker.");
@@ -43,6 +46,8 @@ const inspect = async(io:ProjectIO,root:string,raw:unknown):Promise<Result<Prove
   if (!("items" in listed.value) || listed.value.hasMore) return denied("The complete Story artifact list is unavailable.");
   const activeReview=listed.value.items.filter((item)=>isArtifact(item)&&item.kind==="requirements-review").at(-1);
   if (!isArtifact(activeReview) || activeReview.revision!==review) return denied("The supplied review has been superseded.");
+  const tested=listed.value.items.find((item):item is Artifact=>isArtifact(item)&&item.kind==="implementation-verification"&&item.revision===verification);
+  if (tested===undefined) return denied("The exact implementation verification is unavailable.");
   const testEvidence=document(listed.value.items,"implementation-verification",verification);
   const reviewEvidence=document(listed.value.items,"requirements-review",review);
   if (!testEvidence.ok) return testEvidence;
@@ -56,13 +61,18 @@ const inspect = async(io:ProjectIO,root:string,raw:unknown):Promise<Result<Prove
   if (!actual.ok || actual.value.trim()!==landedSha) return denied("The approved local delivery ref does not contain the claimed landed revision.");
   const ancestry=await command("git",["merge-base","--is-ancestor",reviewedSha,landedSha],root,10_000);
   if (!ancestry.ok) return denied("The delivered revision does not contain the reviewed source; use the separate provider proof for a squash merge.");
-  return ok({id,state:item.state,review,verification,reviewedSha,landedSha,destination,project:root});
+  const baseline=await command("git",["merge-base","--is-ancestor",baseSha,reviewedSha],root,10_000);
+  const event=await command("git",["reflog","show","-2","--format=%H|%gs",destination],root,10_000);
+  const [landed,prior]=event.ok ? event.value.trim().split("\n") : [];
+  if (baseSha===landedSha || !baseline.ok || landed!==`${landedSha}|upf-delivery:${review}` || !prior?.startsWith(`${baseSha}|`))
+    return denied("The configured local delivery ref has no matching approved delivery event.");
+  return ok({id,state:item.state,review,verification,reviewedSha,landedSha,destination,baseSha,activeReview,tested,project:root});
 };
 
 const pin = ({state: _state, ...fixed}:Proven):string=>digest(JSON.stringify(fixed));
 const evidence = (record:Proven):Artifact=>({
   kind:"upf-delivery-checkpoint",title:"Verified UPF local delivery",revision:pin(record),
-  content:JSON.stringify({id:record.id,review:record.review,verification:record.verification,reviewedSha:record.reviewedSha,landedSha:record.landedSha,destination:record.destination}),
+  content:JSON.stringify({id:record.id,review:record.review,verification:record.verification,reviewedSha:record.reviewedSha,landedSha:record.landedSha,destination:record.destination,baseSha:record.baseSha}),
 });
 
 export const closeoutLocalDelivery = async(project:string,raw:unknown,approved?:string):Promise<Result<unknown>>=>{
@@ -78,11 +88,10 @@ export const closeoutLocalDelivery = async(project:string,raw:unknown,approved?:
   if (approved!==approvalDigest) return denied("Approval does not match the exact review and landed delivery evidence.");
   const artifact=evidence(record);
   if (record.state==="in_progress") {
-    const saved=await io.local({operation:"publish_artifact",ref:record.id,artifact})();
-    if (!saved.ok) return saved;
     const confirmed=await inspect(io,root,raw);
     if (!confirmed.ok || pin(confirmed.value)!==approvalDigest) return denied("Delivery evidence changed before closeout.");
-    const changed=await io.local({operation:"transition_work_item",ref:record.id,state:"done",expectedState:"in_progress"})();
+    const changed=await io.local({operation:"commit_checkpoint",ref:record.id,from:"in_progress",to:"done",checkpoint:artifact,
+      evidence:[record.activeReview,record.tested],activeKind:"requirements-review",activeRevision:record.review})();
     if (!changed.ok) return changed;
   }
   const actual=await io.local({operation:"get_work_item",ref:record.id})();

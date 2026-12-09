@@ -62,10 +62,24 @@ digest. The latest requirements review must be the accepted one.
 
 After the reviewed commit actually lands, run
 `project closeout-local-delivery --input <delivery.json>` with the Story ID,
-`review` and `verification` digests, `reviewedSha`, `landedSha`, and the
-approved Git `destination` ref. Preview checks the real ref and commit
-ancestry without writing. Only apply with the accepted `--approve-digest`;
+`review` and `verification` digests, `reviewedSha`, `landedSha`, `baseSha`, and the
+approved Git `destination` under `refs/upf-fixture-delivery/` (not the issue
+branch). The ref must record a move from the approved base to the landed
+commit, with reflog subject `upf-delivery:<review digest>`. Preview checks the
+ref, event and ancestry without writing. Only apply with the accepted `--approve-digest`;
 the command records the delivery evidence and verifies Done on the same ID.
 A dry run does not touch Git or the tracker. Do not use this ancestry check
 as proof of a GitHub squash merge: that route requires provider-confirmed
 delivery of the reviewed PR head.
+
+Local Ready and closeout commit the tracker state and its checkpoint in a
+single store transaction. A changed Story, missing evidence, or superseded
+review does not leave an orphan checkpoint. A stopped publication reports
+already confirmed refs and real IDs, the ref where it stopped, and whether
+that ref needs reconciliation before retrying.
+
+The Linux/Codex bootstrap can configure read-only native review against the
+same tracker for a local project without Git remotes. Its review setup declares
+PR operations and direct parent fetch unsupported; it does not create a second
+tracker or grant a write operation. Projects with remotes and projects with an
+existing review configuration retain their explicit review setup.

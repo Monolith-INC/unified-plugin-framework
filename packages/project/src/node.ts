@@ -51,7 +51,7 @@ const createDigest = (request: Request): string | undefined => request.operation
   ? undefined : createHash("sha256").update(JSON.stringify([request.kind, request.title, request.description, request.parent ?? ""])).digest("hex");
 
 const readyDescription = (items: readonly {readonly id:string; readonly description:string}[], request:Request):string|undefined =>
-  request.operation==="transition_work_item" && request.expectedReady!==undefined
+  (request.operation==="transition_work_item" && request.expectedReady!==undefined) || request.operation==="commit_checkpoint"
     ? `sha256:${createHash("sha256").update(items.find((item)=>item.id===request.ref)?.description ?? "").digest("hex")}` : undefined;
 
 const localTransaction = (path: string, request: Request): Task<TrackerReply> => () => readJson(path)().then((raw) => {

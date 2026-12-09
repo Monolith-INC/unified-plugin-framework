@@ -1,7 +1,7 @@
 import { chmod, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { sha256 } from "@agent-plugins/compiler";
-import { nodeProjectFiles, object, ok, fail, type Result } from "@agent-plugins/project";
+import { nodeProjectFiles, nodeProjectIO, parseSettings, flatMap, object, ok, fail, type Result } from "@agent-plugins/project";
 import type { BootstrapInput } from "./tooling-input.js";
 import { command, scaled, sequence } from "./tooling-process.js";
 import { backupOwnedText, directory, readText, safePath, setupFailure, writeText } from "./tooling-files.js";
@@ -9,6 +9,7 @@ import { FRAMEWORK_PLUGINS, frameworkPluginRoot, pluginTarget, toolsRoot } from 
 import type { HostName } from "./host-names.js";
 import { HOSTS } from "./host-table.js";
 import { resolveSourceBundle } from "./bundle-source.js";
+import { nativeCodexInvocation, needsNativeCodex } from "./tooling-native-codex.js";
 import { readOwnership, recordOwnership, type OwnershipLedger } from "./tooling-ownership.js";
 
 /** Path to the staged standalone knowledge store's zero-MCP stdlib Python query/curate CLI. */
@@ -310,15 +311,36 @@ const structuredBinding = (value: Readonly<Record<string, unknown>>): boolean =>
     default: return false;
   }
 };
+const nativeReviewBindings = async(project:string,input:BootstrapInput):Promise<unknown>=>{
+  if (!needsNativeCodex(input)) return undefined;
+  const configured=flatMap(await nodeProjectIO(project).readSettings(),parseSettings);
+  if (!configured.ok || configured.value.tracker.adapter!=="local") return undefined;
+  const remotes=await command("git",["remote"],project,10_000);
+  if (!remotes.ok || remotes.value.trim()!=="") return undefined;
+  const native=await nativeCodexInvocation(project);
+  if (!native.ok) return undefined;
+  const binding=(tool:string,effect:string)=>({kind:"mcp_tool",server:"workflow-integrations",tool,access:"read",effect});
+  return {version:2,scm:{provider:"local",capabilities:{},unsupported:Object.keys(scmEffects)},
+    tracker:{provider:"local",capabilities:{
+      fetch_work_item:binding("tracker_get_work_item","tracker.work_item.read"),
+      list_linked_artifacts:binding("tracker_list_artifacts","tracker.artifact.read"),
+    },unsupported:["fetch_parent"]},
+    quality_lenses:{typescript:"off",maintainability:"off"}};
+};
 const configureReviewFile = async (project: string, input: BootstrapInput, path: string): Promise<Result<string>> => {
   const raw = await nodeProjectFiles.read(path)();
-  const settings = raw.ok && reviewBindingsValid(raw.value) ? raw.value : undefined;
-  const knowledge = settings !== undefined && object(settings.knowledge) ? settings.knowledge : {};
-  return !raw.ok ? raw : settings === undefined ? fail("review-setup-needed", "Review provider bindings have not been configured.",
-    "Run the installed review-setup skill with the project's selected tracker, SCM and shared knowledge root; then resume bootstrap.")
-    : typeof knowledge.root === "string" && knowledge.root !== input.knowledge.knowledgeRoot ? setupFailure("Review and project knowledge settings disagree; choose one shared store before resuming.")
-      : nodeProjectFiles.write(path, { ...settings, knowledge: { ...knowledge, root: input.knowledge.knowledgeRoot,
-        committed: knowledge.committed ?? false } }, raw.value)().then((written) => written.ok ? ok(path) : written);
+  if (!raw.ok) return raw;
+  const selected=raw.value===null ? await nativeReviewBindings(project,input) : raw.value;
+  const settings=reviewBindingsValid(selected) ? selected : undefined;
+  if (settings===undefined) return fail("review-setup-needed", "Review provider bindings have not been configured.",
+    "Run the installed review-setup skill with the project's selected tracker, SCM and shared knowledge root; then resume bootstrap.");
+  const knowledge=object(settings.knowledge) ? settings.knowledge : {};
+  if (typeof knowledge.root==="string" && knowledge.root!==input.knowledge.knowledgeRoot)
+    return setupFailure("Review and project knowledge settings disagree; choose one shared store before resuming.");
+  const parent=await directory(project,dirname(path));
+  if (!parent.ok) return parent;
+  return nodeProjectFiles.write(path, {...settings,knowledge:{...knowledge,root:input.knowledge.knowledgeRoot,
+    committed:knowledge.committed??false}},raw.value)().then((written)=>written.ok?ok(path):written);
 };
 
 const cliContent = (entry: URL): string => `#!/usr/bin/env node\nimport(${JSON.stringify(entry.href)}).then(m => Promise.resolve(m.run(process.argv.slice(2))).then(code => { process.exitCode = code; }));\n`; // fp-allow: no-field-write, no-ambient-effect -- generated external CLI boundary sets its process exit status

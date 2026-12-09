@@ -53,7 +53,7 @@ const trackerAliases = async(io:ProjectIO,requested:string):Promise<readonly str
 };
 
 const dispatch = async (project: string, name: string, args: Readonly<Record<string, unknown>>, approvedId?: string, readyDigest?: string, expectedBranch?:string) => {
-  const starting = name === startTool.name && approvedId !== undefined && args.state === "in_progress";
+  const starting = name === startTool.name && approvedId !== undefined && readyDigest !== undefined && expectedBranch !== undefined && args.state === "in_progress";
   if (!text(args.ref) || (args.kind != null && !text(args.kind))) {
     return reply({ code: "invalid_request", message: "Supply an existing tracker reference." }, true);
   }
@@ -91,12 +91,12 @@ const dispatch = async (project: string, name: string, args: Readonly<Record<str
     if (!("id" in result.value) || result.value.id !== approvedId) {
       return reply({ code: "approval_required", message: "Only the approved ticket can be started." }, true);
     }
-    const ready = readyDigest === undefined ? undefined : await recheckStoryReadyForStart(project, approvedId, readyDigest);
-    if (ready?.ok === false) return reply({ ...ready.error, code: "readiness_not_verified" }, true);
-    const branch=expectedBranch===undefined ? undefined : await verifyStartBranch(project,expectedBranch);
-    if (branch?.ok===false) return reply({ ...branch.error, code:"branch_not_verified" }, true);
+    const ready = await recheckStoryReadyForStart(project, approvedId, readyDigest);
+    if (!ready.ok) return reply({ ...ready.error, code: "readiness_not_verified" }, true);
+    const branch=await verifyStartBranch(project,expectedBranch);
+    if (!branch.ok) return reply({ ...branch.error, code:"branch_not_verified" }, true);
     const started = await io.local({ operation: "transition_work_item", ref: approvedId, state: "in_progress", expectedState: "ready",
-      ...(ready?.ok ? {expectedReady:{...ready.value,...(expectedBranch===undefined?{}:{branch:expectedBranch})}} : {}) })();
+      expectedReady:{...ready.value,branch:expectedBranch} })();
     return started.ok && "id" in started.value
       ? reply(await item(started.value))
       : reply(started.ok ? { code: "provider_error", message: "Expected the started ticket." } : started.error, true);
@@ -112,7 +112,7 @@ const dispatch = async (project: string, name: string, args: Readonly<Record<str
 
 export const serveLocalTrackerReads = async (project: string, approvedId?: string, readyDigest?: string, expectedBranch?:string): Promise<number> => {
   const server = new Server({ name: "upf-local-tracker", version: "1.0.0" }, { capabilities: { tools: {} } });
-  server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: approvedId === undefined ? toolList : [...toolList, startTool] }));
+  server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: approvedId === undefined || readyDigest === undefined || expectedBranch === undefined ? toolList : [...toolList, startTool] }));
   server.setRequestHandler(CallToolRequestSchema, ({ params }) =>
     dispatch(project, params.name, params.arguments ?? {}, approvedId, readyDigest, expectedBranch).catch((error: unknown) =>
       reply({ code: "provider_error", message: error instanceof Error ? error.message : "UPF tracker read failed." }, true)));

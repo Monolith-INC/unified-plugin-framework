@@ -179,3 +179,24 @@ test('a canonical key is unique in the same tracker and cannot be replaced on th
   assert.equal(applyLocal(first.items,receipt('a','0006','r2'),'').error.code,'state-conflict');
   assert.equal(applyLocal(first.items,receipt('a','0005','r2'),'').ok,true);
 });
+
+test('internal checkpoints reject stale evidence without side effects and commit receipt plus transition together',()=>{
+  const artifact=(kind,revision)=>({kind,revision,title:kind,content:revision});
+  const current=artifact('requirements-review','review-A');
+  const superseding=artifact('requirements-review','review-B');
+  const verified=artifact('implementation-verification','v1');
+  const receipt=artifact('upf-delivery-checkpoint','closed');
+  const story={id:'story',kind:'user_story',state:'in_progress',parent:'',title:'Story',description:'Exact requirements',url:'',artifacts:[verified,current]};
+  const input={operation:'commit_checkpoint',ref:'story',from:'in_progress',to:'done',checkpoint:receipt,
+    evidence:[current,verified],activeKind:current.kind,activeRevision:current.revision};
+  assert.equal(parseRequest(input).ok,false);
+  const raced=[{...story,artifacts:[...story.artifacts,superseding]}];
+  assert.equal(applyLocal(raced,input,'unused').error.code,'state-conflict');
+  assert.deepEqual(raced[0].artifacts,[verified,current,superseding]);
+  assert.equal(raced[0].state,'in_progress');
+  const accepted=applyLocal([story],input,'unused');
+  assert.equal(accepted.ok,true);
+  assert.equal(accepted.value.items[0].state,'done');
+  assert.deepEqual(accepted.value.items[0].artifacts,[verified,current,receipt]);
+  assert.equal(story.state,'in_progress');
+});

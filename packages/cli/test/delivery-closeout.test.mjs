@@ -30,7 +30,7 @@ const fixture=(t)=>{
   const store=join(root,'.unified-plugin-framework','items.json');
   writeFileSync(store,JSON.stringify([item]));
   writeFileSync(join(root,'.unified-plugin-framework.json'),JSON.stringify({schemaVersion:1,language:'en',artifactsPath:'docs',tracker:{adapter:'local',values:{}}}));
-  const input={id,destination,reviewedSha,landedSha:reviewedSha,review:review.revision,verification:verify.revision};
+  const input={id,destination,baseSha:base,reviewedSha,landedSha:reviewedSha,review:review.revision,verification:verify.revision};
   const run=(value=input,approval)=>{
     const file=join(root,'closeout.json');
     writeFileSync(file,JSON.stringify(value));
@@ -46,11 +46,15 @@ const fixture=(t)=>{
 test('local closeout requires actual landing, exact approval and same Story read-back',(t)=>{
   const {run,store,input,git,base}=fixture(t);
   const original=readFileSync(store,'utf8');
+  assert.equal(run({...input,destination:"refs/heads/user-story/0005-closeout"}).ok,false);
   assert.equal(run().ok,false);
   git('update-ref',input.destination,base);
   assert.equal(run().ok,false);
   assert.equal(readFileSync(store,'utf8'),original);
-  git('update-ref',input.destination,input.landedSha,base);
+  git('update-ref','--create-reflog',input.destination,input.landedSha,base);
+  assert.equal(run().ok,false);
+  git('update-ref',input.destination,base,input.landedSha);
+  git('update-ref','-m','upf-delivery:'+input.review,input.destination,input.landedSha,base);
   const preview=run().value;
   assert.equal(preview.kind,'local-delivery-preview');
   assert.equal(run(input,'wrong').ok,false);
@@ -66,7 +70,8 @@ test('local closeout requires actual landing, exact approval and same Story read
 
 test('a superseding rejected review blocks closeout even if the old review and ref still exist',(t)=>{
   const {run,store,item,input,git}=fixture(t);
-  git('update-ref',input.destination,input.landedSha);
+  git('update-ref','--create-reflog',input.destination,input.baseSha);
+  git('update-ref','-m','upf-delivery:'+input.review,input.destination,input.landedSha,input.baseSha);
   const preview=run().value;
   const stale=JSON.stringify([{...item,artifacts:[...item.artifacts,artifact('requirements-review',
     {id:input.id,revision:input.reviewedSha,verification:input.verification,decision:'rejected'})]}]);

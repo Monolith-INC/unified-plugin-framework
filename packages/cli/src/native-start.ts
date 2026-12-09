@@ -10,9 +10,9 @@ import { readConfinedText, withSetupStage, writeText } from "./tooling-files.js"
 
 const block = (message:string):Result<never>=>fail("invalid-request",message,
   "Reconcile the native gateway’s ticket, named artifacts and approved branch. Keep the original Story; do not replay an unknown transition.");
-const tool = async(project:string, args:readonly string[], name:string, parameters:Readonly<Record<string,unknown>>):Promise<Result<unknown>>=>{
+const tool = async(project:string, python:string, args:readonly string[], name:string, parameters:Readonly<Record<string,unknown>>):Promise<Result<unknown>>=>{
   const client=new Client({name:"upf-native-start",version:"1"});
-  const transport=new StdioClientTransport({command:"python3.12",args:[...args],cwd:project,stderr:"pipe"});
+  const transport=new StdioClientTransport({command:python,args:[...args],cwd:project,stderr:"pipe"});
   try {
     await client.connect(transport);
     const value=await client.callTool({name,arguments:parameters},undefined,{timeout:15_000});
@@ -28,26 +28,28 @@ const isMatchingArtifact = (native:unknown,artifact:unknown):boolean=>object(nat
   && native.kind===artifact.kind && native.title===artifact.title && native.revision===artifact.revision
   && (native.content===artifact.content || object(native.provider_data) && native.provider_data.content===artifact.content);
 
-const checkNative = async (root:string,id:string,key:string,readyDigest:string):Promise<Result<true>>=>{
+type NativeInvocation = Extract<Awaited<ReturnType<typeof nativeCodexInvocation>>, {ok:true}>["value"];
+
+const checkNative = async (root:string,native:NativeInvocation,id:string,key:string,readyDigest:string):Promise<Result<true>>=>{
   const evidence=await recheckStoryReadyForStart(root,id,readyDigest);
   if (!evidence.ok) return evidence;
-  const native=nativeCodexInvocation(root);
-  const found=await tool(root,native.gateway,"tracker_get_work_item",{ref:id});
+  const found=await tool(root,native.python,native.gateway,"tracker_get_work_item",{ref:id});
   if (!found.ok || !same(found.value,id,key,"ready")) return block("The native gateway does not see the same canonical Ready item.");
-  const artifacts=await tool(root,native.gateway,"tracker_list_artifacts",{ref:id});
+  const byKey=await tool(root,native.python,native.gateway,"tracker_get_work_item",{ref:key});
+  if (!byKey.ok || !same(byKey.value,id,key,"ready")) return block("The canonical key is ambiguous or identifies a different Story.");
+  const artifacts=await tool(root,native.python,native.gateway,"tracker_list_artifacts",{ref:id});
   if (!artifacts.ok || !Array.isArray(artifacts.value)) return block("The native gateway did not return the approved named artifacts.");
   const available=artifacts.value as readonly unknown[];
   if (!evidence.value.artifacts.every((artifact)=>available.some((row)=>isMatchingArtifact(row,artifact))))
     return block("The native gateway’s artifacts differ from the Ready evidence.");
-  const planned=await tool(root,["-I",native.orchestrator],"start-ticket",{ticket_id:id});
+  const planned=await tool(root,native.python,["-I",native.orchestrator],"start-ticket",{ticket_id:id});
   return planned.ok && object(planned.value) && planned.value.status==="completed" && object(planned.value.output)
     && planned.value.output.ticket_id===id && planned.value.output.transition_required==="in_progress"
     ? ok(true) : block("The native start plan did not confirm the intended existing Story.");
 };
 
-const transition = async(root:string,id:string,key:string,branch:string,readyDigest:string):Promise<Result<unknown>>=>{
-  const native=nativeCodexInvocation(root);
-  const raw=await readConfinedText(root,native.config,"python3.12");
+const transition = async(root:string,native:NativeInvocation,id:string,key:string,branch:string,readyDigest:string):Promise<Result<unknown>>=>{
+  const raw=await readConfinedText(root,native.config,native.python);
   if (!raw.ok || raw.value===null) return block("The installed read-only native binding is unavailable.");
   const config=parseJson(raw.value);
   if (!config.ok || !object(config.value) || !object(config.value.tracker)) return block("The installed native binding is not readable.");
@@ -59,15 +61,15 @@ const transition = async(root:string,id:string,key:string,branch:string,readyDig
     return block("The installed tracker binding is not the exact read-only UPF connection.");
   const scoped={...base,tracker:{...tracker,bindings:{...tracker.bindings,transition_work_item:"transition_work_item"},
     connection:{...connection,args:[...connection.args,"--approved-start",id,"--ready-digest",readyDigest,"--expected-branch",branch]}}};
-  const changed=await withSetupStage(root,"python3.12",async(work)=>{
+  const changed=await withSetupStage(root,native.python,async(work)=>{
     const path=join(work,"approved-native-start.json");
-    const saved=await writeText(root,path,JSON.stringify(scoped),null,"python3.12");
-    return saved.ok ? tool(root,[...native.gateway.slice(0,-1),path],"tracker_transition_work_item",{ref:id,state:"in_progress"}) : saved;
+    const saved=await writeText(root,path,JSON.stringify(scoped),null,native.python);
+    return saved.ok ? tool(root,native.python,[...native.gateway.slice(0,-1),path],"tracker_transition_work_item",{ref:id,state:"in_progress"}) : saved;
   });
   // A lost reply is safe to reconcile, but never automatically starts the item again.
   const recovered=await recoverStoryStart(root,{id,readyDigest,branch});
   if (!recovered.ok) return changed.ok ? recovered : changed;
-  const confirmed=await tool(root,native.gateway,"tracker_get_work_item",{ref:id});
+  const confirmed=await tool(root,native.python,native.gateway,"tracker_get_work_item",{ref:id});
   return confirmed.ok && same(confirmed.value,id,key,"in_progress")
     ? ok({kind:"native-start-confirmed",id,key,branch,readyDigest}) : block("The native gateway did not read back the started Story.");
 };
@@ -81,9 +83,11 @@ export const startNativeStory = async(project:string, input:unknown, approved?:s
   if (root===undefined) return block("The project checkout is unavailable.");
   const approvalDigest=`sha256:${sha256(JSON.stringify({root,id,key,branch,readyDigest}))}`;
   if (approved!==undefined && approved!==approvalDigest) return block("Start approval does not match the exact Story and branch.");
-  const ready=await checkNative(root,id,key,readyDigest);
+  const native=await nativeCodexInvocation(root);
+  if (!native.ok) return native;
+  const ready=await checkNative(root,native.value,id,key,readyDigest);
   if (!ready.ok) return ready;
   if (approved===undefined) return ok({kind:"native-start-preview",id,key,branch,readyDigest,approvalDigest});
   const matches=await verifyStartBranch(root,branch);
-  return matches.ok ? transition(root,id,key,branch,readyDigest) : matches;
+  return matches.ok ? transition(root,native.value,id,key,branch,readyDigest) : matches;
 };

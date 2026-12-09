@@ -3,6 +3,7 @@ export interface Failure {
   readonly code: string;
   readonly message: string;
   readonly recovery: string;
+  readonly details?: unknown;
 }
 
 export type Result<A> = { readonly ok: true; readonly value: A } | { readonly ok: false; readonly error: Failure };
@@ -10,7 +11,7 @@ export type Task<A> = () => Promise<Result<A>>;
 export type JsonObject = Readonly<Record<string, unknown>>;
 
 export const ok = <A>(value: A): Result<A> => ({ ok: true, value });
-export const fail = (code: string, message: string, recovery: string): Result<never> => ({ ok: false, error: { code, message, recovery } });
+export const fail = (code: string, message: string, recovery: string, details?: unknown): Result<never> => ({ ok: false, error: { code, message, recovery, ...(details === undefined ? {} : { details }) } });
 export const flatMap = <A, B>(result: Result<A>, next: (value: A) => Result<B>): Result<B> => {
   switch (result.ok) {
     case true: return next(result.value);
@@ -83,7 +84,22 @@ export const readyCheckpointKey = (artifact:Artifact|undefined):string|undefined
 };
 
 
-export type Request =
+export type CheckpointTransition = {
+  readonly operation:"commit_checkpoint";
+  readonly ref:string;
+  readonly from:State;
+  readonly to:"ready"|"done";
+  readonly checkpoint:Artifact;
+  readonly evidence:readonly Artifact[];
+  readonly activeKind?:string;
+  readonly activeRevision?:string;
+  readonly childIds?:readonly string[];
+  readonly title?:string;
+  readonly parent?:string;
+  readonly descriptionRevision?:string;
+};
+
+export type Request = CheckpointTransition
   | { readonly operation: "get_work_item" | "list_children" | "list_artifacts"; readonly ref: string; readonly cursor?: string }
   | { readonly operation: "search_work_items"; readonly query: string; readonly cursor?: string }
   | { readonly operation: "create_work_item"; readonly kind: Kind; readonly title: string; readonly description: string; readonly parent?: string; readonly requestKey?: string }
@@ -136,7 +152,7 @@ export const parseRequest = (value: unknown): Result<Request> => object(value) &
   : fail("invalid-request", "The operation or its arguments are invalid.", "Use project-operations for the operation inputs and correct the request.");
 
 export const isWrite = ({ operation }: Request): boolean =>
-  ["create_work_item", "update_work_item", "transition_work_item", "publish_artifact"].includes(operation);
+  ["create_work_item", "update_work_item", "transition_work_item", "publish_artifact", "commit_checkpoint"].includes(operation);
 
 /** Right-hand fields win; plain object patches form a monoid under shallow override. */
 export const objectPatches = Object.freeze({
