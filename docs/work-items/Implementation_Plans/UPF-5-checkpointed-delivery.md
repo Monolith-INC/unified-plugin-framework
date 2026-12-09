@@ -5,6 +5,22 @@
 
 The main session owns the run from entry to closeout. Do not start another ticket to work around a failed checkpoint. Keep the preserved Daybook run intact. Before starting runtime implementation, read the active branch/session and record the exact source files to modify or create; the module references below are inspection and planning boundaries, not a blanket edit grant.
 
+## First implementation slice: approved Discovery → native drafting
+
+Change only `packages/cli/src/question-session.ts`,
+`packages/cli/src/question-command.ts`, `packages/cli/src/discovery-entry.ts`
+and `packages/cli/test/discovery-entry.test.mjs`, plus this plan. Reuse the
+existing saved Discovery record and preview handoff. Expose the next native
+action and the local approval reference; do not persist a new state file or
+invoke the skill from the CLI. A stale local approval must route to review
+on its existing session even if an old linked receipt is still available.
+
+Source verification: CLI build and 32 focused tests passed. The CLI and a
+fresh MCP server returned the same revision-bound drafting handoff without
+changing the synthetic tracker. Paused or changed designs returned no handoff;
+fresh approval restored it for the new revision. This verifies the handoff,
+not actual skill invocation after installation, bootstrap, or closeout.
+
 ## Order of work
 
 1. **Define the durable handoff.** Reuse `packages/workflows/src/discovery-storyboard.ts` and the verified approval handoff in `packages/cli/src/question-command.ts`. Use the checkpoint contract and ADR-006 conventions to describe the portion after Discovery with typed transitions and explicit evidence. Define the canonical IDs, approval instances, pause/recovery results and native effects first. Use a shared record of references, not another Discovery graph, tracker, Continuity journal, or workflow execution engine. Test pause, stale evidence, retry, and crash/read-back behavior at the relevant write boundaries. (R5)

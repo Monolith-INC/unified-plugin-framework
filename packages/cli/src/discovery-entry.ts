@@ -4,7 +4,7 @@ import { fail, isArtifact, isState, nodeProjectIO, object, operate, text, type A
 import { entryChoice, extrasQuestion, isDiscoveryOperation, modeQuestion, nextDiscovery, normalizeQuestionAnswer,
   type DiscoveryOperation, type DiscoveryState, type QuestionCapabilities, type QuestionResponse } from '@agent-plugins/workflows';
 import { discoveryState, questionResponse } from './question-command.js';
-import { localDesignRecords, openDiscovery, previewHandoff, saveDiscovery, type LocalDesignApproval, type OpenSession } from './question-session.js';
+import { DESIGN_RECOVERY, localDesignRecords, openDiscovery, previewHandoff, saveDiscovery, type LocalDesignApproval, type OpenSession } from './question-session.js';
 import type { DiscoveryEntry } from './discovery-entry-state.js';
 
 export const textEntry: QuestionCapabilities = { native: null, canvas: null, reply: true };
@@ -81,15 +81,21 @@ export const startEntry = async (root: string, ref: string, mode: DiscoveryOpera
   if (!workItem(item)) return recover('The current tracker did not return a usable work item.');
   if (item.state !== 'backlog') return { kind: 'resume-work', ref: item.id, state: item.state } as const;
   const local = localDesignRecords(root, item.id, discoveryState);
-  const pending = local.filter((record) => record.kind === 'pending-review');
+  const pending = local.filter((record) => record.kind !== 'approved');
   const [review] = pending;
   if (review !== undefined) return pending.length === 1
-    ? { ...recover('Resume the recorded Discovery review by session ID before preparing a preview.'), session: review.session, state: review.state }
+    ? { ...recover(review.kind === 'pending-review'
+      ? 'Resume the recorded Discovery review by session ID before preparing a preview.'
+      : review.state.phase === 'paused'
+        ? 'Resume the paused Discovery session by ID and verify its approval before preparing a preview.'
+        : DESIGN_RECOVERY), session: review.session, state: review.state }
     : { ...recover('Choose which pending Discovery review to resume before preparing a preview.'),
       reviews: pending.map(({ session, revision }) => ({ session, revision })) };
-  const linked = await linkedApprovals(project, item.id);
-  if ('kind' in linked) return linked;
-  const design = resolveApproval([...linked, ...local.flatMap((record) => record.kind === 'approved' ? [record.design] : [])], approvedRevision);
+  // Linked-only projects still work, but an older linked receipt cannot override the local Discovery record.
+  const localApprovals = local.flatMap((record) => record.kind === 'approved' ? [record.design] : []);
+  const candidates = localApprovals.length > 0 ? localApprovals : await linkedApprovals(project, item.id);
+  if ('kind' in candidates) return candidates;
+  const design = resolveApproval(candidates, approvedRevision);
   if (design?.kind === 'recovery') return design;
   if (design?.kind === 'approved') return { kind: 'linked-design', ref: item.id, design: design.artifact, ...previewHandoff(design.artifact) } as const;
   return openNew(root, item, reply.value.language, mode, capabilities);

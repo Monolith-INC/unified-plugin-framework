@@ -109,20 +109,31 @@ export const savedDesign = (project: string, designPath: string): SavedDesign | 
     return undefined;
   }
 };
+type ApprovalReference = {
+  readonly session: string;
+  readonly instance: string;
+};
+
 export type LocalDesignApproval = {
   readonly kind: "approved-design";
   readonly title: string;
   readonly revision: string;
   readonly material: string;
   readonly content?: string;
+  readonly approval: ApprovalReference;
 };
 
-export const readLocalApproval = (project: string, design: SavedDesign): LocalDesignApproval | undefined => {
+/** Resolve the exact recorded approval and recheck the bytes handed to drafting. */
+export const readLocalApproval = (project: string, record: SessionRecord): LocalDesignApproval | undefined => {
+  const { state, design } = record;
+  if (state.phase !== "active" || state.node !== "complete" || state.approvedInstance === undefined || design === undefined
+    || nextDiscovery(state).kind !== "ready" || !verifyDesign(project, record)) return undefined;
   try {
     const bytes = readFileSync(join(project, design.designPath));
     const content = bytes.toString("utf8");
     return `sha256:${sha256(bytes)}` === design.revision
       ? { kind: "approved-design", title: design.designPath, revision: design.revision, material: design.material,
+        approval: { session: state.session, instance: state.approvedInstance },
         ...(bytes.equals(Buffer.from(content, "utf8")) ? { content } : {}) }
       : undefined;
   } catch {
@@ -130,14 +141,16 @@ export const readLocalApproval = (project: string, design: SavedDesign): LocalDe
   }
 };
 
-export const previewHandoff = (design: { readonly title: string; readonly revision: string; readonly content?: string }) =>
+export const previewHandoff = (design: { readonly title: string; readonly revision: string; readonly content?: string; readonly approval?: ApprovalReference }) =>
   design.content === undefined ? { instruction: "The approved design must be readable as text before preparing a preview." }
     : { handoff: { kind: "prepare-work-item-preview" as const, title: design.title, revision: design.revision, content: design.content,
+      nextAction: { plugin: "agile-backlog-toolkit", skill: "generate-work-item" } as const,
+      ...(design.approval === undefined ? {} : { approval: design.approval }),
       instruction: DESIGN_DRAFT_HANDOFF } };
 
 type LocalDesignRecord =
   | { readonly kind: "approved"; readonly design: LocalDesignApproval }
-  | { readonly kind: "pending-review"; readonly state: DiscoveryState; readonly session: string; readonly revision: string };
+  | { readonly kind: "pending-review" | "approval-needs-recovery"; readonly state: DiscoveryState; readonly session: string; readonly revision: string };
 
 const designFromSession = (project: string, directory: string, ref: string, decode: DecodeState): readonly LocalDesignRecord[] => {
   try {
@@ -150,9 +163,10 @@ const designFromSession = (project: string, directory: string, ref: string, deco
       case "review":
         return [{ kind: "pending-review", state: record.state, session: state.session, revision: record.design.revision }];
       case "complete": {
-        if (state.phase !== "active" || nextDiscovery(state).kind !== "ready" || !verifyDesign(project, record)) return [];
-        const design = readLocalApproval(project, record.design);
-        return design === undefined ? [] : [{ kind: "approved", design }];
+        const design = readLocalApproval(project, record);
+        return design === undefined
+          ? [{ kind: "approval-needs-recovery", state: record.state, session: state.session, revision: record.design.revision }]
+          : [{ kind: "approved", design }];
       }
       default: return [];
     }

@@ -107,7 +107,7 @@ const nextFromDisk = (root: string, session: string | undefined, supplied: Disco
   const saved = saveDiscovery(opened, next, discoveryState);
   if (saved !== undefined) return saved;
   if (result.kind !== "ready" || next.state.phase !== "active" || next.state.node !== "complete" || next.design === undefined) return result;
-  const approved = readLocalApproval(root, next.design);
+  const approved = readLocalApproval(root, next);
   return approved === undefined ? discoveryRecovery(next.state, DESIGN_RECOVERY) : { ...result, ...previewHandoff(approved) };
 };
 

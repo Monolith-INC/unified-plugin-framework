@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
@@ -268,30 +268,55 @@ test('canvas approval separates its prompt from its revision-bound material', as
   assert.equal(approved.handoff.content, '# Due dates');
   assert.match(approved.handoff.instruction, /source\/skills\/generate-work-item\/SKILL\.md/);
   assert.match(approved.handoff.instruction, /Present the toolkit's returned drafts for review/);
-  assert.deepEqual((await step()).handoff, approved.handoff);
+  assert.deepEqual(approved.handoff.nextAction, { plugin: 'agile-backlog-toolkit', skill: 'generate-work-item' });
+  assert.deepEqual(approved.handoff.approval, { session, instance: approval.choice.instance });
+
+  const tracker = join(root, '.unified-plugin-framework', 'items.json');
+  const before = readFileSync(tracker);
+  const saved = latestDiscoveryRecord(root);
+  // Each CLI invocation runs in a fresh process and receives no prior state.
+  const restored = question(root, 'route', { operation: 'next', session });
+  assert.equal(restored.state.node, 'complete');
+  assert.deepEqual(restored.handoff, approved.handoff);
+  const freshHost = await connect(appExtension);
+  assert.deepEqual((await call(freshHost, 'upf_discovery_entry', {
+    project: root, operation: 'next', session,
+  })).handoff, approved.handoff);
+  const reopened = entry(root, { ref: item.id });
+  assert.equal(reopened.kind, 'linked-design');
+  assert.equal(reopened.design.revision, receipt.revision);
+  assert.deepEqual(reopened.handoff, approved.handoff);
+  assert.deepEqual(latestDiscoveryRecord(root), saved);
+  assert.deepEqual(readFileSync(tracker), before);
+
   assert.equal((await step({ kind: 'pause' })).state.phase, 'paused');
-  const restarted = await call(canvas, 'upf_discovery_entry', { project: root, ref: item.id });
-  assert.equal(restarted.kind, 'linked-design');
-  assert.equal(restarted.design.revision, receipt.revision);
-  assert.equal(restarted.design.content, '# Due dates');
-  assert.deepEqual(restarted.handoff, approved.handoff);
+  const paused = entry(root, { ref: item.id });
+  assert.equal(paused.kind, 'recovery');
+  assert.equal(paused.session, session);
+  assert.equal(paused.handoff, undefined);
+  assert.deepEqual((await step({ kind: 'resume' })).handoff, approved.handoff);
+
+  // A stale linked receipt must not mask a changed local design.
+  const oldDesign = { kind: 'approved-design', title: 'Due dates', revision: receipt.revision, content: '# Due dates' };
+  writeFileSync(tracker, JSON.stringify([{ ...item, artifacts: [oldDesign] }]));
+  const withArtifact = readFileSync(tracker);
   writeFileSync(path, '# Changed due date design');
-  const direct = await step();
+  for (const input of [{ ref: item.id }, { ref: item.id, approvedRevision: receipt.revision }]) {
+    const stale = entry(root, input);
+    assert.equal(stale.kind, 'recovery');
+    assert.equal(stale.session, session);
+    assert.match(stale.instruction, /new revision/);
+    assert.equal(stale.handoff, undefined);
+  }
+  const direct = question(root, 'route', { operation: 'next', session });
   assert.equal(direct.kind, 'recovery');
   assert.equal(direct.handoff, undefined);
-  const changed = await step({ kind: 'resume' });
-  assert.equal(changed.kind, 'recovery');
-  assert.equal(changed.handoff, undefined);
-  const reopened = entry(root, { ref: item.id });
-  assert.equal(reopened.kind, 'entry-choice');
-  assert.equal(reopened.handoff, undefined);
+  assert.deepEqual(readFileSync(tracker), withArtifact);
   const revised = await call(canvas, 'upf_discovery_entry', { project: root, operation: 'design', path });
   const pending = await step({ kind: 'review-revision', ...revised });
   assert.equal(pending.state.node, 'review');
   assert.equal(pending.handoff, undefined);
   const revisionDecision = await step({ kind: 'ask' });
-  const oldDesign = { kind: 'approved-design', title: 'Due dates', revision: receipt.revision, content: '# Due dates' };
-  writeFileSync(join(root, '.unified-plugin-framework', 'items.json'), JSON.stringify([{ ...item, artifacts: [oldDesign] }]));
   const pendingReopen = await call(canvas, 'upf_discovery_entry', { project: root, ref: item.id });
   assert.equal(pendingReopen.kind, 'recovery');
   assert.equal(pendingReopen.session, session);
@@ -305,6 +330,11 @@ test('canvas approval separates its prompt from its revision-bound material', as
   const reapproved = await submit(canvas, resumed, ['complete']);
   assert.equal(reapproved.handoff.revision, revised.revision);
   assert.equal(reapproved.handoff.content, '# Changed due date design');
+  assert.deepEqual(reapproved.handoff.approval, { session, instance: revisionDecision.choice.instance });
+  assert.notEqual(reapproved.handoff.approval.instance, approved.handoff.approval.instance);
+  assert.deepEqual(entry(root, { ref: item.id }).handoff, reapproved.handoff);
+  assert.equal(entry(root, { ref: item.id, approvedRevision: receipt.revision }).reason, 'stale-approved-revision');
+  assert.deepEqual(readFileSync(tracker), withArtifact);
 });
 
 test('the legacy CLI wrapper preserves native controls and no-reply recovery', async (t) => {
