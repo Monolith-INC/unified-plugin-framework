@@ -4,7 +4,7 @@
 
 ## How the main session advances
 
-The existing [Discovery storyboard](../../packages/workflows/src/discovery-storyboard.ts) governs Discovery and ends at approval of a saved design. Its terminal `complete` state means **Discovery complete**, not **work delivered**. Reuse the verified revision and approval from that record; do not make a new Discovery graph or restart Discovery after the handoff. For later stages, resolve checkpoints against the native resources that own the facts. The agent invokes the named native action; UPF does not execute skills for it.
+The existing Discovery storyboard (`packages/workflows/src/discovery-storyboard.ts` in the source checkout) governs Discovery and ends at approval of a saved design. Its terminal `complete` state means **Discovery complete**, not **work delivered**. Reuse the verified revision and approval from that record; do not make a new Discovery graph or restart Discovery after the handoff. For later stages, resolve checkpoints against the native resources that own the facts. The agent invokes the named native action; UPF does not execute skills for it.
 
 ## SessionStart orientation
 

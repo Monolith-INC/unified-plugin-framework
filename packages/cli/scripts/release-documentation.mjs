@@ -26,8 +26,11 @@ const visit = async (root, pending, seen) => {
 export const releaseDocuments = async (root) => visit(await realpath(root), ['README.md', 'CHANGELOG.md'], []);
 export const copyReleaseDocuments = async (repository, destination) => {
   const paths = await releaseDocuments(repository);
-  // Non-Markdown targets (such as licenses and the dependency lock) ship with the distribution itself.
-  await Promise.all(paths.filter((name) => name.endsWith('.md')).map(async (name) => {
+  // Linked architecture diagrams and inventory are documentation, not runtime payloads.
+  // Other targets, such as licenses and the dependency lock, ship with the distribution itself.
+  const documents = paths.filter((name) => name.endsWith('.md')
+    || /^docs[\\/].*\.(?:puml|json)$/u.test(name));
+  await Promise.all(documents.map(async (name) => {
     const target = join(destination, name);
     await mkdir(dirname(target), { recursive: true });
     return copyFile(join(repository, name), target);
