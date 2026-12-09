@@ -6,7 +6,32 @@
 
 The existing [Discovery storyboard](../../packages/workflows/src/discovery-storyboard.ts) governs Discovery and ends at approval of a saved design. Its terminal `complete` state means **Discovery complete**, not **work delivered**. Reuse the verified revision and approval from that record; do not make a new Discovery graph or restart Discovery after the handoff. For later stages, resolve checkpoints against the native resources that own the facts. The agent invokes the named native action; UPF does not execute skills for it.
 
-At SessionStart, inject a small orientation directing the agent to this workflow when applicable. Honor an explicitly selected mode or stage. A ready ticket may enter at implementation after validating its saved facts; an approved design may enter at drafting. Startup orientation and Continuity may report what can resume, but neither authorizes a tracker write, creates a ticket, runs a skill, or starts implementation.
+## SessionStart orientation
+
+Keep the orientation short. On a relevant work request, first identify the
+active work item or design and check its last verified checkpoint, current
+native records, and outstanding approvals. Honor an explicit mode or stage
+without bypassing its prerequisites. The agent, not the hook, invokes the
+next applicable entry point. Check again after each handoff.
+
+| If the work is here | Invoke next |
+| --- | --- |
+| Required project setup is missing | UPF `project-bootstrap`; verify readiness before continuing. |
+| New work needs design, or Discovery is unfinished | The appropriate UPF Discovery skill; resume the saved storyboard when present. |
+| The design is approved and its draft tree is incomplete | Agile Backlog Toolkit `generate-work-item`, using that exact design revision. |
+| The draft tree exists but is not ready | Agile Backlog Toolkit `enrich-work-item` from parent to child, then native validation. Publish through the configured tracker only after separate approval; read back the Ready item. |
+| The same ticket is Ready and start prerequisites are met | After start approval, call native Codex Workflows `start-ticket` for that existing ID. |
+| The ticket is In Progress and implementation is not verified | Resume the approved work with `implement-work` and use `implement-verify` for evidence. Do not start the ticket again. |
+| Implementation is verified but the target revision is not accepted | Invoke the configured requirements review, such as `review-story-postflight` for an open PR. Fix blocking findings on the same ticket. |
+| The reviewed revision is accepted and delivery is authorized | Use the configured delivery and closeout operations. Verify delivery before closing the same tracker item; read back its final state. |
+
+If the work is complete or unrelated, invoke nothing. If the stage is unclear,
+reconcile the available evidence or ask rather than guessing. If a prerequisite,
+tool, or approval is missing, explain what is needed and pause at that step.
+Reconcile uncertain effects before retrying. Startup orientation and Continuity
+may point to the next action; they do not execute it or grant approval. Use the
+checkpoint contract below as the source for routing rather than maintaining
+separate rules in the hook.
 
 Record the lifecycle and checkpoint identifiers, status (`passed`, `waiting`, `blocked`, or `fixture-assisted`), exact inputs, verified outcome, evidence reference, and next permitted action. Include the source revision and approval instance when relevant, and the canonical provider ID after publication. Keep immutable records or references to them, not new copies of native state. Never store authentication data or reusable grants. On resume, read back uncertain effects before retrying; a late or stale approval cannot advance a changed review target. A fixture-assisted checkpoint is not a passing release-path result.
 

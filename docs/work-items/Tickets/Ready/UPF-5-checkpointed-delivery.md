@@ -16,7 +16,7 @@ Implement the accepted end-to-end UPF route in one delivery. The stages in the p
 
 ## Acceptance criteria
 
-- R1–R2: One project-local bootstrap verifies the native capabilities, preserves selected-host hooks and trust, and adds guidance-only SessionStart orientation.
+- R1–R2: One project-local bootstrap verifies the native capabilities, preserves selected-host hooks and trust, and adds guidance-only SessionStart orientation that routes the agent from the current verified checkpoint to the next applicable skill or operation.
 - R3: An approved design yields a validated unpublished hierarchy on an empty tracker; publication is separate and verifies the real links. Local UUIDs do not cause filename validation failures.
 - R4: Verified specifications, file inventory and explicit approval start exactly the existing Ready item on its mapped branch; invalid prerequisites cause no effects and the scoped grant does not persist.
 - R5: The main session resumes from verified checkpoints, including review, actual delivery and closeout read-back; no false Done state.
