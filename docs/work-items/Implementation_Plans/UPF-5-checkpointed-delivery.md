@@ -64,6 +64,20 @@ installer still reported project-knowledge and code-review handoffs; the
 first installed drafting attempt stopped on the missing knowledge catalog.
 This verifies the artifacts-folder bootstrap, not full bootstrap readiness.
 
+Completing the ordinary first-session knowledge handoff in the same candidate
+built eight catalog entries with passing lineage and freshness checks. A
+separate install with a temporary XDG state root had hidden the private
+handoff receipt from the Codex shell; the standard state location resolved
+that test-environment problem. Codex then resumed the saved approval and
+wrote a native raw Epic and spec with the correct structural headings. The
+full native validator rejected its five-word title. A fixture-only
+clarification to “Show active and completed Daybook task totals” retained the
+same scope; the independent recheck used the saved native artifacts config,
+without environment overrides, and returned 9 passed, 0 failed, 1 warning.
+The warning was the expected lack of provider identity on an unpublished
+draft; this is not hierarchy qualification. The spec linked the exact approved
+revision; no tracker writes occurred. Code-review setup remains pending.
+
 ## Order of work
 
 1. **Define the durable handoff.** Reuse `packages/workflows/src/discovery-storyboard.ts` and the verified approval handoff in `packages/cli/src/question-command.ts`. Use the checkpoint contract and ADR-006 conventions to describe the portion after Discovery with typed transitions and explicit evidence. Define the canonical IDs, approval instances, pause/recovery results and native effects first. Use a shared record of references, not another Discovery graph, tracker, Continuity journal, or workflow execution engine. Test pause, stale evidence, retry, and crash/read-back behavior at the relevant write boundaries. (R5)
