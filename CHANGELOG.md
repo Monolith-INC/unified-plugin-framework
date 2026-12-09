@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### UPF-5 checkpointed delivery
+
+- Resume the exact approved Discovery revision, check an unpublished Epic → Feature → Story → Task hierarchy, and use native drafting with a verified local parent.
+- On Linux/Codex, auto-install the pinned stock Codex Workflows runtime for projects using tracking and implementation, bind it read-only to UPF’s local tracker, and add guidance for startup and resume without running work from the hook.
+- Preview and approve the exact local publication batch, read back real parents and specifications, reject stale or conflicting evidence, and recover a lost create or Start response without duplicating work.
+- Verify the same Story and its requirements, file inventory, review and actual local delivery before closing it. GitHub squash delivery is not inferred from local commit ancestry.
+
 ### Added
 
 - Ship the on-demand `continuity-reconcile` skill in Codex, Claude Code and Cursor inventories, with a no-write preview, separate approval and receipt-based apply guidance.

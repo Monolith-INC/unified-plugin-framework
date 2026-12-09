@@ -3,7 +3,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { fail, nodeProjectIO, object, parseSettings, text, type Artifact, type WorkItem } from "@agent-plugins/project";
+import { fail, nodeProjectIO, object, parseSettings, text, READY_CHECKPOINT_KIND, readyCheckpointKey, type ProjectIO, type Artifact, type WorkItem } from "@agent-plugins/project";
 import { recheckStoryReadyForStart, verifyStartBranch } from "./story-readiness.js";
 import { parseSkillFrontmatter } from "./host-specs.js";
 
@@ -38,6 +38,20 @@ const ticketKeys = async (project: string, artifactsPath: string) => {
     ? [{ id: doc.provider_id, key: doc.key }] : []);
 };
 
+const artifactKey = async(io:ProjectIO,id:string):Promise<string|undefined>=>{
+  const listed=await io.local({operation:"list_artifacts",ref:id})();
+  if (!listed.ok || !("items" in listed.value)) return undefined;
+  const active=listed.value.items.filter((entry):entry is Artifact=>"revision" in entry && entry.kind===READY_CHECKPOINT_KIND).at(-1);
+  return readyCheckpointKey(active);
+};
+const trackerAliases = async(io:ProjectIO,requested:string):Promise<readonly string[]>=>{
+  const all=await io.local({operation:"search_work_items",query:""})();
+  if (!all.ok || !("items" in all.value)) return [];
+  const rows=all.value.items.filter((row):row is WorkItem=>"id" in row && row.kind==="user_story");
+  const matching=await Promise.all(rows.map(async({id})=>(await artifactKey(io,id))?.toLowerCase()===requested.toLowerCase()?id:undefined));
+  return matching.flatMap((id)=>id===undefined?[]:[id]);
+};
+
 const dispatch = async (project: string, name: string, args: Readonly<Record<string, unknown>>, approvedId?: string, readyDigest?: string, expectedBranch?:string) => {
   const starting = name === startTool.name && approvedId !== undefined && args.state === "in_progress";
   if (!text(args.ref) || (args.kind != null && !text(args.kind))) {
@@ -54,11 +68,12 @@ const dispatch = async (project: string, name: string, args: Readonly<Record<str
   }
   const keys = await ticketKeys(project, configured.value.artifactsPath);
   const ref = args.ref;
-  const matches = new Set(keys.filter((row) => row.key.toLowerCase() === ref.toLowerCase()).map(({ id }) => id));
-  if (matches.size > 1) return reply({ code: "ambiguous_ref", message: "This ticket key maps to multiple tracker IDs." }, true);
   const operation = starting ? "get_work_item" : name;
   if (operation !== "get_work_item" && operation !== "list_children" && operation !== "list_artifacts") return reply({ code: "unsupported_capability" }, true);
   const byId = await io.local({ operation, ref })();
+  const stored = !byId.ok && byId.error.code==="not-found" ? await trackerAliases(io,ref) : [];
+  const matches = new Set([...stored,...keys.filter((row) => row.key.toLowerCase() === ref.toLowerCase()).map(({ id }) => id)]);
+  if (matches.size > 1) return reply({ code: "ambiguous_ref", message: "This ticket key maps to multiple tracker IDs." }, true);
   const alias = [...matches][0];
   if (byId.ok && alias !== undefined && alias !== ref) {
     return reply({ code: "ambiguous_ref", message: "This reference is both a tracker ID and another ticket's key." }, true);
@@ -66,8 +81,9 @@ const dispatch = async (project: string, name: string, args: Readonly<Record<str
   const result = !byId.ok && byId.error.code === "not-found" && alias !== undefined && alias !== ref
     ? await io.local({ operation, ref: alias })() : byId;
   if (!result.ok) return reply({ ...result.error, code: result.error.code === "not-found" ? "work_item_not_found" : result.error.code }, true);
-  const item = (row: WorkItem) => {
-    const candidates = new Set(keys.filter(({ id }) => id === row.id).map(({ key }) => key));
+  const item = async (row: WorkItem) => {
+    const bound=row.kind==="user_story"?await artifactKey(io,row.id):undefined;
+    const candidates = new Set([...(bound===undefined?[]:[bound]),...keys.filter(({ id }) => id === row.id).map(({ key }) => key)]);
     if (candidates.size > 1) throw new Error("One tracker item has multiple documented ticket keys.");
     return { ...row, key: [...candidates][0] ?? row.id, parentId: row.parent || null };
   };
@@ -82,14 +98,14 @@ const dispatch = async (project: string, name: string, args: Readonly<Record<str
     const started = await io.local({ operation: "transition_work_item", ref: approvedId, state: "in_progress", expectedState: "ready",
       ...(ready?.ok ? {expectedReady:{...ready.value,...(expectedBranch===undefined?{}:{branch:expectedBranch})}} : {}) })();
     return started.ok && "id" in started.value
-      ? reply(item(started.value))
+      ? reply(await item(started.value))
       : reply(started.ok ? { code: "provider_error", message: "Expected the started ticket." } : started.error, true);
   }
   if (!("items" in result.value)) {
-    return "id" in result.value ? reply(item(result.value)) : reply(fail("invalid-reply", "Expected a tracker item.", "Check the local store."), true);
+    return "id" in result.value ? reply(await item(result.value)) : reply(fail("invalid-reply", "Expected a tracker item.", "Check the local store."), true);
   }
   return name === "list_children"
-    ? reply(result.value.items.filter((row): row is WorkItem => "id" in row).map(item))
+    ? reply(await Promise.all(result.value.items.filter((row): row is WorkItem => "id" in row).map(item)))
     : reply(result.value.items.filter((row): row is Artifact => "revision" in row)
       .filter((row) => args.kind == null || args.kind === row.kind));
 };

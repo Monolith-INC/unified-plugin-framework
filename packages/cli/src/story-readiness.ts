@@ -1,7 +1,7 @@
 import { realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { sha256 } from "@agent-plugins/compiler";
-import { fail, flatMap, isArtifact, nodeProjectIO, object, ok, parseJson, parseSettings, text, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, type ReadyGuard, type Artifact,
+import { fail, flatMap, isArtifact, nodeProjectIO, object, ok, parseJson, parseSettings, text, isTicketKey, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, type ReadyGuard, type Artifact,
   type ProjectIO, type Result } from "@agent-plugins/project";
 import { command } from "./tooling-process.js";
 import { safePath } from "./tooling-files.js";
@@ -13,6 +13,7 @@ type Link = { readonly requirement:string; readonly task:string };
 type Snapshot = {
   readonly destination:string;
   readonly id:string;
+  readonly key?:string;
   readonly title:string;
   readonly descriptionDigest:string;
   readonly parent:string;
@@ -37,10 +38,10 @@ const select = (artifacts: readonly unknown[], kind: Need, expected: string): re
   artifacts.filter((candidate): candidate is Artifact => isArtifact(candidate) && candidate.kind===kind
     && candidate.revision===expected && hash(candidate.content)===expected);
 const proposal = async (io: ProjectIO, project:string, raw:unknown, recovering=false): Promise<Result<{ readonly snapshot:Snapshot;readonly state:"backlog"|"ready"|"in_progress" }>> => {
-  if (!object(raw) || !text(raw.id) || !object(raw.artifacts) || !Array.isArray(raw.files) || raw.files.length===0
+  if (!object(raw) || !text(raw.id) || (raw.key!==undefined && !isTicketKey(raw.key)) || !object(raw.artifacts) || !Array.isArray(raw.files) || raw.files.length===0
     || !raw.files.every(file) || !Array.isArray(raw.coverage) || raw.coverage.length===0 || !raw.coverage.every(linked))
     return rejected("Supply an exact Story ID, all three artifact revisions, file inventory and requirement-to-Task coverage.");
-  const {id,artifacts,coverage,files}=raw;
+  const {id,key,artifacts,coverage,files}=raw;
   if (!needed.every((kind)=>revision(artifacts[kind]))) return rejected("The required named artifact revisions are missing or invalid.");
   const settings=flatMap(await io.readSettings(),parseSettings);
   if (!settings.ok) return settings;
@@ -72,13 +73,13 @@ const proposal = async (io: ProjectIO, project:string, raw:unknown, recovering=f
   if (ids.length===0 || new Set(ids).size!==ids.length || ids.some((req)=>!coverage.some((edge)=>edge.requirement===req))
     || coverage.some((edge)=>!ids.includes(edge.requirement)))
     return rejected("List each stable requirement ID followed by a colon, and map all those IDs to the verified Tasks.");
-  return ok({snapshot:{destination:project,id,title:item.title,descriptionDigest:hash(item.description),
+  return ok({snapshot:{destination:project,id,...(key===undefined?{}:{key}),title:item.title,descriptionDigest:hash(item.description),
     parent:item.parent,artifacts:verified,files,coverage},state:item.state});
 };
 
 const readyArtifact = (snapshot:Snapshot, accepted:string): Artifact => ({
   kind:READY_CHECKPOINT_KIND,title:"UPF Story Ready evidence",revision:accepted,
-  content:JSON.stringify({id:snapshot.id,files:snapshot.files,coverage:snapshot.coverage,
+  content:JSON.stringify({id:snapshot.id,...(snapshot.key===undefined?{}:{key:snapshot.key}),files:snapshot.files,coverage:snapshot.coverage,
     artifacts:snapshot.artifacts.map(({kind,revision})=>({kind,revision}))}),
 });
 

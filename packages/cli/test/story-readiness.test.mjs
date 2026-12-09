@@ -20,7 +20,7 @@ const fixture=(t)=>{
   const store=join(dir,'items.json');
   writeFileSync(store,JSON.stringify([story,task]));
   writeFileSync(join(root,'.unified-plugin-framework.json'),JSON.stringify({schemaVersion:1,language:'en',artifactsPath:'docs',tracker:{adapter:'local',values:{}}}));
-  const original={id:story.id,artifacts:Object.fromEntries(artifacts.map(({kind,revision})=>[kind,revision])),
+  const original={id:story.id,key:'0005',artifacts:Object.fromEntries(artifacts.map(({kind,revision})=>[kind,revision])),
     files:[{path:'lib/counts.ts',action:'create'}],coverage:[{requirement:'SCOPE-1',task:task.id},{requirement:'SCOPE-2',task:task.id}]};
   const run=(raw,approval)=>{
     const file=join(root,'ready.json');
@@ -85,6 +85,10 @@ test('the scoped Start provider requires the exact live Ready evidence and does 
   const wrong=await connect('sha256:'+'a'.repeat(64));
   assert.equal((await transition(wrong)).isError,true);
   const correct=await connect(preview.approvalDigest);
+  const alias=await correct.callTool({name:'get_work_item',arguments:{ref:'0005'}});
+  assert.equal(alias.isError,false);
+  assert.equal(JSON.parse(alias.content[0].text).id,original.id);
+  assert.equal(JSON.parse(alias.content[0].text).key,'0005');
   assert.equal((await transition(correct,'known-task')).isError,true);
   const changed=JSON.parse(ready);
   changed[0].artifacts.find(({kind})=>kind==='tech-spec').content='Changed after approval.';

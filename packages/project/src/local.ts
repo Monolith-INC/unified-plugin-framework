@@ -1,4 +1,4 @@
-import { fail, flatMap, isArtifact, isKind, isState, object, ok, page, publication, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, type ReadyGuard, type Artifact, type Request, type Result, type TrackerReply, type WorkItem } from "./model.js";
+import { fail, flatMap, isArtifact, isKind, isState, object, ok, page, publication, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, readyCheckpointKey, type ReadyGuard, type Artifact, type Request, type Result, type TrackerReply, type WorkItem } from "./model.js";
 
 type CreateReceipt = { readonly key: string; readonly digest: string };
 export interface LocalItem extends WorkItem {
@@ -41,9 +41,20 @@ const newItem = (request: Extract<Request, { readonly operation: "create_work_it
 });
 const append = (items: readonly LocalItem[], item: LocalItem): Result<LocalChange> => ok({ items: items.concat(item), reply: view(item), changed: true });
 
+const activeKey = (item:LocalItem):string|undefined =>
+  readyCheckpointKey(item.artifacts.filter((entry)=>entry.kind===READY_CHECKPOINT_KIND).at(-1));
+const canBindKey = (items:readonly LocalItem[],item:LocalItem,artifact:Artifact):boolean => {
+  if (artifact.kind!==READY_CHECKPOINT_KIND) return true;
+  const key=readyCheckpointKey(artifact);
+  const existing=activeKey(item);
+  return (existing===undefined || existing===key) && (key===undefined ||
+    !items.some((other)=>other.id!==item.id && (other.id.toLowerCase()===key.toLowerCase() || activeKey(other)?.toLowerCase()===key.toLowerCase())));
+};
 const publish = (items: readonly LocalItem[], item: LocalItem, artifact: Artifact): Result<LocalChange> =>
   flatMap(publication(item.artifacts, artifact), (decision) => decision.status === "existing" ? read(items, artifact)
-    : flatMap(replace(items, { ...item, artifacts: item.artifacts.concat(artifact) }), (change) => ok({ ...change, reply: artifact })));
+    : !canBindKey(items,item,artifact) ? fail("state-conflict","The Ready ticket key is already bound or changes the existing key.",
+      "Keep the existing Story and reconcile the canonical ticket key before retrying.")
+      : flatMap(replace(items, { ...item, artifacts: item.artifacts.concat(artifact) }), (change) => ok({ ...change, reply: artifact })));
 
 type Create = Extract<Request, { readonly operation: "create_work_item" }>;
 const createConflict = (): Result<never> => fail("create-request-conflict",

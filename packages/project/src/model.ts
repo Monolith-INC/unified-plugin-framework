@@ -75,6 +75,13 @@ export type ReadyGuard = {
 };
 export const READY_CHECKPOINT_KIND = "upf-ready-checkpoint";
 export const START_CHECKPOINT_KIND = "upf-start-checkpoint";
+export const isTicketKey = (value:unknown):value is string => typeof value==="string" && /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/u.test(value);
+export const readyCheckpointKey = (artifact:Artifact|undefined):string|undefined => {
+  if (artifact?.kind!==READY_CHECKPOINT_KIND) return undefined;
+  const parsed=parseJson(artifact.content);
+  return parsed.ok && object(parsed.value) && isTicketKey(parsed.value.key) ? parsed.value.key : undefined;
+};
+
 
 export type Request =
   | { readonly operation: "get_work_item" | "list_children" | "list_artifacts"; readonly ref: string; readonly cursor?: string }

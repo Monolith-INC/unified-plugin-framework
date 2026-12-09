@@ -306,6 +306,16 @@ then recovered the start receipt without another mutation. The native gateway
 wraps original artifact bytes in provider data; the preflight compared those
 bytes and exact revisions against the verified Ready evidence.
 
+## Canonical key without a fixture sidecar
+
+When an agreed key is supplied with the approved Ready evidence, keep it on
+that Story’s reserved receipt. The local store rejects a conflicting key in
+the same transaction as receipt publication. The existing native read
+provider resolves the same UUID and key from the receipt; legacy versioned
+ticket mappings still work but must not contradict it. Tests verify that the
+native MCP reader resolves the key without a sidecar document and that a
+duplicate key or an attempted change of an existing Story’s key is rejected.
+
 ## Order of work
 
 1. **Define the durable handoff.** Reuse `packages/workflows/src/discovery-storyboard.ts` and the verified approval handoff in `packages/cli/src/question-command.ts`. Use the checkpoint contract and ADR-006 conventions to describe the portion after Discovery with typed transitions and explicit evidence. Define the canonical IDs, approval instances, pause/recovery results and native effects first. Use a shared record of references, not another Discovery graph, tracker, Continuity journal, or workflow execution engine. Test pause, stale evidence, retry, and crash/read-back behavior at the relevant write boundaries. (R5)

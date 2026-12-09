@@ -170,3 +170,12 @@ test('the local transaction compares the active Ready generation instead of just
   assert.equal(applyLocal([story,task],request,'unused',undefined,'sha256:changed').error.code,'state-conflict');
   assert.equal(parseRequest({operation:'publish_artifact',ref:'story',artifact:receipt('forged')}).ok,false);
 });
+
+test('a canonical key is unique in the same tracker and cannot be replaced on the same Story',()=>{
+  const item=(id)=>({id,kind:'user_story',state:'backlog',parent:'',title:'Fixture scope',description:'',url:'',artifacts:[]});
+  const receipt=(ref,key,revision)=>({operation:'publish_artifact',ref,artifact:{kind:'upf-ready-checkpoint',title:'Ready',revision,content:JSON.stringify({id:ref,key})}});
+  const first=applyLocal([item('a'),item('b')],receipt('a','0005','r1'),'').value;
+  assert.equal(applyLocal(first.items,receipt('b','0005','r2'),'').error.code,'state-conflict');
+  assert.equal(applyLocal(first.items,receipt('a','0006','r2'),'').error.code,'state-conflict');
+  assert.equal(applyLocal(first.items,receipt('a','0005','r2'),'').ok,true);
+});
