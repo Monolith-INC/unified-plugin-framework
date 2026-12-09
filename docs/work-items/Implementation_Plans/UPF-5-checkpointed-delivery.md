@@ -158,6 +158,24 @@ order and read back the real hierarchy and attached specs. Replaying the
 same approval returned those IDs with byte-identical tracker storage.
 No remote tracker was used. The Story remains in Backlog, not Ready.
 
+## Ready slice: one published Story and its verified prerequisites
+
+Add a local `project story-readiness` preview and explicitly approved
+transition in `packages/cli/src/story-readiness.ts` and the project CLI.
+Read back the exact Story, its Tasks and the named artifact revisions.
+Check requirement-to-Task coverage and a confined file inventory.
+Record the approved Ready evidence and use the existing conditional
+transition; Ready does not start work or grant a native transition.
+
+The designated fixture ran installed candidate `0.11.1-upf5.ready` (archive
+SHA-256 `1ffa58c4a7366f3605f6c98f14a2dd8155e4f7abcc4c94c996fd6945a3c63143`).
+The already-published Story and its real child Task were reused. A missing
+named spec or wrong approval produced no writes. After the three exact
+named artifacts, requirement coverage and bounded file inventory were
+linked, the same Story moved Backlog → Ready and the stored evidence was
+read back. Replay left storage byte-identical. No implementation grant or
+In Progress state was issued.
+
 ## Order of work
 
 1. **Define the durable handoff.** Reuse `packages/workflows/src/discovery-storyboard.ts` and the verified approval handoff in `packages/cli/src/question-command.ts`. Use the checkpoint contract and ADR-006 conventions to describe the portion after Discovery with typed transitions and explicit evidence. Define the canonical IDs, approval instances, pause/recovery results and native effects first. Use a shared record of references, not another Discovery graph, tracker, Continuity journal, or workflow execution engine. Test pause, stale evidence, retry, and crash/read-back behavior at the relevant write boundaries. (R5)

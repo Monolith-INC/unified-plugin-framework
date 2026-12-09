@@ -1,0 +1,113 @@
+import { realpath } from "node:fs/promises";
+import { isAbsolute, relative, resolve, sep } from "node:path";
+import { sha256 } from "@agent-plugins/compiler";
+import { fail, flatMap, isArtifact, nodeProjectIO, object, ok, parseSettings, text, type Artifact,
+  type ProjectIO, type Result } from "@agent-plugins/project";
+import { safePath } from "./tooling-files.js";
+
+const needed = ["requirements","implementation-plan","tech-spec"] as const;
+type Need = (typeof needed)[number];
+type File = { readonly path:string; readonly action:"create"|"modify"|"delete" };
+type Link = { readonly requirement:string; readonly task:string };
+type Snapshot = {
+  readonly destination:string;
+  readonly id:string;
+  readonly title:string;
+  readonly descriptionDigest:string;
+  readonly parent:string;
+  readonly artifacts:readonly Artifact[];
+  readonly files:readonly File[];
+  readonly coverage:readonly Link[];
+};
+const hash = (input: string): string => `sha256:${sha256(input)}`;
+const revision = (item: unknown): item is string => typeof item === "string" && /^sha256:[a-f0-9]{64}$/u.test(item);
+const linked = (value: unknown): value is Link => object(value) && typeof value.requirement === "string" && /^[A-Z][A-Z0-9-]+-[0-9]+$/u.test(value.requirement) && text(value.task);
+const file = (value: unknown): value is File => object(value) && text(value.path) && !isAbsolute(value.path)
+  && !value.path.split(/[\\/]/u).some((part)=>["..",".",".git"].includes(part)) && !/[\r\n\0]/u.test(value.path)
+  && (value.action==="create" || value.action==="modify" || value.action==="delete");
+
+const rejected = (message: string): Result<never> => fail("invalid-request",message,
+  "Reconcile the exact Story, requirements, native specifications, Task links and file inventory before requesting Ready approval.");
+const contained = (project:string,path:string):boolean => {
+  const fragment=relative(project,path);
+  return fragment!=="" && fragment!==".." && !fragment.startsWith(`..${sep}`) && !isAbsolute(fragment);
+};
+const select = (artifacts: readonly unknown[], kind: Need, expected: string): readonly Artifact[] =>
+  artifacts.filter((candidate): candidate is Artifact => isArtifact(candidate) && candidate.kind===kind
+    && candidate.revision===expected && hash(candidate.content)===expected);
+const proposal = async (io: ProjectIO, project:string, raw:unknown): Promise<Result<{ readonly snapshot:Snapshot;readonly state:"backlog"|"ready" }>> => {
+  if (!object(raw) || !text(raw.id) || !object(raw.artifacts) || !Array.isArray(raw.files) || raw.files.length===0
+    || !raw.files.every(file) || !Array.isArray(raw.coverage) || raw.coverage.length===0 || !raw.coverage.every(linked))
+    return rejected("Supply an exact Story ID, all three artifact revisions, file inventory and requirement-to-Task coverage.");
+  const {id,artifacts,coverage,files}=raw;
+  if (!needed.every((kind)=>revision(artifacts[kind]))) return rejected("The required named artifact revisions are missing or invalid.");
+  const settings=flatMap(await io.readSettings(),parseSettings);
+  if (!settings.ok) return settings;
+  if (settings.value.tracker.adapter!=="local") return rejected("The Ready transition is qualified only for UPF’s local tracker.");
+  const absolute=files.map(({path})=>resolve(project,path));
+  if (new Set(absolute).size!==files.length || !(await Promise.all(absolute.map(async (path)=>contained(project,path) && await safePath(project,path)))).every(Boolean))
+    return rejected("The file inventory is duplicated, linked, or outside the project.");
+  const found=await io.local({operation:"get_work_item",ref:id})();
+  const specs=await io.local({operation:"list_artifacts",ref:id})();
+  const tasks=await io.local({operation:"list_children",ref:id})();
+  if (!found.ok) return found;
+  if (!specs.ok) return specs;
+  if (!tasks.ok) return tasks;
+  const item=found.value;
+  if (!("id" in item) || item.id!==id || item.kind!=="user_story" || (item.state!=="backlog" && item.state!=="ready"))
+    return rejected("The exact local item must be a Backlog or Ready Story.");
+  if (!("items" in specs.value) || !("items" in tasks.value) || specs.value.hasMore || tasks.value.hasMore)
+    return rejected("The Story’s artifacts and child Tasks could not be read completely.");
+  const available=specs.value.items;
+  const matches=needed.map((kind)=>select(available,kind,artifacts[kind] as string));
+  if (matches.some((match)=>match.length!==1)) return rejected("A named specification is missing, ambiguous or has a different content digest.");
+  const children=tasks.value.items;
+  if (children.length===0 || children.some((task)=>!("id" in task) || task.kind!=="task" || task.parent!==id
+    || !coverage.some((edge)=>edge.task===task.id)) || coverage.some((edge)=>!children.some((task)=>"id" in task && task.id===edge.task)))
+    return rejected("Coverage must use the exact Story’s child Tasks and include every child.");
+  const verified=matches.flat();
+  const requirements=verified.find((artifact)=>artifact.kind==="requirements")?.content ?? "";
+  const ids=requirements.split(/\r?\n/u).flatMap((line)=>/^\s*(?:[-*]\s+)?([A-Z][A-Z0-9-]+-[0-9]+)\s*:/u.exec(line)?.[1] ?? []);
+  if (ids.length===0 || new Set(ids).size!==ids.length || ids.some((req)=>!coverage.some((edge)=>edge.requirement===req))
+    || coverage.some((edge)=>!ids.includes(edge.requirement)))
+    return rejected("List each stable requirement ID followed by a colon, and map all those IDs to the verified Tasks.");
+  return ok({snapshot:{destination:project,id,title:item.title,descriptionDigest:hash(item.description),
+    parent:item.parent,artifacts:verified,files,coverage},state:item.state});
+};
+
+const readyArtifact = (snapshot:Snapshot, accepted:string): Artifact => ({
+  kind:"upf-ready-checkpoint",title:"UPF Story Ready evidence",revision:accepted,
+  content:JSON.stringify({id:snapshot.id,files:snapshot.files,coverage:snapshot.coverage,
+    artifacts:snapshot.artifacts.map(({kind,revision})=>({kind,revision}))}),
+});
+
+export const verifyStoryReadiness = async (project:string, raw:unknown, approved?:string):Promise<Result<unknown>> => {
+  const root=await realpath(project).catch(()=>undefined);
+  if (root===undefined) return rejected("The project is unavailable.");
+  const io=nodeProjectIO(root);
+  const checked=await proposal(io,root,raw);
+  if (!checked.ok) return checked;
+  const {snapshot,state}=checked.value;
+  const approvalDigest=hash(JSON.stringify(snapshot));
+  if (approved===undefined) return ok({kind:"story-ready-preview",id:snapshot.id,state,approvalDigest,files:snapshot.files,
+    artifacts:snapshot.artifacts.map(({kind,revision})=>({kind,revision})),coverage:snapshot.coverage});
+  if (approved!==approvalDigest) return rejected("Ready approval does not match this Story and exact prerequisites.");
+  const artifact=readyArtifact(snapshot,approved);
+  const written=await io.local({operation:"publish_artifact",ref:snapshot.id,artifact})();
+  if (!written.ok) return written;
+  const read=await io.local({operation:"list_artifacts",ref:snapshot.id})();
+  if (!read.ok) return read;
+  if (!("items" in read.value) || !read.value.items.some((item)=>isArtifact(item) && item.kind===artifact.kind
+    && item.revision===artifact.revision && item.content===artifact.content)) return rejected("The Ready evidence did not survive read-back.");
+  const current=await proposal(io,root,raw);
+  if (!current.ok || hash(JSON.stringify(current.value.snapshot))!==approvalDigest)
+    return rejected("The Story prerequisites changed before the Ready transition.");
+  if (current.value.state==="backlog") {
+    const changed=await io.local({operation:"transition_work_item",ref:snapshot.id,state:"ready",expectedState:"backlog"})();
+    if (!changed.ok) return changed;
+  }
+  const actual=await io.local({operation:"get_work_item",ref:snapshot.id})();
+  return flatMap(actual,(item)=>"id" in item && item.id===snapshot.id && item.state==="ready"
+    ? ok({kind:"story-ready-confirmed",id:item.id,approvalDigest})
+    : rejected("The exact Story could not be read back in Ready."));
+};
