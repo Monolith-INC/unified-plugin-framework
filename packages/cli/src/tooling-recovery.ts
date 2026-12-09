@@ -90,6 +90,7 @@ const BY_CODE: ReadonlyMap<string, Recovery> = new Map<string, Recovery>([
   ["unmapped-kind", final({ class: "user-action", instruction: "Correct the tracker's work-item kind mapping." })],
   ["unmapped-state", final({ class: "user-action", instruction: "Correct the tracker's state mapping." })],
   ["unsupported-operation", final({ class: "user-action", instruction: "Use an adapter that supports the requested operation." })],
+  ["backlog-artifacts-conflict", final({ class: "preserve", instruction: "Reconcile the native backlog artifacts folder and any environment override with the accepted UPF setting. Existing files were preserved." })],
   ["artifact-conflict", final({ class: "preserve", instruction: "Read the existing artifact and publish a new revision; do not overwrite it." })],
   ["invalid-local-store", final({ class: "preserve", instruction: "Restore the local work-item store from a readable copy; existing records were preserved." })],
   ["setup-needed", final({ class: "user-action", instruction: "Complete the missing project settings, then retry." })],

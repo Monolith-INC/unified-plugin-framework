@@ -43,6 +43,27 @@ and the tracker fingerprint did not change. This is fixture-assisted evidence,
 not a clean-install or end-to-end pass. Verify the clarified installed skill
 without prompting these repairs when the bootstrap step is implemented.
 
+## Bootstrap slice: one artifacts folder
+
+The approved UPF setting feeds the native toolkit's project-local
+`artifacts_path`. Implement this in `packages/cli/src/tooling-backlog.ts` and
+`packages/cli/src/tooling-node.ts`; cover it in
+`packages/cli/test/tooling.test.mjs`. Register preserve-on-conflict recovery in
+`packages/cli/src/tooling-recovery.ts` and its existing test. Preserve unrelated native settings and
+stop on a conflicting path or environment override. This does not configure a
+second tracker or change the native provider.
+
+Fresh Linux/Codex fixture: checksum-verified local candidate
+`0.11.1-upf5.bootstrap` (SHA-256
+`c7bcc976f71ef8cba1a4908327cc8955cc0e854c7fa29f6f057644c5163aba22`)
+created only the native artifacts binding. The native toolkit read
+`docs/work-items` without a manual set, and a second install left that config
+byte-for-byte unchanged. The installed Discovery launcher again rejected a
+changed revision and accepted fresh approval without a tracker write. The
+installer still reported project-knowledge and code-review handoffs; the
+first installed drafting attempt stopped on the missing knowledge catalog.
+This verifies the artifacts-folder bootstrap, not full bootstrap readiness.
+
 ## Order of work
 
 1. **Define the durable handoff.** Reuse `packages/workflows/src/discovery-storyboard.ts` and the verified approval handoff in `packages/cli/src/question-command.ts`. Use the checkpoint contract and ADR-006 conventions to describe the portion after Discovery with typed transitions and explicit evidence. Define the canonical IDs, approval instances, pause/recovery results and native effects first. Use a shared record of references, not another Discovery graph, tracker, Continuity journal, or workflow execution engine. Test pause, stale evidence, retry, and crash/read-back behavior at the relevant write boundaries. (R5)

@@ -424,3 +424,41 @@ test('an empty local tracker is verified by read-only search without creating a 
  assert.equal(observed.ok,true,JSON.stringify(observed));assert.equal(observed.value.status,'ready');
  await assert.rejects(readFile(join(project,'.unified-plugin-framework/items.json')));
 });
+
+test('native backlog uses the accepted artifacts path without copying tracker or provider settings', {skip:process.platform==='win32'}, async()=>{
+  const {configureBacklogArtifacts,inspectBacklogArtifacts}=await import('../dist/tooling-backlog.js');
+  const project=await mkdtemp(join(tmpdir(),'upf-backlog-artifacts-'));
+  const config=join(project,'.agile-backlog-toolkit','config.json');
+  await writeFile(join(project,'.unified-plugin-framework.json'),JSON.stringify({
+    schemaVersion:1,...choices.answers,
+  }));
+  assert.equal((await inspectBacklogArtifacts(project,choices.python)).value.kind,'configure');
+  await assert.rejects(readFile(config));
+  assert.equal((await configureBacklogArtifacts(project,choices.python)).ok,true);
+  const bytes=await readFile(config,'utf8');
+  assert.deepEqual(JSON.parse(bytes),{artifacts_path:'docs/work-items'});
+  assert.equal((await inspectBacklogArtifacts(project,choices.python)).value.kind,'ready');
+  assert.equal((await configureBacklogArtifacts(project,choices.python)).ok,true);
+  assert.equal(await readFile(config,'utf8'),bytes);
+  await writeFile(config,JSON.stringify({provider_mode:'remote',custom:{keep:true}}));
+  assert.equal((await configureBacklogArtifacts(project,choices.python)).ok,true);
+  assert.deepEqual(JSON.parse(await readFile(config,'utf8')),{provider_mode:'remote',custom:{keep:true},artifacts_path:'docs/work-items'});
+  const conflict=JSON.stringify({artifacts_path:'different',custom:{keep:true}});
+  await writeFile(config,conflict);
+  assert.equal((await configureBacklogArtifacts(project,choices.python)).error.code,'backlog-artifacts-conflict');
+  assert.equal(await readFile(config,'utf8'),conflict);
+});
+
+test('native backlog binding refuses linked config or artifacts directories', {skip:process.platform==='win32'}, async()=>{
+  const {configureBacklogArtifacts}=await import('../dist/tooling-backlog.js');
+  const project=await mkdtemp(join(tmpdir(),'upf-backlog-linked-'));
+  const other=await mkdtemp(join(tmpdir(),'upf-backlog-target-'));
+  const settings=join(project,'.unified-plugin-framework.json');
+  await writeFile(settings,JSON.stringify({schemaVersion:1,...choices.answers,artifactsPath:'linked'}));
+  await symlink(other,join(project,'linked'));
+  assert.equal((await configureBacklogArtifacts(project,choices.python)).error.code,'backlog-artifacts-conflict');
+  await writeFile(settings,JSON.stringify({schemaVersion:1,...choices.answers}));
+  await symlink(other,join(project,'.agile-backlog-toolkit'));
+  assert.equal((await configureBacklogArtifacts(project,choices.python)).ok,false);
+  assert.deepEqual(await readdir(other),[]);
+});
