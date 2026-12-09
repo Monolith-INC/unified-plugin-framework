@@ -64,12 +64,22 @@ export interface OperationReplies {
 }
 export const page = <A>(items: readonly A[]): Page<A> => ({ items, hasMore: false, cursor: null });
 
+export type ReadyGuard = {
+  readonly receipt: Artifact;
+  readonly artifacts: readonly Artifact[];
+  readonly taskIds: readonly string[];
+  readonly title: string;
+  readonly parent: string;
+  readonly descriptionRevision: string;
+};
+export const READY_CHECKPOINT_KIND = "upf-ready-checkpoint";
+
 export type Request =
   | { readonly operation: "get_work_item" | "list_children" | "list_artifacts"; readonly ref: string; readonly cursor?: string }
   | { readonly operation: "search_work_items"; readonly query: string; readonly cursor?: string }
   | { readonly operation: "create_work_item"; readonly kind: Kind; readonly title: string; readonly description: string; readonly parent?: string; readonly requestKey?: string }
   | { readonly operation: "update_work_item"; readonly ref: string; readonly changes: Readonly<Partial<Pick<WorkItem, "title" | "description" | "parent">>> }
-  | { readonly operation: "transition_work_item"; readonly ref: string; readonly state: State; readonly expectedState?: State }
+  | { readonly operation: "transition_work_item"; readonly ref: string; readonly state: State; readonly expectedState?: State; readonly expectedReady?: ReadyGuard }
   | { readonly operation: "publish_artifact"; readonly ref: string; readonly artifact: Artifact };
 
 export const isKind = (value: unknown): value is Kind => KINDS.some((kind) => kind === value);
@@ -89,6 +99,12 @@ const changesValid = (value: unknown): boolean => object(value) && Object.keys(v
   && Object.entries(value).every(([key, entry]) => ["title", "description", "parent"].includes(key) && typeof entry === "string")
   && (value.title === undefined || text(value.title));
 
+const readyGuard = (value: unknown): value is ReadyGuard => object(value)
+  && isArtifact(value.receipt) && value.receipt.kind === READY_CHECKPOINT_KIND
+  && Array.isArray(value.artifacts) && value.artifacts.length > 0 && value.artifacts.every(isArtifact)
+  && Array.isArray(value.taskIds) && value.taskIds.length > 0 && value.taskIds.every(text)
+  && text(value.title) && typeof value.parent === "string" && text(value.descriptionRevision);
+
 const requestValid = (value: JsonObject): boolean => {
   switch (value.operation) {
     case "get_work_item": case "list_children": case "list_artifacts": return text(value.ref);
@@ -97,8 +113,9 @@ const requestValid = (value: JsonObject): boolean => {
       && (value.requestKey === undefined || typeof value.requestKey === "string" && /^[a-f0-9]{64}$/u.test(value.requestKey));
     case "update_work_item": return text(value.ref) && changesValid(value.changes);
     case "transition_work_item": return text(value.ref) && isState(value.state)
-      && (value.expectedState === undefined || isState(value.expectedState));
-    case "publish_artifact": return text(value.ref) && isArtifact(value.artifact);
+      && (value.expectedState === undefined || isState(value.expectedState))
+      && (value.expectedReady === undefined || value.expectedState === "ready" && value.state === "in_progress" && readyGuard(value.expectedReady));
+    case "publish_artifact": return text(value.ref) && isArtifact(value.artifact) && value.artifact.kind !== READY_CHECKPOINT_KIND;
     default: return false;
   }
 };

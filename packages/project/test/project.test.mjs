@@ -155,3 +155,18 @@ test('repeated keys in damaged local receipts block instead of choosing one', ()
   const bad=[created.items[0],{...created.items[0],id:'ambiguous'}];
   assert.equal(applyLocal(bad,request,'third',digest).error.code,'create-request-conflict');
 });
+
+test('the local transaction compares the active Ready generation instead of just state',()=>{
+  const receipt=(revision)=>({kind:'upf-ready-checkpoint',title:'Ready',content:'proof '+revision,revision});
+  const spec={kind:'tech-spec',title:'Native spec',content:'Verified bytes',revision:'spec-rev'};
+  const story={id:'story',title:'One approved item',description:'Description',url:'',kind:'user_story',parent:'',state:'ready',artifacts:[spec,receipt('a')]};
+  const task={...story,id:'task',kind:'task',parent:'story',artifacts:[]};
+  const scope={receipt:receipt('a'),artifacts:[spec],taskIds:['task'],title:story.title,parent:'',descriptionRevision:'sha256:story'};
+  const request={operation:'transition_work_item',ref:'story',state:'in_progress',expectedState:'ready',expectedReady:scope};
+  assert.equal(applyLocal([story,task],request,'unused',undefined,scope.descriptionRevision).value.reply.state,'in_progress');
+  const superseded={...story,artifacts:[...story.artifacts,receipt('b')]};
+  assert.equal(applyLocal([superseded,task],request,'unused',undefined,scope.descriptionRevision).error.code,'state-conflict');
+  assert.equal(applyLocal([story,{...task,parent:'elsewhere'}],request,'unused',undefined,scope.descriptionRevision).error.code,'state-conflict');
+  assert.equal(applyLocal([story,task],request,'unused',undefined,'sha256:changed').error.code,'state-conflict');
+  assert.equal(parseRequest({operation:'publish_artifact',ref:'story',artifact:receipt('forged')}).ok,false);
+});

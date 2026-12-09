@@ -77,7 +77,8 @@ const dispatch = async (project: string, name: string, args: Readonly<Record<str
     }
     const ready = readyDigest === undefined ? undefined : await recheckStoryReadyForStart(project, approvedId, readyDigest);
     if (ready?.ok === false) return reply({ ...ready.error, code: "readiness_not_verified" }, true);
-    const started = await io.local({ operation: "transition_work_item", ref: approvedId, state: "in_progress", expectedState: "ready" })();
+    const started = await io.local({ operation: "transition_work_item", ref: approvedId, state: "in_progress", expectedState: "ready",
+      ...(ready?.ok ? {expectedReady:ready.value} : {}) })();
     return started.ok && "id" in started.value
       ? reply(item(started.value))
       : reply(started.ok ? { code: "provider_error", message: "Expected the started ticket." } : started.error, true);

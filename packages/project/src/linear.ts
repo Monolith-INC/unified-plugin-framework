@@ -30,7 +30,7 @@ export const linearCall = (settings: TrackerSettings, request: Request): Result<
       ...(request.changes.title === undefined ? {} : { title: request.changes.title }),
       ...(request.changes.description === undefined ? {} : { description: request.changes.description }),
       ...(request.changes.parent === undefined ? {} : { parentId: request.changes.parent === "" ? null : request.changes.parent }) });
-    case "transition_work_item": return call("save_issue", { id: request.ref, state: settings.values[`state.${request.state}`] ?? LINEAR_STATES[request.state] });
+    case "transition_work_item": return request.expectedReady!==undefined ? unsupported("atomic Ready transitions") : call("save_issue", { id: request.ref, state: settings.values[`state.${request.state}`] ?? LINEAR_STATES[request.state] });
     case "list_artifacts": return call("list_comments", { issueId: request.ref, limit: 100, ...(request.cursor === undefined ? {} : { cursor: request.cursor }) });
     case "publish_artifact": return call("save_comment", { issueId: request.ref, body: artifactText(request.artifact) });
   }

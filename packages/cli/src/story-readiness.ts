@@ -1,7 +1,7 @@
 import { realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { sha256 } from "@agent-plugins/compiler";
-import { fail, flatMap, isArtifact, nodeProjectIO, object, ok, parseJson, parseSettings, text, type Artifact,
+import { fail, flatMap, isArtifact, nodeProjectIO, object, ok, parseJson, parseSettings, text, READY_CHECKPOINT_KIND, type ReadyGuard, type Artifact,
   type ProjectIO, type Result } from "@agent-plugins/project";
 import { safePath } from "./tooling-files.js";
 
@@ -76,7 +76,7 @@ const proposal = async (io: ProjectIO, project:string, raw:unknown): Promise<Res
 };
 
 const readyArtifact = (snapshot:Snapshot, accepted:string): Artifact => ({
-  kind:"upf-ready-checkpoint",title:"UPF Story Ready evidence",revision:accepted,
+  kind:READY_CHECKPOINT_KIND,title:"UPF Story Ready evidence",revision:accepted,
   content:JSON.stringify({id:snapshot.id,files:snapshot.files,coverage:snapshot.coverage,
     artifacts:snapshot.artifacts.map(({kind,revision})=>({kind,revision}))}),
 });
@@ -114,7 +114,7 @@ export const verifyStoryReadiness = async (project:string, raw:unknown, approved
 
 
 /** Reconcile the durable Ready receipt before issuing the separate scoped start effect. */
-export const recheckStoryReadyForStart = async (project:string, id:string, expected:string):Promise<Result<true>> => {
+export const recheckStoryReadyForStart = async (project:string, id:string, expected:string):Promise<Result<ReadyGuard>> => {
   if (!revision(expected)) return rejected("Supply the exact Ready evidence digest.");
   const root=await realpath(project).catch(()=>undefined);
   if (root===undefined) return rejected("The project is unavailable.");
@@ -122,13 +122,15 @@ export const recheckStoryReadyForStart = async (project:string, id:string, expec
   const listed=await io.local({operation:"list_artifacts",ref:id})();
   if (!listed.ok) return listed;
   if (!("items" in listed.value) || listed.value.hasMore) return rejected("Could not read the Story’s complete Ready evidence.");
-  const matched=listed.value.items.filter((item):item is Artifact=>isArtifact(item) && item.kind==="upf-ready-checkpoint" && item.revision===expected);
-  if (matched.length!==1 || matched[0]===undefined) return rejected("The exact Ready evidence is missing or ambiguous.");
-  const result=parseReady(matched[0].content,id);
+  const active=listed.value.items.filter((item):item is Artifact=>isArtifact(item) && item.kind===READY_CHECKPOINT_KIND).at(-1);
+  if (active===undefined || active.revision!==expected) return rejected("The requested Ready evidence is missing or superseded.");
+  const result=parseReady(active.content,id);
   if (!result.ok) return result;
   const checked=await proposal(io,root,result.value);
-  return flatMap(checked,({snapshot,state})=>state==="ready" && hash(JSON.stringify(snapshot))===expected && readyArtifact(snapshot,expected).content===matched[0]?.content
-    ? ok(true) : rejected("The Story is not Ready at the approved evidence revision."));
+  return flatMap(checked,({snapshot,state})=>state==="ready" && hash(JSON.stringify(snapshot))===expected && readyArtifact(snapshot,expected).content===active.content
+    ? ok({receipt:active,artifacts:snapshot.artifacts,title:snapshot.title,parent:snapshot.parent,
+      descriptionRevision:snapshot.descriptionDigest,taskIds:[...new Set(snapshot.coverage.map(({task})=>task))]})
+    : rejected("The Story is not Ready at the approved evidence revision."));
 };
 
 const parseReady = (content:string,id:string):Result<unknown> => {

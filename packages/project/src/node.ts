@@ -50,8 +50,12 @@ const atomicWrite = (path: string, value: unknown): Promise<Result<null>> => {
 const createDigest = (request: Request): string | undefined => request.operation !== "create_work_item" || request.requestKey === undefined
   ? undefined : createHash("sha256").update(JSON.stringify([request.kind, request.title, request.description, request.parent ?? ""])).digest("hex");
 
+const readyDescription = (items: readonly {readonly id:string; readonly description:string}[], request:Request):string|undefined =>
+  request.operation==="transition_work_item" && request.expectedReady!==undefined
+    ? `sha256:${createHash("sha256").update(items.find((item)=>item.id===request.ref)?.description ?? "").digest("hex")}` : undefined;
+
 const localTransaction = (path: string, request: Request): Task<TrackerReply> => () => readJson(path)().then((raw) => {
-  const changed = flatMap(raw, (value) => flatMap(parseLocal(value), (items) => applyLocal(items, request, randomUUID(), createDigest(request))));
+  const changed = flatMap(raw, (value) => flatMap(parseLocal(value), (items) => applyLocal(items, request, randomUUID(), createDigest(request), readyDescription(items,request))));
   switch (changed.ok) {
     case false: return changed;
     case true: return changed.value.changed ? writeJson(path, changed.value.items)().then((saved) => flatMap(saved, () => ok(changed.value.reply))) : ok(changed.value.reply);

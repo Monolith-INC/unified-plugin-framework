@@ -216,6 +216,17 @@ and resume, emitted nothing for compaction and fork, and left the tracker
 unchanged. This checks registration and hook output, not an interactive
 Codex trust approval or context injection.
 
+## Start recovery slice: reject superseded Ready approvals
+
+Keep Ready history for audit but accept only the latest explicitly approved
+Ready checkpoint. Recheck its exact bytes, specifications, Story and child
+identities under the same tracker lock as the conditional state transition.
+Tests distinguish superseded receipts from byte tampering and transition
+replay. The existing provider remains the writer. An actual scoped
+provider test approved A, preserved it in history, then approved B with a
+new named spec. A stopped with unchanged store bytes and B started the
+same Story. The transaction also rejected a changed child or description.
+
 ## Order of work
 
 1. **Define the durable handoff.** Reuse `packages/workflows/src/discovery-storyboard.ts` and the verified approval handoff in `packages/cli/src/question-command.ts`. Use the checkpoint contract and ADR-006 conventions to describe the portion after Discovery with typed transitions and explicit evidence. Define the canonical IDs, approval instances, pause/recovery results and native effects first. Use a shared record of references, not another Discovery graph, tracker, Continuity journal, or workflow execution engine. Test pause, stale evidence, retry, and crash/read-back behavior at the relevant write boundaries. (R5)

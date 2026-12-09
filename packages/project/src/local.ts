@@ -1,4 +1,4 @@
-import { fail, flatMap, isArtifact, isKind, isState, object, ok, page, publication, type Artifact, type Request, type Result, type TrackerReply, type WorkItem } from "./model.js";
+import { fail, flatMap, isArtifact, isKind, isState, object, ok, page, publication, READY_CHECKPOINT_KIND, type ReadyGuard, type Artifact, type Request, type Result, type TrackerReply, type WorkItem } from "./model.js";
 
 type CreateReceipt = { readonly key: string; readonly digest: string };
 export interface LocalItem extends WorkItem {
@@ -66,8 +66,19 @@ const create = (items: readonly LocalItem[], request: Create, freshId: string, d
   }
 };
 
+const sameArtifact = (left:Artifact|undefined, right:Artifact):boolean => left?.kind===right.kind
+  && left.revision===right.revision && left.title===right.title && left.content===right.content;
+const readyStillMatches = (items:readonly LocalItem[], item:LocalItem, expected:ReadyGuard, descriptionRevision?:string):boolean => {
+  const active=item.artifacts.filter((artifact)=>artifact.kind===READY_CHECKPOINT_KIND).at(-1);
+  const children=items.filter((entry)=>entry.parent===item.id);
+  return item.kind==="user_story" && item.state==="ready" && sameArtifact(active,expected.receipt)
+    && item.title===expected.title && item.parent===expected.parent && descriptionRevision===expected.descriptionRevision
+    && expected.artifacts.every((artifact)=>item.artifacts.filter((row)=>sameArtifact(row,artifact)).length===1)
+    && children.length===expected.taskIds.length && children.every((child)=>child.kind==="task" && expected.taskIds.includes(child.id));
+};
+
 /** One pure operation path; the storage boundary supplies the snapshot and a fresh id. */
-export const applyLocal = (items: readonly LocalItem[], request: Request, freshId: string, createDigest?: string): Result<LocalChange> => {
+export const applyLocal = (items: readonly LocalItem[], request: Request, freshId: string, createDigest?: string, descriptionRevision?:string): Result<LocalChange> => {
   switch (request.operation) {
     case "get_work_item": return withItem(items, request.ref, (item) => read(items, view(item)));
     case "search_work_items": return read(items, page(items.filter((item) => `${item.title}\n${item.description}`.toLowerCase().includes(request.query.toLowerCase())).map(view)));
@@ -77,7 +88,8 @@ export const applyLocal = (items: readonly LocalItem[], request: Request, freshI
     case "update_work_item": return withItem(items, request.ref, (item) => parentValid(items, item.id, request.changes.parent ?? item.parent)
       ? replace(items, { ...item, ...request.changes }) : badParent());
     case "transition_work_item": return withItem(items, request.ref, (item) =>
-      request.expectedState === undefined || item.state === request.expectedState
+      (request.expectedState === undefined || item.state === request.expectedState)
+      && (request.expectedReady === undefined || readyStillMatches(items,item,request.expectedReady,descriptionRevision))
         ? replace(items, { ...item, state: request.state })
         : fail("state-conflict", "The ticket is no longer ready to start.", "Read its current state before requesting another transition."));
     case "publish_artifact": return withItem(items, request.ref, (item) => publish(items, item, request.artifact));
