@@ -285,6 +285,27 @@ permission. A scoped native read was verified during setup. Re-entry left
 the integration JSON, TOML and hooks byte-identical. The first-session
 knowledge and code-review handoffs still needed completion.
 
+## Native Start command slice
+
+Preview the actual native gateway read and stock start plan for the exact
+Ready Story. Separate implementation approval covers the existing UUID,
+canonical key, chosen issue branch and Ready digest. The applied command
+uses a temporary per-call gateway config with one scoped transition, then
+reads back the same UUID and reconciles the atomic receipt. It does not
+create a ticket, regenerate accepted specs or save an executable grant.
+
+A fixture with automatically bootstrapped Codex Workflows exercised the
+UPF command against the stock gateway and native orchestrator. The stored
+key receipt was prepared in the fixture and the approved branch was selected
+separately. The wrong-branch attempt left tracker bytes unchanged. The
+explicitly approved command transitioned the same UUID without changing the
+installed binding. The installed `0.11.1-upf5.native-start` distribution
+(archive SHA-256
+`3e63d9800f867d9386406734a226462c7fc30114fd69d3021e92843226693dd4`)
+then recovered the start receipt without another mutation. The native gateway
+wraps original artifact bytes in provider data; the preflight compared those
+bytes and exact revisions against the verified Ready evidence.
+
 ## Order of work
 
 1. **Define the durable handoff.** Reuse `packages/workflows/src/discovery-storyboard.ts` and the verified approval handoff in `packages/cli/src/question-command.ts`. Use the checkpoint contract and ADR-006 conventions to describe the portion after Discovery with typed transitions and explicit evidence. Define the canonical IDs, approval instances, pause/recovery results and native effects first. Use a shared record of references, not another Discovery graph, tracker, Continuity journal, or workflow execution engine. Test pause, stale evidence, retry, and crash/read-back behavior at the relevant write boundaries. (R5)

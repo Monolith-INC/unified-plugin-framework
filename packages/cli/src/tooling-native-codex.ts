@@ -40,6 +40,12 @@ const servers = (project:string,python:string):readonly CodexServer[] => [
   {name:"workflow-integrations",command:python,args:gatewayArgs(project)},
 ];
 
+/** Reuse the exact package paths and project binding in the approved native Start call. */
+export const nativeCodexInvocation = (project:string) => ({
+  gateway:gatewayArgs(project), orchestrator:runner(project,"orchestrator/run_mcp_server.py"),
+  config:configPath(project),
+});
+
 const enabled = async (project:string):Promise<Result<boolean>> => {
   const settings=flatMap(await nodeProjectIO(project).readSettings(),parseSettings);
   return settings.ok ? ok(settings.value.tracker.adapter==="local") : settings;
