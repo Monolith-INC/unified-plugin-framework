@@ -198,6 +198,24 @@ state and left the lasting binding read-only. This is fixture-assisted
 start evidence; it does not qualify automatic native setup, branch
 creation, lost-checkpoint recovery or closeout.
 
+## Startup slice: guidance from the canonical checkpoint playbook
+
+Add a Codex SessionStart hook via `packages/cli/src/tooling-orientation.ts`,
+`tooling-node.ts`, and `packages/cli/scripts/codex-orientation.py`. Package the
+script beside the existing Continuity script. Read the orientation section
+from the release playbook rather than duplicating the routing table.
+Preserve existing hook order; startup or resume adds guidance and nothing
+else. Keep the normal host trust requirement. Verify install, re-entry and
+event filtering separately from live interactive approval.
+
+The installed candidate `0.11.1-upf5.orientation` (archive SHA-256
+`edb7d559c577963cab93f9c18016b7f7064ff5cfdcdfebfcbef1c4a8aa2bff75`) added one
+SessionStart group while preserving the existing stock native enforcement
+hook. Running the installed hook command emitted the playbook on startup
+and resume, emitted nothing for compaction and fork, and left the tracker
+unchanged. This checks registration and hook output, not an interactive
+Codex trust approval or context injection.
+
 ## Order of work
 
 1. **Define the durable handoff.** Reuse `packages/workflows/src/discovery-storyboard.ts` and the verified approval handoff in `packages/cli/src/question-command.ts`. Use the checkpoint contract and ADR-006 conventions to describe the portion after Discovery with typed transitions and explicit evidence. Define the canonical IDs, approval instances, pause/recovery results and native effects first. Use a shared record of references, not another Discovery graph, tracker, Continuity journal, or workflow execution engine. Test pause, stale evidence, retry, and crash/read-back behavior at the relevant write boundaries. (R5)

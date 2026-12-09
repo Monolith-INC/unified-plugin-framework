@@ -6,6 +6,7 @@ import { requireHost, type BootstrapInput } from "./tooling-input.js";
 import { command, scaled } from "./tooling-process.js";
 import { readText, setupFailure } from "./tooling-files.js";
 import { DISCOVERY_MARKER } from "./tooling-recovery.js";
+import { installedOrientation, needsOrientation, wireOrientation } from "./tooling-orientation.js";
 import { configureBacklogArtifacts, inspectBacklogArtifacts } from "./tooling-backlog.js";
 import { continuityJournalReady, installedCodexContinuity, needsCodexContinuity, wireCodexContinuity } from "./tooling-continuity.js";
 import { bmadRuntimeReady, discoverHost, driftedSkills, FRAMEWORK_PLUGINS, frameworkSkills, frameworkSkillsMatch, expectedDependencySkills, hostRegistered, installHostPlugins, pendingSources, pluginBindings, pluginNames, pluginTarget, registerHost, resolvedInput, stageDependencies, stagedBindings, toolsRoot } from "./tooling-host.js";
@@ -71,8 +72,9 @@ const configureStep = (project: string, input: BootstrapInput, resolved: Bootstr
       if (!registered.ok) return registered;
       const knowledge = input.workflows.includes("knowledge") && await hasStagedMaks(project)
         ? await configureMaks(project, input) : registered;
-      if (!knowledge.ok || !needsCodexContinuity(input)) return knowledge;
-      return wireCodexContinuity(project, input.python);
+      if (!knowledge.ok) return knowledge;
+      const continuity = needsCodexContinuity(input) ? await wireCodexContinuity(project, input.python) : knowledge;
+      return continuity.ok && needsOrientation(input) ? wireOrientation(project, input.python) : continuity;
     });
     case "review": return configureReview(project, input);
     case "host-discovery": return stagedBindings(project, input).ok
@@ -132,6 +134,9 @@ const inspectServer = async (project: string, input: BootstrapInput, environment
   }
   if (needsCodexContinuity(input) && !await installedCodexContinuity(project, input.python)) {
     return missing("Install the project-scoped Codex Continuity hooks, then review them through Codex’s normal hook trust flow.");
+  }
+  if (needsOrientation(input) && !await installedOrientation(project,input.python)) {
+    return missing("Wire the guidance-only Codex SessionStart hook, then review it through normal host hook trust.");
   }
   if (needsCodexContinuity(input) && !await continuityJournalReady(project, input.python)) {
     return fail("continuity-setup-needed", "Codex Continuity hooks are installed, but the project journal is not ready.",

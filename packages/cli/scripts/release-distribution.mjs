@@ -40,7 +40,7 @@ const copyContents=async(root,scratch,sources)=>{
  const assembledDir=join(scratch,'assembled-plugin');
  const assembled=assemblePluginSource(repository,assembledDir);
  if(!assembled.ok) return fail('distribution-assembly',assembled.problems.join('; '),'Fix plugin assembly errors before publishing.');
- await Promise.all(['io.github.monolith-inc.upf','packages/cli/scripts/setup-write.py','packages/cli/scripts/codex-continuity.py','packages/cli/scripts/setup-write-windows.py','packages/cli/scripts/reconcile-read.py','packages/cli/scripts/reconcile-journal.py','LICENSE','NOTICE','scripts/install-release.mjs','scripts/install.sh','packages/cli/scripts/installer-wizard.mjs','packages/cli/scripts/install-report.mjs','packages/cli/scripts/installer-picker.mjs'].map(path=>
+ await Promise.all(['io.github.monolith-inc.upf','packages/cli/scripts/setup-write.py','packages/cli/scripts/codex-continuity.py','packages/cli/scripts/codex-orientation.py','packages/cli/scripts/setup-write-windows.py','packages/cli/scripts/reconcile-read.py','packages/cli/scripts/reconcile-journal.py','LICENSE','NOTICE','scripts/install-release.mjs','scripts/install.sh','packages/cli/scripts/installer-wizard.mjs','packages/cli/scripts/install-report.mjs','packages/cli/scripts/installer-picker.mjs'].map(path=>
   cp(join(repository,path),join(root,path),{recursive:true,filter:path=>!['node_modules','.venv','__pycache__','build','dist'].some(part=>path.split(/[\\/]/).includes(part))})));
  await copyReleaseDocuments(repository,root);
  await cp(join(assembledDir,'skills'),join(root,'skills'),{recursive:true});
