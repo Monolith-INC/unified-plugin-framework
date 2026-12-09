@@ -7,6 +7,11 @@ import { fail, nodeProjectIO, object, parseSettings, text, type Artifact, type W
 import { parseSkillFrontmatter } from "./host-specs.js";
 
 const tools = ["get_work_item", "list_children", "list_artifacts"] as const;
+const startTool = {
+  name: "transition_work_item",
+  description: "Start the approved existing UPF ticket.",
+  inputSchema: { type: "object" as const, properties: { ref: { type: "string" }, state: { enum: ["in_progress"] } }, required: ["ref", "state"] },
+};
 const toolList = tools.map((name) => ({
   name,
   description: "Read an existing item from the UPF local tracker.",
@@ -32,12 +37,13 @@ const ticketKeys = async (project: string, artifactsPath: string) => {
     ? [{ id: doc.provider_id, key: doc.key }] : []);
 };
 
-const read = async (project: string, name: string, args: Readonly<Record<string, unknown>>) => {
+const dispatch = async (project: string, name: string, args: Readonly<Record<string, unknown>>, approvedId?: string) => {
+  const starting = name === startTool.name && approvedId !== undefined && args.state === "in_progress";
   if (!text(args.ref) || (args.kind != null && !text(args.kind))) {
     return reply({ code: "invalid_request", message: "Supply an existing tracker reference." }, true);
   }
-  if (name !== "get_work_item" && name !== "list_children" && name !== "list_artifacts") {
-    return reply({ code: "unsupported_capability", message: "This provider supports ticket, child, and artifact reads." }, true);
+  if (name !== "get_work_item" && name !== "list_children" && name !== "list_artifacts" && !starting) {
+    return reply({ code: "unsupported_capability", message: "The requested tracker operation is unavailable." }, true);
   }
   const io = nodeProjectIO(project);
   const settings = await io.readSettings();
@@ -47,21 +53,32 @@ const read = async (project: string, name: string, args: Readonly<Record<string,
   }
   const keys = await ticketKeys(project, configured.value.artifactsPath);
   const ref = args.ref;
-  const matches = new Set(keys.filter((row) => row.key === ref).map(({ id }) => id));
+  const matches = new Set(keys.filter((row) => row.key.toLowerCase() === ref.toLowerCase()).map(({ id }) => id));
   if (matches.size > 1) return reply({ code: "ambiguous_ref", message: "This ticket key maps to multiple tracker IDs." }, true);
-  const byId = await io.local({ operation: name, ref })();
+  const operation = starting ? "get_work_item" : name;
+  if (operation !== "get_work_item" && operation !== "list_children" && operation !== "list_artifacts") return reply({ code: "unsupported_capability" }, true);
+  const byId = await io.local({ operation, ref })();
   const alias = [...matches][0];
   if (byId.ok && alias !== undefined && alias !== ref) {
     return reply({ code: "ambiguous_ref", message: "This reference is both a tracker ID and another ticket's key." }, true);
   }
   const result = !byId.ok && byId.error.code === "not-found" && alias !== undefined && alias !== ref
-    ? await io.local({ operation: name, ref: alias })() : byId;
+    ? await io.local({ operation, ref: alias })() : byId;
   if (!result.ok) return reply({ ...result.error, code: result.error.code === "not-found" ? "work_item_not_found" : result.error.code }, true);
   const item = (row: WorkItem) => {
     const candidates = new Set(keys.filter(({ id }) => id === row.id).map(({ key }) => key));
     if (candidates.size > 1) throw new Error("One tracker item has multiple documented ticket keys.");
     return { ...row, key: [...candidates][0] ?? row.id, parentId: row.parent || null };
   };
+  if (starting) {
+    if (!("id" in result.value) || result.value.id !== approvedId) {
+      return reply({ code: "approval_required", message: "Only the approved ticket can be started." }, true);
+    }
+    const started = await io.local({ operation: "transition_work_item", ref: approvedId, state: "in_progress", expectedState: "ready" })();
+    return started.ok && "id" in started.value
+      ? reply(item(started.value))
+      : reply(started.ok ? { code: "provider_error", message: "Expected the started ticket." } : started.error, true);
+  }
   if (!("items" in result.value)) {
     return "id" in result.value ? reply(item(result.value)) : reply(fail("invalid-reply", "Expected a tracker item.", "Check the local store."), true);
   }
@@ -71,11 +88,11 @@ const read = async (project: string, name: string, args: Readonly<Record<string,
       .filter((row) => args.kind == null || args.kind === row.kind));
 };
 
-export const serveLocalTrackerReads = async (project: string): Promise<number> => {
+export const serveLocalTrackerReads = async (project: string, approvedId?: string): Promise<number> => {
   const server = new Server({ name: "upf-local-tracker", version: "1.0.0" }, { capabilities: { tools: {} } });
-  server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: toolList }));
+  server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: approvedId === undefined ? toolList : [...toolList, startTool] }));
   server.setRequestHandler(CallToolRequestSchema, ({ params }) =>
-    read(project, params.name, params.arguments ?? {}).catch((error: unknown) =>
+    dispatch(project, params.name, params.arguments ?? {}, approvedId).catch((error: unknown) =>
       reply({ code: "provider_error", message: error instanceof Error ? error.message : "UPF tracker read failed." }, true)));
   await server.connect(new StdioServerTransport());
   return 0;
