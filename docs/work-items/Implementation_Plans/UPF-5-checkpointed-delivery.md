@@ -267,6 +267,24 @@ byte-identical. Manual native binding, a restored knowledge catalog and
 the review snapshot make this fixture-assisted; the product branch is
 not shipped and the untouched install-to-delivery scenario is not qualified.
 
+## Native runtime bootstrap slice
+
+Include the pinned stock Codex Workflows release in the UPF distribution.
+Use its runtime-only installation path and project-local native launchers,
+not its initializer for a second tracker or uncontrolled other-host wiring.
+On Linux/Codex projects selecting tracking and implementation, configure
+a read-only binding to UPF’s one store and verify a scoped gateway read.
+Preserve conflicting host entries. The scoped Start capability stays
+separate from this installed binding.
+
+A clean fixture installed `0.11.1-upf5.native-fixed` (archive SHA-256
+`a5476b946c50cb6bc99dddec769e08492e4e5824801c7ef7550f68dc7eec8388`).
+The pinned native runtime and both Codex MCP servers appeared without a
+manual install, second tracker, other-host directories or persistent Start
+permission. A scoped native read was verified during setup. Re-entry left
+the integration JSON, TOML and hooks byte-identical. The first-session
+knowledge and code-review handoffs still needed completion.
+
 ## Order of work
 
 1. **Define the durable handoff.** Reuse `packages/workflows/src/discovery-storyboard.ts` and the verified approval handoff in `packages/cli/src/question-command.ts`. Use the checkpoint contract and ADR-006 conventions to describe the portion after Discovery with typed transitions and explicit evidence. Define the canonical IDs, approval instances, pause/recovery results and native effects first. Use a shared record of references, not another Discovery graph, tracker, Continuity journal, or workflow execution engine. Test pause, stale evidence, retry, and crash/read-back behavior at the relevant write boundaries. (R5)

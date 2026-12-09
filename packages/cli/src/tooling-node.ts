@@ -6,6 +6,7 @@ import { requireHost, type BootstrapInput } from "./tooling-input.js";
 import { command, scaled } from "./tooling-process.js";
 import { readText, setupFailure } from "./tooling-files.js";
 import { DISCOVERY_MARKER } from "./tooling-recovery.js";
+import { configureNativeCodex, nativeCodexReady, needsNativeCodex } from "./tooling-native-codex.js";
 import { installedOrientation, needsOrientation, wireOrientation } from "./tooling-orientation.js";
 import { configureBacklogArtifacts, inspectBacklogArtifacts } from "./tooling-backlog.js";
 import { continuityJournalReady, installedCodexContinuity, needsCodexContinuity, wireCodexContinuity } from "./tooling-continuity.js";
@@ -74,7 +75,11 @@ const configureStep = (project: string, input: BootstrapInput, resolved: Bootstr
         ? await configureMaks(project, input) : registered;
       if (!knowledge.ok) return knowledge;
       const continuity = needsCodexContinuity(input) ? await wireCodexContinuity(project, input.python) : knowledge;
-      return continuity.ok && needsOrientation(input) ? wireOrientation(project, input.python) : continuity;
+      if (!continuity.ok) return continuity;
+      const orientation=needsOrientation(input) ? await wireOrientation(project,input.python) : continuity;
+      if (!orientation.ok || !needsNativeCodex(input)) return orientation;
+      const native=await configureNativeCodex(project,input.python);
+      return native.ok && native.value ? orientation : native.ok ? setupFailure("The native Codex Workflows binding is not ready.") : native;
     });
     case "review": return configureReview(project, input);
     case "host-discovery": return stagedBindings(project, input).ok
@@ -137,6 +142,11 @@ const inspectServer = async (project: string, input: BootstrapInput, environment
   }
   if (needsOrientation(input) && !await installedOrientation(project,input.python)) {
     return missing("Wire the guidance-only Codex SessionStart hook, then review it through normal host hook trust.");
+  }
+  if (needsNativeCodex(input)) {
+    const native=await nativeCodexReady(project,input.python);
+    if (!native.ok) return native;
+    if (!native.value) return missing("Install the pinned Codex Workflows runtime and verify its read-only UPF binding.");
   }
   if (needsCodexContinuity(input) && !await continuityJournalReady(project, input.python)) {
     return fail("continuity-setup-needed", "Codex Continuity hooks are installed, but the project journal is not ready.",
