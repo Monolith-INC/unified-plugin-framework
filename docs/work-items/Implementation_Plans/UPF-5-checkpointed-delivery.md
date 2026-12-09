@@ -176,6 +176,28 @@ linked, the same Story moved Backlog → Ready and the stored evidence was
 read back. Replay left storage byte-identical. No implementation grant or
 In Progress state was issued.
 
+## Start slice: verify the specific Ready evidence before the native write
+
+Connect the read-only Story prerequisites to the existing scoped provider
+in `packages/cli/src/{project,story-readiness,local-tracker-reader}.ts`. Support
+a `--ready-digest` guard only alongside the explicitly approved existing
+Story ID. Recheck the stored Ready evidence and exact named artifacts before
+the same conditional transition. Keep the legacy UPF-4 path separate until
+the narrowed installed route is qualified.
+
+The installed `0.11.1-upf5.start` candidate (archive SHA-256
+`8fb6137160c2423f8f6511b3a322bb6c7768a5067704c9d8ee7ddfb63d3fce58`) used the
+same published Story, exact Ready evidence and native Codex Workflows
+0.5.26. The project key and issue branch were prepared in the fixture, and
+the pinned native installer was run separately. The stock orchestrator
+returned its start plan; the stock gateway fetched the named artifacts and
+read back the same UUID in In Progress after the scoped transition.
+Without approval, with a wrong evidence digest or ID, and upon replay, the
+gateway made no tracker writes. The successful operation changed only
+state and left the lasting binding read-only. This is fixture-assisted
+start evidence; it does not qualify automatic native setup, branch
+creation, lost-checkpoint recovery or closeout.
+
 ## Order of work
 
 1. **Define the durable handoff.** Reuse `packages/workflows/src/discovery-storyboard.ts` and the verified approval handoff in `packages/cli/src/question-command.ts`. Use the checkpoint contract and ADR-006 conventions to describe the portion after Discovery with typed transitions and explicit evidence. Define the canonical IDs, approval instances, pause/recovery results and native effects first. Use a shared record of references, not another Discovery graph, tracker, Continuity journal, or workflow execution engine. Test pause, stale evidence, retry, and crash/read-back behavior at the relevant write boundaries. (R5)

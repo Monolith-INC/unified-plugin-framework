@@ -63,3 +63,38 @@ test('Readiness blocks missing specs, foreign Tasks, uncovered requirements, and
   assert.equal(run({...original,files:[{path:'../foreign',action:'modify'}]}).ok,false);
   assert.equal(readFileSync(store,'utf8'),before);
 });
+
+test('the scoped Start provider requires the exact live Ready evidence and does not replay a transition',async(t)=>{
+  const {run,original,store}=fixture(t);
+  const root=join(store,'../..');
+  const {Client}=await import('@modelcontextprotocol/sdk/client/index.js');
+  const {StdioClientTransport}=await import('@modelcontextprotocol/sdk/client/stdio.js');
+  const connect=async(digest)=>{
+    const client=new Client({name:'upf-ready-start-test',version:'1.0.0'});
+    await client.connect(new StdioClientTransport({command:process.execPath,args:[cli,'project','serve-local-tracker-reads','--project',root,
+      '--approved-start',original.id,'--ready-digest',digest],stderr:'pipe'}));
+    t.after(()=>client.close());
+    return client;
+  };
+  const preview=run(original).value;
+  assert.equal(run(original,preview.approvalDigest).value.kind,'story-ready-confirmed');
+  const ready=readFileSync(store,'utf8');
+  const transition=(client,ref=original.id)=>client.callTool({name:'transition_work_item',arguments:{ref,state:'in_progress'}});
+  const wrong=await connect('sha256:'+'a'.repeat(64));
+  assert.equal((await transition(wrong)).isError,true);
+  const correct=await connect(preview.approvalDigest);
+  assert.equal((await transition(correct,'known-task')).isError,true);
+  const changed=JSON.parse(ready);
+  changed[0].artifacts.find(({kind})=>kind==='tech-spec').content='Changed after approval.';
+  writeFileSync(store,JSON.stringify(changed));
+  assert.equal((await transition(correct)).isError,true);
+  assert.equal(readFileSync(store,'utf8'),JSON.stringify(changed));
+  writeFileSync(store,ready);
+  const started=await transition(correct);
+  assert.equal(started.isError,false);
+  assert.equal(JSON.parse(started.content[0].text).id,original.id);
+  assert.equal(JSON.parse(started.content[0].text).state,'in_progress');
+  const after=readFileSync(store,'utf8');
+  assert.equal((await transition(correct)).isError,true);
+  assert.equal(readFileSync(store,'utf8'),after);
+});

@@ -4,6 +4,7 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { fail, nodeProjectIO, object, parseSettings, text, type Artifact, type WorkItem } from "@agent-plugins/project";
+import { recheckStoryReadyForStart } from "./story-readiness.js";
 import { parseSkillFrontmatter } from "./host-specs.js";
 
 const tools = ["get_work_item", "list_children", "list_artifacts"] as const;
@@ -37,7 +38,7 @@ const ticketKeys = async (project: string, artifactsPath: string) => {
     ? [{ id: doc.provider_id, key: doc.key }] : []);
 };
 
-const dispatch = async (project: string, name: string, args: Readonly<Record<string, unknown>>, approvedId?: string) => {
+const dispatch = async (project: string, name: string, args: Readonly<Record<string, unknown>>, approvedId?: string, readyDigest?: string) => {
   const starting = name === startTool.name && approvedId !== undefined && args.state === "in_progress";
   if (!text(args.ref) || (args.kind != null && !text(args.kind))) {
     return reply({ code: "invalid_request", message: "Supply an existing tracker reference." }, true);
@@ -74,6 +75,8 @@ const dispatch = async (project: string, name: string, args: Readonly<Record<str
     if (!("id" in result.value) || result.value.id !== approvedId) {
       return reply({ code: "approval_required", message: "Only the approved ticket can be started." }, true);
     }
+    const ready = readyDigest === undefined ? undefined : await recheckStoryReadyForStart(project, approvedId, readyDigest);
+    if (ready?.ok === false) return reply({ ...ready.error, code: "readiness_not_verified" }, true);
     const started = await io.local({ operation: "transition_work_item", ref: approvedId, state: "in_progress", expectedState: "ready" })();
     return started.ok && "id" in started.value
       ? reply(item(started.value))
@@ -88,11 +91,11 @@ const dispatch = async (project: string, name: string, args: Readonly<Record<str
       .filter((row) => args.kind == null || args.kind === row.kind));
 };
 
-export const serveLocalTrackerReads = async (project: string, approvedId?: string): Promise<number> => {
+export const serveLocalTrackerReads = async (project: string, approvedId?: string, readyDigest?: string): Promise<number> => {
   const server = new Server({ name: "upf-local-tracker", version: "1.0.0" }, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: approvedId === undefined ? toolList : [...toolList, startTool] }));
   server.setRequestHandler(CallToolRequestSchema, ({ params }) =>
-    dispatch(project, params.name, params.arguments ?? {}, approvedId).catch((error: unknown) =>
+    dispatch(project, params.name, params.arguments ?? {}, approvedId, readyDigest).catch((error: unknown) =>
       reply({ code: "provider_error", message: error instanceof Error ? error.message : "UPF tracker read failed." }, true)));
   await server.connect(new StdioServerTransport());
   return 0;
