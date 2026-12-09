@@ -51,7 +51,10 @@ export const applyLocal = (items: readonly LocalItem[], request: Request, freshI
       : badParent();
     case "update_work_item": return withItem(items, request.ref, (item) => parentValid(items, item.id, request.changes.parent ?? item.parent)
       ? replace(items, { ...item, ...request.changes }) : badParent());
-    case "transition_work_item": return withItem(items, request.ref, (item) => replace(items, { ...item, state: request.state }));
+    case "transition_work_item": return withItem(items, request.ref, (item) =>
+      request.expectedState === undefined || item.state === request.expectedState
+        ? replace(items, { ...item, state: request.state })
+        : fail("state-conflict", "The ticket is no longer ready to start.", "Read its current state before requesting another transition."));
     case "publish_artifact": return withItem(items, request.ref, (item) => publish(items, item, request.artifact));
   }
 };

@@ -69,7 +69,7 @@ export type Request =
   | { readonly operation: "search_work_items"; readonly query: string; readonly cursor?: string }
   | { readonly operation: "create_work_item"; readonly kind: Kind; readonly title: string; readonly description: string; readonly parent?: string }
   | { readonly operation: "update_work_item"; readonly ref: string; readonly changes: Readonly<Partial<Pick<WorkItem, "title" | "description" | "parent">>> }
-  | { readonly operation: "transition_work_item"; readonly ref: string; readonly state: State }
+  | { readonly operation: "transition_work_item"; readonly ref: string; readonly state: State; readonly expectedState?: State }
   | { readonly operation: "publish_artifact"; readonly ref: string; readonly artifact: Artifact };
 
 export const isKind = (value: unknown): value is Kind => KINDS.some((kind) => kind === value);
@@ -95,7 +95,8 @@ const requestValid = (value: JsonObject): boolean => {
     case "search_work_items": return typeof value.query === "string";
     case "create_work_item": return isKind(value.kind) && text(value.title) && typeof value.description === "string" && (value.parent === undefined || text(value.parent));
     case "update_work_item": return text(value.ref) && changesValid(value.changes);
-    case "transition_work_item": return text(value.ref) && isState(value.state);
+    case "transition_work_item": return text(value.ref) && isState(value.state)
+      && (value.expectedState === undefined || isState(value.expectedState));
     case "publish_artifact": return text(value.ref) && isArtifact(value.artifact);
     default: return false;
   }

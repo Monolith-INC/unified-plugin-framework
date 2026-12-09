@@ -8,6 +8,12 @@ description: Execute or resume approved story/task work, verify focused changes 
 
 Use the project's selected language, document paths, coding rules, branch policy, review depth and permissions. Reuse established capabilities; the readiness steps below apply when a required capability is missing, not as a repeated setup interview.
 
+## Start a ready ticket in a project configured for Codex Workflows
+
+Use `project-operations` to identify the existing ticket, its stable local ID, and its linked requirements. Check that Codex Workflows can resolve the same item through the configured UPF tracker provider. Ask for explicit implementation approval for that ticket before allowing any tracker or branch change.
+
+After approval, use Codex Workflows’ native `start-ticket` orchestrator tool with the existing ticket ID. The configured UPF provider can authorize that one Ready → In Progress transition with `--approved-start <local-id>`. Use this option only for the approved ticket. Follow the native skill’s branch and specification checks, then report the state read back from UPF. If the native tool or requirements are unavailable, or if the tracker identity differs, stop with the failed prerequisite.
+
 {{readiness}}
 
 ## Establish the authorized scope

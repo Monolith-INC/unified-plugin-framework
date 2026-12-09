@@ -9,7 +9,7 @@ import { isHostName } from "./host-names.js";
 import { readLastInstallLog } from "./install-log.js";
 import { handoffReady, handoffStateRoot, isTaskKind, manageHandoffs, type HandoffAction } from "./tooling-handoffs.js";
 
-const USAGE = "agent-plugin project describe | serve-local-tracker-reads | status | skill-source <codex|claude> <absolute SKILL.md path> | handoffs | request --input <request.json> | setup --input <answers.json> [--resume <request.json>] [--project <directory>]";
+const USAGE = "agent-plugin project describe | serve-local-tracker-reads [--approved-start <local-id>] | status | skill-source <codex|claude> <absolute SKILL.md path> | handoffs | request --input <request.json> | setup --input <answers.json> [--resume <request.json>] [--project <directory>]";
 const option = (args: readonly string[], name: string): string | undefined => args[args.indexOf(name) + 1];
 const argument = (args: readonly string[], name: string): string | undefined => args.includes(name) ? option(args, name) : undefined;
 
@@ -51,8 +51,9 @@ const setupCommand = (root: string, args: readonly string[], runtime: ProjectIO,
     .then(([answers, request]) => setupResult(answers, request, runtime, io));
 
 const validArgs = (args: readonly string[]): boolean => args.slice(1).length % 2 === 0
-  && args.slice(1).every((entry, index) => index % 2 === 0 ? ["--input", "--resume", "--project"].includes(entry) : entry !== "" && !entry.startsWith("--"))
+  && args.slice(1).every((entry, index) => index % 2 === 0 ? ["--input", "--resume", "--project", "--approved-start"].includes(entry) : entry !== "" && !entry.startsWith("--"))
   && new Set(args.slice(1).filter((_, index) => index % 2 === 0)).size === args.slice(1).length / 2
+  && (args[0] === "serve-local-tracker-reads" || !args.includes("--approved-start"))
   && (args[0] === "setup" || !args.includes("--resume")) && (args[0] !== "describe" || !args.includes("--input"));
 
 export const runProject = (args: readonly string[], io: CliIo): Promise<number> => args[0] === "bootstrap" ? runTooling(args.slice(1), io)
@@ -90,7 +91,7 @@ const runAction = (args: readonly string[], io: CliIo): Promise<number> => {
   const root = resolve(io.cwd(), argument(args, "--project") ?? ".");
   const runtime = nodeProjectIO(root);
   switch (args[0]) {
-    case "serve-local-tracker-reads": return serveLocalTrackerReads(root);
+    case "serve-local-tracker-reads": return serveLocalTrackerReads(root, argument(args, "--approved-start"));
     case "describe": return operate(runtime, null)().then((reply) => respond(io, reply));
     case "status": return readLastInstallLog(root).then((log) => {
       io.out(JSON.stringify({ ok: true, value: { log } }, null, 2)); // fp-allow: no-void-return -- CLI output boundary
