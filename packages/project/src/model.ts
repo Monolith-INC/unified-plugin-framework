@@ -3,6 +3,7 @@ export interface Failure {
   readonly code: string;
   readonly message: string;
   readonly recovery: string;
+  readonly details?: unknown;
 }
 
 export type Result<A> = { readonly ok: true; readonly value: A } | { readonly ok: false; readonly error: Failure };
@@ -10,7 +11,7 @@ export type Task<A> = () => Promise<Result<A>>;
 export type JsonObject = Readonly<Record<string, unknown>>;
 
 export const ok = <A>(value: A): Result<A> => ({ ok: true, value });
-export const fail = (code: string, message: string, recovery: string): Result<never> => ({ ok: false, error: { code, message, recovery } });
+export const fail = (code: string, message: string, recovery: string, details?: unknown): Result<never> => ({ ok: false, error: { code, message, recovery, ...(details === undefined ? {} : { details }) } });
 export const flatMap = <A, B>(result: Result<A>, next: (value: A) => Result<B>): Result<B> => {
   switch (result.ok) {
     case true: return next(result.value);
@@ -64,12 +65,46 @@ export interface OperationReplies {
 }
 export const page = <A>(items: readonly A[]): Page<A> => ({ items, hasMore: false, cursor: null });
 
-export type Request =
+export type ReadyGuard = {
+  readonly receipt: Artifact;
+  readonly artifacts: readonly Artifact[];
+  readonly taskIds: readonly string[];
+  readonly title: string;
+  readonly parent: string;
+  readonly descriptionRevision: string;
+  readonly branch?: string;
+};
+export const READY_CHECKPOINT_KIND = "upf-ready-checkpoint";
+export const START_CHECKPOINT_KIND = "upf-start-checkpoint";
+export const isTicketKey = (value:unknown):value is string => typeof value==="string" && /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/u.test(value);
+export const readyCheckpointKey = (artifact:Artifact|undefined):string|undefined => {
+  if (artifact?.kind!==READY_CHECKPOINT_KIND) return undefined;
+  const parsed=parseJson(artifact.content);
+  return parsed.ok && object(parsed.value) && isTicketKey(parsed.value.key) ? parsed.value.key : undefined;
+};
+
+
+export type CheckpointTransition = {
+  readonly operation:"commit_checkpoint";
+  readonly ref:string;
+  readonly from:State;
+  readonly to:"ready"|"done";
+  readonly checkpoint:Artifact;
+  readonly evidence:readonly Artifact[];
+  readonly activeKind?:string;
+  readonly activeRevision?:string;
+  readonly childIds?:readonly string[];
+  readonly title?:string;
+  readonly parent?:string;
+  readonly descriptionRevision?:string;
+};
+
+export type Request = CheckpointTransition
   | { readonly operation: "get_work_item" | "list_children" | "list_artifacts"; readonly ref: string; readonly cursor?: string }
   | { readonly operation: "search_work_items"; readonly query: string; readonly cursor?: string }
-  | { readonly operation: "create_work_item"; readonly kind: Kind; readonly title: string; readonly description: string; readonly parent?: string }
+  | { readonly operation: "create_work_item"; readonly kind: Kind; readonly title: string; readonly description: string; readonly parent?: string; readonly requestKey?: string }
   | { readonly operation: "update_work_item"; readonly ref: string; readonly changes: Readonly<Partial<Pick<WorkItem, "title" | "description" | "parent">>> }
-  | { readonly operation: "transition_work_item"; readonly ref: string; readonly state: State; readonly expectedState?: State }
+  | { readonly operation: "transition_work_item"; readonly ref: string; readonly state: State; readonly expectedState?: State; readonly expectedReady?: ReadyGuard }
   | { readonly operation: "publish_artifact"; readonly ref: string; readonly artifact: Artifact };
 
 export const isKind = (value: unknown): value is Kind => KINDS.some((kind) => kind === value);
@@ -89,15 +124,24 @@ const changesValid = (value: unknown): boolean => object(value) && Object.keys(v
   && Object.entries(value).every(([key, entry]) => ["title", "description", "parent"].includes(key) && typeof entry === "string")
   && (value.title === undefined || text(value.title));
 
+const readyGuard = (value: unknown): value is ReadyGuard => object(value)
+  && isArtifact(value.receipt) && value.receipt.kind === READY_CHECKPOINT_KIND
+  && Array.isArray(value.artifacts) && value.artifacts.length > 0 && value.artifacts.every(isArtifact)
+  && Array.isArray(value.taskIds) && value.taskIds.length > 0 && value.taskIds.every(text)
+  && text(value.title) && typeof value.parent === "string" && text(value.descriptionRevision)
+  && (value.branch === undefined || text(value.branch));
+
 const requestValid = (value: JsonObject): boolean => {
   switch (value.operation) {
     case "get_work_item": case "list_children": case "list_artifacts": return text(value.ref);
     case "search_work_items": return typeof value.query === "string";
-    case "create_work_item": return isKind(value.kind) && text(value.title) && typeof value.description === "string" && (value.parent === undefined || text(value.parent));
+    case "create_work_item": return isKind(value.kind) && text(value.title) && typeof value.description === "string" && (value.parent === undefined || text(value.parent))
+      && (value.requestKey === undefined || typeof value.requestKey === "string" && /^[a-f0-9]{64}$/u.test(value.requestKey));
     case "update_work_item": return text(value.ref) && changesValid(value.changes);
     case "transition_work_item": return text(value.ref) && isState(value.state)
-      && (value.expectedState === undefined || isState(value.expectedState));
-    case "publish_artifact": return text(value.ref) && isArtifact(value.artifact);
+      && (value.expectedState === undefined || isState(value.expectedState))
+      && (value.expectedReady === undefined || value.expectedState === "ready" && value.state === "in_progress" && readyGuard(value.expectedReady));
+    case "publish_artifact": return text(value.ref) && isArtifact(value.artifact) && ![READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND].includes(value.artifact.kind);
     default: return false;
   }
 };
@@ -108,7 +152,7 @@ export const parseRequest = (value: unknown): Result<Request> => object(value) &
   : fail("invalid-request", "The operation or its arguments are invalid.", "Use project-operations for the operation inputs and correct the request.");
 
 export const isWrite = ({ operation }: Request): boolean =>
-  ["create_work_item", "update_work_item", "transition_work_item", "publish_artifact"].includes(operation);
+  ["create_work_item", "update_work_item", "transition_work_item", "publish_artifact", "commit_checkpoint"].includes(operation);
 
 /** Right-hand fields win; plain object patches form a monoid under shallow override. */
 export const objectPatches = Object.freeze({

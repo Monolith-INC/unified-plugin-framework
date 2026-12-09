@@ -10,6 +10,8 @@
 
 > **Decision:** Every workflow's contract is a TypeScript type of its operations, and every adapter is a frozen object implementing the generic `WorkflowAdapter<Operation>` interface, so the compiler rejects an adapter that leaves any contract operation unfulfilled.
 
+> [ADR-009](ADR-009-checkpointed-native-delivery.md) supersedes the transparent substitution assumption for checkpointed native delivery. The typed adapter boundary remains in force; native workflow ownership and replacement qualification are explicit.
+
 ## 1. Context
 
 Unified Plugin Framework offers workflows (code review, Discovery, project tracking) built on outside plugins it onboards as dependencies. Each workflow keeps a stable contract with users and agents, and maps that contract onto whichever plugin currently does the work. Replacing a plugin must not change the contract.

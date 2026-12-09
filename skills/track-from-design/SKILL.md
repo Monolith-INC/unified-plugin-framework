@@ -12,11 +12,41 @@ Start from the approved design or an existing approved work item. If approval is
 
 ## Generate drafts from an approved design
 
-Use Discovery to verify the current design before handing it to the toolkit. Call `upf_discovery_entry` with the project, `operation: "next"` and the design's saved session ID, without an event. If only a linked work-item reference is available, use `operation: "entry"` with that reference. The installed CLI fallback is `node .upf-tools/bin/agent-plugin question route <json>` with the same request. If the session or linked reference is unknown, ask for it.
+Use Discovery to verify the current design before handing it to the toolkit. Call `upf_discovery_entry` with the project, `operation: "next"` and the design's saved session ID, without an event. If only a linked work-item reference is available, use `operation: "entry"` with that reference. For the installed CLI fallback, run `node .upf-tools/bin/agent-plugin question route <json>` from the project root and omit the `project` field. If you supply `project` to either entry point, use the absolute project root (for example, the output of `pwd -P`), not `.` or another relative path. If the session or linked reference is unknown, ask for it.
+
+```sh
+node .upf-tools/bin/agent-plugin question route '{"operation":"next","session":"<saved session ID>"}'
+```
 
 Continue only when the response contains a `prepare-work-item-preview` handoff for the requested design. If the user supplied a file, first read its current receipt with Discovery's `operation: "design"` and verify that its revision matches the handoff revision and its designPath matches the handoff title. Follow the returned handoff instruction with its verified content and revision. If the design changed, approval is pending, or the response has no matching handoff, follow Discovery's review or recovery in this chat and wait for fresh approval before generating drafts.
 
-Stop here for user review. Continue with the existing-item planning workflow below only when the user separately requests that work.
+Treat the result as a raw generator draft. Apply the generator’s raw-draft checks here; use the canonical enriched body and its checks only in `enrich-work-item`. Preserve the structural headings required by the installed raw contract (for Agile Backlog Toolkit 0.12.1, `## Requisitos` and `## Critérios de Aceite`) even when the body prose is in another language. Do not translate these validation keys.
+
+### Plan an unpublished hierarchy
+
+Before handing local children to native drafting, save the proposed hierarchy as a local JSON file under the accepted artifacts folder. Use the `approval.session`, `approval.instance`, and `revision` from the verified handoff. Each item has a stable `ref` such as `draft:task-totals`, a `kind` (`epic`, `feature`, `story`, or `task`), a `title`, and a `parent` referring to the immediate draft parent. Use `null` for a root permitted by project policy; do not use it to bypass native prerequisites.
+
+```json
+{
+  "session": "<saved session ID>",
+  "instance": "<saved approval instance>",
+  "revision": "sha256:<approved design revision>",
+  "items": [
+    {"ref":"draft:daybook","kind":"epic","title":"Improve visibility of Daybook task activity","parent":null},
+    {"ref":"draft:task-totals","kind":"feature","title":"Show active and completed Daybook task totals","parent":"draft:daybook"}
+  ]
+}
+```
+
+Run `node .upf-tools/bin/agent-plugin project draft-tree --input <proposal.json>` from the project root. Continue only on `value.kind: "draft-tree-checked"`. This checks draft references and kinds against the current approval. It does not check native document rules, approve publication, or turn a provisional reference into a tracker ID.
+
+For a user-approved **local draft only**, UPF provides the original generator's Phase 0/1 parent context. Match the checked parent to one existing local Markdown draft under the accepted artifacts folder: verify its exact title and work-item kind and ensure it has no published provider ID. Read the draft’s body, links and acceptance criteria for the native generator, and explicitly label its typed reference as provisional. If the artifact cannot be identified uniquely or disagrees with the checked parent, stop. Use the existing generator’s spec blueprint, raw draft body and native checks; the only substitution is reading the checked local parent instead of looking it up at a provider. A date or other native-approved non-provider filename prefix is not a provider ID. Keep the draft reference, parent artifact link and approved design revision in the spec as provenance, not in `provider_id` or `parent_id`.
+
+If a hard native check still requires a provider ID, report the blocker and keep the proposal unpublished. At separate, authorized publication, use real IDs and check the hierarchy again. Do not send a draft reference to provider lookups or publish a placeholder to proceed.
+
+Stop here for user review. Before publishing to the UPF local tracker, include a `files` object in the proposal keyed by each draft ref, with project-relative `draft` and `spec` Markdown paths. Run `project draft-publication --input <proposal.json>` for a read-only preview; it reruns the native draft checks. Show the exact proposal and destination and ask for separate publication approval. Only then repeat the command with `--approve-digest <preview approvalDigest>`. This creates parents first and independently reads back each real parent and its spec. Preserve the same session and draft refs when recovering; do not change a key to bypass a conflict. Publication leaves items in Backlog, not Ready. Link the accepted `requirements`, `implementation-plan` and `tech-spec` revisions to the same Story. List each stable requirement ID followed by a colon in the requirements document, and map every ID to its published child Task in the Ready request. Include the exact Story ID, its agreed canonical branch key, the named artifact revisions, and the project-relative file inventory. Preview with `project story-readiness --input <ready.json>`; after the Ready prerequisites are approved, repeat with its `--approve-digest`. Read back the exact Story in Ready. This is not approval to start implementation. The keyed create path is qualified for UPF's local tracker only.
+
+Continue with the existing-item planning workflow below only when the user separately requests that work.
 
 ## Plan an existing work item
 

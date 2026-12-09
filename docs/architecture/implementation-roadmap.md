@@ -4,7 +4,11 @@
 
 ## Delivery model
 
-One ticket at a time, against the existing Unified Plugin Framework Linear project (P-AGE-6), following `AGENTS.md`. The IMP IDs below are specification identifiers, not created Linear tickets. Re-read current issues and the current branch before assigning new work. Keep new work under the existing project and do not duplicate AGE-196. Each item must identify source files, tests, acceptance criteria and a linked PR. Preserve the current branch/PR and session if work is already in progress.
+One ticket at a time in the UPF local tracker, following `AGENTS.md`. The Linear project P-AGE-6 and the IMP identifiers below retain the historical plans and evidence; they are not the active tracker or new tickets. Check the current ticket, branch, and PR before starting work. Each delivery needs requirements, verification, and linked delivery evidence.
+
+## Current delivery: checkpointed native workflow
+
+[UPF-5](../work-items/Tickets/Ready/UPF-5-checkpointed-delivery.md) carries one request from native bootstrap through approval, drafting, same-ticket start, verified implementation, review, delivery, and read-back of closeout. [ADR-009](../adr/ADR-009-checkpointed-native-delivery.md) and the [main-session checkpoints](delivery-checkpoints.md) record the accepted direction; the [one-ticket implementation plan](../work-items/Implementation_Plans/UPF-5-checkpointed-delivery.md) sequences the work. These are not released capability claims. v0.11.0 is the baseline for the DAY-001 findings, not proof of end-to-end qualification.
 
 ## M1 — Architecture fitness (P0, GAP-001/003)
 
@@ -64,7 +68,7 @@ Do not modify vendor payload commit policy. The included static baseline invento
 
 ## M6 — Integration and release
 
-Run existing full checks in a clean clone as prescribed by `AGENTS.md`, plus new fitness, drift and release qualification. Do not run the installer against the UPF source checkout. Generate the verification report, confirm the release scope, review and deliver each ticket through the protected main branch. Close out ticket state via existing ticket-flow helper; do not create or close tickets solely from this document.
+Run existing full checks in the primary checkout or a source export without Git metadata, as prescribed by `AGENTS.md`, plus new fitness, drift and release qualification. Use the designated existing fixture for install, upgrade and end-to-end checks. Do not run the installer against the UPF source checkout. Generate the verification report, confirm the release scope, review and deliver each ticket through the protected main branch. Close out ticket state via existing ticket-flow helper; do not create or close tickets solely from this document.
 
 ## Milestone dependencies and preliminary effort
 

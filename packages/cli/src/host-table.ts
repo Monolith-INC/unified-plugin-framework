@@ -164,17 +164,20 @@ def registration(content, requested):
     return choose((content.rstrip('\r\n') + newline * 2 + section + newline,), expected)
 
 try:
-    native = feature(original, 'default_mode_request_user_input')
+    native = feature(original, 'default_mode_request_user_input') if request.get('questions', True) else original
     requested = request.get('discovery')
     content = native if requested is None else registration(feature(native, requested['feature']), requested)
+    for server in request.get('servers', []):
+        content = registration(content, server)
     print(json.dumps({'kind': 'existing' if original == content else 'change', 'content': content}))
 except (ValueError, TypeError, AttributeError, StopIteration):
     print(json.dumps({'kind': 'invalid'}))
 `;
 
+export type CodexServer = { readonly name: string; readonly command: string; readonly args: readonly string[] };
 type ConfigPlan = { readonly kind: "existing" | "change"; readonly content: string };
 const configFailure = (): Result<never> => fail("invalid-codex-config", "The Codex configuration cannot be safely updated.", "Preserve the file and resolve its TOML or path before rerunning setup.");
-const planConfig = (python: string, project: string, existing: string | null, discovery: HostContext["discoveryRegistration"]): Promise<Result<ConfigPlan>> => new Promise((resolve) => {
+const planConfig = (python: string, project: string, existing: string | null, discovery: HostContext["discoveryRegistration"], servers:readonly CodexServer[]=[], questions=true): Promise<Result<ConfigPlan>> => new Promise((resolve) => {
   const child = execFile(python, ["-I", "-c", TOML_PLAN], { cwd: project, timeout: 30000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
     try {
       const value: unknown = error === null ? JSON.parse(stdout) : null;
@@ -184,7 +187,7 @@ const planConfig = (python: string, project: string, existing: string | null, di
     } catch { resolve(configFailure()); }
   });
   child.stdin?.on("error", () => resolve(configFailure()));
-  child.stdin?.end(JSON.stringify({ existing, discovery }));
+  child.stdin?.end(JSON.stringify({ existing, discovery, servers, questions }));
 });
 const configPlan = async (context: HostContext): Promise<Result<{ readonly previous: string | null; readonly plan: ConfigPlan }>> => {
   const path = join(context.project, CODEX_CONFIG_FILE);
@@ -203,6 +206,22 @@ const ensureCodexConfig = async (context: HostContext): Promise<Result<string>> 
   const dir = await directory(context.project, dirname(path));
   if (!dir.ok) return dir;
   return writeText(context.project, path, result.value.plan.content, result.value.previous, context.python, true);
+};
+
+/** Inspect or register exact project MCP entries without replacing existing TOML. */
+export const setupCodexServers = async (project:string, python:string, servers:readonly CodexServer[], apply:boolean):Promise<Result<boolean>> => {
+  const path=join(project,CODEX_CONFIG_FILE);
+  if (!await safePath(project,path)) return configFailure();
+  const raw=await readConfinedText(project,path,python);
+  if (!raw.ok) return configFailure();
+  const plan=await planConfig(python,project,raw.value,undefined,servers,false);
+  if (!plan.ok) return plan;
+  if (plan.value.kind==="existing") return ok(true);
+  if (!apply) return ok(false);
+  const folder=await directory(project,dirname(path));
+  if (!folder.ok) return folder;
+  const saved=await writeText(project,path,plan.value.content,raw.value,python,true);
+  return saved.ok ? ok(true) : saved;
 };
 
 const CODEX = Object.freeze<HostTooling>({

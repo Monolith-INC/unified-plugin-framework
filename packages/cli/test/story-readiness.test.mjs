@@ -1,0 +1,135 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { execFileSync, spawnSync } from 'node:child_process';
+import test from 'node:test';
+import { cli } from './discovery-test-project.mjs';
+
+const revision=(content)=>'sha256:'+createHash('sha256').update(content).digest('hex');
+const fixture=(t)=>{
+  const root=mkdtempSync(join(tmpdir(),'upf-ready-'));
+  t.after(()=>rmSync(root,{force:true,recursive:true}));
+  const artifacts=Object.entries({'requirements':'SCOPE-1: Show totals.\nSCOPE-2: Keep filtering.','implementation-plan':'Run focused tests.','tech-spec':'Use current list data.'})
+    .map(([kind,content])=>({kind,content,title:kind,revision:revision(content)}));
+  const story={id:'existing-story',kind:'user_story',state:'backlog',parent:'',title:'Show totals',description:'Verified design',url:'',artifacts};
+  const task={id:'known-task',kind:'task',state:'backlog',parent:story.id,title:'Cover counts',description:'Test',url:'',artifacts:[]};
+  const dir=join(root,'.unified-plugin-framework');
+  mkdirSync(dir);
+  const store=join(dir,'items.json');
+  writeFileSync(store,JSON.stringify([story,task]));
+  writeFileSync(join(root,'.unified-plugin-framework.json'),JSON.stringify({schemaVersion:1,language:'en',artifactsPath:'docs',tracker:{adapter:'local',values:{}}}));
+  const original={id:story.id,key:'0005',artifacts:Object.fromEntries(artifacts.map(({kind,revision})=>[kind,revision])),
+    files:[{path:'lib/counts.ts',action:'create'}],coverage:[{requirement:'SCOPE-1',task:task.id},{requirement:'SCOPE-2',task:task.id}]};
+  const run=(raw,approval)=>{
+    const file=join(root,'ready.json');
+    writeFileSync(file,JSON.stringify(raw));
+    const call=spawnSync(process.execPath,[cli,'project','story-readiness','--input',file,
+      ...(approval===undefined?[]:['--approve-digest',approval])],{cwd:root,encoding:'utf8'});
+    const output=JSON.parse(call.stdout);
+    assert.equal(call.status,output.ok?0:1);
+    return output;
+  };
+  return {run,original,store};
+};
+
+test('Ready confirms the same approved Story, retains evidence and replays without creating work',(t)=>{
+  const {run,original,store}=fixture(t);
+  const before=readFileSync(store,'utf8');
+  const preview=run(original).value;
+  assert.equal(preview.kind,'story-ready-preview');
+  assert.equal(preview.state,'backlog');
+  assert.equal(run(original,'wrong-digest').ok,false);
+  assert.equal(readFileSync(store,'utf8'),before);
+  const ready=run(original,preview.approvalDigest);
+  assert.equal(ready.value.kind,'story-ready-confirmed');
+  assert.equal(ready.value.id,original.id);
+  const bytes=readFileSync(store,'utf8');
+  const items=JSON.parse(bytes);
+  assert.equal(items.length,2);
+  assert.equal(items[0].state,'ready');
+  assert.equal(items[0].artifacts.at(-1).kind,'upf-ready-checkpoint');
+  assert.deepEqual(run(original,preview.approvalDigest),ready);
+  assert.equal(readFileSync(store,'utf8'),bytes);
+});
+
+test('Readiness blocks missing specs, foreign Tasks, uncovered requirements, and escaping inventory',(t)=>{
+  const {run,original,store}=fixture(t);
+  const before=readFileSync(store,'utf8');
+  assert.equal(run({...original,artifacts:{...original.artifacts,'tech-spec':revision('wrong')}}).ok,false);
+  assert.equal(run({...original,coverage:[{requirement:'SCOPE-1',task:'foreign'}]}).ok,false);
+  assert.equal(run({...original,coverage:original.coverage.slice(0,1)}).ok,false);
+  assert.equal(run({...original,files:[{path:'../foreign',action:'modify'}]}).ok,false);
+  assert.equal(readFileSync(store,'utf8'),before);
+});
+
+test('the scoped Start provider requires the exact live Ready evidence and does not replay a transition',async(t)=>{
+  const {run,original,store}=fixture(t);
+  const root=join(store,'../..');
+  const branch='user-story/0005-readiness';
+  execFileSync('git',['init','-q','-b',branch],{cwd:root});
+  const {Client}=await import('@modelcontextprotocol/sdk/client/index.js');
+  const {StdioClientTransport}=await import('@modelcontextprotocol/sdk/client/stdio.js');
+  const connect=async(digest,expected=branch)=>{
+    const client=new Client({name:'upf-ready-start-test',version:'1.0.0'});
+    await client.connect(new StdioClientTransport({command:process.execPath,args:[cli,'project','serve-local-tracker-reads','--project',root,
+      '--approved-start',original.id,'--ready-digest',digest,'--expected-branch',expected],stderr:'pipe'}));
+    t.after(()=>client.close());
+    return client;
+  };
+  const preview=run(original).value;
+  assert.equal(run(original,preview.approvalDigest).value.kind,'story-ready-confirmed');
+  const ready=readFileSync(store,'utf8');
+  const transition=(client,ref=original.id)=>client.callTool({name:'transition_work_item',arguments:{ref,state:'in_progress'}});
+  const wrong=await connect('sha256:'+'a'.repeat(64));
+  assert.equal((await transition(wrong)).isError,true);
+  const correct=await connect(preview.approvalDigest);
+  const alias=await correct.callTool({name:'get_work_item',arguments:{ref:'0005'}});
+  assert.equal(alias.isError,false);
+  assert.equal(JSON.parse(alias.content[0].text).id,original.id);
+  assert.equal(JSON.parse(alias.content[0].text).key,'0005');
+  assert.equal((await transition(correct,'known-task')).isError,true);
+  const changed=JSON.parse(ready);
+  changed[0].artifacts.find(({kind})=>kind==='tech-spec').content='Changed after approval.';
+  writeFileSync(store,JSON.stringify(changed));
+  assert.equal((await transition(correct)).isError,true);
+  assert.equal(readFileSync(store,'utf8'),JSON.stringify(changed));
+  writeFileSync(store,ready);
+  const newerContent='A revised, separately approved design explanation.';
+  const newerSpec={kind:'tech-spec',title:'Revised technical spec',content:newerContent,revision:revision(newerContent)};
+  const next=JSON.parse(ready);
+  next[0].artifacts.push(newerSpec);
+  writeFileSync(store,JSON.stringify(next));
+  const nextInputs={...original,artifacts:{...original.artifacts,'tech-spec':newerSpec.revision}};
+  const nextPreview=run(nextInputs).value;
+  assert.equal(run(nextInputs,nextPreview.approvalDigest).value.kind,'story-ready-confirmed');
+  const superseded=readFileSync(store,'utf8');
+  assert.equal(JSON.parse(superseded)[0].artifacts.filter((a)=>a.kind==='upf-ready-checkpoint').length,2);
+  assert.equal((await transition(correct)).isError,true);
+  assert.equal(readFileSync(store,'utf8'),superseded);
+  const mismatch=await connect(nextPreview.approvalDigest,'user-story/9999-other');
+  assert.equal((await transition(mismatch)).isError,true);
+  assert.equal(readFileSync(store,'utf8'),superseded);
+  const active=await connect(nextPreview.approvalDigest);
+  const started=await transition(active);
+  assert.equal(started.isError,false);
+  assert.equal(JSON.parse(started.content[0].text).id,original.id);
+  assert.equal(JSON.parse(started.content[0].text).state,'in_progress');
+  const after=readFileSync(store,'utf8');
+  // A fresh CLI receives no start response, only the previously approved identity and branch.
+  const recover=(approved=nextPreview.approvalDigest, scopedBranch=branch)=>{
+    const input=join(root,'recover-start.json');
+    writeFileSync(input,JSON.stringify({id:original.id,readyDigest:approved,branch:scopedBranch}));
+    return JSON.parse(spawnSync(process.execPath,[cli,'project','recover-story-start','--input',input],{cwd:root,encoding:'utf8'}).stdout);
+  };
+  assert.equal(recover().value.kind,'story-start-recovered');
+  assert.equal(recover(preview.approvalDigest).ok,false);
+  assert.equal(recover(nextPreview.approvalDigest,'user-story/9999-other').ok,false);
+  assert.equal((await transition(active)).isError,true);
+  assert.equal(readFileSync(store,'utf8'),after);
+  const withoutProof=JSON.parse(after);
+  withoutProof[0].artifacts=withoutProof[0].artifacts.filter((item)=>item.kind!=='upf-start-checkpoint');
+  writeFileSync(store,JSON.stringify(withoutProof));
+  assert.equal(recover().ok,false);
+});

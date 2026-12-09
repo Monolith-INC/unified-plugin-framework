@@ -88,11 +88,21 @@ const selectedSteps = (plan: AcceptedPlan, host: HostName): readonly ToolingStep
 export const bootstrapHosts = (ioFor: (host: HostName, patience?: number) => ToolingIO, apply: boolean, plan: AcceptedPlan,
   progress?: (host: HostName | undefined, step: ToolingStep) => void): Task<HostSetup> => async () => {
   const patient = (host: HostName): PatientIO => (patience) => ioFor(host, patience);
-  const project = await runPhase(patient(plan.hosts[0]), apply, TOOLING_STEPS.filter((step) => plan.steps.includes(step) && !HOST_STEPS.includes(step)), undefined, progress);
-  return ok(await plan.hosts.reduce<Promise<HostSetup>>((pending, host) => pending.then(async (setup) => {
-    const phase = await runPhase(patient(host), apply, selectedSteps(plan, host), host, progress);
-    return { ...setup, hosts: [...setup.hosts, { host, tooling: phase.report }], events: recoveryEvents.concat(setup.events, phase.events) };
-  }), Promise.resolve({ project: project.report, hosts: [], events: project.events })));
+  // Local Codex review can bind to the native read server only after the selected host provisions it.
+  const reviewHost=plan.hosts.includes("codex") && plan.steps.includes("review")
+    && plan.steps.includes("knowledge-server") && plan.workflows.includes("project-tracking")
+    && plan.workflows.includes("implementation") ? "codex" : undefined;
+  const projectSteps=TOOLING_STEPS.filter((step)=>plan.steps.includes(step) && !HOST_STEPS.includes(step)
+    && !(reviewHost!==undefined && step==="review"));
+  const project=await runPhase(patient(plan.hosts[0]),apply,projectSteps,undefined,progress);
+  const setup=await plan.hosts.reduce<Promise<HostSetup>>((pending,host)=>pending.then(async(current)=>{
+    const phase=await runPhase(patient(host),apply,selectedSteps(plan,host),host,progress);
+    return {...current,hosts:[...current.hosts,{host,tooling:phase.report}],events:recoveryEvents.concat(current.events,phase.events)};
+  }),Promise.resolve({project:project.report,hosts:[],events:project.events}));
+  if (reviewHost===undefined) return ok(setup);
+  const review=await runPhase(patient(reviewHost),apply,["review"],undefined,progress);
+  return ok({...setup,project:summarizeSteps([...setup.project.steps,...review.report.steps]),
+    events:recoveryEvents.concat(setup.events,review.events)});
 };
 
 export const pendingTasks = (report: ToolingReport): readonly TaskKind[] =>

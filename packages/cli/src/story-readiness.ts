@@ -1,0 +1,175 @@
+import { realpath } from "node:fs/promises";
+import { isAbsolute, relative, resolve, sep } from "node:path";
+import { sha256 } from "@agent-plugins/compiler";
+import { fail, flatMap, isArtifact, nodeProjectIO, object, ok, parseJson, parseSettings, text, isTicketKey, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, type ReadyGuard, type Artifact,
+  type ProjectIO, type Result } from "@agent-plugins/project";
+import { command } from "./tooling-process.js";
+import { safePath } from "./tooling-files.js";
+
+const needed = ["requirements","implementation-plan","tech-spec"] as const;
+type Need = (typeof needed)[number];
+type File = { readonly path:string; readonly action:"create"|"modify"|"delete" };
+type Link = { readonly requirement:string; readonly task:string };
+type Snapshot = {
+  readonly destination:string;
+  readonly id:string;
+  readonly key?:string;
+  readonly title:string;
+  readonly descriptionDigest:string;
+  readonly parent:string;
+  readonly artifacts:readonly Artifact[];
+  readonly files:readonly File[];
+  readonly coverage:readonly Link[];
+};
+const hash = (input: string): string => `sha256:${sha256(input)}`;
+const revision = (item: unknown): item is string => typeof item === "string" && /^sha256:[a-f0-9]{64}$/u.test(item);
+const linked = (value: unknown): value is Link => object(value) && typeof value.requirement === "string" && /^[A-Z][A-Z0-9-]+-[0-9]+$/u.test(value.requirement) && text(value.task);
+const file = (value: unknown): value is File => object(value) && text(value.path) && !isAbsolute(value.path)
+  && !value.path.split(/[\\/]/u).some((part)=>["..",".",".git"].includes(part)) && !/[\r\n\0]/u.test(value.path)
+  && (value.action==="create" || value.action==="modify" || value.action==="delete");
+
+const rejected = (message: string): Result<never> => fail("invalid-request",message,
+  "Reconcile the exact Story, requirements, native specifications, Task links and file inventory before requesting Ready approval.");
+const contained = (project:string,path:string):boolean => {
+  const fragment=relative(project,path);
+  return fragment!=="" && fragment!==".." && !fragment.startsWith(`..${sep}`) && !isAbsolute(fragment);
+};
+const select = (artifacts: readonly unknown[], kind: Need, expected: string): readonly Artifact[] =>
+  artifacts.filter((candidate): candidate is Artifact => isArtifact(candidate) && candidate.kind===kind
+    && candidate.revision===expected && hash(candidate.content)===expected);
+const proposal = async (io: ProjectIO, project:string, raw:unknown, recovering=false): Promise<Result<{ readonly snapshot:Snapshot;readonly state:"backlog"|"ready"|"in_progress";readonly activeRevision?:string }>> => {
+  if (!object(raw) || !text(raw.id) || (raw.key!==undefined && !isTicketKey(raw.key)) || !object(raw.artifacts) || !Array.isArray(raw.files) || raw.files.length===0
+    || !raw.files.every(file) || !Array.isArray(raw.coverage) || raw.coverage.length===0 || !raw.coverage.every(linked))
+    return rejected("Supply an exact Story ID, all three artifact revisions, file inventory and requirement-to-Task coverage.");
+  const {id,key,artifacts,coverage,files}=raw;
+  if (!needed.every((kind)=>revision(artifacts[kind]))) return rejected("The required named artifact revisions are missing or invalid.");
+  const settings=flatMap(await io.readSettings(),parseSettings);
+  if (!settings.ok) return settings;
+  if (settings.value.tracker.adapter!=="local") return rejected("The Ready transition is qualified only for UPF’s local tracker.");
+  const absolute=files.map(({path})=>resolve(project,path));
+  if (new Set(absolute).size!==files.length || !(await Promise.all(absolute.map(async (path)=>contained(project,path) && await safePath(project,path)))).every(Boolean))
+    return rejected("The file inventory is duplicated, linked, or outside the project.");
+  const found=await io.local({operation:"get_work_item",ref:id})();
+  const specs=await io.local({operation:"list_artifacts",ref:id})();
+  const tasks=await io.local({operation:"list_children",ref:id})();
+  if (!found.ok) return found;
+  if (!specs.ok) return specs;
+  if (!tasks.ok) return tasks;
+  const item=found.value;
+  if (!("id" in item) || item.id!==id || item.kind!=="user_story" || (item.state!=="backlog" && item.state!=="ready" && !(recovering && item.state==="in_progress")))
+    return rejected("The exact local item must be a Backlog or Ready Story.");
+  if (!("items" in specs.value) || !("items" in tasks.value) || specs.value.hasMore || tasks.value.hasMore)
+    return rejected("The Story’s artifacts and child Tasks could not be read completely.");
+  const available=specs.value.items;
+  const matches=needed.map((kind)=>select(available,kind,artifacts[kind] as string));
+  if (matches.some((match)=>match.length!==1)) return rejected("A named specification is missing, ambiguous or has a different content digest.");
+  const children=tasks.value.items;
+  if (children.length===0 || children.some((task)=>!("id" in task) || task.kind!=="task" || task.parent!==id
+    || !coverage.some((edge)=>edge.task===task.id)) || coverage.some((edge)=>!children.some((task)=>"id" in task && task.id===edge.task)))
+    return rejected("Coverage must use the exact Story’s child Tasks and include every child.");
+  const verified=matches.flat();
+  const requirements=verified.find((artifact)=>artifact.kind==="requirements")?.content ?? "";
+  const ids=requirements.split(/\r?\n/u).flatMap((line)=>/^\s*(?:[-*]\s+)?([A-Z][A-Z0-9-]+-[0-9]+)\s*:/u.exec(line)?.[1] ?? []);
+  if (ids.length===0 || new Set(ids).size!==ids.length || ids.some((req)=>!coverage.some((edge)=>edge.requirement===req))
+    || coverage.some((edge)=>!ids.includes(edge.requirement)))
+    return rejected("List each stable requirement ID followed by a colon, and map all those IDs to the verified Tasks.");
+  const active=available.filter((entry):entry is Artifact=>isArtifact(entry)&&entry.kind===READY_CHECKPOINT_KIND).at(-1);
+  return ok({snapshot:{destination:project,id,...(key===undefined?{}:{key}),title:item.title,descriptionDigest:hash(item.description),
+    parent:item.parent,artifacts:verified,files,coverage},state:item.state,
+    ...(active===undefined?{}:{activeRevision:active.revision})});
+};
+
+const readyArtifact = (snapshot:Snapshot, accepted:string): Artifact => ({
+  kind:READY_CHECKPOINT_KIND,title:"UPF Story Ready evidence",revision:accepted,
+  content:JSON.stringify({id:snapshot.id,...(snapshot.key===undefined?{}:{key:snapshot.key}),files:snapshot.files,coverage:snapshot.coverage,
+    artifacts:snapshot.artifacts.map(({kind,revision})=>({kind,revision}))}),
+});
+
+export const verifyStoryReadiness = async (project:string, raw:unknown, approved?:string):Promise<Result<unknown>> => {
+  const root=await realpath(project).catch(()=>undefined);
+  if (root===undefined) return rejected("The project is unavailable.");
+  const io=nodeProjectIO(root);
+  const checked=await proposal(io,root,raw);
+  if (!checked.ok) return checked;
+  const {snapshot,state}=checked.value;
+  const approvalDigest=hash(JSON.stringify(snapshot));
+  if (approved===undefined) return ok({kind:"story-ready-preview",id:snapshot.id,state,approvalDigest,files:snapshot.files,
+    artifacts:snapshot.artifacts.map(({kind,revision})=>({kind,revision})),coverage:snapshot.coverage});
+  if (approved!==approvalDigest) return rejected("Ready approval does not match this Story and exact prerequisites.");
+  const artifact=readyArtifact(snapshot,approved);
+  const written=await io.local({operation:"commit_checkpoint",ref:snapshot.id,from:state,to:"ready",checkpoint:artifact,
+    evidence:snapshot.artifacts,activeKind:READY_CHECKPOINT_KIND,
+    ...(checked.value.activeRevision===undefined?{}:{activeRevision:checked.value.activeRevision}),
+    childIds:[...new Set(snapshot.coverage.map(({task})=>task))],title:snapshot.title,parent:snapshot.parent,
+    descriptionRevision:snapshot.descriptionDigest})();
+  if (!written.ok) return written;
+  const read=await io.local({operation:"list_artifacts",ref:snapshot.id})();
+  if (!read.ok) return read;
+  const active="items" in read.value && !read.value.hasMore
+    ? read.value.items.filter((item)=>isArtifact(item)&&item.kind===READY_CHECKPOINT_KIND).at(-1) : undefined;
+  if (!isArtifact(active) || active.revision!==artifact.revision || active.content!==artifact.content)
+    return rejected("The Ready evidence did not survive as the current receipt on read-back.");
+  const actual=await io.local({operation:"get_work_item",ref:snapshot.id})();
+  return flatMap(actual,(item)=>"id" in item && item.id===snapshot.id && item.state==="ready"
+    ? ok({kind:"story-ready-confirmed",id:item.id,approvalDigest})
+    : rejected("The exact Story could not be read back in Ready."));
+};
+
+
+/** Reconcile the durable Ready receipt before issuing the separate scoped start effect. */
+const checkStartEvidence = async (project:string, id:string, expected:string, stateForCheck:"ready"|"in_progress"):Promise<Result<ReadyGuard>> => {
+  if (!revision(expected)) return rejected("Supply the exact Ready evidence digest.");
+  const root=await realpath(project).catch(()=>undefined);
+  if (root===undefined) return rejected("The project is unavailable.");
+  const io=nodeProjectIO(root);
+  const listed=await io.local({operation:"list_artifacts",ref:id})();
+  if (!listed.ok) return listed;
+  if (!("items" in listed.value) || listed.value.hasMore) return rejected("Could not read the Story’s complete Ready evidence.");
+  const active=listed.value.items.filter((item):item is Artifact=>isArtifact(item) && item.kind===READY_CHECKPOINT_KIND).at(-1);
+  if (active===undefined || active.revision!==expected) return rejected("The requested Ready evidence is missing or superseded.");
+  const result=parseReady(active.content,id);
+  if (!result.ok) return result;
+  const checked=await proposal(io,root,result.value,stateForCheck==="in_progress");
+  return flatMap(checked,({snapshot,state})=>state===stateForCheck && hash(JSON.stringify(snapshot))===expected && readyArtifact(snapshot,expected).content===active.content
+    ? ok({receipt:active,artifacts:snapshot.artifacts,title:snapshot.title,parent:snapshot.parent,
+      descriptionRevision:snapshot.descriptionDigest,taskIds:[...new Set(snapshot.coverage.map(({task})=>task))]})
+    : rejected("The Story is not Ready at the approved evidence revision."));
+};
+
+const parseReady = (content:string,id:string):Result<unknown> => {
+  const record=parseJson(content);
+  return flatMap(record,(value)=>{
+    if (!object(value) || value.id!==id || !Array.isArray(value.artifacts) || value.artifacts.length!==needed.length
+      || !value.artifacts.every((entry)=>object(entry) && text(entry.kind) && revision(entry.revision)))
+      return rejected("The stored Ready evidence does not match the requested Story.");
+    return ok({...value,artifacts:Object.fromEntries(value.artifacts.map(({kind,revision})=>[kind,revision]))});
+  });
+};
+
+
+export const recheckStoryReadyForStart = (project:string,id:string,digest:string):Promise<Result<ReadyGuard>> =>
+  checkStartEvidence(project,id,digest,"ready");
+
+export const verifyStartBranch = async (project:string,branch:string):Promise<Result<true>> => {
+  if (!/^(?:feature|user-story|bugfix|hotfix|refactor|chore|task|spike)\/[a-zA-Z0-9]+(?:-[a-zA-Z0-9]+)+$/u.test(branch))
+    return rejected("Supply the approved issue branch.");
+  const head=await command("git",["symbolic-ref","--short","HEAD"],project,10_000);
+  return head.ok && head.value.trim()===branch ? ok(true) : rejected("The checkout does not match the approved issue branch.");
+};
+
+export const recoverStoryStart = async (project:string,raw:unknown):Promise<Result<unknown>> => {
+  if (!object(raw) || !text(raw.id) || !revision(raw.readyDigest) || !text(raw.branch))
+    return rejected("Supply the exact Story ID, original Ready revision, and approved issue branch.");
+  const {id,readyDigest,branch}=raw;
+  const branchCheck=await verifyStartBranch(project,branch);
+  if (!branchCheck.ok) return branchCheck;
+  const checked=await checkStartEvidence(project,id,readyDigest,"in_progress");
+  if (!checked.ok) return checked;
+  const listed=await nodeProjectIO(project).local({operation:"list_artifacts",ref:id})();
+  return flatMap(listed,(result)=>{
+    const proofs="items" in result && !result.hasMore ? result.items.filter((item)=>isArtifact(item)&& item.kind===START_CHECKPOINT_KIND
+      && item.revision===readyDigest && item.content===JSON.stringify({id,branch,readyRevision:readyDigest})) : [];
+    return proofs.length===1 ? ok({kind:"story-start-recovered",id,branch,readyDigest,state:"in_progress"})
+      : rejected("In Progress is not sufficient: the matching durable start receipt is missing or ambiguous.");
+  });
+};

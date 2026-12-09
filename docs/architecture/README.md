@@ -12,7 +12,7 @@
 - [Implementation roadmap](implementation-roadmap.md) and [verification strategy](verification-strategy.md).
 - [Baseline inventory](generated/baseline-inventory.md) — exact manifest/lock/contract snapshot.
 - [User guide](../guides/user-guide.md), [developer guide](../guides/developer-guide.md), [AI agent reference](../guides/agent-reference.md).
-- [ADR-001](../adr/ADR-001-workflow-adapter-interface.md) remains authoritative for typed workflow adapters; the new ADRs 002–008 record decisions accepted in the design consultation.
+- [ADR-001](../adr/ADR-001-workflow-adapter-interface.md) remains authoritative for typed adapter boundaries. [ADR-009](../adr/ADR-009-checkpointed-native-delivery.md) governs native workflow composition, including the [main-session delivery checkpoints](delivery-checkpoints.md) and the limits of transparent plugin substitution.
 
 ## Evidence vocabulary
 

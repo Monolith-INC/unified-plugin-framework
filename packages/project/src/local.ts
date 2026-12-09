@@ -1,6 +1,10 @@
-import { fail, flatMap, isArtifact, isKind, isState, object, ok, page, publication, type Artifact, type Request, type Result, type TrackerReply, type WorkItem } from "./model.js";
+import { fail, flatMap, isArtifact, isKind, isState, object, ok, page, publication, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, readyCheckpointKey, type ReadyGuard, type CheckpointTransition, type Artifact, type Request, type Result, type TrackerReply, type WorkItem } from "./model.js";
 
-export interface LocalItem extends WorkItem { readonly artifacts: readonly Artifact[] }
+type CreateReceipt = { readonly key: string; readonly digest: string };
+export interface LocalItem extends WorkItem {
+  readonly artifacts: readonly Artifact[];
+  readonly creation?: CreateReceipt;
+}
 export interface LocalChange {
   readonly items: readonly LocalItem[];
   readonly reply: TrackerReply;
@@ -9,7 +13,9 @@ export interface LocalChange {
 
 const isItem = (value: unknown): value is LocalItem => object(value) && typeof value.id === "string"
   && typeof value.title === "string" && typeof value.description === "string" && isKind(value.kind) && isState(value.state)
-  && typeof value.parent === "string" && typeof value.url === "string" && Array.isArray(value.artifacts) && value.artifacts.every(isArtifact);
+  && typeof value.parent === "string" && typeof value.url === "string" && Array.isArray(value.artifacts) && value.artifacts.every(isArtifact)
+  && (value.creation === undefined || object(value.creation) && isDigest(value.creation.key) && isDigest(value.creation.digest));
+const isDigest = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{64}$/u.test(value);
 
 export const parseLocal = (value: unknown): Result<readonly LocalItem[]> => value === null ? ok([])
   : Array.isArray(value) && value.every(isItem) ? ok(value)
@@ -35,26 +41,101 @@ const newItem = (request: Extract<Request, { readonly operation: "create_work_it
 });
 const append = (items: readonly LocalItem[], item: LocalItem): Result<LocalChange> => ok({ items: items.concat(item), reply: view(item), changed: true });
 
+const activeKey = (item:LocalItem):string|undefined =>
+  readyCheckpointKey(item.artifacts.filter((entry)=>entry.kind===READY_CHECKPOINT_KIND).at(-1));
+const canBindKey = (items:readonly LocalItem[],item:LocalItem,artifact:Artifact):boolean => {
+  if (artifact.kind!==READY_CHECKPOINT_KIND) return true;
+  const key=readyCheckpointKey(artifact);
+  const existing=activeKey(item);
+  return (existing===undefined || existing===key) && (key===undefined ||
+    !items.some((other)=>other.id!==item.id && (other.id.toLowerCase()===key.toLowerCase() || activeKey(other)?.toLowerCase()===key.toLowerCase())));
+};
 const publish = (items: readonly LocalItem[], item: LocalItem, artifact: Artifact): Result<LocalChange> =>
   flatMap(publication(item.artifacts, artifact), (decision) => decision.status === "existing" ? read(items, artifact)
-    : flatMap(replace(items, { ...item, artifacts: item.artifacts.concat(artifact) }), (change) => ok({ ...change, reply: artifact })));
+    : !canBindKey(items,item,artifact) ? fail("state-conflict","The Ready ticket key is already bound or changes the existing key.",
+      "Keep the existing Story and reconcile the canonical ticket key before retrying.")
+      : flatMap(replace(items, { ...item, artifacts: item.artifacts.concat(artifact) }), (change) => ok({ ...change, reply: artifact })));
+
+type Create = Extract<Request, { readonly operation: "create_work_item" }>;
+const createConflict = (): Result<never> => fail("create-request-conflict",
+  "The create key cannot be reconciled with exactly one unchanged work item and its original input.",
+  "Read the saved publication evidence and reconcile the current work item. Do not retry with a new key to work around the conflict.");
+const matchesCreate = (item: LocalItem, request: Create): boolean => item.kind === request.kind
+  && item.title === request.title && item.description === request.description && item.parent === (request.parent ?? "");
+const create = (items: readonly LocalItem[], request: Create, freshId: string, digest?: string): Result<LocalChange> => {
+  if (request.requestKey === undefined) return parentValid(items, freshId, request.parent ?? "")
+    ? append(items, newItem(request, freshId)) : badParent();
+  const matches = items.filter((item) => item.creation?.key === request.requestKey);
+  const [existing] = matches;
+  switch (true) {
+    case !isDigest(request.requestKey) || !isDigest(digest): return createConflict();
+    case matches.length > 1: return createConflict();
+    case existing !== undefined: return existing.creation?.digest === digest && matchesCreate(existing, request)
+      ? read(items, view(existing)) : createConflict();
+    case !parentValid(items, freshId, request.parent ?? ""): return badParent();
+    default: return append(items, { ...newItem(request, freshId), creation: { key: request.requestKey, digest } });
+  }
+};
+
+const sameArtifact = (left:Artifact|undefined, right:Artifact):boolean => left?.kind===right.kind
+  && left.revision===right.revision && left.title===right.title && left.content===right.content;
+const readyStillMatches = (items:readonly LocalItem[], item:LocalItem, expected:ReadyGuard, descriptionRevision?:string):boolean => {
+  const active=item.artifacts.filter((artifact)=>artifact.kind===READY_CHECKPOINT_KIND).at(-1);
+  const children=items.filter((entry)=>entry.parent===item.id);
+  return item.kind==="user_story" && item.state==="ready" && sameArtifact(active,expected.receipt)
+    && item.title===expected.title && item.parent===expected.parent && descriptionRevision===expected.descriptionRevision
+    && expected.artifacts.every((artifact)=>item.artifacts.filter((row)=>sameArtifact(row,artifact)).length===1)
+    && children.length===expected.taskIds.length && children.every((child)=>child.kind==="task" && expected.taskIds.includes(child.id));
+};
+
+const transitioned = (item:LocalItem, request:Extract<Request,{operation:"transition_work_item"}>):LocalItem => {
+  const guard=request.expectedReady;
+  const branch=guard?.branch;
+  return branch===undefined || guard===undefined ? {...item,state:request.state}
+    : {...item,state:request.state,artifacts:[...item.artifacts,{
+      kind:START_CHECKPOINT_KIND,title:"UPF implementation start evidence",revision:guard.receipt.revision,
+      content:JSON.stringify({id:item.id,branch,readyRevision:guard.receipt.revision}),
+    }]};
+};
+
+const commitCheckpoint = (items:readonly LocalItem[],item:LocalItem,request:CheckpointTransition,descriptionRevision?:string):Result<LocalChange> => {
+  const active=request.activeKind===undefined?undefined:item.artifacts.filter((a)=>a.kind===request.activeKind).at(-1);
+  const children=items.filter((row)=>row.parent===item.id);
+  const valid=item.kind==="user_story" && item.state===request.from
+    && (request.activeKind===undefined || active?.revision===request.activeRevision)
+    && (request.title===undefined || item.title===request.title)
+    && (request.parent===undefined || item.parent===request.parent)
+    && (request.descriptionRevision===undefined || request.descriptionRevision===descriptionRevision)
+    && (request.childIds===undefined || children.length===request.childIds.length
+      && children.every((child)=>child.kind==="task" && request.childIds?.includes(child.id)===true))
+    && request.evidence.every((artifact)=>item.artifacts.filter((row)=>sameArtifact(row,artifact)).length===1);
+  if (!valid) return fail("state-conflict","The active checkpoint or its prerequisites changed before the transition.","Recheck the same Story and its latest accepted evidence.");
+  const checked=publication(item.artifacts,request.checkpoint);
+  if (!checked.ok) return checked;
+  if (checked.value.status==="existing" && request.activeKind===request.checkpoint.kind && active?.revision!==request.checkpoint.revision)
+    return fail("state-conflict","The requested checkpoint was superseded.","Keep its audit history and use the current accepted checkpoint.");
+  if (checked.value.status==="existing" && item.state===request.to) return read(items,view(item));
+  return canBindKey(items,item,request.checkpoint)
+    ? replace(items,{...item,state:request.to,artifacts:checked.value.status==="existing"?item.artifacts:[...item.artifacts,request.checkpoint]})
+    : fail("state-conflict","The canonical key is already bound or differs from this Story.","Reconcile the Story key without creating another item.");
+};
 
 /** One pure operation path; the storage boundary supplies the snapshot and a fresh id. */
-export const applyLocal = (items: readonly LocalItem[], request: Request, freshId: string): Result<LocalChange> => {
+export const applyLocal = (items: readonly LocalItem[], request: Request, freshId: string, createDigest?: string, descriptionRevision?:string): Result<LocalChange> => {
   switch (request.operation) {
     case "get_work_item": return withItem(items, request.ref, (item) => read(items, view(item)));
     case "search_work_items": return read(items, page(items.filter((item) => `${item.title}\n${item.description}`.toLowerCase().includes(request.query.toLowerCase())).map(view)));
     case "list_children": return withItem(items, request.ref, () => read(items, page(items.filter(({ parent }) => parent === request.ref).map(view))));
     case "list_artifacts": return withItem(items, request.ref, ({ artifacts }) => read(items, page(artifacts)));
-    case "create_work_item": return parentValid(items, freshId, request.parent ?? "")
-      ? append(items, newItem(request, freshId))
-      : badParent();
+    case "create_work_item": return create(items, request, freshId, createDigest);
     case "update_work_item": return withItem(items, request.ref, (item) => parentValid(items, item.id, request.changes.parent ?? item.parent)
       ? replace(items, { ...item, ...request.changes }) : badParent());
     case "transition_work_item": return withItem(items, request.ref, (item) =>
-      request.expectedState === undefined || item.state === request.expectedState
-        ? replace(items, { ...item, state: request.state })
+      (request.expectedState === undefined || item.state === request.expectedState)
+      && (request.expectedReady === undefined || readyStillMatches(items,item,request.expectedReady,descriptionRevision))
+        ? replace(items, transitioned(item,request))
         : fail("state-conflict", "The ticket is no longer ready to start.", "Read its current state before requesting another transition."));
+    case "commit_checkpoint": return withItem(items,request.ref,(item)=>commitCheckpoint(items,item,request,descriptionRevision));
     case "publish_artifact": return withItem(items, request.ref, (item) => publish(items, item, request.artifact));
   }
 };

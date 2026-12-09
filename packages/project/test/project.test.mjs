@@ -113,3 +113,90 @@ test('an unavailable local storage directory returns a recovery without throwing
   assert.equal(result.error.code, 'storage-error');
   assert.equal(await readFile(path, 'utf8'), 'preserve this existing file');
 });
+
+test('a local create reply lost after commit recovers the same UUID and rejects changed input', async (t) => {
+  const {mkdtemp,readFile,rm,writeFile}=await import('node:fs/promises');
+  const {tmpdir}=await import('node:os');
+  const {join}=await import('node:path');
+  const {nodeProjectIO}=await import('../dist/index.js');
+  const root=await mkdtemp(join(tmpdir(),'upf-create-recovery-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  await writeFile(join(root,'.unified-plugin-framework.json'),JSON.stringify(settings));
+  const store=join(root,'.unified-plugin-framework','items.json');
+  const request={...create,requestKey:'a'.repeat(64)};
+  const run=(input)=>operate(nodeProjectIO(root),input)();
+  await run(request); // A client that did not retain the reply can only recover from the saved store.
+  const before=await readFile(store,'utf8');
+  const saved=JSON.parse(before);
+  const replay=await run(request);
+  assert.equal(saved.length,1);
+  assert.equal(replay.value.value.id,saved[0].id);
+  assert.equal(replay.value.value.creation,undefined);
+  assert.equal(await readFile(store,'utf8'),before);
+  assert.equal((await run({...request,title:'Changed title'})).error.code,'create-request-conflict');
+  assert.equal(await readFile(store,'utf8'),before);
+  await run({operation:'update_work_item',ref:saved[0].id,changes:{title:'Edited after creation'}});
+  const drift=await readFile(store,'utf8');
+  assert.equal((await run(request)).error.code,'create-request-conflict');
+  assert.equal((await run({...request,title:'Edited after creation'})).error.code,'create-request-conflict');
+  assert.equal(await readFile(store,'utf8'),drift);
+});
+
+test('local create keys do not silently fall through to a second provider', () => {
+  const tracker={adapter:'linear',values:{team:'team-id',project:'project-id'}};
+  assert.equal(parseRequest({...create,requestKey:'unsafe'}).ok,false);
+  assert.equal(linearCall(tracker,{...create,requestKey:'a'.repeat(64)}).error.code,'unsupported-operation');
+});
+
+test('repeated keys in damaged local receipts block instead of choosing one', () => {
+  const key='b'.repeat(64), digest='c'.repeat(64);
+  const request={...create,requestKey:key};
+  const created=applyLocal([],request,'first',digest).value;
+  const bad=[created.items[0],{...created.items[0],id:'ambiguous'}];
+  assert.equal(applyLocal(bad,request,'third',digest).error.code,'create-request-conflict');
+});
+
+test('the local transaction compares the active Ready generation instead of just state',()=>{
+  const receipt=(revision)=>({kind:'upf-ready-checkpoint',title:'Ready',content:'proof '+revision,revision});
+  const spec={kind:'tech-spec',title:'Native spec',content:'Verified bytes',revision:'spec-rev'};
+  const story={id:'story',title:'One approved item',description:'Description',url:'',kind:'user_story',parent:'',state:'ready',artifacts:[spec,receipt('a')]};
+  const task={...story,id:'task',kind:'task',parent:'story',artifacts:[]};
+  const scope={receipt:receipt('a'),artifacts:[spec],taskIds:['task'],title:story.title,parent:'',descriptionRevision:'sha256:story'};
+  const request={operation:'transition_work_item',ref:'story',state:'in_progress',expectedState:'ready',expectedReady:scope};
+  assert.equal(applyLocal([story,task],request,'unused',undefined,scope.descriptionRevision).value.reply.state,'in_progress');
+  const superseded={...story,artifacts:[...story.artifacts,receipt('b')]};
+  assert.equal(applyLocal([superseded,task],request,'unused',undefined,scope.descriptionRevision).error.code,'state-conflict');
+  assert.equal(applyLocal([story,{...task,parent:'elsewhere'}],request,'unused',undefined,scope.descriptionRevision).error.code,'state-conflict');
+  assert.equal(applyLocal([story,task],request,'unused',undefined,'sha256:changed').error.code,'state-conflict');
+  assert.equal(parseRequest({operation:'publish_artifact',ref:'story',artifact:receipt('forged')}).ok,false);
+});
+
+test('a canonical key is unique in the same tracker and cannot be replaced on the same Story',()=>{
+  const item=(id)=>({id,kind:'user_story',state:'backlog',parent:'',title:'Fixture scope',description:'',url:'',artifacts:[]});
+  const receipt=(ref,key,revision)=>({operation:'publish_artifact',ref,artifact:{kind:'upf-ready-checkpoint',title:'Ready',revision,content:JSON.stringify({id:ref,key})}});
+  const first=applyLocal([item('a'),item('b')],receipt('a','0005','r1'),'').value;
+  assert.equal(applyLocal(first.items,receipt('b','0005','r2'),'').error.code,'state-conflict');
+  assert.equal(applyLocal(first.items,receipt('a','0006','r2'),'').error.code,'state-conflict');
+  assert.equal(applyLocal(first.items,receipt('a','0005','r2'),'').ok,true);
+});
+
+test('internal checkpoints reject stale evidence without side effects and commit receipt plus transition together',()=>{
+  const artifact=(kind,revision)=>({kind,revision,title:kind,content:revision});
+  const current=artifact('requirements-review','review-A');
+  const superseding=artifact('requirements-review','review-B');
+  const verified=artifact('implementation-verification','v1');
+  const receipt=artifact('upf-delivery-checkpoint','closed');
+  const story={id:'story',kind:'user_story',state:'in_progress',parent:'',title:'Story',description:'Exact requirements',url:'',artifacts:[verified,current]};
+  const input={operation:'commit_checkpoint',ref:'story',from:'in_progress',to:'done',checkpoint:receipt,
+    evidence:[current,verified],activeKind:current.kind,activeRevision:current.revision};
+  assert.equal(parseRequest(input).ok,false);
+  const raced=[{...story,artifacts:[...story.artifacts,superseding]}];
+  assert.equal(applyLocal(raced,input,'unused').error.code,'state-conflict');
+  assert.deepEqual(raced[0].artifacts,[verified,current,superseding]);
+  assert.equal(raced[0].state,'in_progress');
+  const accepted=applyLocal([story],input,'unused');
+  assert.equal(accepted.ok,true);
+  assert.equal(accepted.value.items[0].state,'done');
+  assert.deepEqual(accepted.value.items[0].artifacts,[verified,current,receipt]);
+  assert.equal(story.state,'in_progress');
+});

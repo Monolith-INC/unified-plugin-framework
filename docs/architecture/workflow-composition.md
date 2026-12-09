@@ -1,6 +1,6 @@
 # Workflow composition
 
-**Status:** Proposed for review. **Work item:** [AGE-271](https://linear.app/agentical-monolithics/issue/AGE-271).
+**Status:** AGE-271 design baseline. The delivery direction was accepted on 2026-12-09 in [ADR-009](../adr/ADR-009-checkpointed-native-delivery.md); implementation and qualification remain pending in [UPF-5](../work-items/Tickets/Ready/UPF-5-checkpointed-delivery.md). Use the [main-session delivery checkpoints](delivery-checkpoints.md) for the path through review and closeout.
 
 This document describes the intended design, not the behavior of a released
 version. The first slice ends when an approved story is ready for implementation

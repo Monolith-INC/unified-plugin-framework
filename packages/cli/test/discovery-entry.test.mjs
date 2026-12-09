@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
@@ -245,6 +245,18 @@ test('custom canvas directions acknowledge the saved answer and allow the chat t
   assert.equal((await submit(canvas, waiting, ['conversation'])).answerRecorded, undefined);
 });
 
+test('an unknown draft-tree approval cannot create Discovery or tracker state', (t) => {
+  const { root } = discoveryTestProject(t, 'upf-draft-no-write-');
+  const input = join(root, 'proposal.json');
+  writeFileSync(input, JSON.stringify({session:'unknown',instance:'unknown',revision:'sha256:unknown',
+    items:[{ref:'draft:epic',kind:'epic',title:'A synthetic Epic',parent:null}]}));
+  const reply = spawnSync(process.execPath, [cli, 'project', 'draft-tree', '--input', input], { cwd: root, encoding:'utf8' });
+  assert.equal(reply.status, 1);
+  assert.equal(JSON.parse(reply.stdout).error.details.kind, 'recovery');
+  assert.equal(existsSync(join(root, '.upf-tools')), false);
+  assert.equal(existsSync(join(root, '.unified-plugin-framework')), false);
+});
+
 test('canvas approval separates its prompt from its revision-bound material', async (t) => {
   const { root, connect } = fixture(t);
   const canvas = await connect(appExtension);
@@ -268,30 +280,81 @@ test('canvas approval separates its prompt from its revision-bound material', as
   assert.equal(approved.handoff.content, '# Due dates');
   assert.match(approved.handoff.instruction, /source\/skills\/generate-work-item\/SKILL\.md/);
   assert.match(approved.handoff.instruction, /Present the toolkit's returned drafts for review/);
-  assert.deepEqual((await step()).handoff, approved.handoff);
+  assert.deepEqual(approved.handoff.nextAction, { plugin: 'agile-backlog-toolkit', skill: 'generate-work-item' });
+  assert.deepEqual(approved.handoff.approval, { session, instance: approval.choice.instance });
+
+  const proposalPath = join(root, 'draft-proposal.json');
+  const proposal = {
+    session, instance: approval.choice.instance, revision: receipt.revision,
+    items: [
+      { ref: 'draft:due-dates', kind: 'feature', title: 'Add due dates', parent: 'draft:planning' },
+      { ref: 'draft:planning', kind: 'epic', title: 'Task planning', parent: null },
+    ],
+  };
+  const checkDrafts = (value) => {
+    writeFileSync(proposalPath, JSON.stringify(value));
+    const executed = spawnSync(process.execPath, [cli, 'project', 'draft-tree', '--input', proposalPath], { cwd: root, encoding: 'utf8' });
+    assert.ifError(executed.error);
+    const envelope=JSON.parse(executed.stdout);
+    const output=envelope.ok ? envelope.value : envelope.error.details;
+    assert.equal(executed.status, envelope.ok ? 0 : 1);
+    return output;
+  };
+  const draftResult = checkDrafts(proposal);
+  assert.equal(draftResult.kind, 'draft-tree-checked');
+  assert.deepEqual(draftResult.nodes[1].parent, { ref: 'draft:planning', kind: 'epic', title: 'Task planning' });
+  assert.equal(draftResult.nativeValidation, 'not-run');
+  assert.equal(draftResult.publication, 'not-authorized');
+  assert.equal(checkDrafts({ ...proposal, instance: 'stale' }).kind, 'recovery');
+  assert.equal(checkDrafts({ ...proposal, items: proposal.items.slice(0, 1) }).reason, 'missing-draft-parent');
+
+  const tracker = join(root, '.unified-plugin-framework', 'items.json');
+  const before = readFileSync(tracker);
+  const saved = latestDiscoveryRecord(root);
+  // Each CLI invocation runs in a fresh process and receives no prior state.
+  const restored = question(root, 'route', { operation: 'next', session });
+  assert.equal(restored.state.node, 'complete');
+  assert.deepEqual(restored.handoff, approved.handoff);
+  const freshHost = await connect(appExtension);
+  assert.deepEqual((await call(freshHost, 'upf_discovery_entry', {
+    project: root, operation: 'next', session,
+  })).handoff, approved.handoff);
+  const reopened = entry(root, { ref: item.id });
+  assert.equal(reopened.kind, 'linked-design');
+  assert.equal(reopened.design.revision, receipt.revision);
+  assert.deepEqual(reopened.handoff, approved.handoff);
+  assert.deepEqual(latestDiscoveryRecord(root), saved);
+  assert.deepEqual(readFileSync(tracker), before);
+
   assert.equal((await step({ kind: 'pause' })).state.phase, 'paused');
-  const restarted = await call(canvas, 'upf_discovery_entry', { project: root, ref: item.id });
-  assert.equal(restarted.kind, 'linked-design');
-  assert.equal(restarted.design.revision, receipt.revision);
-  assert.equal(restarted.design.content, '# Due dates');
-  assert.deepEqual(restarted.handoff, approved.handoff);
+  const paused = entry(root, { ref: item.id });
+  assert.equal(paused.kind, 'recovery');
+  assert.equal(paused.session, session);
+  assert.equal(paused.handoff, undefined);
+  assert.deepEqual((await step({ kind: 'resume' })).handoff, approved.handoff);
+
+  // A stale linked receipt must not mask a changed local design.
+  const oldDesign = { kind: 'approved-design', title: 'Due dates', revision: receipt.revision, content: '# Due dates' };
+  writeFileSync(tracker, JSON.stringify([{ ...item, artifacts: [oldDesign] }]));
+  const withArtifact = readFileSync(tracker);
   writeFileSync(path, '# Changed due date design');
-  const direct = await step();
+  for (const input of [{ ref: item.id }, { ref: item.id, approvedRevision: receipt.revision }]) {
+    const stale = entry(root, input);
+    assert.equal(stale.kind, 'recovery');
+    assert.equal(stale.session, session);
+    assert.match(stale.instruction, /new revision/);
+    assert.equal(stale.handoff, undefined);
+  }
+  assert.equal(checkDrafts(proposal).kind, 'recovery');
+  const direct = question(root, 'route', { operation: 'next', session });
   assert.equal(direct.kind, 'recovery');
   assert.equal(direct.handoff, undefined);
-  const changed = await step({ kind: 'resume' });
-  assert.equal(changed.kind, 'recovery');
-  assert.equal(changed.handoff, undefined);
-  const reopened = entry(root, { ref: item.id });
-  assert.equal(reopened.kind, 'entry-choice');
-  assert.equal(reopened.handoff, undefined);
+  assert.deepEqual(readFileSync(tracker), withArtifact);
   const revised = await call(canvas, 'upf_discovery_entry', { project: root, operation: 'design', path });
   const pending = await step({ kind: 'review-revision', ...revised });
   assert.equal(pending.state.node, 'review');
   assert.equal(pending.handoff, undefined);
   const revisionDecision = await step({ kind: 'ask' });
-  const oldDesign = { kind: 'approved-design', title: 'Due dates', revision: receipt.revision, content: '# Due dates' };
-  writeFileSync(join(root, '.unified-plugin-framework', 'items.json'), JSON.stringify([{ ...item, artifacts: [oldDesign] }]));
   const pendingReopen = await call(canvas, 'upf_discovery_entry', { project: root, ref: item.id });
   assert.equal(pendingReopen.kind, 'recovery');
   assert.equal(pendingReopen.session, session);
@@ -305,6 +368,11 @@ test('canvas approval separates its prompt from its revision-bound material', as
   const reapproved = await submit(canvas, resumed, ['complete']);
   assert.equal(reapproved.handoff.revision, revised.revision);
   assert.equal(reapproved.handoff.content, '# Changed due date design');
+  assert.deepEqual(reapproved.handoff.approval, { session, instance: revisionDecision.choice.instance });
+  assert.notEqual(reapproved.handoff.approval.instance, approved.handoff.approval.instance);
+  assert.deepEqual(entry(root, { ref: item.id }).handoff, reapproved.handoff);
+  assert.equal(entry(root, { ref: item.id, approvedRevision: receipt.revision }).reason, 'stale-approved-revision');
+  assert.deepEqual(readFileSync(tracker), withArtifact);
 });
 
 test('the legacy CLI wrapper preserves native controls and no-reply recovery', async (t) => {

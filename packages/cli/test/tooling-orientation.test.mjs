@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+import { installedOrientation, needsOrientation, wireOrientation } from '../dist/tooling-orientation.js';
+
+test('the Codex orientation registration preserves groups and avoids duplication on re-entry', {skip:process.platform==='win32'}, async(t)=>{
+  const project=await mkdtemp(join(tmpdir(),'upf-orientation-'));
+  t.after(()=>rm(project,{recursive:true,force:true}));
+  const codex=join(project,'.codex');
+  await mkdir(codex);
+  const hooks=join(codex,'hooks.json');
+  const existing={hooks:{SessionStart:[{matcher:'startup',hooks:[{type:'command',command:'existing-orient'}]}],
+    Stop:[{hooks:[{type:'command',command:'existing-journal'}]}],PreToolUse:[{hooks:[{type:'command',command:'native-enforce'}]}]}};
+  await writeFile(hooks,JSON.stringify(existing));
+  assert.equal(needsOrientation({host:'claude',workflows:['discovery']}),false);
+  assert.equal(needsOrientation({host:'codex',workflows:['discovery']}),true);
+  assert.equal(await installedOrientation(project,'python3'),false);
+  assert.equal((await wireOrientation(project,'python3')).ok,true);
+  const bytes=await readFile(hooks,'utf8');
+  const parsed=JSON.parse(bytes);
+  assert.deepEqual(parsed.hooks.SessionStart[0],existing.hooks.SessionStart[0]);
+  assert.deepEqual(parsed.hooks.Stop,existing.hooks.Stop);
+  assert.deepEqual(parsed.hooks.PreToolUse,existing.hooks.PreToolUse);
+  assert.equal(parsed.hooks.SessionStart[1].matcher,'startup|resume');
+  assert.equal((await wireOrientation(project,'python3')).ok,true);
+  assert.equal(await readFile(hooks,'utf8'),bytes);
+  assert.equal((await wireOrientation(project,'python3.12')).ok,true);
+  assert.equal(JSON.parse(await readFile(hooks,'utf8')).hooks.SessionStart.length,2);
+});
+
+test('the hook reads canonical guidance on startup and resume, not compaction, fork, or a foreign project', {skip:process.platform==='win32'}, async(t)=>{
+  const project=await mkdtemp(join(tmpdir(),'upf-orientation-event-'));
+  t.after(()=>rm(project,{recursive:true,force:true}));
+  const script=fileURLToPath(new URL('../scripts/codex-orientation.py',import.meta.url));
+  const invoke=(event,source,cwd=project)=>JSON.parse(execFileSync('python3',['-I',script,project],{encoding:'utf8',
+    input:JSON.stringify({hook_event_name:event,source,cwd})}));
+  const start=invoke('SessionStart','startup').hookSpecificOutput;
+  assert.equal(start.hookEventName,'SessionStart');
+  for (const skill of ['project-bootstrap','generate-work-item','enrich-work-item','start-ticket','implement-verify','review-story-postflight','closeout'])
+    assert.ok(start.additionalContext.includes(skill),skill);
+  assert.match(start.additionalContext,/not the hook/);
+  assert.deepEqual(invoke('SessionStart','resume').hookSpecificOutput,start);
+  for (const source of ['compact','fork','clear','unknown']) assert.deepEqual(invoke('SessionStart',source),{});
+  assert.deepEqual(invoke('PreToolUse','startup'),{});
+  assert.deepEqual(invoke('SessionStart','startup',tmpdir()),{});
+});
+
+test('TOML hooks block a competing JSON registry without writing either file', {skip:process.platform==='win32'}, async(t)=>{
+  const project=await mkdtemp(join(tmpdir(),'upf-orientation-conflict-'));
+  t.after(()=>rm(project,{recursive:true,force:true}));
+  const codex=join(project,'.codex');
+  await mkdir(codex);
+  const hooks=join(codex,'hooks.json');
+  const config=join(codex,'config.toml');
+  const existing='{"hooks":{"Stop":[]}}\n';
+  const toml='[[hooks.SessionStart]]\nmatcher = "startup"\n';
+  await writeFile(hooks,existing);
+  await writeFile(config,toml);
+  const result=await wireOrientation(project,'python3.12');
+  assert.equal(result.ok,false);
+  assert.equal(result.error.code,'host-configuration-conflict');
+  assert.equal(await readFile(hooks,'utf8'),existing);
+  assert.equal(await readFile(config,'utf8'),toml);
+});

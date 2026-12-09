@@ -6,6 +6,9 @@ import { requireHost, type BootstrapInput } from "./tooling-input.js";
 import { command, scaled } from "./tooling-process.js";
 import { readText, setupFailure } from "./tooling-files.js";
 import { DISCOVERY_MARKER } from "./tooling-recovery.js";
+import { configureNativeCodex, nativeCodexReady, needsNativeCodex } from "./tooling-native-codex.js";
+import { checkCodexHookRegistry, installedOrientation, needsOrientation, wireOrientation } from "./tooling-orientation.js";
+import { configureBacklogArtifacts, inspectBacklogArtifacts } from "./tooling-backlog.js";
 import { continuityJournalReady, installedCodexContinuity, needsCodexContinuity, wireCodexContinuity } from "./tooling-continuity.js";
 import { bmadRuntimeReady, discoverHost, driftedSkills, FRAMEWORK_PLUGINS, frameworkSkills, frameworkSkillsMatch, expectedDependencySkills, hostRegistered, installHostPlugins, pendingSources, pluginBindings, pluginNames, pluginTarget, registerHost, resolvedInput, stageDependencies, stagedBindings, toolsRoot } from "./tooling-host.js";
 import { configureKnowledge, configureReview, hasStagedMaks, installKnowledge, installSkills, installedCli, installedMaks, installedMaksHooks, installedSkills, reviewBindingsValid, wireCli, wireMaks, wireMaksHooks } from "./tooling-runtime.js";
@@ -62,16 +65,24 @@ const configureStep = (project: string, input: BootstrapInput, resolved: Bootstr
       : setup(nodeProjectIO(project), input.answers)().then((result) => result.ok ? ok("Settings saved.") : result);
     case "cli": return wireCli(project, undefined, input.python).then((written) => written.ok ? chmod(written.value, 0o755).then(() => written) : written);
     case "skills": return installSkills(project, input.host).then((installed) => installed.ok ? installHostPlugins(project, input, environment, FRAMEWORK_PLUGINS) : installed);
-    case "dependencies": return stageDependencies(project, input).then((staged) => staged.ok ? installHostPlugins(project, resolved, environment, pluginNames(input)) : staged);
+    case "dependencies": return installDependencies(project, input, resolved, environment);
     case "knowledge-runtime": return installKnowledge(project, input, environment.patience);
     case "knowledge-settings": return configureKnowledge(project, input);
     case "knowledge-content": return inputNeeded("knowledge-discovery-needed", "Project knowledge has not been populated.", "Run the installed discover-project-knowledge skill on the accepted root, preserving authored decisions and citing source evidence; then rerun bootstrap.");
     case "knowledge-server": return registerHost(project, input, environment).then(async (registered) => {
       if (!registered.ok) return registered;
+      const registry=needsOrientation(input)||needsCodexContinuity(input)
+        ? await checkCodexHookRegistry(project,input.python) : registered;
+      if (!registry.ok) return registry;
       const knowledge = input.workflows.includes("knowledge") && await hasStagedMaks(project)
         ? await configureMaks(project, input) : registered;
-      if (!knowledge.ok || !needsCodexContinuity(input)) return knowledge;
-      return wireCodexContinuity(project, input.python);
+      if (!knowledge.ok) return knowledge;
+      const continuity = needsCodexContinuity(input) ? await wireCodexContinuity(project, input.python) : knowledge;
+      if (!continuity.ok) return continuity;
+      const orientation=needsOrientation(input) ? await wireOrientation(project,input.python) : continuity;
+      if (!orientation.ok || !needsNativeCodex(input)) return orientation;
+      const native=await configureNativeCodex(project,input.python);
+      return native.ok && native.value ? orientation : native.ok ? setupFailure("The native Codex Workflows binding is not ready.") : native;
     });
     case "review": return configureReview(project, input);
     case "host-discovery": return stagedBindings(project, input).ok
@@ -121,6 +132,8 @@ const configureMaks = async (project: string, input: BootstrapInput): Promise<Re
 };
 
 const inspectServer = async (project: string, input: BootstrapInput, environment: HostEnvironment): Promise<Result<ToolingObservation>> => {
+  const registry=needsOrientation(input)||needsCodexContinuity(input) ? await checkCodexHookRegistry(project,input.python) : ok(true);
+  if (!registry.ok) return registry;
   const registered = await hostRegistered(project, input, environment);
   if (!registered.ok) return missing("Reconcile the host specification receipt (.agent-plugins/host-specs.json); preserve unrelated entries.");
   if (!registered.value) return missing("Record the pinned host specification receipt in .agent-plugins/host-specs.json.");
@@ -131,6 +144,14 @@ const inspectServer = async (project: string, input: BootstrapInput, environment
   }
   if (needsCodexContinuity(input) && !await installedCodexContinuity(project, input.python)) {
     return missing("Install the project-scoped Codex Continuity hooks, then review them through Codex’s normal hook trust flow.");
+  }
+  if (needsOrientation(input) && !await installedOrientation(project,input.python)) {
+    return missing("Wire the guidance-only Codex SessionStart hook, then review it through normal host hook trust.");
+  }
+  if (needsNativeCodex(input)) {
+    const native=await nativeCodexReady(project,input.python);
+    if (!native.ok) return native;
+    if (!native.value) return missing("Install the pinned Codex Workflows runtime and verify its read-only UPF binding.");
   }
   if (needsCodexContinuity(input) && !await continuityJournalReady(project, input.python)) {
     return fail("continuity-setup-needed", "Codex Continuity hooks are installed, but the project journal is not ready.",
@@ -177,6 +198,26 @@ const requiredSkills = (project: string, input: BootstrapInput): readonly string
     ...expectedDependencySkills(bindings.value),
   ])];
 };
+const withBacklog = (input: BootstrapInput): boolean => pluginNames(input).includes("agile-backlog-toolkit");
+
+const installDependencies = async (project: string, input: BootstrapInput, resolved: BootstrapInput, environment: HostEnvironment): Promise<Result<string>> => {
+  const staged = await stageDependencies(project, input);
+  if (!staged.ok) return staged;
+  const configured = withBacklog(input) ? await configureBacklogArtifacts(project, input.python) : staged;
+  return configured.ok ? installHostPlugins(project, resolved, environment, pluginNames(input)) : configured;
+};
+
+const inspectBacklogDependency = async (project: string, input: BootstrapInput): Promise<Result<ToolingObservation>> => {
+  const binding = withBacklog(input) ? await inspectBacklogArtifacts(project, input.python) : null;
+  switch (binding?.ok) {
+    case false: return binding;
+    case true: return binding.value.kind === "configure"
+      ? missing("Connect the native backlog toolkit to the accepted UPF artifacts path.")
+      : ready("Pinned dependency sources and required runtimes are ready; native backlog artifacts use the accepted project path.");
+    case undefined: return ready("Selected dependency sources pass the existing binding gate, staged wrappers are present and required project runtimes are initialized.");
+  }
+};
+
 const inspectDependencies = async (project: string, input: BootstrapInput, resolved: BootstrapInput): Promise<Result<ToolingObservation>> => {
   const pending = await pendingSources(project, input);
   const bindings = pluginBindings(project, resolved);
@@ -190,5 +231,5 @@ const inspectDependencies = async (project: string, input: BootstrapInput, resol
         ? missing("Stage the accepted clean pinned dependency sources and activate them through the host plugin installer.")
         : !bmadReady
           ? missing("Initialize the BMad project runtime (_bmad/scripts and _bmad/config.toml) from the staged bmad skill, then rerun setup.")
-          : ready("Selected dependency sources pass the existing binding gate, staged wrappers are present and required project runtimes are initialized.");
+          : inspectBacklogDependency(project, input);
 };

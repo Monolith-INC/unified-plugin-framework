@@ -1,6 +1,8 @@
 # AGE-271: UPF workflow redesign delivery plan
 
-**Status:** Proposed for review · [Linear AGE-271](https://linear.app/agentical-monolithics/issue/AGE-271)
+**Status:** Historical design plan · [Linear AGE-271](https://linear.app/agentical-monolithics/issue/AGE-271)
+
+The [UPF-5 plan](Implementation_Plans/UPF-5-checkpointed-delivery.md) consolidates the accepted continuation from bootstrap through closeout into one ticket. Use it for current delivery sequencing; retain this document for the first-slice design and history.
 
 **Design:** [Workflow composition](../architecture/workflow-composition.md)
 

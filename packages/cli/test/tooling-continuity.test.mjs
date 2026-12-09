@@ -60,12 +60,19 @@ test("Codex Continuity setup appends both hooks in place and preserves bytes on 
     assert.equal(await readFile(path, "utf8"), installed);
   });
 
-test("setup without Continuity preserves unrelated Codex hooks byte for byte",
+test("implementation setup adds orientation without Continuity or changes to unrelated groups",
   { skip: process.platform === "win32" }, async () => {
     const { path, apply } = await setup("implementation");
-    const original = await readFile(path, "utf8");
     assert.equal((await apply()).value.tooling.status, "ready");
-    assert.equal(await readFile(path, "utf8"), original);
+    const bytes = await readFile(path, "utf8");
+    const { hooks } = JSON.parse(bytes);
+    assert.deepEqual(hooks.SessionStart.slice(0, 1), unrelated.hooks.SessionStart);
+    assert.deepEqual(hooks.Stop, unrelated.hooks.Stop);
+    assert.deepEqual(hooks.PreToolUse, unrelated.hooks.PreToolUse);
+    assert.equal(hooks.SessionStart.length, 2);
+    assert.match(hooks.SessionStart[1].hooks[0].command, /codex-orientation\.py/);
+    assert.equal((await apply()).value.tooling.status, "ready");
+    assert.equal(await readFile(path, "utf8"), bytes);
   });
 
 
