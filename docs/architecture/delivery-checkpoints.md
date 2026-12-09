@@ -49,3 +49,23 @@ Record the lifecycle and checkpoint identifiers, status (`passed`, `waiting`, `b
 | **Delivered and closed** | Verify the authorized delivery actually occurred through the configured SCM or a documented authorized local route; keep the exact revision and delivery evidence. Only then close the same tracker item and verify the read-back. A draft PR, a planned merge, and green tests do not establish delivery. |
 
 Every required setup, identity, requirement or approval failure has a stop or recovery path. Preserve the last verified checkpoint; do not silently swap the tracker, create a replacement ticket, repeat a successful effect, or mark Done to clear a slot. If review or delivery is not supported in the current environment, leave that checkpoint blocked. When the owner asks to stop and retain a fixture, leave the work and unclosed state in place.
+
+
+## Verified local closeout
+
+For a project with an explicitly agreed local delivery ref, record the
+passing `implementation-verification` and accepted `requirements-review`
+as JSON artifacts on the same In Progress Story. Both name the exact Story
+`id` and reviewed commit `revision`. Verification records `result: "passed"`;
+review records `decision: "accepted"` and its exact `verification` artifact
+digest. The latest requirements review must be the accepted one.
+
+After the reviewed commit actually lands, run
+`project closeout-local-delivery --input <delivery.json>` with the Story ID,
+`review` and `verification` digests, `reviewedSha`, `landedSha`, and the
+approved Git `destination` ref. Preview checks the real ref and commit
+ancestry without writing. Only apply with the accepted `--approve-digest`;
+the command records the delivery evidence and verifies Done on the same ID.
+A dry run does not touch Git or the tracker. Do not use this ancestry check
+as proof of a GitHub squash merge: that route requires provider-confirmed
+delivery of the reviewed PR head.

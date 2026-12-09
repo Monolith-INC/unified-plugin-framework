@@ -240,6 +240,33 @@ receipt, wrong branch and missing start proof all stop. This tests the
 documented recovery contract; the earlier fixture transition predates
 the atomic start receipt.
 
+## Local delivery and Done slice
+
+Add a read-only delivery preview and separately approved closeout using
+`packages/cli/src/delivery-closeout.ts` and the project CLI. Bind verification,
+the accepted exact review, actual landed Git ref and the existing tracker
+ID. The first supported route is documented local fast-forward delivery;
+GitHub squash verification remains separate, not inferred from ancestry.
+Reject stale reviews, wrong targets and undelivered revisions. Preserve a
+verified closeout receipt and read the same Story back in Done.
+
+The designated fixture used `0.11.1-upf5.closeout` (archive SHA-256
+`947797b562b790313a65847227ae7c0e83ca3dfec7d155218581f6931de60733`).
+The same Story's two inventoried files were implemented on its issue
+branch and recorded at `1f9d73e801bdd8145200bda63b80ab44e9ba2960`.
+Flutter 3.44.0/Dart 3.12.0 resolved the original lockfile unchanged; five
+tests and analysis passed. A read-only native MCRT 0.6.0 `review-task` run
+reported no blocking findings on that commit. It read requirements through
+an exported snapshot of the same local tracker, not a second writer.
+
+The approved local ref `refs/upf-fixture-delivery/0005-daybook-task-totals`
+was set to the reviewed commit without changing `develop` or pushing a
+remote. Closeout refused the undelivered ref and wrong approval, then
+read back the same Story in Done after actual local delivery. Replay was
+byte-identical. Manual native binding, a restored knowledge catalog and
+the review snapshot make this fixture-assisted; the product branch is
+not shipped and the untouched install-to-delivery scenario is not qualified.
+
 ## Order of work
 
 1. **Define the durable handoff.** Reuse `packages/workflows/src/discovery-storyboard.ts` and the verified approval handoff in `packages/cli/src/question-command.ts`. Use the checkpoint contract and ADR-006 conventions to describe the portion after Discovery with typed transitions and explicit evidence. Define the canonical IDs, approval instances, pause/recovery results and native effects first. Use a shared record of references, not another Discovery graph, tracker, Continuity journal, or workflow execution engine. Test pause, stale evidence, retry, and crash/read-back behavior at the relevant write boundaries. (R5)
