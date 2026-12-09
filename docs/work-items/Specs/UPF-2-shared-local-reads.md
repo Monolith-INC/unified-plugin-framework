@@ -1,5 +1,7 @@
 # UPF-2 shared local reads
 
+This is historical evidence for the retired binding. See [the UPF-owned tracker handoff](UPF-3-shared-local-writes.md).
+
 ## Binding
 
 For a project using the Codex Workflows 0.5.26 local tracker, set UPF’s local tracker value `localProvider` to `codex-workflows`. Set `UPF_CODEX_WORKFLOWS_ROOT` in the host environment to the absolute path of the installed Codex Workflows runtime. The project’s native integration configuration must select its active local tracker and bind the reads to the standard Python provider in that runtime, with the existing store at `.unified-plugin-framework/`. UPF uses the native configuration resolver and sends only the four supported reads over stdio. The provider checks the existing layout at startup and returns an error if a required directory is missing. Unsupported operations and invalid shared-provider settings fail before reaching a writer.

@@ -5,7 +5,7 @@ import { configure, parseSettings, setupPrompt, type Settings, type TrackerSetti
 export interface ProjectIO {
   readonly readSettings: Task<unknown>;
   readonly saveSettings: (settings: Settings, previous: unknown) => Task<null>;
-  readonly local: (request: Request, settings: TrackerSettings) => Task<TrackerReply>;
+  readonly local: (request: Request) => Task<TrackerReply>;
   readonly remote: (settings: TrackerSettings, request: Request) => Task<TrackerReply>;
 }
 
@@ -15,7 +15,7 @@ export type ProjectReply =
 
 const route = (io: ProjectIO, settings: Settings, request: Request): Task<TrackerReply> => {
   switch (settings.tracker.adapter) {
-    case "local": return io.local(request, settings.tracker);
+    case "local": return io.local(request);
     case "linear": return io.remote(settings.tracker, request);
   }
 };
