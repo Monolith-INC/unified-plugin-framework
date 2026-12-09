@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { fail, flatMap, nodeProjectIO, ok, operate, parseJson, parseRequest, setup, type ProjectIO, type Request, type Result } from "@agent-plugins/project";
 import type { CliIo } from "./index.js";
 import { serveLocalTrackerReads } from "./local-tracker-reader.js";
-import { verifyStoryReadiness } from "./story-readiness.js";
+import { recoverStoryStart, verifyStoryReadiness } from "./story-readiness.js";
 import { draftPublication } from "./draft-publication.js";
 import { draftTreeRequest } from "./question-command.js";
 import { runTooling } from "./tooling-command.js";
@@ -12,7 +12,7 @@ import { isHostName } from "./host-names.js";
 import { readLastInstallLog } from "./install-log.js";
 import { handoffReady, handoffStateRoot, isTaskKind, manageHandoffs, type HandoffAction } from "./tooling-handoffs.js";
 
-const USAGE = "agent-plugin project describe | serve-local-tracker-reads [--approved-start <local-id> [--ready-digest <digest>]] | status | skill-source <codex|claude> <absolute SKILL.md path> | handoffs | draft-tree --input <draft-proposal.json> | draft-publication --input <proposal.json> [--approve-digest <preview-digest>] | story-readiness --input <ready.json> [--approve-digest <preview-digest>] | request --input <request.json> | setup --input <answers.json> [--resume <request.json>] [--project <directory>]";
+const USAGE = "agent-plugin project describe | serve-local-tracker-reads [--approved-start <local-id> [--ready-digest <digest> --expected-branch <branch>]] | status | skill-source <codex|claude> <absolute SKILL.md path> | handoffs | draft-tree --input <draft-proposal.json> | draft-publication --input <proposal.json> [--approve-digest <preview-digest>] | story-readiness --input <ready.json> [--approve-digest <preview-digest>] | recover-story-start --input <start.json> | request --input <request.json> | setup --input <answers.json> [--resume <request.json>] [--project <directory>]";
 const option = (args: readonly string[], name: string): string | undefined => args[args.indexOf(name) + 1];
 const argument = (args: readonly string[], name: string): string | undefined => args.includes(name) ? option(args, name) : undefined;
 
@@ -54,9 +54,10 @@ const setupCommand = (root: string, args: readonly string[], runtime: ProjectIO,
     .then(([answers, request]) => setupResult(answers, request, runtime, io));
 
 const validArgs = (args: readonly string[]): boolean => args.slice(1).length % 2 === 0
-  && args.slice(1).every((entry, index) => index % 2 === 0 ? ["--input", "--resume", "--project", "--approved-start", "--approve-digest", "--ready-digest"].includes(entry) : entry !== "" && !entry.startsWith("--"))
+  && args.slice(1).every((entry, index) => index % 2 === 0 ? ["--input", "--resume", "--project", "--approved-start", "--approve-digest", "--ready-digest", "--expected-branch"].includes(entry) : entry !== "" && !entry.startsWith("--"))
   && new Set(args.slice(1).filter((_, index) => index % 2 === 0)).size === args.slice(1).length / 2
   && (["draft-publication","story-readiness"].includes(args[0] ?? "") || !args.includes("--approve-digest"))
+  && (args.includes("--ready-digest")===args.includes("--expected-branch"))
   && (!args.includes("--ready-digest") || args[0] === "serve-local-tracker-reads" && args.includes("--approved-start"))
   && (args[0] === "serve-local-tracker-reads" || !args.includes("--approved-start"))
   && (args[0] === "setup" || !args.includes("--resume")) && (args[0] !== "describe" || !args.includes("--input"));
@@ -96,7 +97,7 @@ const runAction = (args: readonly string[], io: CliIo): Promise<number> => {
   const root = resolve(io.cwd(), argument(args, "--project") ?? ".");
   const runtime = nodeProjectIO(root);
   switch (args[0]) {
-    case "serve-local-tracker-reads": return serveLocalTrackerReads(root, argument(args, "--approved-start"), argument(args, "--ready-digest"));
+    case "serve-local-tracker-reads": return serveLocalTrackerReads(root, argument(args, "--approved-start"), argument(args, "--ready-digest"),argument(args, "--expected-branch"));
     case "describe": return operate(runtime, null)().then((reply) => respond(io, reply));
     case "status": return readLastInstallLog(root).then((log) => {
       io.out(JSON.stringify({ ok: true, value: { log } }, null, 2)); // fp-allow: no-void-return -- CLI output boundary
@@ -112,6 +113,8 @@ const runAction = (args: readonly string[], io: CliIo): Promise<number> => {
       respond(io, raw.ok ? await draftPublication(root, raw.value, argument(args, "--approve-digest")) : raw));
     case "story-readiness": return readInput(root, argument(args, "--input")).then(async (raw) =>
       respond(io, raw.ok ? await verifyStoryReadiness(root, raw.value, argument(args, "--approve-digest")) : raw));
+    case "recover-story-start": return readInput(root, argument(args, "--input")).then(async (raw) =>
+      respond(io, raw.ok ? await recoverStoryStart(root,raw.value) : raw));
     case "request": return requestCommand(root, argument(args, "--input"), runtime, io);
     case "setup": return setupCommand(root, args, runtime, io);
     default: return Promise.resolve(respond(io, fail("usage", USAGE, "Choose describe, status, handoffs, request or setup.")));

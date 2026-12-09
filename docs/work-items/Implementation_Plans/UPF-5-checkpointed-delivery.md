@@ -227,6 +227,19 @@ provider test approved A, preserved it in history, then approved B with a
 new named spec. A stopped with unchanged store bytes and B started the
 same Story. The transaction also rejected a changed child or description.
 
+## Start recovery receipt: resume without another start
+
+Bind the approved issue branch in the scoped start invocation. Write an
+immutable start receipt together with the conditional transition in the
+same local store. A read-only recovery command reconciles the receipt,
+current branch, Story UUID and Ready artifacts; In Progress alone does
+not authorize resuming. The isolated MCP/CLI test starts one approved
+Story, discards the initiating context, then recovers in a new process
+from the atomic receipt without another tracker mutation. A superseded
+receipt, wrong branch and missing start proof all stop. This tests the
+documented recovery contract; the earlier fixture transition predates
+the atomic start receipt.
+
 ## Order of work
 
 1. **Define the durable handoff.** Reuse `packages/workflows/src/discovery-storyboard.ts` and the verified approval handoff in `packages/cli/src/question-command.ts`. Use the checkpoint contract and ADR-006 conventions to describe the portion after Discovery with typed transitions and explicit evidence. Define the canonical IDs, approval instances, pause/recovery results and native effects first. Use a shared record of references, not another Discovery graph, tracker, Continuity journal, or workflow execution engine. Test pause, stale evidence, retry, and crash/read-back behavior at the relevant write boundaries. (R5)

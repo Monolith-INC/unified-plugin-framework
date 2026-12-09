@@ -1,8 +1,9 @@
 import { realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { sha256 } from "@agent-plugins/compiler";
-import { fail, flatMap, isArtifact, nodeProjectIO, object, ok, parseJson, parseSettings, text, READY_CHECKPOINT_KIND, type ReadyGuard, type Artifact,
+import { fail, flatMap, isArtifact, nodeProjectIO, object, ok, parseJson, parseSettings, text, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, type ReadyGuard, type Artifact,
   type ProjectIO, type Result } from "@agent-plugins/project";
+import { command } from "./tooling-process.js";
 import { safePath } from "./tooling-files.js";
 
 const needed = ["requirements","implementation-plan","tech-spec"] as const;
@@ -35,7 +36,7 @@ const contained = (project:string,path:string):boolean => {
 const select = (artifacts: readonly unknown[], kind: Need, expected: string): readonly Artifact[] =>
   artifacts.filter((candidate): candidate is Artifact => isArtifact(candidate) && candidate.kind===kind
     && candidate.revision===expected && hash(candidate.content)===expected);
-const proposal = async (io: ProjectIO, project:string, raw:unknown): Promise<Result<{ readonly snapshot:Snapshot;readonly state:"backlog"|"ready" }>> => {
+const proposal = async (io: ProjectIO, project:string, raw:unknown, recovering=false): Promise<Result<{ readonly snapshot:Snapshot;readonly state:"backlog"|"ready"|"in_progress" }>> => {
   if (!object(raw) || !text(raw.id) || !object(raw.artifacts) || !Array.isArray(raw.files) || raw.files.length===0
     || !raw.files.every(file) || !Array.isArray(raw.coverage) || raw.coverage.length===0 || !raw.coverage.every(linked))
     return rejected("Supply an exact Story ID, all three artifact revisions, file inventory and requirement-to-Task coverage.");
@@ -54,7 +55,7 @@ const proposal = async (io: ProjectIO, project:string, raw:unknown): Promise<Res
   if (!specs.ok) return specs;
   if (!tasks.ok) return tasks;
   const item=found.value;
-  if (!("id" in item) || item.id!==id || item.kind!=="user_story" || (item.state!=="backlog" && item.state!=="ready"))
+  if (!("id" in item) || item.id!==id || item.kind!=="user_story" || (item.state!=="backlog" && item.state!=="ready" && !(recovering && item.state==="in_progress")))
     return rejected("The exact local item must be a Backlog or Ready Story.");
   if (!("items" in specs.value) || !("items" in tasks.value) || specs.value.hasMore || tasks.value.hasMore)
     return rejected("The Story’s artifacts and child Tasks could not be read completely.");
@@ -114,7 +115,7 @@ export const verifyStoryReadiness = async (project:string, raw:unknown, approved
 
 
 /** Reconcile the durable Ready receipt before issuing the separate scoped start effect. */
-export const recheckStoryReadyForStart = async (project:string, id:string, expected:string):Promise<Result<ReadyGuard>> => {
+const checkStartEvidence = async (project:string, id:string, expected:string, stateForCheck:"ready"|"in_progress"):Promise<Result<ReadyGuard>> => {
   if (!revision(expected)) return rejected("Supply the exact Ready evidence digest.");
   const root=await realpath(project).catch(()=>undefined);
   if (root===undefined) return rejected("The project is unavailable.");
@@ -126,8 +127,8 @@ export const recheckStoryReadyForStart = async (project:string, id:string, expec
   if (active===undefined || active.revision!==expected) return rejected("The requested Ready evidence is missing or superseded.");
   const result=parseReady(active.content,id);
   if (!result.ok) return result;
-  const checked=await proposal(io,root,result.value);
-  return flatMap(checked,({snapshot,state})=>state==="ready" && hash(JSON.stringify(snapshot))===expected && readyArtifact(snapshot,expected).content===active.content
+  const checked=await proposal(io,root,result.value,stateForCheck==="in_progress");
+  return flatMap(checked,({snapshot,state})=>state===stateForCheck && hash(JSON.stringify(snapshot))===expected && readyArtifact(snapshot,expected).content===active.content
     ? ok({receipt:active,artifacts:snapshot.artifacts,title:snapshot.title,parent:snapshot.parent,
       descriptionRevision:snapshot.descriptionDigest,taskIds:[...new Set(snapshot.coverage.map(({task})=>task))]})
     : rejected("The Story is not Ready at the approved evidence revision."));
@@ -140,5 +141,33 @@ const parseReady = (content:string,id:string):Result<unknown> => {
       || !value.artifacts.every((entry)=>object(entry) && text(entry.kind) && revision(entry.revision)))
       return rejected("The stored Ready evidence does not match the requested Story.");
     return ok({...value,artifacts:Object.fromEntries(value.artifacts.map(({kind,revision})=>[kind,revision]))});
+  });
+};
+
+
+export const recheckStoryReadyForStart = (project:string,id:string,digest:string):Promise<Result<ReadyGuard>> =>
+  checkStartEvidence(project,id,digest,"ready");
+
+export const verifyStartBranch = async (project:string,branch:string):Promise<Result<true>> => {
+  if (!/^(?:feature|user-story|bugfix|hotfix|refactor|chore|task|spike)\/[a-zA-Z0-9]+(?:-[a-zA-Z0-9]+)+$/u.test(branch))
+    return rejected("Supply the approved issue branch.");
+  const head=await command("git",["symbolic-ref","--short","HEAD"],project,10_000);
+  return head.ok && head.value.trim()===branch ? ok(true) : rejected("The checkout does not match the approved issue branch.");
+};
+
+export const recoverStoryStart = async (project:string,raw:unknown):Promise<Result<unknown>> => {
+  if (!object(raw) || !text(raw.id) || !revision(raw.readyDigest) || !text(raw.branch))
+    return rejected("Supply the exact Story ID, original Ready revision, and approved issue branch.");
+  const {id,readyDigest,branch}=raw;
+  const branchCheck=await verifyStartBranch(project,branch);
+  if (!branchCheck.ok) return branchCheck;
+  const checked=await checkStartEvidence(project,id,readyDigest,"in_progress");
+  if (!checked.ok) return checked;
+  const listed=await nodeProjectIO(project).local({operation:"list_artifacts",ref:id})();
+  return flatMap(listed,(result)=>{
+    const proofs="items" in result && !result.hasMore ? result.items.filter((item)=>isArtifact(item)&& item.kind===START_CHECKPOINT_KIND
+      && item.revision===readyDigest && item.content===JSON.stringify({id,branch,readyRevision:readyDigest})) : [];
+    return proofs.length===1 ? ok({kind:"story-start-recovered",id,branch,readyDigest,state:"in_progress"})
+      : rejected("In Progress is not sufficient: the matching durable start receipt is missing or ambiguous.");
   });
 };

@@ -1,4 +1,4 @@
-import { fail, flatMap, isArtifact, isKind, isState, object, ok, page, publication, READY_CHECKPOINT_KIND, type ReadyGuard, type Artifact, type Request, type Result, type TrackerReply, type WorkItem } from "./model.js";
+import { fail, flatMap, isArtifact, isKind, isState, object, ok, page, publication, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, type ReadyGuard, type Artifact, type Request, type Result, type TrackerReply, type WorkItem } from "./model.js";
 
 type CreateReceipt = { readonly key: string; readonly digest: string };
 export interface LocalItem extends WorkItem {
@@ -77,6 +77,16 @@ const readyStillMatches = (items:readonly LocalItem[], item:LocalItem, expected:
     && children.length===expected.taskIds.length && children.every((child)=>child.kind==="task" && expected.taskIds.includes(child.id));
 };
 
+const transitioned = (item:LocalItem, request:Extract<Request,{operation:"transition_work_item"}>):LocalItem => {
+  const guard=request.expectedReady;
+  const branch=guard?.branch;
+  return branch===undefined || guard===undefined ? {...item,state:request.state}
+    : {...item,state:request.state,artifacts:[...item.artifacts,{
+      kind:START_CHECKPOINT_KIND,title:"UPF implementation start evidence",revision:guard.receipt.revision,
+      content:JSON.stringify({id:item.id,branch,readyRevision:guard.receipt.revision}),
+    }]};
+};
+
 /** One pure operation path; the storage boundary supplies the snapshot and a fresh id. */
 export const applyLocal = (items: readonly LocalItem[], request: Request, freshId: string, createDigest?: string, descriptionRevision?:string): Result<LocalChange> => {
   switch (request.operation) {
@@ -90,7 +100,7 @@ export const applyLocal = (items: readonly LocalItem[], request: Request, freshI
     case "transition_work_item": return withItem(items, request.ref, (item) =>
       (request.expectedState === undefined || item.state === request.expectedState)
       && (request.expectedReady === undefined || readyStillMatches(items,item,request.expectedReady,descriptionRevision))
-        ? replace(items, { ...item, state: request.state })
+        ? replace(items, transitioned(item,request))
         : fail("state-conflict", "The ticket is no longer ready to start.", "Read its current state before requesting another transition."));
     case "publish_artifact": return withItem(items, request.ref, (item) => publish(items, item, request.artifact));
   }

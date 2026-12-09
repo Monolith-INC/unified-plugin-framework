@@ -71,8 +71,10 @@ export type ReadyGuard = {
   readonly title: string;
   readonly parent: string;
   readonly descriptionRevision: string;
+  readonly branch?: string;
 };
 export const READY_CHECKPOINT_KIND = "upf-ready-checkpoint";
+export const START_CHECKPOINT_KIND = "upf-start-checkpoint";
 
 export type Request =
   | { readonly operation: "get_work_item" | "list_children" | "list_artifacts"; readonly ref: string; readonly cursor?: string }
@@ -103,7 +105,8 @@ const readyGuard = (value: unknown): value is ReadyGuard => object(value)
   && isArtifact(value.receipt) && value.receipt.kind === READY_CHECKPOINT_KIND
   && Array.isArray(value.artifacts) && value.artifacts.length > 0 && value.artifacts.every(isArtifact)
   && Array.isArray(value.taskIds) && value.taskIds.length > 0 && value.taskIds.every(text)
-  && text(value.title) && typeof value.parent === "string" && text(value.descriptionRevision);
+  && text(value.title) && typeof value.parent === "string" && text(value.descriptionRevision)
+  && (value.branch === undefined || text(value.branch));
 
 const requestValid = (value: JsonObject): boolean => {
   switch (value.operation) {
@@ -115,7 +118,7 @@ const requestValid = (value: JsonObject): boolean => {
     case "transition_work_item": return text(value.ref) && isState(value.state)
       && (value.expectedState === undefined || isState(value.expectedState))
       && (value.expectedReady === undefined || value.expectedState === "ready" && value.state === "in_progress" && readyGuard(value.expectedReady));
-    case "publish_artifact": return text(value.ref) && isArtifact(value.artifact) && value.artifact.kind !== READY_CHECKPOINT_KIND;
+    case "publish_artifact": return text(value.ref) && isArtifact(value.artifact) && ![READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND].includes(value.artifact.kind);
     default: return false;
   }
 };

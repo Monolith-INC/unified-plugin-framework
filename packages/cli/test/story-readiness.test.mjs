@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { cli } from './discovery-test-project.mjs';
 
@@ -67,12 +67,14 @@ test('Readiness blocks missing specs, foreign Tasks, uncovered requirements, and
 test('the scoped Start provider requires the exact live Ready evidence and does not replay a transition',async(t)=>{
   const {run,original,store}=fixture(t);
   const root=join(store,'../..');
+  const branch='user-story/0005-readiness';
+  execFileSync('git',['init','-q','-b',branch],{cwd:root});
   const {Client}=await import('@modelcontextprotocol/sdk/client/index.js');
   const {StdioClientTransport}=await import('@modelcontextprotocol/sdk/client/stdio.js');
-  const connect=async(digest)=>{
+  const connect=async(digest,expected=branch)=>{
     const client=new Client({name:'upf-ready-start-test',version:'1.0.0'});
     await client.connect(new StdioClientTransport({command:process.execPath,args:[cli,'project','serve-local-tracker-reads','--project',root,
-      '--approved-start',original.id,'--ready-digest',digest],stderr:'pipe'}));
+      '--approved-start',original.id,'--ready-digest',digest,'--expected-branch',expected],stderr:'pipe'}));
     t.after(()=>client.close());
     return client;
   };
@@ -102,12 +104,28 @@ test('the scoped Start provider requires the exact live Ready evidence and does 
   assert.equal(JSON.parse(superseded)[0].artifacts.filter((a)=>a.kind==='upf-ready-checkpoint').length,2);
   assert.equal((await transition(correct)).isError,true);
   assert.equal(readFileSync(store,'utf8'),superseded);
+  const mismatch=await connect(nextPreview.approvalDigest,'user-story/9999-other');
+  assert.equal((await transition(mismatch)).isError,true);
+  assert.equal(readFileSync(store,'utf8'),superseded);
   const active=await connect(nextPreview.approvalDigest);
   const started=await transition(active);
   assert.equal(started.isError,false);
   assert.equal(JSON.parse(started.content[0].text).id,original.id);
   assert.equal(JSON.parse(started.content[0].text).state,'in_progress');
   const after=readFileSync(store,'utf8');
+  // A fresh CLI receives no start response, only the previously approved identity and branch.
+  const recover=(approved=nextPreview.approvalDigest, scopedBranch=branch)=>{
+    const input=join(root,'recover-start.json');
+    writeFileSync(input,JSON.stringify({id:original.id,readyDigest:approved,branch:scopedBranch}));
+    return JSON.parse(spawnSync(process.execPath,[cli,'project','recover-story-start','--input',input],{cwd:root,encoding:'utf8'}).stdout);
+  };
+  assert.equal(recover().value.kind,'story-start-recovered');
+  assert.equal(recover(preview.approvalDigest).ok,false);
+  assert.equal(recover(nextPreview.approvalDigest,'user-story/9999-other').ok,false);
   assert.equal((await transition(active)).isError,true);
   assert.equal(readFileSync(store,'utf8'),after);
+  const withoutProof=JSON.parse(after);
+  withoutProof[0].artifacts=withoutProof[0].artifacts.filter((item)=>item.kind!=='upf-start-checkpoint');
+  writeFileSync(store,JSON.stringify(withoutProof));
+  assert.equal(recover().ok,false);
 });
