@@ -4,7 +4,6 @@ import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
-import { sharedLocalRead } from "./shared-local.js";
 import { applyLocal, parseLocal } from "./local.js";
 import { artifactPage, linearCall, linearReply, verifyLinearScope, type ToolCall } from "./linear.js";
 import { fail, flatMap, isWrite, object, ok, parseJson, publication, type Artifact, type Request, type Result, type Task, type TrackerReply } from "./model.js";
@@ -199,7 +198,7 @@ export const probeProjectRead = (project: string): Task<string> => () => nodePro
       case false: return settings;
       case true: return settings.value.tracker.adapter === "linear"
         ? withLinearConnector(settings.value.tracker, (client) => probeLinearWithConnector(client, settings.value.tracker))()
-        : nodeProjectIO(project).local({ operation: "search_work_items", query: "" }, settings.value.tracker)().then((result) =>
+        : nodeProjectIO(project).local({ operation: "search_work_items", query: "" })().then((result) =>
           flatMap(result, () => ok("Selected adapter completed a read in the configured project without creating a test item.")));
     }
   });
@@ -233,14 +232,7 @@ export const nodeProjectIO = (project: string): ProjectIO => {
           : fail("settings-changed", "Project choices changed while setup was being completed.", "Reload the saved choices, preserve those changes and apply the missing answers again.");
       }
     })),
-    local: (request, tracker) => {
-      switch (tracker?.values.localProvider) {
-        case "codex-workflows": return sharedLocalRead(repo, request);
-        case undefined: return tracker === undefined ? () => Promise.resolve(fail("invalid-settings",
-          "Local tracker binding is missing.", "Resolve the project settings before using the tracker.")) : localRequest(repo, request);
-        default: return () => Promise.resolve(fail("invalid-settings", "Unknown local tracker provider.", "Check the project settings."));
-      }
-    },
+    local: (request) => localRequest(repo, request),
     remote: remoteRequest,
   };
 };

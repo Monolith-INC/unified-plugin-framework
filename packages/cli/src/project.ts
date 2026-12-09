@@ -2,13 +2,14 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fail, flatMap, nodeProjectIO, ok, operate, parseJson, parseRequest, setup, type ProjectIO, type Request, type Result } from "@agent-plugins/project";
 import type { CliIo } from "./index.js";
+import { serveLocalTrackerReads } from "./local-tracker-reader.js";
 import { runTooling } from "./tooling-command.js";
 import { skillSource } from "./skill-source.js";
 import { isHostName } from "./host-names.js";
 import { readLastInstallLog } from "./install-log.js";
 import { handoffReady, handoffStateRoot, isTaskKind, manageHandoffs, type HandoffAction } from "./tooling-handoffs.js";
 
-const USAGE = "agent-plugin project describe | status | skill-source <codex|claude> <absolute SKILL.md path> | handoffs | request --input <request.json> | setup --input <answers.json> [--resume <request.json>] [--project <directory>]";
+const USAGE = "agent-plugin project describe | serve-local-tracker-reads | status | skill-source <codex|claude> <absolute SKILL.md path> | handoffs | request --input <request.json> | setup --input <answers.json> [--resume <request.json>] [--project <directory>]";
 const option = (args: readonly string[], name: string): string | undefined => args[args.indexOf(name) + 1];
 const argument = (args: readonly string[], name: string): string | undefined => args.includes(name) ? option(args, name) : undefined;
 
@@ -89,6 +90,7 @@ const runAction = (args: readonly string[], io: CliIo): Promise<number> => {
   const root = resolve(io.cwd(), argument(args, "--project") ?? ".");
   const runtime = nodeProjectIO(root);
   switch (args[0]) {
+    case "serve-local-tracker-reads": return serveLocalTrackerReads(root);
     case "describe": return operate(runtime, null)().then((reply) => respond(io, reply));
     case "status": return readLastInstallLog(root).then((log) => {
       io.out(JSON.stringify({ ok: true, value: { log } }, null, 2)); // fp-allow: no-void-return -- CLI output boundary
