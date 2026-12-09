@@ -1,0 +1,152 @@
+import { realpath } from "node:fs/promises";
+import { isAbsolute, relative, resolve, sep } from "node:path";
+import { sha256 } from "@agent-plugins/compiler";
+import { collect, fail, flatMap, isArtifact, nodeProjectIO, object, ok, parseSettings, text,
+  type Artifact, type Kind, type ProjectIO, type Request, type Result, type WorkItem } from "@agent-plugins/project";
+import { draftTreeRequest } from "./question-command.js";
+import { command, selectEnvironment } from "./tooling-process.js";
+import { readConfinedText, safePath } from "./tooling-files.js";
+
+type CheckedTree = Extract<ReturnType<typeof draftTreeRequest>, { nodes: unknown }>;
+type DraftNode = CheckedTree["nodes"][number];
+type Source = { readonly draft: string; readonly spec: string };
+type PlannedItem = {
+  readonly ref: string;
+  readonly parent: string | null;
+  readonly kind: Kind;
+  readonly title: string;
+  readonly body: string;
+  readonly artifact: Artifact;
+  readonly files: Source;
+};
+type Plan = {
+  readonly destination: { readonly adapter: "local"; readonly project: string };
+  readonly approval: { readonly session: string; readonly instance: string };
+  readonly revision: string;
+  readonly items: readonly PlannedItem[];
+};
+type Bound = { readonly ref: string; readonly id: string; readonly kind: Kind; readonly parent: string };
+const invalid = (message: string): Result<never> => fail("invalid-request", message,
+  "Review the draft proposal and exact file references, then prepare the publication again.");
+const conflict = (message: string): Result<never> => fail("create-request-conflict", message,
+  "Read the saved tracker state and reconcile it before retrying. Do not use a new key to bypass a conflict.");
+const digest = (value: string): string => `sha256:${sha256(value)}`;
+const contained = (root: string, path: string): boolean => {
+  const child = relative(root, path);
+  return child !== "" && child !== ".." && !child.startsWith(`..${sep}`) && !isAbsolute(child);
+};
+const artifactPath = (value: unknown): value is string => text(value) && value.endsWith(".md") && !isAbsolute(value)
+  && !value.split(/[\\/]/u).includes("..");
+const paths = (value: unknown): Result<Source> => object(value) && artifactPath(value.draft) && artifactPath(value.spec) && value.draft !== value.spec
+  ? ok({ draft: value.draft, spec: value.spec }) : invalid("Supply distinct project-relative Markdown draft and spec paths for every draft ref.");
+
+const readArtifact = async (project: string, artifacts: string, name: string): Promise<Result<string>> => {
+  const path = resolve(project, name);
+  if (!contained(artifacts, path) || !await safePath(project, path)) return invalid("A draft or spec is outside the accepted artifacts folder.");
+  const output = await readConfinedText(project, path, "python3");
+  return !output.ok ? output : text(output.value) ? ok(output.value) : invalid("A draft or spec is missing or empty.");
+};
+const workKind = (kind: DraftNode["kind"]): Kind => kind === "story" ? "user_story" : kind;
+const nativeKinds = { epic:"Epic", feature:"Feature", user_story:"User Story", task:"Task", bug:"Bug" } as const;
+const verifyDraft = (body: string, node: DraftNode): boolean => {
+  const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(body)?.[1];
+  const fields = frontmatter?.split(/\r?\n/u) ?? [];
+  const types = fields.filter((line) => /^work_item_type\s*:/u.test(line));
+  return types.length === 1 && types[0] === `work_item_type: ${nativeKinds[workKind(node.kind)]}`
+    && !fields.some((line) => /^(?:provider_id|parent_id)\s*:/u.test(line) && line.split(":").slice(1).join(":").trim().replace(/^(['"])\1$/u,"") !== "")
+    && body.split(/\r?\n/u).find((line) => line.startsWith("# ")) === `# ${node.title}`;
+};
+const readNode = async (project: string, artifacts: string, revision: string, node: DraftNode, source: unknown): Promise<Result<PlannedItem>> => {
+  const pair = paths(source);
+  if (!pair.ok) return pair;
+  const reads = collect(await Promise.all([readArtifact(project, artifacts, pair.value.draft), readArtifact(project, artifacts, pair.value.spec)]));
+  return flatMap(reads, ([body, spec]) => body !== undefined && spec !== undefined && verifyDraft(body, node) && spec.includes(revision)
+    ? ok({ ref: node.ref, parent: node.parent?.ref ?? null, kind: workKind(node.kind), title: node.title, body,
+      artifact: { kind: "draft-spec", title: pair.value.spec, revision: digest(spec), content: spec }, files: pair.value })
+    : invalid("A draft title or specification’s Discovery revision differs from the checked proposal."));
+};
+
+const prepare = async (io: ProjectIO, project: string, raw: unknown): Promise<Result<Plan>> => {
+  const tree = draftTreeRequest(project, raw);
+  if (tree.kind !== "draft-tree-checked" || tree.nodes === undefined || tree.approval === undefined || tree.revision === undefined || !object(raw) || !object(raw.files))
+    return invalid("A verified Discovery approval, checked draft tree and draft/spec files are required.");
+  const rawSettings = await io.readSettings();
+  const settings = flatMap(rawSettings, parseSettings);
+  if (!settings.ok) return settings;
+  if (settings.value.tracker.adapter !== "local") return fail("unsupported-operation",
+    "This publication flow is qualified only for the UPF local tracker.", "Retain the checked drafts and use a qualified destination.");
+  const artifacts = resolve(project, settings.value.artifactsPath);
+  if (artifacts !== project && !contained(project, artifacts)) return invalid("The accepted artifacts folder must be inside the project.");
+  const files = raw.files;
+  const { nodes,revision,approval } = tree;
+  if (Object.keys(files).length !== nodes.length) return invalid("Each checked draft needs exactly one draft/spec file pair.");
+  const items = collect(await Promise.all(nodes.map((node) => readNode(project, artifacts, revision, node, files[node.ref]))));
+  return flatMap(items, (items) => new Set(items.flatMap(({files}) => [resolve(project,files.draft),resolve(project,files.spec)])).size === items.length * 2
+    ? ok({ destination: { adapter:"local", project }, approval, revision, items })
+    : invalid("A draft or spec file was reused across multiple proposal items."));
+};
+const planDigest = (plan: Plan): string => digest(JSON.stringify(plan));
+// The verified destination is local. Keep these reads and writes bound to it even if settings change mid-call.
+const operateExact = (io: ProjectIO, request: Request): Promise<Result<unknown>> => io.local(request)();
+
+const verifyNative = async (project: string, plan: Plan): Promise<Result<true>> => {
+  const launcher = resolve(project, ".upf-tools/plugins/agile-backlog-toolkit/source/bin/agile-backlog-toolkit");
+  if (!await safePath(project, launcher)) return invalid("The native backlog validator is unavailable or follows a symbolic link.");
+  const env = selectEnvironment(process.env, ["PATH","HOME","SYSTEMROOT","WINDIR","TMP","TEMP","TMPDIR"]);
+  const checked = await plan.items.reduce<Promise<Result<true>>>((pending,item) => pending.then(async (result) => {
+    if (!result.ok) return result;
+    const native = await command(launcher,["validate","--file",item.files.draft],project,30_000,
+      { ...env, PYTHONDONTWRITEBYTECODE:"1" });
+    return native.ok ? ok(true) : invalid(`Native draft validation failed for ${item.ref}. No tracker items were written.`);
+  }),Promise.resolve(ok(true)));
+  return checked;
+};
+const identity = (item: unknown, plan: PlannedItem, parent: string): item is WorkItem => object(item) && text(item.id)
+  && item.kind === plan.kind && item.parent === parent && item.title === plan.title && item.description === plan.body;
+const finishItem = async (io: ProjectIO, node: PlannedItem, parent: string, plan: Plan): Promise<Result<Bound>> => {
+  const requestKey = sha256(JSON.stringify([plan.destination,plan.approval.session,node.ref]));
+  const created = await operateExact(io, { operation:"create_work_item", kind:node.kind, title:node.title, description:node.body,
+    ...(parent === "" ? {} : { parent }), requestKey });
+  if (!created.ok) return created;
+  if (!identity(created.value,node,parent)) return conflict("The create response did not match the approved item or real parent.");
+  const id = created.value.id;
+  const actual = await operateExact(io,{ operation:"get_work_item", ref:id });
+  if (!actual.ok) return actual;
+  if (!identity(actual.value,node,parent) || actual.value.id !== id) return conflict("The published item could not be verified by its real ID.");
+  const attached = await operateExact(io,{ operation:"publish_artifact", ref:id, artifact:node.artifact });
+  if (!attached.ok) return attached;
+  const checked = await operateExact(io,{ operation:"list_artifacts", ref:id });
+  return flatMap(checked, (value) => object(value) && Array.isArray(value.items) && value.items.some((artifact: unknown) =>
+    isArtifact(artifact) && artifact.kind === node.artifact.kind && artifact.revision === node.artifact.revision
+    && artifact.title === node.artifact.title && artifact.content === node.artifact.content)
+    ? ok({ref:node.ref,id,kind:node.kind,parent}) : conflict("The approved spec could not be read back from the new item."));
+};
+
+const applyPlan = (io: ProjectIO, project: string, raw: unknown, plan: Plan, accepted: string): Promise<Result<readonly Bound[]>> =>
+  plan.items.reduce<Promise<Result<readonly Bound[]>>>((pending,node) => pending.then(async (result) => {
+    if (!result.ok) return result;
+    const verified = await prepare(io,project,raw);
+    if (!verified.ok || planDigest(verified.value) !== accepted) return conflict("The approved publication inputs changed before the next write.");
+    const parent = node.parent === null ? "" : result.value.find((entry)=>entry.ref === node.parent)?.id;
+    if (parent === undefined) return conflict("The parent does not yet have a verified real provider ID.");
+    return flatMap(await finishItem(io,node,parent,plan),(bound)=>ok([...result.value,bound]));
+  }),Promise.resolve(ok([])));
+
+/** Dry run by default; effects use the existing scoped project adapter and durable create keys. */
+export const draftPublication = async (project: string, raw: unknown, accepted?: string): Promise<Result<unknown>> => {
+  const root = await realpath(project).catch(() => undefined);
+  if (root === undefined) return invalid("The publication project is unavailable.");
+  const io = nodeProjectIO(root);
+  const prepared = await prepare(io,root,raw);
+  if (!prepared.ok) return prepared;
+  const plan = prepared.value;
+  const approvalDigest = planDigest(plan);
+  if (accepted !== undefined && accepted !== approvalDigest) return invalid("Publication approval does not match this exact proposal and destination.");
+  const native = await verifyNative(root,plan);
+  if (!native.ok) return native;
+  const verified = await prepare(io,root,raw);
+  if (!verified.ok || planDigest(verified.value) !== approvalDigest) return conflict("The proposal changed during native verification.");
+  if (accepted === undefined) return ok({kind:"publication-preview",approvalDigest,destination:plan.destination,revision:plan.revision,
+    items:plan.items.map(({body,artifact,...node})=>({...node,draftRevision:digest(body),specRevision:artifact.revision}))});
+  return flatMap(await applyPlan(io,root,raw,plan,accepted),(items)=>ok({kind:"publication-read-back",approvalDigest,items}));
+};

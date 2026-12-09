@@ -137,6 +137,27 @@ for approved publication, not authorization to publish. The adapter tests
 cover a discarded first reply followed by same-UUID recovery, changed-input
 and changed-record rejection, ambiguous receipts, and remote rejection.
 
+## Publication slice: review the exact local batch, then apply it
+
+Add a bounded CLI command in `packages/cli/src/draft-publication.ts` and
+`packages/cli/src/project.ts`. Reuse the Discovery-bound proposal and existing
+project operations; add dedicated CLI tests. A dry run fingerprints the
+actual draft/spec bytes, intended destination and approval. Require explicit
+acceptance of that fingerprint before using the existing tracker operations.
+Bind retry keys to the design approval and draft reference, confirm the
+same typed item and real parent by read-back before using its ID for
+children, and attach the checked spec. Keep items in Backlog until all Ready
+prerequisites are separately verified. No alternative tracker or writer.
+
+The checksum-verified local candidate `0.11.1-upf5.publication` (archive
+SHA-256 `9f9b2cbc616af8e0442a187ee834ac1ba6a5d76b20bb29c0485515ae0206fde4`)
+reran the genuine native draft checks in the designated fixture. Preview
+wrote nothing; a wrong approval digest and a changed spec both stopped
+before writes. The accepted batch created four real local IDs in parent-first
+order and read back the real hierarchy and attached specs. Replaying the
+same approval returned those IDs with byte-identical tracker storage.
+No remote tracker was used. The Story remains in Backlog, not Ready.
+
 ## Order of work
 
 1. **Define the durable handoff.** Reuse `packages/workflows/src/discovery-storyboard.ts` and the verified approval handoff in `packages/cli/src/question-command.ts`. Use the checkpoint contract and ADR-006 conventions to describe the portion after Discovery with typed transitions and explicit evidence. Define the canonical IDs, approval instances, pause/recovery results and native effects first. Use a shared record of references, not another Discovery graph, tracker, Continuity journal, or workflow execution engine. Test pause, stale evidence, retry, and crash/read-back behavior at the relevant write boundaries. (R5)

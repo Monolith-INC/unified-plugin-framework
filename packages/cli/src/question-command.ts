@@ -135,7 +135,7 @@ export const draftTreeRequest = (root: string, value: unknown) => {
     return { kind: "recovery", instruction: DESIGN_RECOVERY };
   }
   const tree = resolveDraftTree(value.items);
-  return tree.ok ? { kind: "draft-tree-checked", revision: approved.revision, approval: approved.approval,
+  return tree.ok ? { kind: "draft-tree-checked" as const, revision: approved.revision, approval: approved.approval,
     nodes: tree.nodes, nativeValidation: "not-run", publication: "not-authorized" }
     : { kind: "invalid-draft-tree", ...tree };
 };
