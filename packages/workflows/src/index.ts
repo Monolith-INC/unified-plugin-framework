@@ -10,6 +10,7 @@ import { reviewToolkitAdapter } from "./code-review.js";
 import { backlogTrackingAdapter } from "./project-tracking.js";
 
 export { backlogTrackingAdapter, TRACKING_OPERATIONS, TRACKING_CONTRACT_VERSION, type TrackingAdapter, type TrackingOperation } from "./project-tracking.js";
+export { resolveDraftTree } from "./tracking-draft-tree.js";
 export { selectContent, providerLeak, type ContentSelection } from "./content-view.js";
 
 export {

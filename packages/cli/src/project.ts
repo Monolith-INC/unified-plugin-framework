@@ -3,13 +3,14 @@ import { resolve } from "node:path";
 import { fail, flatMap, nodeProjectIO, ok, operate, parseJson, parseRequest, setup, type ProjectIO, type Request, type Result } from "@agent-plugins/project";
 import type { CliIo } from "./index.js";
 import { serveLocalTrackerReads } from "./local-tracker-reader.js";
+import { draftTreeRequest } from "./question-command.js";
 import { runTooling } from "./tooling-command.js";
 import { skillSource } from "./skill-source.js";
 import { isHostName } from "./host-names.js";
 import { readLastInstallLog } from "./install-log.js";
 import { handoffReady, handoffStateRoot, isTaskKind, manageHandoffs, type HandoffAction } from "./tooling-handoffs.js";
 
-const USAGE = "agent-plugin project describe | serve-local-tracker-reads [--approved-start <local-id>] | status | skill-source <codex|claude> <absolute SKILL.md path> | handoffs | request --input <request.json> | setup --input <answers.json> [--resume <request.json>] [--project <directory>]";
+const USAGE = "agent-plugin project describe | serve-local-tracker-reads [--approved-start <local-id>] | status | skill-source <codex|claude> <absolute SKILL.md path> | handoffs | draft-tree --input <draft-proposal.json> | request --input <request.json> | setup --input <answers.json> [--resume <request.json>] [--project <directory>]";
 const option = (args: readonly string[], name: string): string | undefined => args[args.indexOf(name) + 1];
 const argument = (args: readonly string[], name: string): string | undefined => args.includes(name) ? option(args, name) : undefined;
 
@@ -96,6 +97,12 @@ const runAction = (args: readonly string[], io: CliIo): Promise<number> => {
     case "status": return readLastInstallLog(root).then((log) => {
       io.out(JSON.stringify({ ok: true, value: { log } }, null, 2)); // fp-allow: no-void-return -- CLI output boundary
       return 0;
+    });
+    case "draft-tree": return readInput(root, argument(args, "--input")).then((raw) => {
+      if (!raw.ok) return respond(io, raw);
+      const result = draftTreeRequest(root, raw.value);
+      respond(io, ok(result));
+      return result.kind === "draft-tree-checked" ? 0 : 1;
     });
     case "request": return requestCommand(root, argument(args, "--input"), runtime, io);
     case "setup": return setupCommand(root, args, runtime, io);

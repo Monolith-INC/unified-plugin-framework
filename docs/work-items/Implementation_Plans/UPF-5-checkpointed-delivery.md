@@ -78,6 +78,30 @@ The warning was the expected lack of provider identity on an unpublished
 draft; this is not hierarchy qualification. The spec linked the exact approved
 revision; no tracker writes occurred. Code-review setup remains pending.
 
+## Draft hierarchy slice: typed provisional identities
+
+Use `packages/workflows/src/tracking-draft-tree.ts` and its public export for
+pure local parent resolution. Implement the `project draft-tree` edge in
+`packages/cli/src/project.ts`, reusing the read-only Discovery receipt in
+`question-command.ts` and `question-session.ts`. Extend the installed
+`skills/track-from-design/SKILL.md` and test the pure contract and CLI resumption.
+
+A `draft:<slug>` reference identifies an unpublished proposal, never a provider
+ID. The check returns a typed parent and parent-first order from the saved
+approved design, with no automatic publication or native validation. The
+pinned generator and decomposer still look up provider parents. Do not feed
+them fake IDs or pretend a checked tree qualifies a native skill that has not
+accepted draft context. The next native capability must consume the verified
+parent context while retaining its own drafting and validation behavior.
+
+Verified the packaged CLI on the designated fixture using candidate
+`0.11.1-upf5.hierarchy` (archive SHA-256
+`9b5872826e4401de550f9d7a395fcaf79578ac82d0dc454a2b53fb79960f804f`).
+It returned Epic → Feature → Story → Task in parent-first order for the
+same saved approval, rejected a stale approval instance and missing or
+wrong-type parents, and left tracker and Discovery bytes unchanged.
+This proves the local reference contract, not native child drafting.
+
 ## Order of work
 
 1. **Define the durable handoff.** Reuse `packages/workflows/src/discovery-storyboard.ts` and the verified approval handoff in `packages/cli/src/question-command.ts`. Use the checkpoint contract and ADR-006 conventions to describe the portion after Discovery with typed transitions and explicit evidence. Define the canonical IDs, approval instances, pause/recovery results and native effects first. Use a shared record of references, not another Discovery graph, tracker, Continuity journal, or workflow execution engine. Test pause, stale evidence, retry, and crash/read-back behavior at the relevant write boundaries. (R5)

@@ -48,6 +48,20 @@ const readSession = (path: string, decode: DecodeState): OpenSession | undefined
     ...(record.entry === undefined ? {} : { entry: record.entry }) } };
 };
 
+/** Read an existing session without creating a directory or writing a new checkpoint. */
+export const readSavedDiscovery = (project: string, session: string, decode: DecodeState): OpenSession | undefined => {
+  try {
+    const root = realpathSync(project);
+    const directories = [".upf-tools", "discovery-sessions", sha256(session)]
+      .reduce((paths: readonly string[], part) => [...paths, join(paths.at(-1) ?? root, part)], []);
+    const path = directories.at(-1);
+    return path !== undefined && directories.every((directory) => lstatSync(directory).isDirectory())
+      ? readSession(path, decode) : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 const storageFailure = (state?: DiscoveryState) => discoveryRecovery(state,
   "Discovery could not read or save its project record. Restore access to .upf-tools/discovery-sessions and resume from the saved session.");
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
@@ -245,6 +245,18 @@ test('custom canvas directions acknowledge the saved answer and allow the chat t
   assert.equal((await submit(canvas, waiting, ['conversation'])).answerRecorded, undefined);
 });
 
+test('an unknown draft-tree approval cannot create Discovery or tracker state', (t) => {
+  const { root } = discoveryTestProject(t, 'upf-draft-no-write-');
+  const input = join(root, 'proposal.json');
+  writeFileSync(input, JSON.stringify({session:'unknown',instance:'unknown',revision:'sha256:unknown',
+    items:[{ref:'draft:epic',kind:'epic',title:'A synthetic Epic',parent:null}]}));
+  const reply = spawnSync(process.execPath, [cli, 'project', 'draft-tree', '--input', input], { cwd: root, encoding:'utf8' });
+  assert.equal(reply.status, 1);
+  assert.equal(JSON.parse(reply.stdout).value.kind, 'recovery');
+  assert.equal(existsSync(join(root, '.upf-tools')), false);
+  assert.equal(existsSync(join(root, '.unified-plugin-framework')), false);
+});
+
 test('canvas approval separates its prompt from its revision-bound material', async (t) => {
   const { root, connect } = fixture(t);
   const canvas = await connect(appExtension);
@@ -270,6 +282,30 @@ test('canvas approval separates its prompt from its revision-bound material', as
   assert.match(approved.handoff.instruction, /Present the toolkit's returned drafts for review/);
   assert.deepEqual(approved.handoff.nextAction, { plugin: 'agile-backlog-toolkit', skill: 'generate-work-item' });
   assert.deepEqual(approved.handoff.approval, { session, instance: approval.choice.instance });
+
+  const proposalPath = join(root, 'draft-proposal.json');
+  const proposal = {
+    session, instance: approval.choice.instance, revision: receipt.revision,
+    items: [
+      { ref: 'draft:due-dates', kind: 'feature', title: 'Add due dates', parent: 'draft:planning' },
+      { ref: 'draft:planning', kind: 'epic', title: 'Task planning', parent: null },
+    ],
+  };
+  const checkDrafts = (value) => {
+    writeFileSync(proposalPath, JSON.stringify(value));
+    const executed = spawnSync(process.execPath, [cli, 'project', 'draft-tree', '--input', proposalPath], { cwd: root, encoding: 'utf8' });
+    assert.ifError(executed.error);
+    const output = JSON.parse(executed.stdout).value;
+    assert.equal(executed.status, output.kind === 'draft-tree-checked' ? 0 : 1);
+    return output;
+  };
+  const draftResult = checkDrafts(proposal);
+  assert.equal(draftResult.kind, 'draft-tree-checked');
+  assert.deepEqual(draftResult.nodes[1].parent, { ref: 'draft:planning', kind: 'epic', title: 'Task planning' });
+  assert.equal(draftResult.nativeValidation, 'not-run');
+  assert.equal(draftResult.publication, 'not-authorized');
+  assert.equal(checkDrafts({ ...proposal, instance: 'stale' }).kind, 'recovery');
+  assert.equal(checkDrafts({ ...proposal, items: proposal.items.slice(0, 1) }).reason, 'missing-draft-parent');
 
   const tracker = join(root, '.unified-plugin-framework', 'items.json');
   const before = readFileSync(tracker);
@@ -308,6 +344,7 @@ test('canvas approval separates its prompt from its revision-bound material', as
     assert.match(stale.instruction, /new revision/);
     assert.equal(stale.handoff, undefined);
   }
+  assert.equal(checkDrafts(proposal).kind, 'recovery');
   const direct = question(root, 'route', { operation: 'next', session });
   assert.equal(direct.kind, 'recovery');
   assert.equal(direct.handoff, undefined);

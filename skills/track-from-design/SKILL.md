@@ -22,6 +22,24 @@ Continue only when the response contains a `prepare-work-item-preview` handoff f
 
 Treat the result as a raw generator draft. Apply the generator’s raw-draft checks here; use the canonical enriched body and its checks only in `enrich-work-item`. Preserve the structural headings required by the installed raw contract (for Agile Backlog Toolkit 0.12.1, `## Requisitos` and `## Critérios de Aceite`) even when the body prose is in another language. Do not translate these validation keys.
 
+### Plan an unpublished hierarchy
+
+Before handing local children to native drafting, save the proposed hierarchy as a local JSON file under the accepted artifacts folder. Use the `approval.session`, `approval.instance`, and `revision` from the verified handoff. Each item has a stable `ref` such as `draft:task-totals`, a `kind` (`epic`, `feature`, `story`, or `task`), a `title`, and a `parent` referring to the immediate draft parent. Use `null` for a root permitted by project policy; do not use it to bypass native prerequisites.
+
+```json
+{
+  "session": "<saved session ID>",
+  "instance": "<saved approval instance>",
+  "revision": "sha256:<approved design revision>",
+  "items": [
+    {"ref":"draft:daybook","kind":"epic","title":"Improve visibility of Daybook task activity","parent":null},
+    {"ref":"draft:task-totals","kind":"feature","title":"Show active and completed Daybook task totals","parent":"draft:daybook"}
+  ]
+}
+```
+
+Run `node .upf-tools/bin/agent-plugin project draft-tree --input <proposal.json>` from the project root. Continue only on `value.kind: "draft-tree-checked"`. The result checks draft references and kinds against the current approval. It does not check native document rules, approve publication, or turn a provisional reference into a tracker ID. If the installed native entry point requires a provider-resolvable parent and cannot consume this local context, report that blocker and keep the proposal unpublished. Do not send the draft reference to provider lookups or publish a placeholder to proceed.
+
 Stop here for user review. Continue with the existing-item planning workflow below only when the user separately requests that work.
 
 ## Plan an existing work item

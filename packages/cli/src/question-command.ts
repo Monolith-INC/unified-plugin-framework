@@ -1,6 +1,6 @@
-import { isDiscoveryChoiceScope, isDiscoveryWork, isSelection, isSkillEvidence, nextDiscovery, normalizeQuestionAnswer, prepareQuestion, type DecisionContext, type DiscoveryEvent, type DiscoveryState, type Question, type QuestionCapabilities, type QuestionResponse, type QuestionWording } from "@agent-plugins/workflows";
+import { isDiscoveryChoiceScope, isDiscoveryWork, isSelection, isSkillEvidence, nextDiscovery, normalizeQuestionAnswer, prepareQuestion, resolveDraftTree, type DecisionContext, type DiscoveryEvent, type DiscoveryState, type Question, type QuestionCapabilities, type QuestionResponse, type QuestionWording } from "@agent-plugins/workflows";
 
-import { DESIGN_RECOVERY, discoveryRecovery, openDiscovery, previewHandoff, readLocalApproval, reviewRecord, savedDesign, saveDiscovery, verifyDesign, type OpenSession } from "./question-session.js";
+import { DESIGN_RECOVERY, discoveryRecovery, openDiscovery, previewHandoff, readLocalApproval, readSavedDiscovery, reviewRecord, savedDesign, saveDiscovery, verifyDesign, type OpenSession } from "./question-session.js";
 import { FORGE_RECORD_RECOVERY, hasCompletedForgeRecord } from "./question-forge-record.js";
 
 type RecordValue = Readonly<Record<string, unknown>>;
@@ -120,6 +120,24 @@ export const recordedRequest = (root: string, message: RecordValue, host?: Quest
     && (supplied === undefined || discoveryEvent(supplied))
     ? nextFromDisk(root, session ?? (state === undefined ? undefined : sessionOf(state)), state, supplied)
     : { kind: 'invalid-input', instruction: 'Supply a saved session and a valid Discovery event.' };
+};
+
+/** Bind one draft proposal to the active verified design without invoking the toolkit or tracker. */
+export const draftTreeRequest = (root: string, value: unknown) => {
+  if (!record(value) || typeof value.session !== "string" || value.session.trim() === ""
+    || typeof value.revision !== "string" || typeof value.instance !== "string") {
+    return { kind: "invalid-input", instruction: "Supply the saved Discovery session, approval instance, revision, and draft items." };
+  }
+  const saved = readSavedDiscovery(root, value.session, discoveryState);
+  const approved = saved === undefined || !verifiedState(root, saved.record.state) ? undefined : readLocalApproval(root, saved.record);
+  if (approved === undefined || approved.approval.session !== value.session
+    || approved.approval.instance !== value.instance || approved.revision !== value.revision) {
+    return { kind: "recovery", instruction: DESIGN_RECOVERY };
+  }
+  const tree = resolveDraftTree(value.items);
+  return tree.ok ? { kind: "draft-tree-checked", revision: approved.revision, approval: approved.approval,
+    nodes: tree.nodes, nativeValidation: "not-run", publication: "not-authorized" }
+    : { kind: "invalid-draft-tree", ...tree };
 };
 
 type Input = { readonly ok: true; readonly value: unknown } | { readonly ok: false };
