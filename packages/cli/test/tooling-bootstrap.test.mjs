@@ -105,3 +105,17 @@ test("a host configuration conflict is preserved without a retry", async () => {
   assert.deepEqual(value.events.map(({ action }) => action), ["none"]);
   assert.match(value.hosts[0].tooling.steps[0].failure.recovery, /was not written by the installer/);
 });
+
+test("local native review binds once after the Codex read server is ready", async () => {
+  const seen=[];
+  const selected={hosts:["claude","codex"],steps:["settings","knowledge-server","review","tracker"],
+    workflows:["code-review","project-tracking","implementation"]};
+  const io=record(seen,(host,step)=>step==="review" && !seen.some(([h,op,s])=>h==="codex"&&op==="inspect"&&s==="knowledge-server") ? missing : ready);
+  const {value}=await bootstrapHosts(io,true,selected)();
+  assert.deepEqual(seen,[
+    ["claude","inspect","settings"],["claude","inspect","tracker"],["claude","inspect","knowledge-server"],
+    ["codex","inspect","knowledge-server"],["codex","inspect","review"],
+  ]);
+  assert.deepEqual(value.project.steps.map(({step})=>step),["settings","tracker","review"]);
+  assert.equal(value.project.status,"ready");
+});
