@@ -14,7 +14,13 @@ Start from the approved design or an existing approved work item. If approval is
 
 Use Discovery to verify the current design before handing it to the toolkit. Call `upf_discovery_entry` with the project, `operation: "next"` and the design's saved session ID, without an event. If only a linked work-item reference is available, use `operation: "entry"` with that reference. For the installed CLI fallback, run `node .upf-tools/bin/agent-plugin question route <json>` from the project root and omit the `project` field. If you supply `project` to either entry point, use the absolute project root (for example, the output of `pwd -P`), not `.` or another relative path. If the session or linked reference is unknown, ask for it.
 
+```sh
+node .upf-tools/bin/agent-plugin question route '{"operation":"next","session":"<saved session ID>"}'
+```
+
 Continue only when the response contains a `prepare-work-item-preview` handoff for the requested design. If the user supplied a file, first read its current receipt with Discovery's `operation: "design"` and verify that its revision matches the handoff revision and its designPath matches the handoff title. Follow the returned handoff instruction with its verified content and revision. If the design changed, approval is pending, or the response has no matching handoff, follow Discovery's review or recovery in this chat and wait for fresh approval before generating drafts.
+
+Treat the result as a raw generator draft. Apply the generator’s raw-draft checks here; use the canonical enriched body and its checks only in `enrich-work-item`. Preserve the structural headings required by the installed raw contract (for Agile Backlog Toolkit 0.12.1, `## Requisitos` and `## Critérios de Aceite`) even when the body prose is in another language. Do not translate these validation keys.
 
 Stop here for user review. Continue with the existing-item planning workflow below only when the user separately requests that work.
 

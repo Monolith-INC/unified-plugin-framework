@@ -19,7 +19,29 @@ Source verification: CLI build and 32 focused tests passed. The CLI and a
 fresh MCP server returned the same revision-bound drafting handoff without
 changing the synthetic tracker. Paused or changed designs returned no handoff;
 fresh approval restored it for the new revision. This verifies the handoff,
-not actual skill invocation after installation, bootstrap, or closeout.
+not actual skill invocation, bootstrap, or closeout.
+
+Installed fixture trial: Linux, Codex CLI 0.175.0, Agile Backlog Toolkit 0.12.1,
+and local candidate `0.11.1-upf5.local` (runtime `fd12477`, distribution repair
+`44e815e`, archive SHA-256
+`1069ae8005394bc32e2f3407e4d560cbf7614c1495185c850f8c5b89522e81b3`).
+The checksum-verified installer installed Codex support and verified the local
+tracker, but reported knowledge and review setup still needed. The native
+toolkit artifacts path was unset; the fixture used the toolkit's own
+`config --set artifacts_path=docs/work-items` before draft execution.
+
+A fresh installed CLI process resumed the approved Discovery revision, refused
+to hand off changed bytes, and resumed only after fresh approval. The first
+Codex attempt passed a relative project path and got recovery. With the project
+field omitted in the fixture root, Codex opened the pinned native generator.
+It wrote a local parentless Epic and spec only after distinguishing raw draft
+validation from enrichment. The spec links the approved revision. The pinned
+raw validator rejected English headings; in a separate check, the same English
+body passed when only the two structural heading labels were changed to
+`Requisitos` and `Critérios de Aceite`. The original failed draft was preserved
+and the tracker fingerprint did not change. This is fixture-assisted evidence,
+not a clean-install or end-to-end pass. Verify the clarified installed skill
+without prompting these repairs when the bootstrap step is implemented.
 
 ## Order of work
 
