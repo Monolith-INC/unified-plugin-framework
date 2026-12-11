@@ -3,8 +3,9 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const shared = Object.freeze([
-  'delivery-closeout', 'discovery-entry', 'discovery-runtime', 'draft-publication', 'local-tracker-reader',
-  'native-start', 'project', 'story-readiness',
+  ...['delivery-closeout', 'discovery-entry', 'discovery-runtime', 'draft-publication', 'local-tracker-reader',
+    'native-start', 'project', 'story-readiness'].map(name=>`packages/cli/src/${name}.ts`),
+  'packages/cli/scripts/installer-wizard.mjs',
 ]);
 const providerName = /azure|linear|wit_work_item|repo_pull_request/i;
 
@@ -24,7 +25,5 @@ export const trackerDiagnostics = (path, text) => {
   return visit(source);
 };
 
-export const checkTrackerBoundary = async root => (await Promise.all(shared.map(async name => {
-  const path = `packages/cli/src/${name}.ts`;
-  return trackerDiagnostics(path, await readFile(join(root, path), 'utf8'));
-}))).flat();
+export const checkTrackerBoundary = async root => (await Promise.all(shared.map(async path =>
+  trackerDiagnostics(path, await readFile(join(root, path), 'utf8'))))).flat();

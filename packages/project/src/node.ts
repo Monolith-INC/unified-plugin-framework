@@ -201,6 +201,11 @@ export const resolveLinearScopeWithConnector = (client: Client, names: LinearSco
 export const resolveLinearScope = (names: LinearScopeNames, settings: TrackerSettings = { adapter: "linear", values: {} }): Task<LinearScope> =>
   withLinearConnector(settings, (client) => resolveLinearScopeWithConnector(client, names));
 
+/** Resolve names through the adapter that owns resolution for this setup mode. */
+export const resolveTrackerScope = (adapter:TrackerSettings["adapter"],names:LinearScopeNames,current?:TrackerSettings):Task<LinearScope> =>
+  adapter==="linear" ? resolveLinearScope(names,current) : async()=>fail("unsupported-operation",
+    "The selected tracker does not resolve scope names through a connector.","Use the selected adapter's setup fields.");
+
 /** Readiness proves a scoped read, without requiring domain labels on unrelated existing issues. */
 export const probeLinearWithConnector = (client: Client, settings: TrackerSettings): Task<string> => () => {
   const request = { operation: "search_work_items", query: "" } as const;

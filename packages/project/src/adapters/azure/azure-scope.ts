@@ -14,3 +14,15 @@ export const scopedAzureValues = (values: Readonly<Record<string, string>>) => O
   Object.entries(values).filter(([key]) => key === "organization" || key === "project" || key === "delivery.fixtureRef"
     || key === "delivery.cleanupPolicyPath" || /^(kind|state)\./u.test(key)),
 );
+
+export const azureSetup = Object.freeze({
+  mode:"scoped",
+  note:"Azure Boards uses the Microsoft Azure DevOps MCP browser sign-in. The installer only reads the existing work item. Run the check from your local desktop so Microsoft can open the system-default browser.",
+  fields:[
+    {key:"organization",label:"Azure DevOps organization",rule:"an organization name",example:"contoso",valid:validAzureOrganization},
+    {key:"project",label:"Azure Boards project name",rule:"a project name",example:"Internal Tools",valid:validAzureProject},
+  ],
+  probe:{key:"trackerRef",label:"Existing Azure work-item ID for read verification",rule:"a positive numeric ID",example:"1234",valid:validAzureItem},
+  hint:(names:readonly string[])=>names.some(name=>/^(azure[-_ ]devops|azure[-_ ]boards)$/iu.test(name))
+    && !names.some(name=>/^(linear|jira|github[-_ ]issues)$/iu.test(name)),
+} as const);

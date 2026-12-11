@@ -4,7 +4,7 @@ import { access, lstat, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
-import { configure, fail, ok, object, resolveLinearScope, TRACKERS, validAzureOrganization, validAzureProject, validAzureItem } from '@agent-plugins/project';
+import { configure, fail, ok, object, resolveTrackerScope, TRACKERS, trackerCapabilities, suggestedTrackerAdapter } from '@agent-plugins/project';
 import { WORKFLOWS } from '@agent-plugins/workflows';
 import { forHost, parseBootstrap } from '../dist/tooling-input.js';
 import { HOST_NAMES } from '../dist/host-names.js';
@@ -28,19 +28,15 @@ const PROMPTS = Object.freeze({
   project: prompt('Project folder', 'an existing directory', '.', existingDirectory),
   python: prompt('Python 3.12+ executable', 'an executable name or path', 'python3.12', nonempty),
   language: prompt('Language for communication and documents', 'a language tag', 'en', languageTag),
-  team: prompt('Linear team name or URL', 'a team name or URL', 'Engineering', nonempty),
-  linearProject: prompt('Linear project name or URL', 'a project name or URL', 'Internal tools', nonempty),
-  azureOrganization: prompt('Azure DevOps organization', 'an organization name', 'contoso', validAzureOrganization),
-  azureProject: prompt('Azure Boards project name', 'a project name', 'Internal Tools', validAzureProject),
-  azureItem: prompt('Existing Azure work-item ID for read verification', 'a positive numeric ID', '1234', validAzureItem),
 });
-const text = async (io, field, fallback) => {
-  const { label, rule, example, valid } = PROMPTS[field];
+const askField = async (io, field, fallback) => {
+  const { label, rule, example, valid } = field;
   const answer = (await io.ask(`${label}${fallback === undefined ? '' : ` [${fallback}]`}: `)).trim() || fallback;
   if (await valid(answer)) return answer;
   await io.say(`That ${label[0].toLowerCase() + label.slice(1)} must be ${rule}, for example ${example}.`);
-  return text(io, field, fallback);
+  return askField(io, field, fallback);
 };
+const text = (io, field, fallback) => askField(io, PROMPTS[field], fallback);
 
 const item = (value, label = value) => ({ value, label });
 const select = async (io, options, next) => {
@@ -63,26 +59,13 @@ const hostsOnPath = async path => {
   return HOST_NAMES.filter((_, index) => found[index]);
 };
 
-const linearTracker = async (io, lookup, current, next) => {
-  await io.say('Linear uses its configured environment variable. Do not enter a credential here.');
-  const team = current?.values?.team ?? await text(io, 'team');
-  const project = current?.values?.project ?? await text(io, 'linearProject');
-  const scope = await lookup({ team, project }, current);
-  return scope.ok ? next({ ...current, adapter: 'linear', values: { ...current?.values, ...scope.value } }) : scope;
-};
-const previousAzureItem = (saved, scope) => {
-  const earlier = saved?.answers?.tracker;
-  const same = earlier?.adapter === 'azure_devops'
-    && earlier.values?.organization === scope.organization && earlier.values?.project === scope.project;
-  return same && validAzureItem(saved.trackerRef) ? saved.trackerRef : undefined;
-};
-const azureTracker = async (io, current, saved, next) => {
-  await io.say('Azure Boards uses the Microsoft Azure DevOps MCP browser sign-in. The installer only reads the existing work item. Run the check from your local desktop so Microsoft can open the system-default browser.');
-  const organization = validAzureOrganization(current?.values?.organization) ? current.values.organization : await text(io, 'azureOrganization');
-  const project = validAzureProject(current?.values?.project) ? current.values.project : await text(io, 'azureProject');
-  const scope = { organization, project };
-  const trackerRef = await text(io, 'azureItem', previousAzureItem(saved, scope));
-  return next({ adapter: 'azure_devops', values: { ...current?.values, ...scope } }, trackerRef);
+const gatherScope = async (io, fields, current) => {
+  const accepted = {};
+  for (const field of fields ?? []) {
+    const previous = current?.values?.[field.key];
+    accepted[field.key] = field.valid(previous) ? previous : await askField(io, field);
+  }
+  return accepted;
 };
 const tracker = (io, current, lookup, suggested, saved, next) => {
   if (current?.adapter !== undefined && !Object.hasOwn(TRACKERS, current.adapter)) {
@@ -90,23 +73,30 @@ const tracker = (io, current, lookup, suggested, saved, next) => {
       'Preserve the configured provider and use a separate supported adapter setup. No Local tracker was created.');
   }
   return single(io, 'Tracker', Object.entries(TRACKERS).map(([adapter, { label }]) => item(adapter, label)),
-    current?.adapter ?? suggested ?? 'local', adapter => {
+    current?.adapter ?? suggested ?? 'local', async adapter => {
       const prior = adapter === current?.adapter ? current : undefined;
-      if (adapter === 'azure_devops') return azureTracker(io, prior, saved, next);
-      if (prior && configure(null, { language: 'en', artifactsPath: 'docs', tracker: prior }).ok) return next(prior);
-      return adapter === 'local' ? next({ adapter: 'local', values: {} }) : linearTracker(io, lookup, prior, next);
+      const setup = trackerCapabilities(adapter).setup;
+      if (setup.mode !== 'scoped' && prior && configure(null, { language:'en', artifactsPath:'docs', tracker:prior }).ok) return next(prior);
+      if (setup.note !== undefined) await io.say(setup.note);
+      const scope = await gatherScope(io,setup.fields,prior);
+      const values = {...prior?.values,...scope};
+      if (setup.mode === 'resolved') {
+        const resolved=await lookup(scope,prior,adapter);
+        return resolved.ok ? next({...prior,adapter,values:{...values,...resolved.value}}) : resolved;
+      }
+      if (setup.probe === undefined) return next({adapter,values});
+      const earlier=saved?.answers?.tracker;
+      const same=earlier?.adapter===adapter && Object.entries(scope).every(([key,value])=>earlier.values?.[key]===value);
+      const trackerRef=await askField(io,setup.probe,same&&setup.probe.valid(saved.trackerRef)?saved.trackerRef:undefined);
+      return next({adapter,values},trackerRef);
     });
 };
-const suggestsAzureBoards = (value) => {
-  const names = object(value) && object(value.mcpServers) ? Object.keys(value.mcpServers) : [];
-  return names.some(name => /^(azure[-_ ]devops|azure[-_ ]boards)$/iu.test(name))
-    && !names.some(name => /^(linear|jira|github[-_ ]issues)$/iu.test(name));
-};
-const azureHint = async (project) => {
-  const path = join(project, '.mcp.json');
-  if (!await safePath(project, path)) return false;
-  const report = await readJson(path);
-  return report.ok && suggestsAzureBoards(report.value);
+const trackerHint = async project => {
+  const path=join(project,'.mcp.json');
+  if (!await safePath(project,path)) return undefined;
+  const report=await readJson(path);
+  const declarations=report.ok&&object(report.value)&&object(report.value.mcpServers)?Object.keys(report.value.mcpServers):[];
+  return suggestedTrackerAdapter(declarations);
 };
 
 const LEDGER = 'AI_Codex';
@@ -148,12 +138,12 @@ const details = async (io, project, settings, knowledge, options, { hosts, workf
   const layout = await validateLayout(project, resolveLayout(settings, knowledge ?? options.savedPlan?.knowledge, workflows), settings?.continuity);
   if (!layout.ok) return layout;
   const { knowledge: roots, artifactsPath, continuity } = layout.value;
-  const lookup = options.lookup ?? ((names, current) => resolveLinearScope(names, current)());
+  const lookup = options.lookup ?? ((names, current, adapter) => resolveTrackerScope(adapter, names, current)());
   const missingHosts = hosts.filter(name => !detected.includes(name));
   const knowledgeConsent = next => workflows.includes('knowledge')
     ? consent(io, 'Run headless knowledge discovery?', next) : next(false);
-  const suggested = settings?.tracker === undefined && await azureHint(project) ? 'azure_devops' : undefined;
-  if (suggested) await io.say('Azure DevOps declaration detected in .mcp.json. Verify whether Azure Boards is the project tracker before accepting.');
+  const suggested = settings?.tracker === undefined ? await trackerHint(project) : undefined;
+  if (suggested) await io.say(`${TRACKERS[suggested].label} declaration detected in .mcp.json. Verify whether it is the project tracker before accepting.`);
   return tracker(io, settings?.tracker, lookup, suggested, options.savedPlan, (selected, trackerRef) =>
     codexQuestionConsent(io, hosts.includes('codex'), codexQuestions =>
       knowledgeConsent(headlessDiscovery => complete(io, project, settings, {

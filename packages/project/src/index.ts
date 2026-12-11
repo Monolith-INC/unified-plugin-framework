@@ -7,4 +7,4 @@ export { nodeProjectIO, nodeProjectFiles, readLocalCreates, keyedCreationDigest,
 export { applyLocal, matchesLocalCreation, parseLocal } from "./local.js";
 export { linearCall, linearReply } from "./linear.js";
 export { deliveryDenied, deliverySha, type DeliveryInput } from "./delivery.js";
-export { withProjectTrackerSession } from "./node.js";
+export { resolveTrackerScope, withProjectTrackerSession } from "./node.js";

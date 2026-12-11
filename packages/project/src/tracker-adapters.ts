@@ -1,6 +1,6 @@
 import { azureScopeKey, AZURE_DESKTOP_SIGN_IN } from "./adapters/azure/azure-evidence.js";
 import { azureMcpEffects, withAzureBrowserSession } from "./adapters/azure/azure-mcp.js";
-import { canonicalAzureDiscoveryRef, validAzureItem } from "./adapters/azure/azure-scope.js";
+import { azureSetup, canonicalAzureDiscoveryRef, validAzureItem } from "./adapters/azure/azure-scope.js";
 import { fail, ok, text, type Result, type Request, type Artifact, type Task, type TrackerReply, type DiscoverySubject } from "./model.js";
 import type { DeliveryInput, DeliveryGit, DeliveryLanding } from "./delivery.js";
 import type { TrackerSettings } from "./settings.js";
@@ -14,7 +14,11 @@ export type NativePublicationEvidence = {
   readonly id:string;readonly kind:string;readonly parent:string;readonly title:string;readonly body:string;
   readonly publicationRef:string;readonly artifact:Artifact;readonly recorded:boolean;
 };
+type SetupField = {readonly key:string;readonly label:string;readonly rule:string;readonly example:string;readonly valid:(value:unknown)=>boolean};
+type SetupInterview = {readonly mode:"direct"|"resolved"|"scoped";readonly note?:string;readonly fields?:readonly SetupField[];
+  readonly probe?:SetupField;readonly hint?:(names:readonly string[])=>boolean};
 type Capabilities = {
+  readonly setup:SetupInterview;
   readonly storage:"local"|"remote";
   readonly nativeWritesOnly?:true;
   readonly request?:(tracker:TrackerSettings,request:Request)=>Task<TrackerReply>;
@@ -34,13 +38,19 @@ type Capabilities = {
 };
 const adapters:Readonly<Record<TrackerSettings["adapter"],Capabilities>>=Object.freeze({
   local:Object.freeze({
-    storage:"local",session:withoutSession,nativeStart:"gateway",directPublication:true,
+    setup:{mode:"direct"} as const,storage:"local",session:withoutSession,nativeStart:"gateway",directPublication:true,
     deliveryReceipt:{digestKey:"binding",label:"Verified UPF local delivery",kind:"local"},
     destination:(_tracker:TrackerSettings,project:string)=>({adapter:"local",project}),
   }),
-  linear:Object.freeze({storage:"remote",session:withoutSession}),
+  linear:Object.freeze({
+    storage:"remote",session:withoutSession,
+    setup:{mode:"resolved",note:"Linear uses its configured environment variable. Do not enter a credential here.",fields:[
+      {key:"team",label:"Linear team name or URL",rule:"a team name or URL",example:"Engineering",valid:text},
+      {key:"project",label:"Linear project name or URL",rule:"a project name or URL",example:"Internal tools",valid:text},
+    ]} as const,
+  }),
   azure_devops:Object.freeze({
-    storage:"remote",nativeWritesOnly:true,
+    setup:azureSetup,storage:"remote",nativeWritesOnly:true,
     request:(tracker:TrackerSettings,request:Request)=>()=>withAzureBrowserSession(azureWorkItem(tracker,request,azureMcpEffects(tracker))),
     discovery:(tracker:TrackerSettings,ref:string)=>()=>withAzureBrowserSession(readAzureDiscoverySubject(tracker,ref,azureMcpEffects(tracker).read)),
     verifyDelivery:(tracker:TrackerSettings,input:DeliveryInput,git:DeliveryGit)=>withAzureBrowserSession(()=>verifyAzureDelivery(tracker,input,git,azureMcpEffects(tracker).readPullRequest)),
@@ -55,6 +65,8 @@ const adapters:Readonly<Record<TrackerSettings["adapter"],Capabilities>>=Object.
     publicationReceipt:nativePublicationReceipt,publicationId:validAzureItem,publicationInstruction:nativePublicationInstruction,
   }),
 });
+export const suggestedTrackerAdapter=(names:readonly string[]):TrackerSettings["adapter"]|undefined=>
+  (Object.keys(adapters) as TrackerSettings["adapter"][]).find(adapter=>adapters[adapter].setup.hint?.(names)===true);
 export const knownTrackerAdapter=(name:string):name is TrackerSettings["adapter"]=>Object.hasOwn(adapters,name);
 export const trackerCapabilities=(adapter:TrackerSettings["adapter"]):Capabilities=>adapters[adapter];
 
