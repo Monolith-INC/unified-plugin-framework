@@ -112,8 +112,8 @@ const finishValue = (value, { strict, version, project, log, bootstrapFailed }) 
       ...lineFor('Verified for this project', projectChecks(value)),
       ...((value.project?.steps ?? []).some(step=>step.step === 'review' && ready(step))
         ? ['Review settings checked; live requirements and pull-request access not verified.'] : []),
-      ...(value.pluginChecks ?? []).flatMap(({host,plugins}) => plugins.map(({plugin,installed,configured,live}) =>
-        `${labelHost(host)} · ${clean(plugin)}: installed ${clean(installed)}, configured ${clean(configured)}, live ${clean(live)}.`)),
+      ...(value.pluginChecks ?? []).flatMap(({host,plugins}) => plugins.map(({plugin,installed,configured,live,reason}) =>
+        `${labelHost(host)} · ${clean(plugin)}: installed ${clean(installed)}, configured ${clean(configured)}, live ${clean(live)}.${reason ? " " + clean(reason) : ""}`)),
       ...lineFor('Needs setup in your next session', unique(deferred.map(outcomeLabel))),
       ...blockers.map(({ issue }) => `Needs attention: ${issue}`),
       ...diagnosticLines(value, log, project),

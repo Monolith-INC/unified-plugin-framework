@@ -95,7 +95,7 @@ const backupPaths = (project: string): Promise<readonly string[]> => readdir(joi
 const fullHost = (run: HostRun) => HOST_STEPS.every((step) => run.tooling.steps.some((entry) => entry.step === step));
 const pluginChecks = (plan: AcceptedPlan, setup: HostSetup, local: boolean) => setup.hosts.map(run => {
   const input=forHost(plan,run.host);
-  const names=[...pluginNames(input), ...(needsNativeCodex(input) && local ? ["codex-workflows-plugin"] : [])];
+  const names=[...pluginNames(input), ...(needsNativeCodex(input) ? ["codex-workflows-plugin"] : [])];
   const steps=[...setup.project.steps,...run.tooling.steps];
   const pass=(step:string) => steps.some(check=>check.step===step && check.status==="ready");
   const required: Readonly<Record<string,readonly string[]>>={
@@ -105,7 +105,10 @@ const pluginChecks = (plan: AcceptedPlan, setup: HostSetup, local: boolean) => s
     "monolithic-code-review-toolkit":["review"],
     "codex-workflows-plugin":["knowledge-server","tracker"],
   };
-  return {host:run.host,plugins:names.map(plugin=>({
+  return {host:run.host,plugins:names.map(plugin=>plugin==="codex-workflows-plugin" && !local ? {
+    plugin,installed:"not-verified",configured:"not-supported",live:"not-verified",
+    reason:"This tracker does not yet support UPF’s native Start binding.",
+  } : {
     plugin,
     installed:pass("dependencies") && (plugin!=="codex-workflows-plugin" || pass("knowledge-server")) ? "verified" : "not-verified",
     configured:pass("dependencies") && pass("host-discovery") && (required[plugin]??[]).every(pass) ? "verified" : "not-verified",

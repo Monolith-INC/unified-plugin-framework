@@ -225,3 +225,11 @@ Current versions:
 | Unified Plugin Framework plugin | `0.1.0` |
 
 The installer accepts an upgrade or reinstall only when the bundle validates against the selected adapter and target preflight succeeds. Adapter or vendor-schema identity mismatches fail before mutation. Plugin version movement is recorded in `.agent-plugins/installed/*.json`; compatibility is determined by bundle integrity and adapter ownership, not by hidden target state. Payload digests are published with each release in `SHA256SUMS` and inside each asset's `bundle.json`; they are not pinned in the documentation.
+
+### Installer readiness and tracker scope
+
+The fresh interactive setup proposes one `AI_Codex/` ledger for UPF-managed documents, `AI_Codex/Project_Knowledge` for indexed knowledge and `AI_Codex/Agent_Sessions` for a new Continuity journal. The preview shows the resolved paths; previously accepted locations take precedence. Reinstall does not move existing notes, journals or tracker records. Explicit `--input` plans still accept custom paths.
+
+Azure DevOps Boards is an explicit read-only tracker option. Confirm the organization, project name and an existing numeric work-item ID. Use `AZURE_DEVOPS_PAT` with work-item read access in the environment; never place it in a setup file. A recognized project MCP declaration can suggest Azure, but it does not authorize a connection or establish the project scope. Azure write operations and the native Start/closeout path are not supported by this adapter; Azure PR review is separate.
+
+Setup receipts distinguish installed files, checked configuration and live verification. In particular, a configured Review provider is not evidence that an authorized work-item or PR read succeeded. The project’s startup hook lists verified pending handoffs when available. If the host does not load the hook, use **Bootstrap UPF** / the installed `project-bootstrap` skill; only already-authorized tasks are resumed automatically.
