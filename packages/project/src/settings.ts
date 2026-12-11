@@ -83,10 +83,12 @@ export const configure = (existing: unknown, answers: unknown): Result<Settings>
   : fail("invalid-settings", "Setup answers must be an object.", "Collect the missing project choices and submit them as JSON.");
 
 const asObject = (value: unknown): JsonObject => object(value) ? value : objectPatches.empty;
-const trackerPatch = (existing: JsonObject, answers: JsonObject): JsonObject => objectPatches.concat(
-  objectPatches.concat(existing, answers), objectPatches.concat(
-    { values: objectPatches.concat(asObject(existing.values), asObject(answers.values)) },
-    existing.connection === undefined && answers.connection === undefined ? {} : { connection: objectPatches.concat(asObject(existing.connection), asObject(answers.connection)) }));
+const trackerPatch = (existing: JsonObject, answers: JsonObject): JsonObject =>
+  answers.adapter !== undefined && existing.adapter !== undefined && answers.adapter !== existing.adapter
+    ? answers
+    : objectPatches.concat(objectPatches.concat(existing, answers), objectPatches.concat(
+      { values: objectPatches.concat(asObject(existing.values), asObject(answers.values)) },
+      existing.connection === undefined && answers.connection === undefined ? {} : { connection: objectPatches.concat(asObject(existing.connection), asObject(answers.connection)) }));
 const projectPatch = (existing: JsonObject, answers: JsonObject): JsonObject => objectPatches.concat(
   objectPatches.concat(existing, answers), { tracker: trackerPatch(asObject(existing.tracker), asObject(answers.tracker)) });
 

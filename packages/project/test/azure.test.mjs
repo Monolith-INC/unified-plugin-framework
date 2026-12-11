@@ -22,3 +22,13 @@ test('Azure rejects other projects and unsupported writes without effects',async
   assert.equal(denied.error.code,'unsupported-operation');
   assert.equal(azureReadUrl(settings,'../other').ok,false);
 });
+
+test('switching providers does not inherit the other provider’s scope, field mappings or credential configuration',()=>{
+  const legacy={language:'en',artifactsPath:'docs',tracker:{adapter:'linear',
+    values:{'kind.user_story':'Linear label',team:'11111111-1111-4111-8111-111111111111'},
+    connection:{url:'https://mcp.linear.app/mcp',tokenEnv:'MY_LINEAR_TOKEN'}}};
+  const applied=configure(legacy,{tracker:settings});
+  assert.deepEqual(applied.value.tracker,settings);
+  const switched=configure(applied.value,{tracker:{adapter:'local',values:{}}});
+  assert.deepEqual(switched.value.tracker,{adapter:'local',values:{}});
+});

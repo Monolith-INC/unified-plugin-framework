@@ -141,6 +141,11 @@ const inspectServer = async (project: string, input: BootstrapInput, environment
   if (needsMaks) {
     const [launcher, hooks] = await Promise.all([installedMaks(project, input.python), installedMaksHooks(project, input.host)]);
     if (!launcher || !hooks) return missing("Wire the .upf-tools/bin/maks launcher and project knowledge host hooks.");
+    const catalog=await command(process.execPath,[join(toolsRoot(project),"bin/maks"),"catalog","--project",project],
+      project,scaled(10_000,environment.patience));
+    if (!catalog.ok) return fail("host-activation-needed","The installed knowledge launcher could not read the configured store.",
+      "Reconcile the accepted knowledge locator and rerun the installed read-only catalog check.");
+
   }
   if (needsAutomaticContinuity(input) && !await installedAutomaticContinuity(project, input.python, input.host)) {
     return missing("Install the project-scoped UPF Continuity hooks, then review them through the host’s normal hook trust flow.");
