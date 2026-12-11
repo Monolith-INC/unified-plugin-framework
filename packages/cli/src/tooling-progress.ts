@@ -36,6 +36,8 @@ const completion = (outcome: ToolingOutcome, headlessDiscovery: boolean): string
   if (outcome.status === "ready") return "ready";
   const policy = recoveryFor(outcome.step, outcome.failure.code);
   if (headlessDiscovery && policy.action.kind === "acquire-knowledge") return "deferred to project knowledge discovery";
+  // Keep the first-session instruction in the final report rather than printing it twice.
+  if (policy.onFailure.class === "hand-off") return "action needed · see the final setup summary";
   const status = outcome.failure.code === "azure-desktop-sign-in" || outcome.failure.code === "host-sign-in-needed"
     ? "sign-in required" : policy.onFailure.class === "stop" || policy.onFailure.class === "preserve"
       ? "not ready" : "action needed";

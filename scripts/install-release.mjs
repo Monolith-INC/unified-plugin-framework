@@ -219,8 +219,8 @@ const stageArchive=async(args,scratch,io)=>{
  return !validTarget(project,target) ? stopEarly('The project directory is missing or has linked installation paths.',`Choose an existing project directory with no linked installation paths, ${RERUN}`) : prepareArchive(args,scratch,project,io);
 };
 const launcherProgress=async(io,label,task)=>{
- const started=io.now();
- const update=status=>io.writeStderr(`[setup] ${label} — ${status} · elapsed ${Math.max(0,Math.floor((io.now()-started)/1000))}s
+ const started=performance.now();
+ const update=status=>io.writeStderr(`[setup] ${label} — ${status} · elapsed ${Math.max(0,Math.floor((performance.now()-started)/1000))}s
 `);
  update('running');
  const heartbeat=setInterval(()=>update('still running'),5_000);
