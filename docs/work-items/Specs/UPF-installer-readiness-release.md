@@ -10,31 +10,155 @@ One source branch: `feature/UPF-6-claude-code-parity`. One integrated candidate,
 
 **Evidence behind the order.** In the original Aplicatudo checkout, the staged `query.py` matched the bundled copy; skill and hook guidance pointed elsewhere. A local launcher symlink restored the query, but is not a product fix. The v0.12.0 Desktop transcript showed accepted Review settings and no pending handoffs despite timed-out live work-item and PR reads. The separate UPF-6 candidate preserved the tracked Claude skills alias and verified the underlying Start path; live Claude model-driven delivery remained unverified. None of these results proves Azure Boards support.
 
-## UPF-6 · Keep the Claude Code parity changes
+## Story UPF-6 · Claude Code parity
 
-Preserve the tracked `.claude/skills` alias to the in-project `.agents/skills` directory without following arbitrary links. Retain shared native Start, normal host trust and wiring. Requalify both hosts on the final package; the earlier Claude model session stopped at subscription authentication.
+As a Claude Code user, I can install UPF into a project that shares skills with Codex, and use the same approved ticket workflow without changing the project’s existing configuration.
 
-## UPF-7 · Resolve the installed knowledge launcher
+<a id="r6-1"></a>
+### R6.1
 
-**Requirements.** R7.1: A fresh Codex or Claude session gets a working first-query command in the installed skill and hook recovery message. R7.2: The command resolves to the verified project launcher and accepted knowledge root; no guessed path, extra launcher, store, or compatibility symlink. R7.3: Standalone knowledge installs and existing valid project configuration still work. A missing or conflicting runtime yields a specific recovery message and doesn’t weaken the gate.
+The installer must support the exact in-project `.claude/skills` → `../.agents/skills` alias without writing through it or accepting an escaping, chained, or otherwise unsupported link.
 
-## UPF-9 · Default documentation to one AI Codex ledger
+[Implementation step I6.1](../Implementation_Plans/UPF-installer-readiness-release.md#i6-1) · [Acceptance check V6.1](../Implementation_Plans/UPF-installer-readiness-verification.md#v6-1)
 
-**Requirements.** R9.1: Preserve valid saved/explicit paths. Otherwise reuse a compatible `AI_Codex/` or create a minimal one after the user accepts the install preview. R9.2: Show one resolved layout for planning and developer documents, `AI_Codex/Project_Knowledge`, and the Continuity journal. No individual folder questions on the ordinary path. R9.3: Never relocate valid existing paths, rename a vault, move app docs, or create a second tracker/store. Tracker records, credentials, caches, and tool settings stay with their existing owners.
+<a id="r6-2"></a>
+### R6.2
 
-## UPF-8 · Resume bootstrap on the first session
+Claude must discover the packaged skills and named project servers without enabling unrelated servers or bypassing normal host trust.
 
-**Requirements.** R8.1: Before routing the first relevant request, the session can identify verified required setup handoffs. It completes previously authorized steps and resumes the original request once prerequisites pass. R8.2: Startup is read-only; it neither claims work nor executes setup. It asks only for real missing choices, sign-in, trust or consent. R8.3: Ready sessions stay quiet; completed tasks don’t repeat. An unavailable hook has the same manual recovery: “Bootstrap UPF.”
+[Implementation step I6.2](../Implementation_Plans/UPF-installer-readiness-release.md#i6-2) · [Acceptance check V6.2](../Implementation_Plans/UPF-installer-readiness-verification.md#v6-2)
 
-## UPF-11 · Bootstrap and verify every selected plugin
+<a id="r6-3"></a>
+### R6.3
 
-**Requirements.** R11.1: Every selected workflow’s dependencies complete their supported initialization before their capabilities are offered as ready. R11.2: Report installed, configured and live-verified separately by plugin, host and capability. A timeout, missing sign-in or provider conflict does not pass the live check. R11.3: Retrying a partial setup preserves already-verified work, existing hooks, one tracker, one store, and unchanged approval boundaries.
+After explicit approval, Claude’s delivery path must advance the same Ready item and recover without issuing a second transition.
 
-**Required native checks:** Agile Backlog Toolkit reads the effective planning path and validates an unpublished draft. Knowledge Store verifies locator, lineage, nonempty catalog and one real query. Codex Workflows reads the same ticket ID and named specs without a persistent write grant. Agent Continuity restores and records one real completed checkpoint without duplicating it on resume. Review Toolkit reads actual requirements and, for a remote SCM route, an approved non-production PR; a valid config alone is insufficient. BMad, Superpowers and the review walkthrough companion where selected use their supported setup/activation and a relevant entry-point check. Do not invent extra settings for a dependency that only needs activation.
+[Implementation step I6.3](../Implementation_Plans/UPF-installer-readiness-release.md#i6-3) · [Acceptance check V6.3](../Implementation_Plans/UPF-installer-readiness-verification.md#v6-3)
 
-## UPF-10 · Offer Azure DevOps Boards
+## Story UPF-7 · Installed knowledge launcher
 
-**Requirements.** R10.1: Offer Azure explicitly alongside Local and Linear. Reuse valid accepted settings. A read-only inspection of known project integration declarations can suggest Azure with evidence, but neither a Git remote nor a CI file proves the tracker. R10.2: Confirm provider scope and use normal sign-in/credentials without secrets in the plan or chat. Verify one existing authorized item ID without tracker mutation. R10.3: Keep one tracker; an ambiguous or unsupported provider has an honest, separate setup path when supported, never silent fallback to Local. Azure PR review is a separate SCM capability.
+As a new UPF user, I can follow the skill or hook’s first-query guidance without knowing where the bundled Python script lives.
+
+<a id="r7-1"></a>
+### R7.1
+
+The installed skill and hook must both direct the agent to the same working project launcher, resolved through the host adapter.
+
+[Implementation step I7.1](../Implementation_Plans/UPF-installer-readiness-release.md#i7-1) · [Acceptance check V7.1](../Implementation_Plans/UPF-installer-readiness-verification.md#v7-1)
+
+<a id="r7-2"></a>
+### R7.2
+
+The launcher must use the accepted knowledge root with no compatibility symlink, duplicate launcher, or second store.
+
+[Implementation step I7.2](../Implementation_Plans/UPF-installer-readiness-release.md#i7-2) · [Acceptance check V7.2](../Implementation_Plans/UPF-installer-readiness-verification.md#v7-2)
+
+<a id="r7-3"></a>
+### R7.3
+
+Missing or conflicting paths must identify the specific recovery and preserve existing working standalone/reinstall setups.
+
+[Implementation step I7.3](../Implementation_Plans/UPF-installer-readiness-release.md#i7-3) · [Acceptance check V7.3](../Implementation_Plans/UPF-installer-readiness-verification.md#v7-3)
+
+## Story UPF-9 · One AI Codex ledger
+
+As a project owner, I can accept one predictable documentation layout during install without re-entering several folder choices.
+
+<a id="r9-1"></a>
+### R9.1
+
+Valid saved or explicit paths take precedence; otherwise reuse a compatible `AI_Codex/` or create only missing pieces after the final install approval.
+
+[Implementation step I9.1](../Implementation_Plans/UPF-installer-readiness-release.md#i9-1) · [Acceptance check V9.1](../Implementation_Plans/UPF-installer-readiness-verification.md#v9-1)
+
+<a id="r9-2"></a>
+### R9.2
+
+The standard wizard must show the resolved layout in one preview with no per-folder questions. Installer consent and advanced overrides remain available.
+
+[Implementation step I9.2](../Implementation_Plans/UPF-installer-readiness-release.md#i9-2) · [Acceptance check V9.2](../Implementation_Plans/UPF-installer-readiness-verification.md#v9-2)
+
+<a id="r9-3"></a>
+### R9.3
+
+One accepted ledger layout must be identical across hosts; it must not relocate source docs, create a second store or tracker, or migrate existing journals.
+
+[Implementation step I9.3](../Implementation_Plans/UPF-installer-readiness-release.md#i9-3) · [Acceptance check V9.3](../Implementation_Plans/UPF-installer-readiness-verification.md#v9-3)
+
+## Story UPF-8 · First-session setup
+
+As a new user, I can make my first normal UPF request and have the session finish already-authorized setup before continuing that same request.
+
+<a id="r8-1"></a>
+### R8.1
+
+On the first relevant request, the session must discover verified required setup handoffs, finish previously authorized steps, then resume the same request only when prerequisites verify.
+
+[Implementation step I8.1](../Implementation_Plans/UPF-installer-readiness-release.md#i8-1) · [Acceptance check V8.1](../Implementation_Plans/UPF-installer-readiness-verification.md#v8-1)
+
+<a id="r8-2"></a>
+### R8.2
+
+Startup must be read-only: no claim, setup, hook trust change or authorization from an unverified receipt.
+
+[Implementation step I8.2](../Implementation_Plans/UPF-installer-readiness-release.md#i8-2) · [Acceptance check V8.2](../Implementation_Plans/UPF-installer-readiness-verification.md#v8-2)
+
+<a id="r8-3"></a>
+### R8.3
+
+Ready projects must stay quiet; restart and concurrent sessions must not repeat verified handoffs. The manual entry must recover if hooks don’t run.
+
+[Implementation step I8.3](../Implementation_Plans/UPF-installer-readiness-release.md#i8-3) · [Acceptance check V8.3](../Implementation_Plans/UPF-installer-readiness-verification.md#v8-3)
+
+## Story UPF-11 · Native plugin setup and evidence
+
+As a project owner, I can see which selected plugins actually work and recover incomplete setup without disturbing the rest.
+
+<a id="r11-1"></a>
+### R11.1
+
+All selected dependencies must perform the supported native initialization needed by their selected capabilities. They must reuse UPF’s tracker, locator and accepted paths.
+
+[Implementation step I11.1](../Implementation_Plans/UPF-installer-readiness-release.md#i11-1) · [Acceptance check V11.1](../Implementation_Plans/UPF-installer-readiness-verification.md#v11-1)
+
+<a id="r11-2"></a>
+### R11.2
+
+The receipt must distinguish installed, configured and live-verified per plugin, host and capability. Timeout or unavailable credentials must never become a live pass.
+
+[Implementation step I11.2](../Implementation_Plans/UPF-installer-readiness-release.md#i11-2) · [Acceptance check V11.2](../Implementation_Plans/UPF-installer-readiness-verification.md#v11-2)
+
+<a id="r11-3"></a>
+### R11.3
+
+Re-entry after a configuration conflict or partial failure must preserve already verified setup, surface the blocker and resume idempotently.
+
+[Implementation step I11.3](../Implementation_Plans/UPF-installer-readiness-release.md#i11-3) · [Acceptance check V11.3](../Implementation_Plans/UPF-installer-readiness-verification.md#v11-3)
+
+## Story UPF-10 · Azure DevOps Boards
+
+As a project owner who uses Azure Boards, I can select that tracker or recognize a justified suggestion, and verify the same real work item without a copy.
+
+<a id="r10-1"></a>
+### R10.1
+
+Azure must be selectable alongside Local and Linear. Detection must preserve a valid explicit tracker and explain its evidence without treating an Azure Git remote or CI file as proof.
+
+[Implementation step I10.1](../Implementation_Plans/UPF-installer-readiness-release.md#i10-1) · [Acceptance check V10.1](../Implementation_Plans/UPF-installer-readiness-verification.md#v10-1)
+
+<a id="r10-2"></a>
+### R10.2
+
+Azure setup must verify the selected organization/project and read an existing authorized issue without mutating provider state or exposing credentials.
+
+[Implementation step I10.2](../Implementation_Plans/UPF-installer-readiness-release.md#i10-2) · [Acceptance check V10.2](../Implementation_Plans/UPF-installer-readiness-verification.md#v10-2)
+
+<a id="r10-3"></a>
+### R10.3
+
+Unsupported provider or operation must be explicit. A separate setup path may be offered, but Local cannot silently replace the selected tracker and Azure PR SCM is not Azure Boards.
+
+[Implementation step I10.3](../Implementation_Plans/UPF-installer-readiness-release.md#i10-3) · [Acceptance check V10.3](../Implementation_Plans/UPF-installer-readiness-verification.md#v10-3)
 
 ## Release acceptance
 

@@ -17,3 +17,5 @@ Use the same delivery rules and local tracker for Claude Code and Codex. Fix the
 ## Shared release scope
 
 UPF-6 and installer follow-ups UPF-7 through UPF-11 use this same source branch and one release candidate. See the [batch requirements](../../Specs/UPF-installer-readiness-release.md) and [combined implementation plan](../../Implementation_Plans/UPF-installer-readiness-release.md). The individual IDs identify requirements and verification; they do not create separate source branches.
+
+The [proposed architecture decision](../../../adr/ADR-010-adapter-owned-bootstrap-and-readiness.md) and [acceptance checks](../../Implementation_Plans/UPF-installer-readiness-verification.md) apply to the same branch.

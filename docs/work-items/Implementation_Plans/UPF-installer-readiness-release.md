@@ -2,7 +2,7 @@
 
 One source branch: `feature/UPF-6-claude-code-parity`. One integrated candidate, PR, and release. UPF-6 through UPF-11 are scope and evidence IDs, not branch boundaries. The version is chosen after the scope and evidence are verified; the earlier local `0.12.1-rc.1` package is not the combined release.
 
-[Release requirements](../Specs/UPF-installer-readiness-release.md) · [UPF-6 candidate evidence](UPF-6-claude-code-parity.md)
+[Release requirements](../Specs/UPF-installer-readiness-release.md) · [UPF-6 candidate evidence](UPF-6-claude-code-parity.md) · [Proposed ADR](../../adr/ADR-010-adapter-owned-bootstrap-and-readiness.md) · [Acceptance cases](UPF-installer-readiness-verification.md)
 
 # Decision and delivery order
 
@@ -47,6 +47,62 @@ Keep the current commits on this branch. Recheck the exact candidate with Claude
 **Implementation plan.** Start with `packages/project/src/settings.ts`, `model.ts`, `service.ts`, `node.ts`, the installer wizard and existing tracker/host adapter contracts. Evaluate the pinned Azure adapter and discovery hooks before deciding whether to reuse or extend them. Introduce Azure's supported operations through the tracker boundary; reuse host adapters for registration and authentication prompts. First qualify scoped read/identity with the existing item. Unsupported write/Ready/closeout operations remain explicitly unverified or unavailable; do not make remote checkpoint parity a side effect of adding a picker row.
 
 **Verification.** Test explicit Azure selection, saved Local/Linear re-entry, credible detection, remote-only and CI-only hints, ambiguity, absent credentials, wrong scope, unsupported providers, and verified item read. Use synthetic connector fixtures first; require an authorized read-only non-production Azure probe before claiming live support. Capture the exact returned scope and ID, and prove no provider writes or duplicate tickets.
+
+## Requirement-to-work trace
+
+### Story UPF-6 · Claude Code parity
+
+<a id="i6-1"></a>
+- **I6.1** ([R6.1](../Specs/UPF-installer-readiness-release.md#r6-1) → [V6.1](UPF-installer-readiness-verification.md#v6-1)): Preserve the accepted alias in `host-table.ts` and the skill-origin checks; do not change the repository’s link.
+<a id="i6-2"></a>
+- **I6.2** ([R6.2](../Specs/UPF-installer-readiness-release.md#r6-2) → [V6.2](UPF-installer-readiness-verification.md#v6-2)): Requalify the existing Claude MCP, orientation and Continuity registrations through the host adapter, keeping user approval intact.
+<a id="i6-3"></a>
+- **I6.3** ([R6.3](../Specs/UPF-installer-readiness-release.md#r6-3) → [V6.3](UPF-installer-readiness-verification.md#v6-3)): Reuse the shared native Start and receipt flow; no Claude-specific ticket writer.
+
+### Story UPF-7 · Installed knowledge launcher
+
+<a id="i7-1"></a>
+- **I7.1** ([R7.1](../Specs/UPF-installer-readiness-release.md#r7-1) → [V7.1](UPF-installer-readiness-verification.md#v7-1)): Trace `tooling-maks.ts`, `tooling-runtime.ts`, and host registration. Feed the same launch contract to the emitted skill and hook guidance. Use a supported upstream change and verified pin if required; do not edit staged vendor code.
+<a id="i7-2"></a>
+- **I7.2** ([R7.2](../Specs/UPF-installer-readiness-release.md#r7-2) → [V7.2](UPF-installer-readiness-verification.md#v7-2)): Reuse the installed launcher and existing locator. Preserve the normal knowledge gate and the standalone contract.
+<a id="i7-3"></a>
+- **I7.3** ([R7.3](../Specs/UPF-installer-readiness-release.md#r7-3) → [V7.3](UPF-installer-readiness-verification.md#v7-3)): Make missing capability and conflicting layout explicit in the existing verification and recovery flow.
+
+### Story UPF-9 · One AI Codex ledger
+
+<a id="i9-1"></a>
+- **I9.1** ([R9.1](../Specs/UPF-installer-readiness-release.md#r9-1) → [V9.1](UPF-installer-readiness-verification.md#v9-1)): Resolve the layout once in the wizard/project settings and pass it to existing consumers. Consider the supported Continuity scaffold only if it can create missing files without overwriting anything.
+<a id="i9-2"></a>
+- **I9.2** ([R9.2](../Specs/UPF-installer-readiness-release.md#r9-2) → [V9.2](UPF-installer-readiness-verification.md#v9-2)): Simplify `installer-wizard.mjs` and `tooling-input.ts`; retain shown tracker/host choices, explicit private-runtime permission, final consent and `--input` compatibility.
+<a id="i9-3"></a>
+- **I9.3** ([R9.3](../Specs/UPF-installer-readiness-release.md#r9-3) → [V9.3](UPF-installer-readiness-verification.md#v9-3)): Project the shared values into current adapters; no second locator. Keep `AI_Codex/Project_Knowledge`; confirm the proposed `AI_Codex/Agent_Sessions` default against the installed native journal format before coding and preserve any existing valid location.
+
+### Story UPF-8 · First-session setup
+
+<a id="i8-1"></a>
+- **I8.1** ([R8.1](../Specs/UPF-installer-readiness-release.md#r8-1) → [V8.1](UPF-installer-readiness-verification.md#v8-1)): Use existing handoff listing and claim/finish logic with project bootstrap and adapter startup context. Preserve the original request through intentional blockers.
+<a id="i8-2"></a>
+- **I8.2** ([R8.2](../Specs/UPF-installer-readiness-release.md#r8-2) → [V8.2](UPF-installer-readiness-verification.md#v8-2)): Feed a read-only verified listing into the orientation renderer. Fail safely for tampered, foreign, absent, or stale records; honor existing consent and scope.
+<a id="i8-3"></a>
+- **I8.3** ([R8.3](../Specs/UPF-installer-readiness-release.md#r8-3) → [V8.3](UPF-installer-readiness-verification.md#v8-3)): Reuse existing claim expiry and completed receipts; manual “Bootstrap UPF” invokes the same listing and workflow. Optional reconciliation does not block normal work.
+
+### Story UPF-11 · Native plugin setup and evidence
+
+<a id="i11-1"></a>
+- **I11.1** ([R11.1](../Specs/UPF-installer-readiness-release.md#r11-1) → [V11.1](UPF-installer-readiness-verification.md#v11-1)): Use the existing bootstrap pipeline and plugin contracts. Pass accepted config into native setup or stage and reconcile owned fields before activation. Register host settings only through the host adapter.
+<a id="i11-2"></a>
+- **I11.2** ([R11.2](../Specs/UPF-installer-readiness-release.md#r11-2) → [V11.2](UPF-installer-readiness-verification.md#v11-2)): Extend the existing reporting/verification result, preserving partial host results and naming the exact missing capability.
+<a id="i11-3"></a>
+- **I11.3** ([R11.3](../Specs/UPF-installer-readiness-release.md#r11-3) → [V11.3](UPF-installer-readiness-verification.md#v11-3)): Reuse ownership checks, host hook merge, existing handoffs and guarded writes; never overwrite user-owned config to make verification green.
+
+### Story UPF-10 · Azure DevOps Boards
+
+<a id="i10-1"></a>
+- **I10.1** ([R10.1](../Specs/UPF-installer-readiness-release.md#r10-1) → [V10.1](UPF-installer-readiness-verification.md#v10-1)): Extend the existing tracker/installer contracts; inspect supported declarations read-only and reuse provider discovery where it fits. Do not use SCM detection as a tracker mapping.
+<a id="i10-2"></a>
+- **I10.2** ([R10.2](../Specs/UPF-installer-readiness-release.md#r10-2) → [V10.2](UPF-installer-readiness-verification.md#v10-2)): Use the existing provider and host adapter boundaries for auth and scope. Evaluate the pinned Azure adapter first. Verify identity using a synthetic connector test and then an approved non-production read.
+<a id="i10-3"></a>
+- **I10.3** ([R10.3](../Specs/UPF-installer-readiness-release.md#r10-3) → [V10.3](UPF-installer-readiness-verification.md#v10-3)): Keep unsupported actions and configuration needs in the existing typed recovery/reporting path. Leave native Azure Ready, Start writes and closeout unclaimed until separately verified.
 
 # Start and release gates
 
