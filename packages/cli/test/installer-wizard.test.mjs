@@ -174,3 +174,15 @@ test('malformed configuration and a failed read-only preview stop before confirm
   await writeFile(join(project, '.unified-plugin-framework.json'), '{invalid');
   assert.equal((await questions().run(project)).error.code, 'unreadable-settings');
 });
+
+test('the wizard suggests explicitly declared Azure tooling and asks for an existing read-only probe', async () => {
+  const project = await mkdtemp(join(tmpdir(), 'upf-wizard-azure-'));
+  await writeFile(join(project,'.mcp.json'),JSON.stringify({mcpServers:{'Azure DevOps':{type:'stdio',command:'unexecuted'}}}));
+  const q=questions({answers:['','','','contoso','Research Lab','17'],choices:{'Apply this setup?':['install']}});
+  const result=await q.run(project);
+  assert.equal(result.ok,true,JSON.stringify(result));
+  assert.deepEqual(q.shown.find(x=>x.title==='Tracker').initial,['azure_devops']);
+  assert.deepEqual(result.value.plan.answers.tracker,{adapter:'azure_devops',values:{organization:'contoso',project:'Research Lab',probeId:'17'}});
+  assert.ok(q.output.some(x=>x.includes('declaration detected')));
+  assert.deepEqual(await readdir(project),['.mcp.json']);
+});

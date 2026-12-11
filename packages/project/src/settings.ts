@@ -8,7 +8,7 @@ export interface Connection {
 }
 
 export interface TrackerSettings {
-  readonly adapter: "local" | "linear";
+  readonly adapter: "local" | "linear" | "azure_devops";
   readonly values: Readonly<Record<string, string>>;
   readonly connection?: Connection;
 }
@@ -21,7 +21,7 @@ export interface Settings extends JsonObject {
 }
 
 const LINEAR = Object.freeze({ label: "Linear", required: ["team", "project"], instruction: "Resolve the selected team and project through the connector and save their UUIDs; ask the user to select names, not type identifiers.", connection: { url: "https://mcp.linear.app/mcp", tokenEnv: "LINEAR_API_KEY" } });
-export const TRACKERS = Object.freeze({ local: { label: "Local files", required: [] }, linear: LINEAR });
+export const TRACKERS = Object.freeze({ local: { label: "Local files", required: [] }, linear: LINEAR, azure_devops: {label:"Azure DevOps Boards", required:["organization","project","probeId"]} });
 
 const languageValid = (value: unknown): value is string => text(value) && /^[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*$/.test(value);
 const strings = (value: unknown): value is Readonly<Record<string, string>> => object(value) && Object.values(value).every((entry) => typeof entry === "string");
@@ -49,6 +49,12 @@ const trackerObject = (value: JsonObject): Result<TrackerSettings> => {
       && (value.connection === undefined || connectionValid(value.connection))
       ? ok({ ...value, adapter: "linear", values, connection: value.connection ?? LINEAR.connection } as TrackerSettings)
       : fail("setup-needed", "The selected tracker needs its team/project identifiers and a valid connection.", "Run project-bootstrap; resolve the user's selected team and project through the connector and save their UUIDs.");
+    case "azure_devops": return /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/u.test(values.organization ?? "")
+      && typeof values.project === "string" && /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,63}$/u.test(values.project)
+      && /^[1-9][0-9]{0,9}$/u.test(values.probeId ?? "")
+      ? ok({ adapter: "azure_devops", values })
+      : fail("setup-needed", "Azure Boards needs an organization, project name and existing numeric work-item ID.",
+        "Keep the existing tracker; complete the accepted Azure Boards read scope and retry.");
     default: return fail("setup-needed", "The selected tracker adapter is unavailable.", "Run project-bootstrap and choose an available adapter.");
   }
 };

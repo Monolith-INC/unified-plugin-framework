@@ -16,6 +16,7 @@ export type ProjectReply =
 const route = (io: ProjectIO, settings: Settings, request: Request): Task<TrackerReply> => {
   switch (settings.tracker.adapter) {
     case "local": return io.local(request);
+    case "azure_devops":
     case "linear": return io.remote(settings.tracker, request);
   }
 };

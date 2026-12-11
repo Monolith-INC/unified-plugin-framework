@@ -1,3 +1,4 @@
+import { azureHttpsRead, azureProbe, azureWorkItem } from "./azure.js";
 import { createHash, randomUUID } from "node:crypto";
 import { open, readFile, rename, unlink, mkdir, lstat } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -203,8 +204,9 @@ export const probeProjectRead = (project: string): Task<string> => () => nodePro
   .then((raw) => flatMap(raw, parseSettings)).then((settings) => {
     switch (settings.ok) {
       case false: return settings;
-      case true: return settings.value.tracker.adapter === "linear"
-        ? withLinearConnector(settings.value.tracker, (client) => probeLinearWithConnector(client, settings.value.tracker))()
+      case true: return settings.value.tracker.adapter === "azure_devops"
+        ? azureProbe(settings.value.tracker, azurePort())()
+        : settings.value.tracker.adapter === "linear" ? withLinearConnector(settings.value.tracker, (client) => probeLinearWithConnector(client, settings.value.tracker))()
         : nodeProjectIO(project).local({ operation: "search_work_items", query: "" })().then((result) =>
           flatMap(result, () => ok("Selected adapter completed a read in the configured project without creating a test item.")));
     }
@@ -224,7 +226,9 @@ export const requestWithConnector = (client: Client, settings: TrackerSettings, 
   }
 };
 const remoteRequest = (settings: TrackerSettings, request: Request): Task<TrackerReply> =>
-  withLinearConnector(settings, (client) => requestWithConnector(client, settings, request));
+  settings.adapter === "azure_devops" ? azureWorkItem(settings, request, azurePort())
+    : withLinearConnector(settings, (client) => requestWithConnector(client, settings, request));
+const azurePort = () => azureHttpsRead(process.env.AZURE_DEVOPS_PAT ?? ""); // fp-allow: no-ambient-effect -- credential boundary; never persisted or logged
 
 /** Node effects for the target project; all business decisions remain in the shared service. */
 export const nodeProjectIO = (project: string): ProjectIO => {
