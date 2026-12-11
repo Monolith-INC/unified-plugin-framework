@@ -82,18 +82,29 @@ test('a superseding rejected review blocks closeout even if the old review and r
   assert.equal(readFileSync(store,'utf8'),stale);
 });
 
-const azureFixture=(t)=>{
+const azureFixture=(t,{cleanup=false}={})=>{
   const root=mkdtempSync(join(tmpdir(),'upf-azure-closeout-'));
   t.after(()=>rmSync(root,{recursive:true,force:true}));
   const git=(...args)=>execFileSync('git',['-c','user.name=UPF tests','-c','user.email=tests@example.test',...args],
     {cwd:root,encoding:'utf8'}).trim();
   const gitCommand=execFileSync('which',['git'],{encoding:'utf8'}).trim();
   git('init','-q','-b','develop');
+  if(cleanup){
+    mkdirSync(join(root,'.ci'));
+    mkdirSync(join(root,'docs','framework-fixture-drafts'),{recursive:true});
+    writeFileSync(join(root,'.ci','framework-paths'),'# Owned by the target branch\ndocs/framework-fixture-drafts/\n');
+    writeFileSync(join(root,'docs','framework-fixture-drafts','keep.md'),'Already present in the target.\n');
+    git('add','.ci/framework-paths','docs/framework-fixture-drafts/keep.md');
+  }
   git('commit','-qm','Fixture base','--allow-empty');
   const baseSha=git('rev-parse','HEAD');
   git('switch','-qc','user-story/1042-closeout');
   writeFileSync(join(root,'proof.txt'),'Exact reviewed fixture content\n');
   git('add','proof.txt');
+  if(cleanup){
+    writeFileSync(join(root,'docs','framework-fixture-drafts','draft.md'),'Draft added only by the feature.\n');
+    git('add','docs/framework-fixture-drafts/draft.md');
+  }
   git('commit','-qm','Reviewed fixture work');
   const reviewedSha=git('rev-parse','HEAD');
   const id='1042';
@@ -123,11 +134,15 @@ const azureFixture=(t)=>{
   writeFileSync(join(bin,'npx'),`#!${process.execPath}
 const assert=require('node:assert/strict'), fs=require('node:fs'), readline=require('node:readline');
 const path=${JSON.stringify(store)};
-assert.deepEqual(process.argv.slice(2),['-y','@azure-devops/mcp@2.11.0','fixture-org','--authentication','interactive','--domains','work-items']);
+assert.deepEqual(process.argv.slice(2),['-y','@azure-devops/mcp@2.11.0','fixture-org','--authentication','interactive','--domains','work-items','repositories']);
 function json(value){return {content:[{type:'text',text:JSON.stringify(value)}]};}
 function tool({name,arguments:a}) {
   const saved=JSON.parse(fs.readFileSync(path,'utf8'));
   assert.equal(a.project,'Fixture Project');
+  if (name==='repo_pull_request'){
+    assert.deepEqual(a,{action:'get',repositoryId:'FixtureRepo',project:'Fixture Project',pullRequestId:835,includeWorkItemRefs:true});
+    return json(saved.pullRequest);
+  }
   if (name==='wit_work_item_attachment') {
     assert.equal(typeof saved.files[a.attachmentId],'string');
     return {content:[{type:'resource',resource:{uri:'fixture://attachment',mimeType:'application/json',blob:Buffer.from(saved.files[a.attachmentId]).toString('base64')}}]};
@@ -162,8 +177,9 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
   const lsRemote=join(root,'remote-head');
   writeFileSync(join(bin,'git'),`#!/bin/sh
 if [ "$1" = ls-remote ]; then
-  test "$2" = --exit-code && test "$3" = 'git@ssh.dev.azure.com:v3/fixture-org/Fixture%20Project/FixtureRepo' && test "$4" = refs/heads/develop || exit 88
-  printf '%s\\trefs/heads/develop\\n' "$(cat '${lsRemote}')"
+  test "$2" = --exit-code && test "$3" = 'git@ssh.dev.azure.com:v3/fixture-org/Fixture%20Project/FixtureRepo' || exit 88
+  case "$4" in refs/heads/develop|refs/heads/feature/1030-fixture) ;; *) exit 88 ;; esac
+  printf '%s\\t%s\\n' "$(cat '${lsRemote}')" "$4"
 else
   exec '${gitCommand}' "$@"
 fi
@@ -182,7 +198,7 @@ fi
     git('update-ref','--create-reflog',destination,baseSha);
     git('update-ref','-m','upf-delivery:'+input.review,destination,reviewedSha,baseSha);
   };
-  return {run,input,git,put,get,provider,landFixture,reviewId,lsRemote,settings,config};
+  return {root,run,input,git,put,get,provider,landFixture,reviewId,lsRemote,settings,config};
 };
 
 test('Azure closeout needs exact landed evidence and approval, then closes and recovers the same Story', {skip:process.platform==='win32'}, (t)=>{
@@ -247,5 +263,70 @@ test('Azure fixture closeout rejects an undeclared fixture or a landed tree that
   const landedSha=git('rev-parse','HEAD');
   git('update-ref','--create-reflog','-m','upf-delivery:'+input.review,input.destination,landedSha);
   assert.match(run({...input,landedSha}).error.message,/differs from the reviewed tree/);
+  assert.equal(get().writes.length,0);
+});
+
+test('Azure squash closeout uses scoped PR proof and preserves one exact Story across preview, write and recovery',
+  {skip:process.platform==='win32'},(t)=>{
+  const {run,input,get,git,put,provider,lsRemote}=azureFixture(t);
+  git('remote','add','origin','git@ssh.dev.azure.com:v3/fixture-org/Fixture%20Project/FixtureRepo');
+  const landedSha=git('commit-tree',input.reviewedSha+'^{tree}','-p',input.baseSha,'-m','Azure squash result');
+  const request={...input,landedSha,destination:'refs/heads/develop',
+    pullRequest:{id:'835',sourceRef:'refs/heads/user-story/1042-closeout'}};
+  writeFileSync(lsRemote,landedSha);
+  const pullRequest={pullRequestId:835,status:3,mergeStatus:3,completionOptions:{mergeStrategy:2},
+    repository:{name:'FixtureRepo',id:'12345678-1234-1234-1234-1234567890ab',project:{name:'Fixture Project'}},
+    targetRefName:request.destination,sourceRefName:request.pullRequest.sourceRef,
+    lastMergeSourceCommit:{commitId:input.reviewedSha},lastMergeTargetCommit:{commitId:input.baseSha},
+    lastMergeCommit:{commitId:landedSha},workItemRefs:[{id:input.id}]};
+  put({...provider,pullRequest});
+  assert.equal(run({...request,pullRequest:undefined}).ok,false);
+  const preview=run(request);
+  assert.equal(preview.ok,true,JSON.stringify(preview));
+  assert.equal(preview.value.squash.landedSha,landedSha);
+  assert.equal(preview.value.squash.pullRequestId,'835');
+  for(const changed of [{workItemRefs:[{id:'99'}]},{lastMergeSourceCommit:{commitId:input.baseSha}},
+    {lastMergeCommit:{commitId:input.reviewedSha}},{status:1},{completionOptions:{mergeStrategy:1}},
+    {targetRefName:'refs/heads/main'}]){
+    put({...provider,pullRequest:{...pullRequest,...changed}});
+    assert.equal(run(request,preview.value.approvalDigest).ok,false);
+    assert.equal(get().writes.length,0);
+  }
+  put({...provider,pullRequest});
+  const closed=run(request,preview.value.approvalDigest);
+  assert.equal(closed.value.id,input.id);
+  assert.equal(get().writes.length,1);
+  assert.deepEqual(run(request,preview.value.approvalDigest),closed);
+  assert.equal(get().writes.length,1);
+});
+
+test('Story-to-Feature squash allows target-approved branch draft cleanup but not application or target-owned deletions',
+  {skip:process.platform==='win32'},(t)=>{
+  const {run,input,get,git,put,provider,lsRemote}=azureFixture(t,{cleanup:true});
+  git('remote','add','origin','git@ssh.dev.azure.com:v3/fixture-org/Fixture%20Project/FixtureRepo');
+  const sourceRef='refs/heads/user-story/1042-closeout';
+  const destination='refs/heads/feature/1030-fixture';
+  const testSource=(sourceSha)=>{
+    const landedSha=git('commit-tree',sourceSha+'^{tree}','-p',input.baseSha,'-m','Azure squash result');
+    writeFileSync(lsRemote,landedSha);
+    put({...provider,pullRequest:{pullRequestId:835,status:3,mergeStatus:3,completionOptions:{mergeStrategy:2},
+      repository:{name:'FixtureRepo',id:'12345678-1234-1234-1234-1234567890ab',project:{name:'Fixture Project'}},
+      targetRefName:destination,sourceRefName:sourceRef,workItemRefs:[{id:input.id}],
+      lastMergeSourceCommit:{commitId:sourceSha},lastMergeTargetCommit:{commitId:input.baseSha},lastMergeCommit:{commitId:landedSha}}});
+    return run({...input,landedSha,destination,pullRequest:{id:'835',sourceRef}});
+  };
+  git('rm','docs/framework-fixture-drafts/draft.md');
+  git('commit','-qm','Remove only branch-added framework draft');
+  const good=git('rev-parse','HEAD');
+  const preview=testSource(good);
+  assert.equal(preview.ok,true,JSON.stringify(preview));
+  assert.equal(preview.value.squash.sourceSha,good);
+  git('rm','proof.txt');
+  git('commit','-qm','Remove reviewed application content');
+  assert.match(testSource(git('rev-parse','HEAD')).error.message,/more than approved framework-draft cleanup/);
+  git('switch','-qc','target-owned-cleanup',good);
+  git('rm','docs/framework-fixture-drafts/keep.md');
+  git('commit','-qm','Remove a pre-existing target draft');
+  assert.match(testSource(git('rev-parse','HEAD')).error.message,/more than approved framework-draft cleanup/);
   assert.equal(get().writes.length,0);
 });

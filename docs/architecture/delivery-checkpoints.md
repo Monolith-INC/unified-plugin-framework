@@ -132,4 +132,17 @@ Azure local fixture closeout must be enabled for the exact ref via
 `tracker.values["delivery.fixtureRef"]` in the fixture's local settings. It
 does not apply to production remote branches. Azure closeout also compares the
 reviewed and landed trees; an ancestor relationship alone cannot prove a
-reverted change shipped. A different merged tree needs separate provider proof.
+reverted change shipped. The Azure squash path below also requires the landed tree to match the verified PR source.
+
+For an Azure squash PR, use the same closeout command, add
+`"pullRequest": {"id": "<numeric PR ID>", "sourceRef": "refs/heads/<approved-scope-branch>"}`
+to the delivery input, and set `baseSha` to the PR's target commit at merge.
+The approval and receipt bind the scoped completed PR, exact Story link,
+source ref, destination ref (which can be a Feature branch), and exact target
+and landed commits. The live destination must still contain the landed commit.
+The landed tree must match the verified PR source. If Aplicatudo removes
+branch-added framework drafts after review, the only permitted change from
+review to PR tip is deletion of files beneath the target commit's
+`.ci/framework-paths`, and only when those files are absent from the target
+tree. A different edit, unqualified merge result, or local squash without a
+completed Azure PR remains open for manual verification.

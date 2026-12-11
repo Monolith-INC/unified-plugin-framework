@@ -2,6 +2,7 @@ import { realpath } from "node:fs/promises";
 import { sha256 } from "@agent-plugins/compiler";
 import { azureScopeKey, DELIVERY_CHECKPOINT_KIND, fail, flatMap, isArtifact, nodeProjectIO, object, ok, parseJson, parseSettings, route, text,
   validAzureItem, withAzureBrowserSession, type Artifact, type ProjectIO, type Request, type Result, type Settings, type TrackerSettings, type WorkItem } from "@agent-plugins/project";
+import { verifyAzureSquash, type SquashProof } from "./azure-squash.js";
 import { command } from "./tooling-process.js";
 
 type Input = {
@@ -12,8 +13,9 @@ type Input = {
   readonly landedSha:string;
   readonly destination:string;
   readonly baseSha:string;
+  readonly pullRequest?: {readonly id:string;readonly sourceRef:string};
 };
-type AzureTarget = { readonly scope:string; readonly repository:string | null; readonly title:string;
+type AzureTarget = { readonly scope:string; readonly repository:string | null; readonly squash?:SquashProof; readonly title:string;
   readonly parent:string; readonly descriptionRevision:string };
 type Proven = Input & {
   readonly state:"in_progress"|"done";
@@ -29,11 +31,18 @@ const rev = (value:unknown):value is string => typeof value==="string" && /^sha2
 const digest = (value:string):string => `sha256:${sha256(value)}`;
 const fixtureRef = (ref:string):boolean => /^refs\/upf-fixture-delivery\/[A-Za-z0-9][A-Za-z0-9/_-]*$/u.test(ref);
 const originRef = (ref:string):boolean => /^refs\/heads\/(main|master|develop)$/u.test(ref);
+const prBranch = (ref:unknown):ref is string => typeof ref==="string" && /^refs\/heads\/[A-Za-z0-9][A-Za-z0-9/_-]*$/u.test(ref)
+  && !ref.includes("//") && !ref.endsWith("/");
+const featureRef = (ref:string):boolean => /^refs\/heads\/feature\/[A-Za-z0-9][A-Za-z0-9_-]*$/u.test(ref);
+const pullRequest = (value:unknown):value is NonNullable<Input["pullRequest"]> =>
+  object(value)&&validAzureItem(value.id)&&prBranch(value.sourceRef);
 const decode = (raw:unknown):Result<Input> =>
   object(raw) && text(raw.id) && rev(raw.review) && rev(raw.verification) && sha(raw.reviewedSha) && sha(raw.landedSha)
-    && sha(raw.baseSha) && text(raw.destination) && (fixtureRef(raw.destination)||originRef(raw.destination))
+    && sha(raw.baseSha) && text(raw.destination) && (raw.pullRequest===undefined
+      ? fixtureRef(raw.destination)||originRef(raw.destination)
+      : pullRequest(raw.pullRequest)&&(originRef(raw.destination)||featureRef(raw.destination)))
   ? ok({id:raw.id,review:raw.review,verification:raw.verification,reviewedSha:raw.reviewedSha,landedSha:raw.landedSha,
-      destination:raw.destination,baseSha:raw.baseSha})
+      destination:raw.destination,baseSha:raw.baseSha,...(pullRequest(raw.pullRequest)?{pullRequest:raw.pullRequest}:{})})
   : denied("Supply the Story, exact verification and review revisions, and approved delivery ref and landed SHA.");
 const document = (artifacts:readonly unknown[],kind:string,value:string):Result<unknown>=>{
   const matches=artifacts.filter((a):a is Artifact=>isArtifact(a) && a.kind===kind && a.revision===value && digest(a.content)===value);
@@ -59,7 +68,7 @@ const linkedEvidence = (listed: readonly unknown[],input: Input):Result<{ readon
 };
 
 const ancestor = async(root:string,older:string,newer:string):Promise<boolean> =>
-  (await command("git",["merge-base","--is-ancestor",older,newer],root,10_000)).ok;
+  (await command("git",["--no-replace-objects","merge-base","--is-ancestor",older,newer],root,10_000)).ok;
 
 const ancestry = async(root:string,{baseSha,reviewedSha,landedSha}:Input):Promise<boolean> =>
   baseSha!==landedSha && await ancestor(root,baseSha,reviewedSha) && await ancestor(root,reviewedSha,landedSha);
@@ -88,7 +97,8 @@ export const azureDeliveryRepository = (tracker:TrackerSettings,remote:string):s
   } catch { return undefined; }
 };
 
-const originLanding = async(root:string,input:Input,tracker:TrackerSettings):Promise<Result<string>>=>{
+type Landing = {readonly repository:string|null;readonly squash?:SquashProof};
+const originLanding = async(root:string,input:Input,tracker:TrackerSettings):Promise<Result<Landing>>=>{
   const remote=await command("git",["remote","get-url","origin"],root,10_000);
   const url=remote.ok?remote.value.trim():"";
   const repository=azureDeliveryRepository(tracker,url);
@@ -96,10 +106,18 @@ const originLanding = async(root:string,input:Input,tracker:TrackerSettings):Pro
   const result=await command("git",["ls-remote","--exit-code",url,input.destination],root,45_000);
   const [head,ref,...extra]=result.ok ? result.value.trim().split(/\s+/u) : [];
   if (!sha(head)||ref!==input.destination||extra.length!==0) return denied("The approved Azure origin branch could not be verified.");
-  return head===input.landedSha || await ancestor(root,input.landedSha,head) ? ok(repository)
-    : denied("The approved Azure origin branch does not contain the claimed landed commit, or its current tip is not available locally.");
+  if (head!==input.landedSha && !await ancestor(root,input.landedSha,head))
+    return denied("The approved Azure origin branch does not contain the claimed landed commit, or its current tip is not available locally.");
+  if (input.pullRequest===undefined) return ok({repository});
+  const scope=parseJson(repository);
+  if (!scope.ok||!Array.isArray(scope.value)||!text(scope.value[2])) return denied("The Azure repository scope cannot be recovered.");
+  const proof=await verifyAzureSquash(root,tracker,scope.value[2],{...input,
+    pullRequestId:input.pullRequest.id,sourceRef:input.pullRequest.sourceRef});
+  return flatMap(proof,squash=>ok({repository,squash}));
 };
-const landing = async(root:string,input:Input,tracker:TrackerSettings):Promise<Result<string | null>>=>{
+const landing = async(root:string,input:Input,tracker:TrackerSettings):Promise<Result<Landing>>=>{
+  if (input.pullRequest!==undefined) return tracker.adapter==="azure_devops" ? originLanding(root,input,tracker)
+    : denied("Squash evidence requires the configured Azure Repos connector.");
   if (!await ancestry(root,input)) return denied("The delivered revision does not contain the reviewed source and approved base; squash delivery needs separate provider proof.");
   if (tracker.adapter==="azure_devops") {
     if (fixtureRef(input.destination) && tracker.values["delivery.fixtureRef"]!==input.destination)
@@ -107,7 +125,7 @@ const landing = async(root:string,input:Input,tracker:TrackerSettings):Promise<R
     const same=await command("git",["diff","--quiet",input.reviewedSha,input.landedSha,"--"],root,10_000);
     if (!same.ok) return denied("The delivered tree differs from the reviewed tree. Verify the actual landed change before closing Azure.");
   }
-  if (fixtureRef(input.destination)) return fixtureLanding(root,input);
+  if (fixtureRef(input.destination)) return flatMap(await fixtureLanding(root,input),()=>ok({repository:null}));
   return tracker.adapter==="azure_devops" ? originLanding(root,input,tracker)
     : denied("Local closeout requires the approved local fixture delivery ref.");
 };
@@ -139,17 +157,17 @@ const inspect = async(io:ProjectIO,root:string,raw:unknown,localOnly:boolean):Pr
   if (!linked.ok) return linked;
   const landed=await landing(root,input,tracker);
   if (!landed.ok) return landed;
-  const azure=tracker.adapter==="azure_devops" ? {scope:azureScopeKey(tracker),repository:landed.value,
+  const azure=tracker.adapter==="azure_devops" ? {scope:azureScopeKey(tracker),repository:landed.value.repository,...(landed.value.squash===undefined?{}:{squash:landed.value.squash}),
     title:item.value.title,parent:item.value.parent,descriptionRevision:digest(item.value.description)} : undefined;
-  const {id,review,verification,reviewedSha,landedSha,destination,baseSha}=input;
-  return ok({settings:settings.value,record:{id,state:item.value.state,review,verification,reviewedSha,landedSha,destination,baseSha,
+  const {id,review,verification,reviewedSha,landedSha,destination,baseSha,pullRequest:request}=input;
+  return ok({settings:settings.value,record:{id,state:item.value.state,review,verification,reviewedSha,landedSha,destination,baseSha,...(request===undefined?{}:{pullRequest:request}),
     ...linked.value,project:root,...(azure===undefined?{}:{azure})}});
 };
 
 const pin = ({state: _state, ...fixed}:Proven):string=>digest(JSON.stringify(fixed));
 const evidence = (record:Proven):Artifact=>({
   kind:DELIVERY_CHECKPOINT_KIND,title:record.azure===undefined?"Verified UPF local delivery":"Verified UPF Azure delivery",revision:pin(record),
-  content:JSON.stringify({id:record.id,review:record.review,verification:record.verification,reviewedSha:record.reviewedSha,landedSha:record.landedSha,destination:record.destination,baseSha:record.baseSha}),
+  content:JSON.stringify({id:record.id,review:record.review,verification:record.verification,reviewedSha:record.reviewedSha,landedSha:record.landedSha,destination:record.destination,baseSha:record.baseSha,...(record.pullRequest===undefined?{}:{pullRequest:record.pullRequest})}),
 });
 const transition = (record:Proven,checkpoint:Artifact):Request=>({
   operation:"commit_checkpoint",ref:record.id,from:"in_progress",to:"done",checkpoint,
@@ -178,7 +196,7 @@ const closeout = async(project:string,raw:unknown,approved:string|undefined,loca
   const approvalDigest=pin(record);
   const name=record.azure===undefined?"local":"azure";
   if (approved===undefined) return ok({kind:`${name}-delivery-preview`,approvalDigest,id,reviewedSha,landedSha,destination,
-    ...(record.azure===undefined?{}:{scope:record.azure.scope,repository:record.azure.repository})});
+    ...(record.azure===undefined?{}:{scope:record.azure.scope,repository:record.azure.repository,...(record.azure.squash===undefined?{}:{squash:record.azure.squash})})});
   if (approved!==approvalDigest) return denied("Approval does not match the exact review and landed delivery evidence.");
   const artifact=evidence(record);
   if (record.state==="in_progress") {

@@ -27,7 +27,7 @@ export const withAzureBrowserSession=async<A>(run:()=>Promise<A>):Promise<A>=>{
 
 const connect=async(org:string):Promise<Result<Client>>=>{
   const client=new Client({name:"upf-azure-boards",version:"1"});
-  const transport=new StdioClientTransport({command:"npx",args:["-y","@azure-devops/mcp@2.11.0",org,"--authentication","interactive","--domains","work-items"],
+  const transport=new StdioClientTransport({command:"npx",args:["-y","@azure-devops/mcp@2.11.0",org,"--authentication","interactive","--domains","work-items","repositories"],
     env:azureBrowserEnvironment(process.env),stderr:"pipe"}); // fp-allow: no-ambient-effect -- owned process/browser boundary
   try {
     await client.connect(transport, {timeout:60_000});
@@ -116,4 +116,15 @@ export const azureMcpEffects=(settings:TrackerSettings,execute?:AzureInvoke):Azu
     attachment:id=>uuid.test(id)?()=>call("wit_work_item_attachment",{attachmentId:id})().then(value=>flatMap(value,spec)):async()=>invalid(),
     patch:(ref,updates:AzurePatch)=>validAzureItem(ref)?json(call("wit_work_item_write",{action:"update",id:Number(ref),updates},true)):async()=>invalid(),
   };
+};
+
+/** Read a scoped Azure PR with its work item references through the same OAuth client. */
+export const azurePullRequest = (settings:TrackerSettings,repository:string,id:string):Task<unknown> => {
+  const {organization,project}=settings.values;
+  if(settings.adapter!=="azure_devops"||!validAzureOrganization(organization)||!validAzureProject(project)
+    ||!validAzureItem(id)||!(/^[\p{L}\p{N}][\p{L}\p{N} ._-]*$/u.test(repository)))
+    return async()=>azureFailure("invalid-request","Azure pull request requires the configured project, repository and exact PR ID.");
+  const call=invoke(organization,{name:"repo_pull_request",arguments:{action:"get",repositoryId:repository,project,
+    pullRequestId:Number(id),includeWorkItemRefs:true}},false);
+  return ()=>call().then(value=>flatMap(flatMap(value,textPart),parseJson));
 };
