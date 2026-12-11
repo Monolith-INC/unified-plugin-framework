@@ -1,3 +1,4 @@
+import { matchesDiscoveryReference } from '../dist/service.js';
 import { readAzureDiscoverySubject } from '../dist/azure.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -111,4 +112,14 @@ test('Discovery preserves a scoped Azure Idea without relaxing typed operations'
   const other=await readAzureDiscoverySubject(settings,'17',()=>async()=>ok({ ...idea,
     fields:{ ...idea.fields,'System.TeamProject':'Other project' } }))();
   assert.equal(other.error.code,'outside-project');
+});
+
+test('Discovery resume compares only the saved reference and provider', () => {
+  const entry={ref:'4007',source:{provider:'azure_devops',requestedRef:'IDEA 4007'}};
+  for (const ref of ['4007','IDEA 4007','Idea #4007','#4007','  idea 4007  '])
+    assert.equal(matchesDiscoveryReference(ref,entry),true,ref);
+  for (const ref of ['IDEA 4008','404','../4007','/4007','https://example.test/4007','IDEA 04007','ABC-4007'])
+    assert.equal(matchesDiscoveryReference(ref,entry),false,ref);
+  assert.equal(matchesDiscoveryReference('Idea #4007',{ref:'4007'}),false);
+  assert.equal(matchesDiscoveryReference('Idea #4007',{...entry,source:{...entry.source,provider:'linear'}}),false);
 });

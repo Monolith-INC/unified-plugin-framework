@@ -1,3 +1,4 @@
+import { canonicalAzureDiscoveryRef } from "./azure-scope.js";
 import { fail, flatMap, isWrite, object, isKind, isState, ok, text, type DiscoverySubject, type Request, type Result, type Task, type TrackerReply } from "./model.js";
 import { configure, parseSettings, setupPrompt, type Settings, type TrackerSettings } from "./settings.js";
 
@@ -29,6 +30,12 @@ const toDiscoverySubject = (provider:TrackerSettings["adapter"], value:TrackerRe
 const selectedDiscoveryRead = (io:ProjectIO,settings:Settings,ref:string):Task<DiscoverySubject> =>
   settings.tracker.adapter==="azure_devops"&&io.discoverySubject!==undefined ? io.discoverySubject(settings.tracker,ref)
     : ()=>route(io,settings,{operation:"get_work_item",ref})().then(read=>flatMap(read,value=>toDiscoverySubject(settings.tracker.adapter,value)));
+/** Compare only within the existing saved source; never resolve a new item to resume. */
+export const matchesDiscoveryReference = (
+  requested: string, saved: { readonly ref: string; readonly source?: { readonly provider: string; readonly requestedRef?: string } },
+): boolean => requested===saved.ref || requested===saved.source?.requestedRef
+  || (saved.source?.provider==="azure_devops" && canonicalAzureDiscoveryRef(requested)===saved.ref);
+
 /** Intake uses the configured adapter without granting any delivery operation. */
 export const readDiscoverySubject = (io:ProjectIO,ref:string):Task<{readonly language:string;readonly subject:DiscoverySubject}> =>
   async()=>{

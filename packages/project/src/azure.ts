@@ -1,6 +1,6 @@
 import { azureArtifacts, azureChildIds, azureFailure, azureMarker, azureParent, azureScopeKey, digestAzureText,
   type AzureEffects } from "./azure-evidence.js";
-import { validAzureItem, validAzureOrganization, validAzureProject } from "./azure-scope.js";
+import { canonicalAzureDiscoveryRef, validAzureItem, validAzureOrganization, validAzureProject } from "./azure-scope.js";
 import { collect, fail, flatMap, isKind, isState, object, ok, page, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, text,
   type Artifact, type CheckpointTransition, type DiscoverySubject, type JsonObject, type Request, type Result, type State, type Task, type TrackerReply, type WorkItem } from "./model.js";
 import type { TrackerSettings } from "./settings.js";
@@ -71,12 +71,9 @@ const discoverySubject = (settings:TrackerSettings,ref:string,fields:JsonObject)
     deliveryLimit:"This tracker can verify Ready and Start for an existing Story; draft publication and delivery closeout are not supported."})
     : fail("unmapped-state","The Azure Boards state has no unique project mapping.","Check the state mapping and retry the same source item.");
 };
-// Intake accepts a displayed reference, such as "IDEA 4007". Mutations still require the canonical ID.
-const discoveryAzureRef = (ref:string):string =>
-  /^(?:[\p{L}][\p{L} ._-]{0,39} +)?#?([1-9][0-9]{0,9})$/u.exec(ref.trim())?.[1] ?? ref;
 export const readAzureDiscoverySubject = (settings:TrackerSettings,ref:string,port:ReadPort):Task<DiscoverySubject> =>
   async()=>{
-    const id=discoveryAzureRef(ref);
+    const id=canonicalAzureDiscoveryRef(ref)??ref;
     return flatMap(await readScoped(settings,id,port),({fields})=>discoverySubject(settings,id,fields));
   };
 const readChildren = async(settings:TrackerSettings,target:AzureItem,effects:AzureEffects)=>{
