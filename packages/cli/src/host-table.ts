@@ -259,6 +259,7 @@ const checkCodexHookRegistry = async (project: string, python: string): Promise<
   if (!await safePath(project, path)) return configFailure();
   const raw = await readConfinedText(project, path, python);
   if (!raw.ok) return configFailure();
+  if (raw.value === null) return ok(true);
   const plan = await planConfig(python, project, raw.value, undefined, [], false);
   return plan.ok ? ok(true) : plan;
 };
