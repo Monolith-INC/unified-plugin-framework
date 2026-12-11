@@ -1,3 +1,4 @@
+export const KNOWLEDGE_PLUGIN = "monolithic-agent-knowledge-store";
 /** Shared UPF launcher. Both host adapters can serve the same physical skills folder. */
 export const KNOWLEDGE_LAUNCHER = ".upf-tools/bin/maks";
 export const KNOWLEDGE_COMMAND = `node ${KNOWLEDGE_LAUNCHER}`;

@@ -4,7 +4,7 @@ import { access, lstat, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
-import { configure, fail, ok, object, resolveLinearScope, suggestsAzureBoards, TRACKERS, validAzureOrganization, validAzureProject, validAzureItem } from '@agent-plugins/project';
+import { configure, fail, ok, object, resolveLinearScope, TRACKERS, validAzureOrganization, validAzureProject, validAzureItem } from '@agent-plugins/project';
 import { WORKFLOWS } from '@agent-plugins/workflows';
 import { forHost, parseBootstrap } from '../dist/tooling-input.js';
 import { HOST_NAMES } from '../dist/host-names.js';
@@ -81,9 +81,7 @@ const azureTracker = async (io, current, saved, next) => {
   const organization = validAzureOrganization(current?.values?.organization) ? current.values.organization : await text(io, 'azureOrganization');
   const project = validAzureProject(current?.values?.project) ? current.values.project : await text(io, 'azureProject');
   const scope = { organization, project };
-  const legacy = current?.values?.organization === organization && current?.values?.project === project
-    ? current.values.probeId : undefined;
-  const trackerRef = await text(io, 'azureItem', previousAzureItem(saved, scope) ?? (validAzureItem(legacy) ? legacy : undefined));
+  const trackerRef = await text(io, 'azureItem', previousAzureItem(saved, scope));
   return next({ adapter: 'azure_devops', values: { ...current?.values, ...scope } }, trackerRef);
 };
 const tracker = (io, current, lookup, suggested, saved, next) => {
@@ -98,6 +96,11 @@ const tracker = (io, current, lookup, suggested, saved, next) => {
       if (prior && configure(null, { language: 'en', artifactsPath: 'docs', tracker: prior }).ok) return next(prior);
       return adapter === 'local' ? next({ adapter: 'local', values: {} }) : linearTracker(io, lookup, prior, next);
     });
+};
+const suggestsAzureBoards = (value) => {
+  const names = object(value) && object(value.mcpServers) ? Object.keys(value.mcpServers) : [];
+  return names.some(name => /^(azure[-_ ]devops|azure[-_ ]boards)$/iu.test(name))
+    && !names.some(name => /^(linear|jira|github[-_ ]issues)$/iu.test(name));
 };
 const azureHint = async (project) => {
   const path = join(project, '.mcp.json');
@@ -191,10 +194,12 @@ const summary = (project, plan, version, report, _missingHosts) => {
     `Documents: ${plan.knowledge.docsRoot}; planning: ${plan.answers.artifactsPath}; vault: ${plan.knowledge.vaultRoot}; knowledge: ${plan.knowledge.knowledgeRoot}; journal: ${plan.answers.continuity?.journalRoot ?? "not selected"}`,
     `Install and configure: bundled release and pinned dependencies; project (${list(pending)}); host setup: ${list(hostWork)}.`,
     `Host materialization: deterministic spec-driven project files (no host CLI required; host spec versions recorded in .agent-plugins/host-specs.json).`,
+    ...plan.hosts.map(host => `May update: ${HOSTS[host].changes}.`),
+    ...(plan.hosts.includes('claude') ? ['Keep generated machine-local MCP paths out of shared commits. Claude still asks for project MCP approval.'] : []),
     `Setup may back up an existing installer-owned .upf-tools/bin/agent-plugin launcher if it needs replacing.`,
     `Private Python: ${plan.consent.privatePython ? 'install the approved private runtime' : 'use the selected executable'}.`,
     `Headless knowledge discovery: ${plan.consent.headlessDiscovery ? 'allowed when a selected host CLI is signed in (falls back cleanly to project-bootstrap)' : 'disabled'}.`,
-    `Codex question controls: ${plan.consent.codexQuestions ? 'configure for this project and preserve existing choices' : 'leave project configuration unchanged'}.`,
+    `Codex question controls: ${plan.consent.codexQuestions ? 'configure for this project and preserve existing choices' : 'do not change Codex question controls'}.`,
     `Not changing: unrelated project settings${otherHosts.length > 0 ? ` and deselected hosts (${labels(otherHosts)})` : ''}.`,
   ].join('\n');
 };

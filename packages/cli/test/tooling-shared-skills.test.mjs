@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, readFile, readlink, rm, symlink } from 'node:fs/promise
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { HOSTS, projectSkillFolder } from '../dist/host-table.js';
+import { HOSTS } from '../dist/host-table.js';
 import { installSkills, installedSkills } from '../dist/tooling-runtime.js';
 import { skillSource } from '../dist/skill-source.js';
 
@@ -35,8 +35,8 @@ test('Claude skills alias refuses unsafe upstream components and non-canonical l
   const other=join(root,'unrelated');
   await mkdir(other);
   await symlink(other,join(root,'.agents'));
-  assert.equal((await projectSkillFolder(root,HOSTS.claude.bareSkills)).error.code,'symlink-escape');
+  assert.equal((await HOSTS.claude.skillsFolder(root)).error.code,'symlink-escape');
   await rm(alias);
   await symlink(other,alias);
-  assert.equal((await projectSkillFolder(root,HOSTS.claude.bareSkills)).error.code,'symlink-escape');
+  assert.equal((await HOSTS.claude.skillsFolder(root)).error.code,'symlink-escape');
 });

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { fail, object, ok, parseJson, type Result } from "@agent-plugins/project";
 import { readConfinedText, writeText } from "./tooling-files.js";
 
-export type ProjectServer = { readonly name: string; readonly command: string; readonly args: readonly string[] };
+import type { ProjectServer } from "./project-server.js";
 
 const conflict = (): Result<never> => fail("host-configuration-conflict",
   "Claude project MCP configuration is invalid or contains a conflicting UPF server name.",

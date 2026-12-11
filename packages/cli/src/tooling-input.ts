@@ -1,4 +1,4 @@
-import { fail, flatMap, legacyAzureProbe, object, ok, text, TOOLING_STEPS, type JsonObject, type Result, type ToolingStep } from "@agent-plugins/project";
+import { fail, flatMap, object, ok, text, TOOLING_STEPS, type JsonObject, type Result, type ToolingStep } from "@agent-plugins/project";
 import { WORKFLOWS } from "@agent-plugins/workflows";
 import { HOST_NAMES, isHostName, type HostName } from "./host-names.js";
 
@@ -69,7 +69,7 @@ const consentOf = (value: unknown): Consent => object(value)
   ? { privatePython: value.privatePython === true, installHostClis: value.installHostClis === true, headlessDiscovery: value.headlessDiscovery === true, codexQuestions: value.codexQuestions === true }
   : NO_CONSENT;
 const accepted = (value: JsonObject): AcceptedPlan => {
-  const trackerRef = (value.trackerRef as string | undefined) ?? legacyAzureProbe(value.answers);
+  const trackerRef = value.trackerRef as string | undefined;
   return {
     hosts: listedHosts(value) as Hosts,
     python: value.python as string,

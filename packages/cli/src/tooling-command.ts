@@ -102,7 +102,8 @@ const respond = async (project: string, plan: AcceptedPlan, apply: boolean, requ
   const handoffs = apply ? pendingTasks(report) : [];
   const tasks = apply && complete && plan.workflows.includes("continuity") && plan.workflows.includes("knowledge")
     ? [...handoffs, "reconciliation-offer" as const] : handoffs;
-  const recorded = tasks.length === 0 ? ok(null) : await recordHandoffs(project, handoffStateRoot(), plan, tasks);
+  const publishTasks = apply && (tasks.length > 0 || complete && report.status === "ready");
+  const recorded = publishTasks ? await recordHandoffs(project, handoffStateRoot(), plan, tasks) : ok(null);
   const handoff = !recorded.ok && handoffs.length === 0 ? ok(null) : recorded;
   const pending = handoff.ok && handoff.value !== null && tasks.includes("reconciliation-offer")
     ? await manageHandoffs(project, handoffStateRoot(), { kind: "list" }, async () => false) : null;

@@ -111,16 +111,16 @@ const savePending = async (project: string, plan: AcceptedPlan, previous: string
 
 /** The installer alone issues receipts outside the checkout, bound to the canonical project and exact bytes. */
 export const recordHandoffs = async (directoryPath: string, state: string, plan: AcceptedPlan, tasks: readonly TaskKind[]): Promise<Result<string | null>> => {
-  if (tasks.length === 0) return ok(null);
   try {
     const project = await realpath(directoryPath);
+    const previous = await readPending(project);
+    if (!previous.ok) return previous;
+    if (tasks.length === 0 && previous.value === null) return ok(null);
     const local = await directory(project, join(project, ".upf-tools"));
     if (!local.ok) return local;
     await mkdir(state, { recursive: true, mode: 0o700 });
     const receipt = await receiptPath(project, state);
     if (receipt === null) return invalid();
-    const previous = await readPending(project);
-    if (!previous.ok) return previous;
     const content = JSON.stringify({ version: 1, tasks, plan: planFile(plan) });
     if (Buffer.byteLength(content) > MAX_RECORD_BYTES) return invalid();
     if (previous.value !== null && previous.value !== content && !receiptMatches(previous.value, await readReceipt(receipt))) return invalid();

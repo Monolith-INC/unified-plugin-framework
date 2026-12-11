@@ -1,4 +1,4 @@
-export { legacyAzureProbe, validAzureOrganization, validAzureProject, validAzureItem, suggestsAzureBoards } from "./azure-scope.js";
+export { validAzureOrganization, validAzureProject, validAzureItem } from "./azure-scope.js";
 export * from "./model.js";
 export * from "./settings.js";
 export * from "./service.js";

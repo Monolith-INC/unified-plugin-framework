@@ -43,7 +43,7 @@ const ownsGroup = (candidate: unknown, matcher: string, script: string, project:
 };
 
 type HookRows = Readonly<Record<string, unknown>>;
-type ManagedGroup = {
+export type ManagedGroup = {
   readonly event: string;
   readonly desired: unknown;
   readonly owns: (candidate: unknown) => boolean;
@@ -69,8 +69,8 @@ export const mergeHookGroups = (raw: unknown, groups: readonly ManagedGroup[]): 
 };
 
 type HookPlan = { readonly path: string; readonly raw: string | null; readonly next: HookRows; readonly ready: boolean };
-export const planLifecycleHooks = async (project: string, host: HostName, python: string, script: string,
-  specs: readonly LifecycleGroup[], args: readonly string[] = []): Promise<Result<HookPlan>> => {
+export const planHookGroups = async (project: string, host: HostName, python: string,
+  groups: readonly ManagedGroup[]): Promise<Result<HookPlan>> => {
   const adapter = HOSTS[host];
   const registry = await adapter.checkHookRegistry(project, python);
   if (!registry.ok) return registry;
@@ -78,16 +78,21 @@ export const planLifecycleHooks = async (project: string, host: HostName, python
   const raw = await readConfinedText(project, path, python);
   if (!raw.ok) return raw;
   const existing = raw.value === null ? ok(null) : parseJson(raw.value);
+  return flatMap(existing, (value) => flatMap(mergeHookGroups(value, groups),
+    (next) => ok({ path, raw: raw.value, next, ready: isDeepStrictEqual(value, next) })));
+};
+
+export const planLifecycleHooks = (project: string, host: HostName, python: string, script: string,
+  specs: readonly LifecycleGroup[], args: readonly string[] = []): Promise<Result<HookPlan>> => {
   const invocation = command(python, script, project, args);
   const groups = specs.map(({ event, matcher }) => ({
     event, desired: group(matcher, invocation),
     owns: (candidate: unknown) => ownsGroup(candidate, matcher, script, project, args),
   }));
-  return flatMap(existing, (value) => flatMap(mergeHookGroups(value, groups),
-    (next) => ok({ path, raw: raw.value, next, ready: isDeepStrictEqual(value, next) })));
+  return planHookGroups(project, host, python, groups);
 };
 
-export const writeLifecycleHooks = async (project: string, python: string, plan: HookPlan): Promise<Result<string>> => {
+export const writeHookPlan = async (project: string, python: string, plan: HookPlan): Promise<Result<string>> => {
   if (plan.ready) return ok(plan.path);
   const parent = await directory(project, dirname(plan.path));
   return parent.ok ? writeText(project, plan.path, JSON.stringify(plan.next, null, 2) + "\n", plan.raw, python, true) : parent;

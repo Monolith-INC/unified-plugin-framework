@@ -223,3 +223,14 @@ The installer now resolves the ledger layout before effectful path validation. T
 - **Codex package:** Installation passed. The verified guidance exposed only the pending knowledge task, excluded optional reconciliation, and left the pending task file unchanged. A real signed-in, isolated Codex session answered from the fixture with project configuration disabled by the host's normal trust policy; setup stayed pending. That is a valid untrusted-host observation, not a successful trusted first-request handoff.
 - **Azure package negative case:** The installer stopped at the expected missing read credential, preserved the selected Azure scope, left the probe out of tracker settings, and did not create a Local tracker. There was no live Azure work-item read. The authorized non-production probe is still outstanding.
 - The package predates the final release-note edits; it is not the published release archive. Both temporary test branches were archived and removed, and the fixture is back on clean `develop`. No push, merge or version tag was attempted.
+
+## Native Thermos review on `2b7f967`
+
+Both native passes completed on the same GitHub branch commit. Correctness found no blocking defect; maintainability withheld approval. The actionable findings were addressed on the same branch:
+
+- Azure verification now uses the ordinary scoped item read only. The never-released probe fallback was removed, and missing verification IDs and unmapped project labels have distinct recovery guidance.
+- Host adapters own skill path resolution and server registration. MAKS now reads and writes project hooks through the same guarded planner as UPF lifecycle hooks. Dependency materialization accepts a typed skill projection instead of selecting behavior by plugin name.
+- A complete, ready setup replaces a previously verified stale handoff with an empty task list. Unverified task data stays untouched and is not injected into the agent session. Repeated guidance for genuinely pending tasks is intentional: prompt-time guidance backs up SessionStart but does not claim tasks or bypass permissions.
+- The installer names the Claude files it may change before confirmation. The release notes distinguish installed hooks from live, model-driven behavior.
+
+These fixes require a repeat review of the new commit. They do not close the approved live Azure scoped-read gate or qualify deferred live Claude setup.

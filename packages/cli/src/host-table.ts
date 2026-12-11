@@ -8,6 +8,7 @@ import { hasValidSkillFrontmatter, HOST_SPECS, HOST_SPECS_FILE, hostSpecMatches,
 import { skillNames } from "./plugin-reader.js";
 import { directory, readConfinedText, readText, readToml, safePath, setupFailure, writeText } from "./tooling-files.js";
 import type { HostCli } from "./tooling-host-cli.js";
+import type { ProjectServer, RegisterProjectServers } from "./project-server.js";
 import { setupClaudeServers } from "./tooling-claude-mcp.js";
 
 export interface DiscoveredSkill {
@@ -52,10 +53,11 @@ export interface HostTooling {
   readonly manifest: string;
   /** Project folder the host reads project-local skills from. */
   readonly bareSkills: string;
+  readonly skillsFolder: (project: string) => Promise<Result<string>>;
   readonly hooksFile: string;
   readonly continuityArgs: readonly string[];
   readonly checkHookRegistry: (project: string, python: string) => Promise<Result<true>>;
-  readonly registerProjectServers: typeof setupCodexServers;
+  readonly registerProjectServers: RegisterProjectServers;
   /** Pinned host specification contract recorded in `.agent-plugins/host-specs.json`. */
   readonly spec: HostSpecContract;
   readonly catalog: (context: HostContext, plugins: readonly HostPlugin[]) => Promise<Result<string>>;
@@ -85,27 +87,32 @@ const specRegistered = async (context: HostContext, host: HostName): Promise<Res
   return raw.ok ? ok(hostSpecMatches(raw.value, host)) : raw;
 };
 
-/** Support the explicit same-checkout Claude → Codex skills alias without writing through links. */
-export const projectSkillFolder = async (project: string, skillsDir: string): Promise<Result<string>> => {
-  if (await safePath(project, join(project, skillsDir))) return ok(skillsDir);
-  const shared = HOST_SPECS.codex.skillsDir;
-  const alias = skillsDir === HOST_SPECS.claude.skillsDir
-    && await safePath(project, join(project, ".claude"))
-    && await readlink(join(project, skillsDir)).then((link) => link === "../.agents/skills", () => false)
-    && await safePath(project, join(project, shared));
-  return alias ? ok(shared)
-    : fail("symlink-escape", `The host skills directory (${skillsDir}) uses an unsupported symbolic link.`,
-      "Preserve the link. Use a real project skills directory or the direct .claude/skills → ../.agents/skills alias with an unlinked target.");
+const linkedSkills = (skillsDir: string): Result<never> =>
+  fail("symlink-escape", `The host skills directory (${skillsDir}) uses an unsupported symbolic link.`,
+    "Preserve the link and use a real project skills directory.");
+
+const codexSkillsFolder = async (project: string): Promise<Result<string>> => {
+  const folder = join(project, HOST_SPECS.codex.skillsDir);
+  return await safePath(project, folder) ? ok(folder) : linkedSkills(HOST_SPECS.codex.skillsDir);
+};
+
+/** Claude supports one direct same-checkout alias. Return the unlinked target, not the symlink. */
+const claudeSkillsFolder = async (project: string): Promise<Result<string>> => {
+  const folder = join(project, HOST_SPECS.claude.skillsDir);
+  if (await safePath(project, folder)) return ok(folder);
+  const alias = await safePath(project, dirname(folder))
+    && await readlink(folder).then((link) => link === "../.agents/skills", () => false);
+  return alias ? codexSkillsFolder(project) : linkedSkills(HOST_SPECS.claude.skillsDir);
 };
 
 /**
  * Deterministic, zero-CLI skill discovery directly from the host's project-local skills directory (`.agents/skills` or
  * `.claude/skills`). Verifies symlink containment and Agent Skills YAML frontmatter without launching any host CLI.
  */
-const discoverLocalSkills = async (context: HostContext, skillsDir: string): Promise<Result<readonly DiscoveredSkill[]>> => {
-  const folder = await projectSkillFolder(context.project, skillsDir);
+const discoverLocalSkills = async (context: HostContext, resolve: HostTooling["skillsFolder"]): Promise<Result<readonly DiscoveredSkill[]>> => {
+  const folder = await resolve(context.project);
   if (!folder.ok) return folder;
-  const root = join(context.project, folder.value);
+  const root = folder.value;
   const names = skillNames(root);
   const checked = await Promise.all(names.map(async (name) => {
     const skillDir = join(root, name);
@@ -191,10 +198,9 @@ except (ValueError, TypeError, AttributeError, StopIteration):
     print(json.dumps({'kind': 'invalid'}))
 `;
 
-export type CodexServer = { readonly name: string; readonly command: string; readonly args: readonly string[] };
 type ConfigPlan = { readonly kind: "existing" | "change"; readonly content: string };
 const configFailure = (): Result<never> => fail("invalid-codex-config", "The Codex configuration cannot be safely updated.", "Preserve the file and resolve its TOML or path before rerunning setup.");
-const planConfig = (python: string, project: string, existing: string | null, discovery: HostContext["discoveryRegistration"], servers:readonly CodexServer[]=[], questions=true): Promise<Result<ConfigPlan>> => new Promise((resolve) => {
+const planConfig = (python: string, project: string, existing: string | null, discovery: HostContext["discoveryRegistration"], servers:readonly ProjectServer[]=[], questions=true): Promise<Result<ConfigPlan>> => new Promise((resolve) => {
   const child = execFile(python, ["-I", "-c", TOML_PLAN], { cwd: project, timeout: 30000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
     try {
       const value: unknown = error === null ? JSON.parse(stdout) : null;
@@ -226,7 +232,7 @@ const ensureCodexConfig = async (context: HostContext): Promise<Result<string>> 
 };
 
 /** Inspect or register exact project MCP entries without replacing existing TOML. */
-export const setupCodexServers = async (project:string, python:string, servers:readonly CodexServer[], apply:boolean):Promise<Result<boolean>> => {
+export const setupCodexServers = async (project:string, python:string, servers:readonly ProjectServer[], apply:boolean):Promise<Result<boolean>> => {
   const path=join(project,CODEX_CONFIG_FILE);
   if (!await safePath(project,path)) return configFailure();
   const raw=await readConfinedText(project,path,python);
@@ -259,6 +265,7 @@ const CODEX = Object.freeze<HostTooling>({
   frameworkDir: "plugins",
   manifest: ".codex-plugin/plugin.json",
   bareSkills: HOST_SPECS.codex.skillsDir,
+  skillsFolder: codexSkillsFolder,
   hooksFile: ".codex/hooks.json",
   continuityArgs: [],
   checkHookRegistry: checkCodexHookRegistry,
@@ -273,7 +280,7 @@ const CODEX = Object.freeze<HostTooling>({
     return cfg.ok ? ok(cfg.value.plan.kind === "existing") : cfg;
   },
   activate: (_context, plugin) => Promise.resolve(ok(plugin.name)),
-  discover: (context) => discoverLocalSkills(context, HOST_SPECS.codex.skillsDir),
+  discover: (context) => discoverLocalSkills(context, codexSkillsFolder),
 });
 
 const CLAUDE = Object.freeze<HostTooling>({
@@ -282,6 +289,7 @@ const CLAUDE = Object.freeze<HostTooling>({
   frameworkDir: "hosts/claude",
   manifest: ".claude-plugin/plugin.json",
   bareSkills: HOST_SPECS.claude.skillsDir,
+  skillsFolder: claudeSkillsFolder,
   hooksFile: ".claude/settings.local.json",
   continuityArgs: ["claude"],
   checkHookRegistry: async () => ok<true>(true),
@@ -291,7 +299,7 @@ const CLAUDE = Object.freeze<HostTooling>({
   register: (context) => registerSpec(context, "claude"),
   registered: (context) => specRegistered(context, "claude"),
   activate: (_context, plugin) => Promise.resolve(ok(plugin.name)),
-  discover: (context) => discoverLocalSkills(context, HOST_SPECS.claude.skillsDir),
+  discover: (context) => discoverLocalSkills(context, claudeSkillsFolder),
 });
 
 /** Claude Code keeps its user state in `.claude.json` inside `CLAUDE_CONFIG_DIR` when set, otherwise in the home folder. */

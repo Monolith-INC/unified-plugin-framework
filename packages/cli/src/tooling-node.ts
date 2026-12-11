@@ -71,9 +71,6 @@ const configureStep = (project: string, input: BootstrapInput, resolved: Bootstr
     case "knowledge-content": return inputNeeded("knowledge-discovery-needed", "Project knowledge has not been populated.", "Run the installed discover-project-knowledge skill on the accepted root, preserving authored decisions and citing source evidence; then rerun bootstrap.");
     case "knowledge-server": return registerHost(project, input, environment).then(async (registered) => {
       if (!registered.ok) return registered;
-      const registry=needsOrientation(input) || needsAutomaticContinuity(input) || input.workflows.includes("knowledge")
-        ? await HOSTS[input.host].checkHookRegistry(project,input.python) : registered;
-      if (!registry.ok) return registry;
       const knowledge = input.workflows.includes("knowledge") && await hasStagedMaks(project)
         ? await configureMaks(project, input) : registered;
       if (!knowledge.ok) return knowledge;
@@ -81,7 +78,7 @@ const configureStep = (project: string, input: BootstrapInput, resolved: Bootstr
       if (!continuity.ok) return continuity;
       const orientation=needsOrientation(input) ? await wireOrientation(project,input.python,input.host) : continuity;
       if (!orientation.ok || !needsNativeCodex(input)) return orientation;
-      const native=await configureNativeCodex(project,input.python,input.host);
+      const native=await configureNativeCodex(project,input.python,HOSTS[input.host].registerProjectServers);
       return native.ok && native.value ? orientation : native.ok ? setupFailure("The native Codex Workflows binding is not ready.") : native;
     });
     case "review": return configureReview(project, input);
@@ -127,23 +124,20 @@ const inspectKnowledgeContent = async (project: string, input: BootstrapInput): 
 };
 const configureMaks = async (project: string, input: BootstrapInput): Promise<Result<string>> => {
   const launcher = await installedMaks(project, input.python) ? ok(project) : await wireMaks(project, input.python);
-  if (!launcher.ok || await installedMaksHooks(project, input.host)) return launcher;
-  return wireMaksHooks(project, input.host);
+  return launcher.ok ? wireMaksHooks(project, input.host, input.python) : launcher;
 };
 
 const inspectServer = async (project: string, input: BootstrapInput, environment: HostEnvironment): Promise<Result<ToolingObservation>> => {
-  const registry=needsOrientation(input) || needsAutomaticContinuity(input) || input.workflows.includes("knowledge") ? await HOSTS[input.host].checkHookRegistry(project,input.python) : ok(true);
-  if (!registry.ok) return registry;
   const registered = await hostRegistered(project, input, environment);
   if (!registered.ok) return missing("Reconcile the host specification receipt (.agent-plugins/host-specs.json); preserve unrelated entries.");
   if (!registered.value) return missing("Record the pinned host specification receipt in .agent-plugins/host-specs.json.");
   const needsMaks = input.workflows.includes("knowledge") && await hasStagedMaks(project);
   if (needsMaks) {
-    const [launcher, hooks] = await Promise.all([installedMaks(project, input.python), installedMaksHooks(project, input.host)]);
+    const [launcher, hooks] = await Promise.all([installedMaks(project, input.python), installedMaksHooks(project, input.host, input.python)]);
     if (!launcher || !hooks) return missing("Wire the .upf-tools/bin/maks launcher and project knowledge host hooks.");
     const catalog=await command(process.execPath,[maksPath(project),"catalog","--project",project],
       project,scaled(10_000,environment.patience));
-    if (!catalog.ok) return fail("host-activation-needed","The installed knowledge launcher could not read the configured store.",
+    if (!catalog.ok) return fail("knowledge-catalog-unavailable","The installed knowledge launcher could not read the configured store.",
       "Reconcile the accepted knowledge locator and rerun the installed read-only catalog check.");
 
   }
@@ -154,7 +148,7 @@ const inspectServer = async (project: string, input: BootstrapInput, environment
     return missing("Wire the guidance-only UPF SessionStart hook, then review it through normal host hook trust.");
   }
   if (needsNativeCodex(input)) {
-    const native=await nativeCodexReady(project,input.python,input.host);
+    const native=await nativeCodexReady(project,input.python,HOSTS[input.host].registerProjectServers);
     if (!native.ok) return native;
     if (!native.value) return missing("Install the pinned Codex Workflows runtime and verify its read-only UPF binding.");
   }
@@ -188,7 +182,7 @@ const inspectDiscovery = async (project: string, input: BootstrapInput, environm
     return missing("Re-materialize framework skills so active copies match the verified release bundle.");
   }
   const drifted = await driftedSkills(project, input, result.value);
-  if (drifted.length > 0 && drifted.every(entry => entry.upgradeable)) {
+  if (drifted.length > 0 && drifted.every(entry => entry.status === "upgradeable")) {
     return missing("Refresh the unchanged preceding knowledge skill projection to use the verified UPF launcher.");
   }
   return !stagedBindings(project, input).ok || drifted.length > 0

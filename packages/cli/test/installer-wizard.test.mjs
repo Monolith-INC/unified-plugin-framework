@@ -188,21 +188,13 @@ test('the wizard suggests explicitly declared Azure tooling and asks for an exis
   assert.deepEqual(await readdir(project),['.mcp.json']);
 });
 
-test('legacy accepted Azure plans carry the probe forward without requiring it in settings', async () => {
-  const { parseBootstrap } = await import('../dist/tooling-input.js');
-  const plan = {
-    hosts:['codex'],python:'python3.12',workflows:['project-tracking'],pluginRoots:[],
-    knowledge:{documentMode:'shared',docsRoot:'AI_Codex',vaultRoot:'AI_Codex',knowledgeRoot:'AI_Codex/Project_Knowledge'},
-    answers:{language:'en',artifactsPath:'AI_Codex',tracker:{adapter:'azure_devops',
-      values:{organization:'contoso',project:'Research Lab',probeId:'17'}}},
-  };
-  assert.equal(parseBootstrap(plan).value.trackerRef,'17');
-  assert.equal(parseBootstrap({...plan,trackerRef:'24'}).value.trackerRef,'24');
-  const project=await mkdtemp(join(tmpdir(),'upf-wizard-azure-reinstall-'));
-  await writeFile(join(project,'.unified-plugin-framework.json'),JSON.stringify(plan.answers));
-  const q=questions({answers:['','',''],choices:{'Apply this setup?':['install']}});
+test('Azure inputs re-prompt without echoing rejected values', async () => {
+  const project=await mkdtemp(join(tmpdir(),'upf-wizard-azure-invalid-'));
+  const q=questions({answers:['','','','<wrong-org>','contoso','<wrong-project>','Research Lab','<wrong-id>','17'],
+    choices:{Tracker:['azure_devops'],'Apply this setup?':['install']}});
   const result=await q.run(project);
   assert.equal(result.ok,true,JSON.stringify(result));
   assert.equal(result.value.plan.trackerRef,'17');
-  assert.deepEqual(result.value.plan.answers.tracker.values,{organization:'contoso',project:'Research Lab'});
+  assert.equal(q.asked.length,9);
+  assert.doesNotMatch(q.output.join('\n'),/<wrong-(org|project|id)>/);
 });

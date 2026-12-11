@@ -164,3 +164,16 @@ test('startup advertises only verified pending required work and never claims it
   await writeFile(pending,initial+'\n');
   assert.doesNotMatch(launch(),/populate the project knowledge store/);
 });
+
+test('a ready installer run retires previous pending guidance without touching an unverified record', async () => {
+  const {project,state,plan,pending}=await fixture();
+  assert.equal((await recordHandoffs(project,state,plan,[task])).ok,true);
+  assert.deepEqual((await manageHandoffs(project,state,list,missing)).value.requiredSetup,
+    ['populate the project knowledge store']);
+  assert.equal((await recordHandoffs(project,state,plan,[])).ok,true);
+  assert.deepEqual((await manageHandoffs(project,state,list,missing)).value.requiredSetup,[]);
+  const unverified='{"not":"installer-owned"}';
+  await writeFile(pending,unverified);
+  assert.equal((await recordHandoffs(project,state,plan,[])).ok,false);
+  assert.equal(await readFile(pending,'utf8'),unverified);
+});

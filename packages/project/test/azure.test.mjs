@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { azureHttpsRead, azureProbe, azureReadUrl, azureWorkItem } from '../dist/azure.js';
+import { azureHttpsRead, azureReadUrl, azureWorkItem } from '../dist/azure.js';
 import { configure } from '../dist/settings.js';
 const settings={adapter:'azure_devops',values:{organization:'contoso',project:'Research Lab'}};
 const raw={id:17,fields:{'System.TeamProject':'Research Lab','System.WorkItemType':'User Story','System.State':'Active','System.Title':'Read me'}};
@@ -8,7 +8,6 @@ test('Azure setup and item read use the fixed scoped HTTPS endpoint and exact re
   const observed=[];
   const port=url=>async()=>{observed.push(url);return {ok:true,value:raw};};
   assert.equal(configure(null,{language:'en',artifactsPath:'AI_Codex',tracker:settings}).ok,true);
-  assert.equal((await azureProbe(settings,'17',port)()).ok,true);
   const result=await azureWorkItem(settings,{operation:'get_work_item',ref:'17'},port)();
   assert.equal(result.value.id,'17');
   assert.equal(result.value.state,'in_progress');
@@ -16,7 +15,7 @@ test('Azure setup and item read use the fixed scoped HTTPS endpoint and exact re
   assert.ok(observed.every(url=>url.origin==='https://dev.azure.com'&&url.pathname.includes('/contoso/Research%20Lab/')));
 });
 test('Azure rejects other projects and unsupported writes without effects',async()=>{
-  const out=await azureProbe(settings,'17',()=>async()=>({ok:true,value:{...raw,fields:{...raw.fields,'System.TeamProject':'Other'}}}))();
+  const out=await azureWorkItem(settings, {operation:'get_work_item',ref:'17'},()=>async()=>({ok:true,value:{...raw,fields:{...raw.fields,'System.TeamProject':'Other'}}}))();
   assert.equal(out.error.code,'outside-project');
   const denied=await azureWorkItem(settings,{operation:'transition_work_item',ref:'17',state:'done'},()=>assert.fail('unexpected connector call'))();
   assert.equal(denied.error.code,'unsupported-operation');
@@ -35,9 +34,9 @@ test('switching providers does not inherit the other provider’s scope, field m
 
 test('Azure setup cannot mark an existing item verified if the tracker cannot map it', async () => {
   const port = () => async () => ({ok:true,value:{...raw,fields:{...raw.fields,'System.State':'Custom state'}}});
-  assert.equal((await azureProbe(settings,'17',port)()).error.code,'unmapped-state');
+  assert.equal((await azureWorkItem(settings, {operation:'get_work_item',ref:'17'},port)()).error.code,'unmapped-state');
   const custom = {...settings,values:{...settings.values,'state.in_progress':'Custom state'}};
-  assert.equal((await azureProbe(custom,'17',port)()).ok,true);
+  assert.equal((await azureWorkItem(custom, {operation:'get_work_item',ref:'17'},port)()).ok,true);
 });
 
 test('Azure HTTP port applies read-only request policy and safe provider error mapping', async () => {
@@ -69,19 +68,35 @@ test('Azure runtime scope does not require or save a setup probe ID', async () =
   const result = configure(null,{language:'en',artifactsPath:'AI_Codex',tracker:legacy});
   assert.equal(result.ok,true);
   assert.deepEqual(result.value.tracker.values,{...settings.values,'state.in_progress':'Active'});
-  const noProbe = await azureProbe(result.value.tracker,undefined,()=>assert.fail('unexpected probe'))();
-  assert.equal(noProbe.error.code,'tracker-attention');
   assert.equal((await azureWorkItem(result.value.tracker,{operation:'get_work_item',ref:'17'},
     ()=>async()=>({ok:true,value:raw}))()).value.id,'17');
 });
 
-test('only an unambiguous Azure MCP declaration suggests Boards', async () => {
-  const { suggestsAzureBoards, legacyAzureProbe } = await import('../dist/azure-scope.js');
-  assert.equal(suggestsAzureBoards({mcpServers:{'Azure DevOps':{}}}),true);
-  assert.equal(suggestsAzureBoards({mcpServers:{'Azure DevOps':{},Linear:{}}}),false);
-  assert.equal(suggestsAzureBoards({remote:'https://dev.azure.com/example'}),false);
-  assert.equal(suggestsAzureBoards({pipeline:'azure-pipelines.yml'}),false);
-  const input = {tracker:{...settings,values:{...settings.values,probeId:'17'}}};
-  assert.equal(legacyAzureProbe(input),'17');
-  assert.equal(legacyAzureProbe({tracker:{...input.tracker,adapter:'linear'}}),undefined);
+test('project readiness and runtime use the existing Azure item without any tracker writes', async (t) => {
+  const {mkdtemp,writeFile,readdir,rm}=await import('node:fs/promises');
+  const {tmpdir}=await import('node:os');
+  const {join}=await import('node:path');
+  const {nodeProjectIO,probeProjectRead}=await import('../dist/node.js');
+  const {operate}=await import('../dist/service.js');
+  const project=await mkdtemp(join(tmpdir(),'upf-azure-adapter-'));
+  t.after(()=>rm(project,{recursive:true,force:true}));
+  const config='.unified-plugin-framework.json';
+  await writeFile(join(project,config),JSON.stringify({language:'en',artifactsPath:'AI_Codex',tracker:settings}));
+  const previous=process.env.AZURE_DEVOPS_PAT;
+  t.after(()=>{if (previous===undefined) delete process.env.AZURE_DEVOPS_PAT; else process.env.AZURE_DEVOPS_PAT=previous;});
+  delete process.env.AZURE_DEVOPS_PAT;
+  const request={operation:'get_work_item',ref:'17'};
+  const fetch=t.mock.method(globalThis,'fetch',async(url,options)=>{
+    assert.equal(url.origin,'https://dev.azure.com');
+    assert.equal(options.method,'GET');
+    return Response.json(raw);
+  });
+  assert.equal((await probeProjectRead(project)()).error.code,'azure-item-required');
+  assert.equal((await operate(nodeProjectIO(project),request)()).error.code,'authentication-needed');
+  assert.equal(fetch.mock.callCount(),0);
+  process.env.AZURE_DEVOPS_PAT='synthetic-test-credential';
+  assert.equal((await operate(nodeProjectIO(project),request)()).value.status,'completed');
+  assert.equal((await operate(nodeProjectIO(project),{operation:'transition_work_item',ref:'17',state:'done'})()).error.code,'unsupported-operation');
+  assert.equal(fetch.mock.callCount(),1);
+  assert.deepEqual(await readdir(project),[config]);
 });

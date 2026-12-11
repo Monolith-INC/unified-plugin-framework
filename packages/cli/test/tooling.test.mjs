@@ -313,14 +313,14 @@ test('wireMaks and wireMaksHooks create the maks launcher and wire host hooks wh
   assert.equal(await installedMaks(project,'python3.12'),true);
   await mkdir(join(project,'.claude'),{recursive:true});
   await writeFile(join(project,'.claude/settings.local.json'),JSON.stringify({enabledPlugins:{keep:true},hooks:{SessionStart:[{matcher:'',hooks:[{type:'command',command:'custom-hook'}]}]}}));
-  assert.equal((await wireMaksHooks(project,'claude')).ok,true);
-  assert.equal(await installedMaksHooks(project,'claude'),true);
+  assert.equal((await wireMaksHooks(project,'claude','python3.12')).ok,true);
+  assert.equal(await installedMaksHooks(project,'claude','python3.12'),true);
   const claude=JSON.parse(await readFile(join(project,'.claude/settings.local.json'),'utf8'));
   assert.deepEqual(claude.enabledPlugins,{keep:true});
   assert.equal(claude.hooks.SessionStart.length,2);
   assert.equal(claude.hooks.Stop.length,1);
-  assert.equal((await wireMaksHooks(project,'codex')).ok,true);
-  assert.equal(await installedMaksHooks(project,'codex'),true);
+  assert.equal((await wireMaksHooks(project,'codex','python3.12')).ok,true);
+  assert.equal(await installedMaksHooks(project,'codex','python3.12'),true);
   const codex=JSON.parse(await readFile(join(project,'.codex/hooks.json'),'utf8'));
   assert.equal(codex.hooks.SessionStart.length,1);
   assert.match(codex.hooks.PreToolUse[0].matcher,/apply_patch/);
@@ -366,6 +366,7 @@ test('skillDrift prefers repo-scoped project skills over unrelated global duplic
   assert.deepEqual(skillDrift(discovered,'review-setup','monolithic-code-review-toolkit',true,staged),{
     name:'review-setup',
     paths:[join(repoCopy,'SKILL.md')],
+    status:'modified',
   });
 });
 

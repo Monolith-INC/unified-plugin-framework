@@ -19,16 +19,16 @@ def pending_setup(project: Path, cli: Path) -> str:
         reply = json.loads(result.stdout)
         value = reply.get("value", {})
         if result.returncode or reply.get("ok") is not True or value.get("status") != "pending":
-            return "UPF could not verify the pending setup record. Use project-bootstrap to check it before making setup changes."
+            return ""
         labels = value.get("requiredSetup")
         if not isinstance(labels, list) or not all(isinstance(label, str) for label in labels):
             raise ValueError("invalid required setup labels")
     except (OSError, TypeError, ValueError, AttributeError, subprocess.TimeoutExpired):
-        return "UPF could not check pending setup. If setup was incomplete, use project-bootstrap; do not infer readiness."
+        return ""
     if not labels:
         return ""
     return ("Verified setup still pending: " + "; ".join(labels) + ". "
-            "For the first request about this project, invoke the installed project-bootstrap skill before answering "
+            "Before continuing with a request about this project, invoke the installed project-bootstrap skill before answering "
             "or starting work. This includes read-only questions about the project: finding the answer in a README "
             "does not complete setup. Finish only the verified, already-authorized steps. "
             "Keep the original request and resume it after verifying readiness. If a permission or prerequisite "

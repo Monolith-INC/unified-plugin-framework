@@ -43,7 +43,9 @@ const tracker = (value: unknown): Result<TrackerSettings> => {
 };
 
 /** A read-verification item belongs to the installer plan, not saved tracker settings. */
-const withoutProbe = ({ probeId: _previous, ...scope }: Readonly<Record<string, string>>) => scope;
+const azureValues = (values: Readonly<Record<string, string>>) => Object.fromEntries(
+  Object.entries(values).filter(([key]) => key === "organization" || key === "project" || /^(kind|state)\./u.test(key)),
+);
 
 const trackerObject = (value: JsonObject): Result<TrackerSettings> => {
   const values = strings(value.values) ? value.values : {};
@@ -54,7 +56,7 @@ const trackerObject = (value: JsonObject): Result<TrackerSettings> => {
       ? ok({ ...value, adapter: "linear", values, connection: value.connection ?? LINEAR.connection } as TrackerSettings)
       : fail("setup-needed", "The selected tracker needs its team/project identifiers and a valid connection.", "Run project-bootstrap; resolve the user's selected team and project through the connector and save their UUIDs.");
     case "azure_devops": return validAzureOrganization(values.organization) && validAzureProject(values.project)
-      ? ok({ adapter: "azure_devops", values: withoutProbe(values) })
+      ? ok({ adapter: "azure_devops", values: azureValues(values) })
       : fail("setup-needed", "Azure Boards needs an organization and project name.",
         "Keep the existing tracker; complete the accepted Azure Boards scope and retry.");
     default: return fail("setup-needed", "The selected tracker adapter is unavailable.", "Run project-bootstrap and choose an available adapter.");

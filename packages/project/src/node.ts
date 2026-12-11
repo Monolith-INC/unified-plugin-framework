@@ -1,5 +1,4 @@
-import { legacyAzureProbe } from "./azure-scope.js";
-import { azureHttpsRead, azureProbe, azureWorkItem } from "./azure.js";
+import { azureHttpsRead, azureWorkItem } from "./azure.js";
 import { createHash, randomUUID } from "node:crypto";
 import { open, readFile, rename, unlink, mkdir, lstat } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -200,9 +199,10 @@ export const probeLinearWithConnector = (client: Client, settings: TrackerSettin
     flatMap(raw, (value) => object(value) && Array.isArray(value.issues) ? ok("Selected tracker completed a scoped read without creating a test item.")
       : fail("invalid-reply", "The tracker returned no readable listing.", "Restore the configured connector and retry verification.")));
 };
-const probeTracker = (project: string, settings: TrackerSettings, legacyProbe: unknown): Task<string> => {
+const probeTracker = (project: string, settings: TrackerSettings): Task<string> => {
   switch (settings.adapter) {
-    case "azure_devops": return azureProbe(settings, legacyProbe, azurePort());
+    case "azure_devops": return async () => fail("azure-item-required", "Azure Boards needs an existing item ID for setup verification.",
+      "Set trackerRef in the accepted installer plan to an existing work item in the selected Azure Boards project; then resume setup.");
     case "linear": return withLinearConnector(settings, (client) => probeLinearWithConnector(client, settings));
     case "local": return () => nodeProjectIO(project).local({ operation: "search_work_items", query: "" })().then((result) =>
       flatMap(result, () => ok("Selected adapter completed a read in the configured project without creating a test item.")));
@@ -213,7 +213,7 @@ const probeTracker = (project: string, settings: TrackerSettings, legacyProbe: u
 export const probeProjectRead = (project: string): Task<string> => () => nodeProjectIO(project).readSettings()
   .then((raw) => {
     const settings = flatMap(raw, parseSettings);
-    return settings.ok ? probeTracker(project, settings.value.tracker, raw.ok ? legacyAzureProbe(raw.value) : undefined)() : settings;
+    return settings.ok ? probeTracker(project, settings.value.tracker)() : settings;
   });
 
 /** The production connector path is also usable by an embedded host with an existing MCP client. */

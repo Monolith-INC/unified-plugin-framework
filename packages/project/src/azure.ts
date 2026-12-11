@@ -44,13 +44,6 @@ export const azureWorkItem = (settings:TrackerSettings, request:Request, port:Re
   request.operation!=="get_work_item" ? () => Promise.resolve(fail("unsupported-operation",
     `Azure Boards ${request.operation} is not supported by this release.`, "Keep using the same Azure Boards item; do not create a Local copy."))
     : () => read(settings,request.ref,port)().then(result=>flatMap(result,value=>reply(settings,request.ref,value)));
-export const azureProbe = (settings: TrackerSettings, ref: unknown, port: ReadPort): Task<string> => () => {
-  if (!validAzureItem(ref)) return Promise.resolve(fail("tracker-attention", "Azure Boards needs an existing item ID for setup verification.",
-    "Set trackerRef in the accepted installer plan to an existing work item in the selected project; then resume setup."));
-  return azureWorkItem(settings, { operation: "get_work_item", ref }, port)().then(result =>
-    flatMap(result, () => ok("Azure Boards returned the exact work item in the confirmed project without a write.")));
-};
-
 /** Fixed Azure DevOps endpoint, no redirects, and no credential or provider body in error messages. */
 export const azureHttpsRead = (token: string, request: typeof fetch = fetch): ReadPort => url => async () => {
   if (!token) return failed("authentication-needed","Set AZURE_DEVOPS_PAT with read access in the connector environment.");

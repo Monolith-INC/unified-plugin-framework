@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { object, parseJson, type Result } from "@agent-plugins/project";
 import { HOSTS } from "./host-table.js";
 import type { BootstrapInput } from "./tooling-input.js";
-import { planLifecycleHooks, writeLifecycleHooks, type LifecycleGroup } from "./tooling-hook-registry.js";
+import { planLifecycleHooks, writeHookPlan, type LifecycleGroup } from "./tooling-hook-registry.js";
 import { readConfinedText, safePath } from "./tooling-files.js";
 
 const bridge = fileURLToPath(new URL("../scripts/codex-continuity.py", import.meta.url));
@@ -36,5 +36,5 @@ export const installedAutomaticContinuity = async (project: string, python: stri
 
 export const wireAutomaticContinuity = async (project: string, python: string, host: BootstrapInput["host"]): Promise<Result<string>> => {
   const plan = await hookPlan(project, python, host);
-  return plan.ok ? writeLifecycleHooks(project, python, plan.value) : plan;
+  return plan.ok ? writeHookPlan(project, python, plan.value) : plan;
 };

@@ -1,6 +1,6 @@
 # ADR-010: Adapter-owned bootstrap and verified installer readiness
 
-**Status:** Proposed for the shared installer release. No runtime implementation is approved or implied by this document.
+**Status:** Implemented on the shared installer branch. See the verification plan for remaining release checks.
 
 **Scope:** UPF-6 through UPF-11. [Requirements](../work-items/Specs/UPF-installer-readiness-release.md) · [Implementation](../work-items/Implementation_Plans/UPF-installer-readiness-release.md) · [Verification](../work-items/Implementation_Plans/UPF-installer-readiness-verification.md).
 

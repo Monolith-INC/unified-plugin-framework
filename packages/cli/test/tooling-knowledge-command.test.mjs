@@ -6,11 +6,11 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { HOSTS } from '../dist/host-table.js';
 import { materializeSkill } from '../dist/tooling-host.js';
-import { KNOWLEDGE_COMMAND, projectKnowledgeHint } from '../dist/tooling-knowledge-command.js';
+import { KNOWLEDGE_COMMAND, projectKnowledgeHint, projectKnowledgeSkill } from '../dist/tooling-knowledge-command.js';
 
 const plugin='monolithic-agent-knowledge-store';
 const skill='query-project-knowledge';
-const spec={plugin,sourceSkill:skill,targetName:skill};
+const spec={plugin,sourceSkill:skill,targetName:skill,projection:{render:projectKnowledgeSkill}};
 const raw='---\nname: query-project-knowledge\ndescription: Query knowledge.\n---\n\nRun `python3.12 <plugin-root>/scripts/query.py find --project <project-root> "<terms>"`.\n';
 const fixture=async(t)=>{
   const project=await mkdtemp(join(tmpdir(),'upf-knowledge-cmd-'));
