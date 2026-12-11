@@ -1,3 +1,5 @@
+import { deliveryDenied, type DeliveryGit, type DeliveryInput, type DeliveryLanding } from "./delivery.js";
+import { verifyLocalDelivery } from "./local.js";
 import { canonicalAzureDiscoveryRef } from "./azure-scope.js";
 import { fail, flatMap, isWrite, object, isKind, isState, ok, text, type DiscoverySubject, type Request, type Result, type Task, type TrackerReply } from "./model.js";
 import { configure, parseSettings, setupPrompt, type Settings, type TrackerSettings } from "./settings.js";
@@ -8,6 +10,7 @@ export interface ProjectIO {
   readonly saveSettings: (settings: Settings, previous: unknown) => Task<null>;
   readonly local: (request: Request) => Task<TrackerReply>;
   readonly remote: (settings: TrackerSettings, request: Request) => Task<TrackerReply>;
+  readonly remoteDelivery?: (settings:TrackerSettings,input:DeliveryInput,git:DeliveryGit)=>Promise<Result<DeliveryLanding>>;
   readonly discoverySubject?: (settings: TrackerSettings, ref: string) => Task<DiscoverySubject>;
 }
 
@@ -86,3 +89,13 @@ export const setup = (io: ProjectIO, answers: unknown, request: Request | null =
     case true: return saveAndResume(io, settings.value, read.ok ? read.value : null, request)();
   }
 });
+
+/** Verify the delivery through the selected adapter without granting a tracker write. */
+export const routeDelivery = (io:ProjectIO,settings:Settings,input:DeliveryInput,git:DeliveryGit):Promise<Result<DeliveryLanding>> => {
+  switch (settings.tracker.adapter) {
+    case "local": return verifyLocalDelivery(input,git);
+    case "azure_devops": return io.remoteDelivery?.(settings.tracker,input,git)
+      ?? Promise.resolve(deliveryDenied("The configured tracker cannot verify this delivery."));
+    case "linear": return Promise.resolve(deliveryDenied("Closeout requires a supported configured tracker."));
+  }
+};

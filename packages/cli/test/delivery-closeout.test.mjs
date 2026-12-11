@@ -57,6 +57,8 @@ test('local closeout requires actual landing, exact approval and same Story read
   assert.equal(run().ok,false);
   git('update-ref',input.destination,base,input.landedSha);
   git('update-ref','-m','upf-delivery:'+input.review,input.destination,input.landedSha,base);
+  assert.match(run({...input,pullRequest:{id:'835',sourceRef:'refs/heads/user-story/0005-closeout'}}).error.message,/Local closeout requires/);
+  assert.equal(readFileSync(store,'utf8'),original);
   const preview=run().value;
   assert.equal(preview.kind,'local-delivery-preview');
   assert.equal(run(input,'wrong').ok,false);
@@ -281,6 +283,9 @@ test('Azure squash closeout uses scoped PR proof and preserves one exact Story a
     lastMergeCommit:{commitId:landedSha},workItemRefs:[{id:input.id}]};
   put({...provider,pullRequest});
   assert.equal(run({...request,pullRequest:undefined}).ok,false);
+  assert.match(run({...request,destination:'refs/heads/unapproved'}).error.message,/approved source and destination branches/);
+  assert.match(run({...request,pullRequest:{...request.pullRequest,id:'not-a-number'}}).error.message,/exact numeric Azure PR ID/);
+  assert.equal(get().writes.length,0);
   const preview=run(request);
   assert.equal(preview.ok,true,JSON.stringify(preview));
   assert.equal(preview.value.squash.landedSha,landedSha);

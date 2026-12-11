@@ -90,6 +90,11 @@ that ref needs reconciliation before retrying.
 
 ## Verified Azure closeout
 
+The shared closeout command delegates landing verification to the configured
+tracker adapter. The Azure adapter owns repository scope, PR evidence and
+squash verification. The command handles approval and checkpoint orchestration;
+it does not interpret Azure responses.
+
 Attach the JSON evidence to the **same** Azure Story using the existing Azure
 connector. Name the files `implementation-verification.json` and
 `requirements-review.json`. Their JSON and SHA-256 digests use the Story ID,

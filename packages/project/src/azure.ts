@@ -1,3 +1,4 @@
+import { ancestor, ancestry, deliveryDenied, deliverySha, fixtureLanding, fixtureRef, type DeliveryGit, type DeliveryInput, type DeliveryLanding } from "./delivery.js";
 import { azureArtifacts, azureChildIds, azureFailure, azureMarker, azureParent, azureReadyInCurrentState, azureScopeKey, digestAzureText,
   type AzureEffects } from "./azure-evidence.js";
 import { canonicalAzureDiscoveryRef, validAzureItem, validAzureOrganization, validAzureProject } from "./azure-scope.js";
@@ -189,4 +190,131 @@ export const azureWorkItem = (settings:TrackerSettings,request:Request,port:Read
     }
     default:return unsupported(request);
   }
+};
+
+// Azure owns the completed-PR proof and the repository scope; callers never interpret provider replies.
+const originRef = (ref:string):boolean => /^refs\/heads\/(main|master|develop)$/u.test(ref);
+const prBranch = (ref:unknown):ref is string => typeof ref==="string" && /^refs\/heads\/[A-Za-z0-9][A-Za-z0-9/_-]*$/u.test(ref)
+  && !ref.includes("//") && !ref.endsWith("/");
+const featureRef = (ref:string):boolean => /^refs\/heads\/feature\/[A-Za-z0-9][A-Za-z0-9_-]*$/u.test(ref);
+type PullRequestPort = (repository:string,id:string)=>Task<unknown>;
+/** Only the repository in the selected Azure Boards organization and project may prove remote delivery. */
+const azureDeliveryRepository = (tracker:TrackerSettings,remote:string) => {
+  const ssh=/^(?:git@ssh\.dev\.azure\.com:|ssh:\/\/git@ssh\.dev\.azure\.com\/)v3\/([^/]+)\/([^/]+)\/([^/?#]+)\/?$/u.exec(remote);
+  const https=/^https:\/\/dev\.azure\.com\/([^/]+)\/([^/]+)\/_git\/([^/?#]+)\/?$/u.exec(remote);
+  const matched=ssh??https;
+  if (matched?.[1]===undefined || matched[2]===undefined || matched[3]===undefined) return undefined;
+  try {
+    const [org,project,repo]=matched.slice(1).map(decodeURIComponent);
+    return org?.toLowerCase()===tracker.values.organization?.toLowerCase()
+      && project?.toLowerCase()===tracker.values.project?.toLowerCase() && repo!==undefined && /^[\p{L}\p{N}][\p{L}\p{N} ._-]*$/u.test(repo)
+      ? [org,project,repo] as const : undefined;
+  } catch { return undefined; }
+};
+
+type SquashInput = {readonly pullRequestId:string;readonly sourceRef:string;readonly destination:string;
+  readonly id:string;readonly reviewedSha:string;readonly baseSha:string;readonly landedSha:string};
+type SquashProof = {readonly pullRequestId:string;readonly sourceRef:string;readonly targetRef:string;
+  readonly repositoryId:string;readonly targetSha:string;readonly sourceSha:string;readonly landedSha:string};
+
+const reject = (message:string):Result<never> => fail("invalid-request",message,
+  "Keep the Story open. Use the exact reviewed revision and completed Azure squash PR from the configured repository.");
+const repoUuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu;
+const gitPath = /^(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+$/u;
+const safeGitPath=(path:string):boolean=>gitPath.test(path)&&path.split("/").every(part=>part!=="."&&part!==".."&&part.toLowerCase()!==".git");
+const equalName=(a:unknown,b:string|undefined):boolean=>typeof a==="string"&&a.toLowerCase()===b?.toLowerCase();
+const prCommit=(value:unknown):unknown=>object(value)?value.commitId:undefined;
+
+// The pinned Microsoft MCP emits numeric SDK enums; accept the equivalent spelled values.
+const enumIs=(value:unknown,id:number,label:string):boolean=>value===id||value===String(id)
+  ||(typeof value==="string"&&value.toLowerCase()===label);
+
+const squashProof = (raw:unknown, input:SquashInput, repository:string, project:string|undefined):Result<SquashProof>=>{
+  if (!object(raw)|| !object(raw.repository)|| !object(raw.repository.project)
+      || !equalName(raw.repository.name,repository)|| !equalName(raw.repository.project.name,project)
+      || typeof raw.repository.id!=="string"|| !repoUuid.test(raw.repository.id))
+    return reject("Azure did not confirm the configured project and repository.");
+  if (String(raw.pullRequestId)!==input.pullRequestId|| !enumIs(raw.status,3,"completed")
+      || !enumIs(raw.mergeStatus,3,"succeeded")
+      || !object(raw.completionOptions)|| !enumIs(raw.completionOptions.mergeStrategy,2,"squash"))
+    return reject("Azure did not report the exact PR as a successfully completed squash.");
+  if (raw.sourceRefName!==input.sourceRef||raw.targetRefName!==input.destination
+      ||!Array.isArray(raw.workItemRefs)||!raw.workItemRefs.some(item=>object(item)&&String(item.id)===input.id))
+    return reject("Azure did not confirm the exact Story link and approved PR branches.");
+  const sourceSha=prCommit(raw.lastMergeSourceCommit);
+  if (typeof sourceSha!=="string"|| !/^[a-f0-9]{40}$/u.test(sourceSha)||prCommit(raw.lastMergeTargetCommit)!==input.baseSha
+      ||prCommit(raw.lastMergeCommit)!==input.landedSha)
+    return reject("Azure did not confirm the exact source, target and landed commits.");
+  return ok({pullRequestId:input.pullRequestId,sourceRef:input.sourceRef,targetRef:input.destination,repositoryId:raw.repository.id,
+    sourceSha,targetSha:input.baseSha,landedSha:input.landedSha});
+};
+
+// Only the target's committed policy can authorize removing draft-only files.
+const approvedCleanups = async(git:DeliveryGit,input:SquashInput,sourceSha:string):Promise<boolean>=>{
+  if (input.reviewedSha===sourceSha) return true;
+  if (!await ancestor(git,input.reviewedSha,sourceSha)) return false;
+  const policy=await git(["--no-replace-objects","show",`${input.baseSha}:.ci/framework-paths`],10_000);
+  if (!policy.ok) return false;
+  const paths=policy.value.split(/\r?\n/u).map(line=>line.trim()).filter(line=>line!==""&&!line.startsWith("#"));
+  if (paths.length===0||paths.some(path=>!path.endsWith("/")||!safeGitPath(path.slice(0,-1)))) return false;
+  const change=await git(["--no-replace-objects","diff","--no-ext-diff","--no-textconv","--name-status","--no-renames","-z",input.reviewedSha,sourceSha,"--"],10_000);
+  const fields=change.ok?change.value.split("\0"):[];
+  const entries=fields.slice(0,-1);
+  const deletes=entries.filter((_,index)=>index%2===1);
+  if (entries.length===0||fields.at(-1)!==""||entries.length%2!==0||entries.some((value,index)=>index%2===0&&value!=="D")
+      ||deletes.some(path=>!safeGitPath(path)||!paths.some(prefix=>path.startsWith(prefix)))) return false;
+  const prior=await git(["--no-replace-objects","ls-tree","-r","-z","--name-only",input.baseSha,"--",...deletes],10_000);
+  return prior.ok&&prior.value.length===0;
+};
+
+const verifyAzureSquash = async(git:DeliveryGit,tracker:TrackerSettings,repository:string,input:SquashInput,read:PullRequestPort):Promise<Result<SquashProof>>=>{
+  const loaded=await read(repository,input.pullRequestId)();
+  if (!loaded.ok) return loaded;
+  const proof=squashProof(loaded.value,input,repository,tracker.values.project);
+  if (!proof.ok) return proof;
+  const {sourceSha}=proof.value;
+  const ancestry=await git(["--no-replace-objects","rev-list","--parents","-n","1",input.landedSha],10_000);
+  if (!ancestry.ok||ancestry.value.trim()!==`${input.landedSha} ${input.baseSha}`)
+    return reject("The local squash commit does not have Azure’s confirmed target parent as its single parent.");
+  if (!await approvedCleanups(git,input,sourceSha))
+    return reject("The Azure PR source differs from review by more than approved framework-draft cleanup.");
+  const [sourceTree,landedTree]=await Promise.all([sourceSha,input.landedSha].map(revision=>
+    git(["--no-replace-objects","rev-parse","--verify",revision+"^{tree}"],10_000)));
+  return sourceTree?.ok&&landedTree?.ok&&sourceTree.value.trim()===landedTree.value.trim()?proof:reject("The landed Azure tree differs from the verified PR source tree.");
+};
+
+const originLanding = async(input:DeliveryInput,tracker:TrackerSettings,git:DeliveryGit,read:PullRequestPort):Promise<Result<DeliveryLanding>>=>{
+  const remote=await git(["remote","get-url","origin"],10_000);
+  const url=remote.ok?remote.value.trim():"";
+  const repository=azureDeliveryRepository(tracker,url);
+  if (repository===undefined) return deliveryDenied("Origin does not match the configured Azure Boards organization and project.");
+  const result=await git(["ls-remote","--exit-code",url,input.destination],45_000);
+  const [head,ref,...extra]=result.ok ? result.value.trim().split(/\s+/u) : [];
+  if (!deliverySha(head)||ref!==input.destination||extra.length!==0) return deliveryDenied("The approved Azure origin branch could not be verified.");
+  if (head!==input.landedSha && !await ancestor(git,input.landedSha,head))
+    return deliveryDenied("The approved Azure origin branch does not contain the claimed landed commit, or its current tip is not available locally.");
+  const scope=azureScopeKey(tracker);
+  const binding={repository:JSON.stringify(repository),scope};
+  if (input.pullRequest===undefined) return ok(binding);
+  const proof=await verifyAzureSquash(git,tracker,repository[2],{...input,
+    pullRequestId:input.pullRequest.id,sourceRef:input.pullRequest.sourceRef},read);
+  return flatMap(proof,squash=>ok({...binding,squash}));
+};
+
+export const verifyAzureDelivery = async(tracker:TrackerSettings,input:DeliveryInput,git:DeliveryGit,read:PullRequestPort):Promise<Result<DeliveryLanding>> => {
+  if (!validAzureItem(input.id)) return deliveryDenied("Supply the exact numeric Azure Story ID.");
+  if (input.pullRequest!==undefined) return validAzureItem(input.pullRequest.id) && prBranch(input.pullRequest.sourceRef)
+    && (originRef(input.destination) || featureRef(input.destination))
+    ? originLanding(input,tracker,git,read)
+    : deliveryDenied("Supply the exact numeric Azure PR ID and the approved source and destination branches.");
+  if (!fixtureRef(input.destination) && !originRef(input.destination))
+    return deliveryDenied("Use an approved Azure origin branch or the configured local fixture ref.");
+  if (!await ancestry(git,input)) return deliveryDenied("The delivered revision does not contain the reviewed source and approved base; squash delivery needs separate provider proof.");
+  if (fixtureRef(input.destination) && tracker.values["delivery.fixtureRef"]!==input.destination)
+    return deliveryDenied("Azure fixture closeout requires the exact configured local delivery ref.");
+  const same=await git(["--no-replace-objects","diff","--quiet",input.reviewedSha,input.landedSha,"--"],10_000);
+  if (!same.ok) return deliveryDenied("The delivered tree differs from the reviewed tree. Verify the actual landed change before closing Azure.");
+  return fixtureRef(input.destination)
+    ? flatMap(await fixtureLanding(git,input),result=>ok({...result,scope:azureScopeKey(tracker)}))
+    : originLanding(input,tracker,git,read);
 };

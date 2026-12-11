@@ -103,7 +103,8 @@ const spec=(reply:unknown):Result<string>=>{
 };
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu;
 export type AzureInvoke = (tool:AzureTool,write:boolean)=>Task<unknown>;
-export const azureMcpEffects=(settings:TrackerSettings,execute?:AzureInvoke):AzureEffects=>{
+type AzureMcpEffects = AzureEffects & {readonly readPullRequest:(repository:string,id:string)=>Task<unknown>};
+export const azureMcpEffects=(settings:TrackerSettings,execute?:AzureInvoke):AzureMcpEffects=>{
   const {organization:org,project}=settings.values;
   const invalid=()=>azureFailure("invalid-request","Azure Boards needs an accepted organization, project and exact target.");
   const call=(name:string,args:JsonObject,write=false):Task<unknown>=>validAzureOrganization(org)&&validAzureProject(project)
@@ -111,20 +112,12 @@ export const azureMcpEffects=(settings:TrackerSettings,execute?:AzureInvoke):Azu
     : async()=>invalid();
   const json=(task:Task<unknown>)=>()=>task().then(result=>flatMap(flatMap(result,textPart),parseJson));
   return {
+    readPullRequest:(repository,id)=>validAzureItem(id)&&/^[\p{L}\p{N}][\p{L}\p{N} ._-]*$/u.test(repository)
+      ? json(call("repo_pull_request",{action:"get",repositoryId:repository,pullRequestId:Number(id),includeWorkItemRefs:true}))
+      : async()=>invalid(),
     read:ref=>validAzureItem(ref)?json(call("wit_work_item",{action:"get",id:Number(ref),expand:"Relations"})):async()=>invalid(),
     revisions:(ref,skip)=>validAzureItem(ref)?json(call("wit_work_item",{action:"list_revisions",workItemId:Number(ref),top:200,skip})):async()=>invalid(),
     attachment:id=>uuid.test(id)?()=>call("wit_work_item_attachment",{attachmentId:id})().then(value=>flatMap(value,spec)):async()=>invalid(),
     patch:(ref,updates:AzurePatch)=>validAzureItem(ref)?json(call("wit_work_item_write",{action:"update",id:Number(ref),updates},true)):async()=>invalid(),
   };
-};
-
-/** Read a scoped Azure PR with its work item references through the same OAuth client. */
-export const azurePullRequest = (settings:TrackerSettings,repository:string,id:string):Task<unknown> => {
-  const {organization,project}=settings.values;
-  if(settings.adapter!=="azure_devops"||!validAzureOrganization(organization)||!validAzureProject(project)
-    ||!validAzureItem(id)||!(/^[\p{L}\p{N}][\p{L}\p{N} ._-]*$/u.test(repository)))
-    return async()=>azureFailure("invalid-request","Azure pull request requires the configured project, repository and exact PR ID.");
-  const call=invoke(organization,{name:"repo_pull_request",arguments:{action:"get",repositoryId:repository,project,
-    pullRequestId:Number(id),includeWorkItemRefs:true}},false);
-  return ()=>call().then(value=>flatMap(flatMap(value,textPart),parseJson));
 };
