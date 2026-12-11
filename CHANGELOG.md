@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Install Claude Code’s project skills and workflow wiring without replacing a direct, safe `.claude/skills` alias. Preserve unrelated hooks and host permissions on reinstall.
 - Default new projects to one `AI_Codex/` ledger. Keep existing valid paths and make headless knowledge discovery a separate opt-in.
 - Use the installed knowledge launcher and surface verified remaining bootstrap tasks at startup and before project requests while verified setup remains pending. Live first-request completion on Claude Code is not yet qualified. Installer results distinguish installed files, saved configuration, and live verification.
-- Offer Azure Boards as a read-only tracker. Setup verifies an existing item in the selected project; native Start, tracker writes and closeout are not available with Azure Boards in this batch. See the verification record for unqualified live paths.
+- Offer Azure Boards as a tracker. Setup and previews use scoped reads. The same Ready and native Start checkpoints can advance an existing Azure Story after separate approvals, without creating a local copy. Azure draft publication, arbitrary tracker writes, and closeout remain unsupported.
 
 ### Workflow fixes
 

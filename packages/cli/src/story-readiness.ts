@@ -1,8 +1,8 @@
 import { realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { sha256 } from "@agent-plugins/compiler";
-import { fail, flatMap, isArtifact, nodeProjectIO, object, ok, parseJson, parseSettings, text, isTicketKey, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, type ReadyGuard, type Artifact,
-  type ProjectIO, type Result } from "@agent-plugins/project";
+import { azureScopeKey, fail, flatMap, route, isArtifact, nodeProjectIO, object, ok, parseJson, parseSettings, text, isTicketKey, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, type ReadyGuard, type Artifact,
+  type ProjectIO, type Request, type Result, type Settings } from "@agent-plugins/project";
 import { command } from "./tooling-process.js";
 import { safePath } from "./tooling-files.js";
 
@@ -37,27 +37,30 @@ const contained = (project:string,path:string):boolean => {
 const select = (artifacts: readonly unknown[], kind: Need, expected: string): readonly Artifact[] =>
   artifacts.filter((candidate): candidate is Artifact => isArtifact(candidate) && candidate.kind===kind
     && candidate.revision===expected && hash(candidate.content)===expected);
-const proposal = async (io: ProjectIO, project:string, raw:unknown, recovering=false): Promise<Result<{ readonly snapshot:Snapshot;readonly state:"backlog"|"ready"|"in_progress";readonly activeRevision?:string }>> => {
+export const supportsNativeTracker=(adapter:Settings["tracker"]["adapter"]):boolean=>adapter==="local"||adapter==="azure_devops";
+const nativeSettings=async(io:ProjectIO):Promise<Result<Settings>>=>flatMap(flatMap(await io.readSettings(),parseSettings),settings=>
+  supportsNativeTracker(settings.tracker.adapter) ? ok(settings) : rejected("This tracker does not support durable Ready and Start checkpoints."));
+const scopeOf=(settings:Settings):string|undefined=>settings.tracker.adapter==="azure_devops"?azureScopeKey(settings.tracker):undefined;
+const persist=(io:ProjectIO,settings:Settings,request:Request)=>route(io,settings,request)();
+
+const proposal = async (io: ProjectIO, project:string, settings:Settings, raw:unknown, recovering=false): Promise<Result<{ readonly snapshot:Snapshot;readonly state:"backlog"|"ready"|"in_progress";readonly activeRevision?:string }>> => {
   if (!object(raw) || !text(raw.id) || (raw.key!==undefined && !isTicketKey(raw.key)) || !object(raw.artifacts) || !Array.isArray(raw.files) || raw.files.length===0
     || !raw.files.every(file) || !Array.isArray(raw.coverage) || raw.coverage.length===0 || !raw.coverage.every(linked))
     return rejected("Supply an exact Story ID, all three artifact revisions, file inventory and requirement-to-Task coverage.");
   const {id,key,artifacts,coverage,files}=raw;
   if (!needed.every((kind)=>revision(artifacts[kind]))) return rejected("The required named artifact revisions are missing or invalid.");
-  const settings=flatMap(await io.readSettings(),parseSettings);
-  if (!settings.ok) return settings;
-  if (settings.value.tracker.adapter!=="local") return rejected("The Ready transition is qualified only for UPF’s local tracker.");
   const absolute=files.map(({path})=>resolve(project,path));
   if (new Set(absolute).size!==files.length || !(await Promise.all(absolute.map(async (path)=>contained(project,path) && await safePath(project,path)))).every(Boolean))
     return rejected("The file inventory is duplicated, linked, or outside the project.");
-  const found=await io.local({operation:"get_work_item",ref:id})();
-  const specs=await io.local({operation:"list_artifacts",ref:id})();
-  const tasks=await io.local({operation:"list_children",ref:id})();
+  const found=await persist(io,settings,{operation:"get_work_item",ref:id});
+  const specs=await persist(io,settings,{operation:"list_artifacts",ref:id});
+  const tasks=await persist(io,settings,{operation:"list_children",ref:id});
   if (!found.ok) return found;
   if (!specs.ok) return specs;
   if (!tasks.ok) return tasks;
   const item=found.value;
   if (!("id" in item) || item.id!==id || item.kind!=="user_story" || (item.state!=="backlog" && item.state!=="ready" && !(recovering && item.state==="in_progress")))
-    return rejected("The exact local item must be a Backlog or Ready Story.");
+    return rejected("The exact tracker item must be a Backlog or Ready Story.");
   if (!("items" in specs.value) || !("items" in tasks.value) || specs.value.hasMore || tasks.value.hasMore)
     return rejected("The Story’s artifacts and child Tasks could not be read completely.");
   const available=specs.value.items;
@@ -74,7 +77,10 @@ const proposal = async (io: ProjectIO, project:string, raw:unknown, recovering=f
     || coverage.some((edge)=>!ids.includes(edge.requirement)))
     return rejected("List each stable requirement ID followed by a colon, and map all those IDs to the verified Tasks.");
   const active=available.filter((entry):entry is Artifact=>isArtifact(entry)&&entry.kind===READY_CHECKPOINT_KIND).at(-1);
-  return ok({snapshot:{destination:project,id,...(key===undefined?{}:{key}),title:item.title,descriptionDigest:hash(item.description),
+  const scope=scopeOf(settings);
+  const canonicalKey=scope===undefined?key:id;
+  if (scope!==undefined&&key!==undefined&&key!==id) return rejected("Use the exact Azure work-item ID as its canonical branch key.");
+  return ok({snapshot:{destination:scope===undefined?project:JSON.stringify([project,scope]),id,...(canonicalKey===undefined?{}:{key:canonicalKey}),title:item.title,descriptionDigest:hash(item.description),
     parent:item.parent,artifacts:verified,files,coverage},state:item.state,
     ...(active===undefined?{}:{activeRevision:active.revision})});
 };
@@ -89,7 +95,10 @@ export const verifyStoryReadiness = async (project:string, raw:unknown, approved
   const root=await realpath(project).catch(()=>undefined);
   if (root===undefined) return rejected("The project is unavailable.");
   const io=nodeProjectIO(root);
-  const checked=await proposal(io,root,raw);
+  const configured=await nativeSettings(io);
+  if (!configured.ok) return configured;
+  const settings=configured.value;
+  const checked=await proposal(io,root,settings,raw);
   if (!checked.ok) return checked;
   const {snapshot,state}=checked.value;
   const approvalDigest=hash(JSON.stringify(snapshot));
@@ -97,19 +106,21 @@ export const verifyStoryReadiness = async (project:string, raw:unknown, approved
     artifacts:snapshot.artifacts.map(({kind,revision})=>({kind,revision})),coverage:snapshot.coverage});
   if (approved!==approvalDigest) return rejected("Ready approval does not match this Story and exact prerequisites.");
   const artifact=readyArtifact(snapshot,approved);
-  const written=await io.local({operation:"commit_checkpoint",ref:snapshot.id,from:state,to:"ready",checkpoint:artifact,
+  const expectedScope=scopeOf(settings);
+  const written=await persist(io,settings,{operation:"commit_checkpoint",ref:snapshot.id,from:state,to:"ready",checkpoint:artifact,
+    ...(expectedScope===undefined?{}:{expectedScope}),
     evidence:snapshot.artifacts,activeKind:READY_CHECKPOINT_KIND,
     ...(checked.value.activeRevision===undefined?{}:{activeRevision:checked.value.activeRevision}),
     childIds:[...new Set(snapshot.coverage.map(({task})=>task))],title:snapshot.title,parent:snapshot.parent,
-    descriptionRevision:snapshot.descriptionDigest})();
+    descriptionRevision:snapshot.descriptionDigest});
   if (!written.ok) return written;
-  const read=await io.local({operation:"list_artifacts",ref:snapshot.id})();
+  const read=await persist(io,settings,{operation:"list_artifacts",ref:snapshot.id});
   if (!read.ok) return read;
   const active="items" in read.value && !read.value.hasMore
     ? read.value.items.filter((item)=>isArtifact(item)&&item.kind===READY_CHECKPOINT_KIND).at(-1) : undefined;
   if (!isArtifact(active) || active.revision!==artifact.revision || active.content!==artifact.content)
     return rejected("The Ready evidence did not survive as the current receipt on read-back.");
-  const actual=await io.local({operation:"get_work_item",ref:snapshot.id})();
+  const actual=await persist(io,settings,{operation:"get_work_item",ref:snapshot.id});
   return flatMap(actual,(item)=>"id" in item && item.id===snapshot.id && item.state==="ready"
     ? ok({kind:"story-ready-confirmed",id:item.id,approvalDigest})
     : rejected("The exact Story could not be read back in Ready."));
@@ -122,16 +133,20 @@ const checkStartEvidence = async (project:string, id:string, expected:string, st
   const root=await realpath(project).catch(()=>undefined);
   if (root===undefined) return rejected("The project is unavailable.");
   const io=nodeProjectIO(root);
-  const listed=await io.local({operation:"list_artifacts",ref:id})();
+  const configured=await nativeSettings(io);
+  if (!configured.ok) return configured;
+  const settings=configured.value;
+  const expectedScope=scopeOf(settings);
+  const listed=await persist(io,settings,{operation:"list_artifacts",ref:id});
   if (!listed.ok) return listed;
   if (!("items" in listed.value) || listed.value.hasMore) return rejected("Could not read the Story’s complete Ready evidence.");
   const active=listed.value.items.filter((item):item is Artifact=>isArtifact(item) && item.kind===READY_CHECKPOINT_KIND).at(-1);
   if (active===undefined || active.revision!==expected) return rejected("The requested Ready evidence is missing or superseded.");
   const result=parseReady(active.content,id);
   if (!result.ok) return result;
-  const checked=await proposal(io,root,result.value,stateForCheck==="in_progress");
+  const checked=await proposal(io,root,settings,result.value,stateForCheck==="in_progress");
   return flatMap(checked,({snapshot,state})=>state===stateForCheck && hash(JSON.stringify(snapshot))===expected && readyArtifact(snapshot,expected).content===active.content
-    ? ok({receipt:active,artifacts:snapshot.artifacts,title:snapshot.title,parent:snapshot.parent,
+    ? ok({receipt:active,artifacts:snapshot.artifacts,...(expectedScope===undefined?{}:{expectedScope}),title:snapshot.title,parent:snapshot.parent,
       descriptionRevision:snapshot.descriptionDigest,taskIds:[...new Set(snapshot.coverage.map(({task})=>task))]})
     : rejected("The Story is not Ready at the approved evidence revision."));
 };
@@ -165,7 +180,11 @@ export const recoverStoryStart = async (project:string,raw:unknown):Promise<Resu
   if (!branchCheck.ok) return branchCheck;
   const checked=await checkStartEvidence(project,id,readyDigest,"in_progress");
   if (!checked.ok) return checked;
-  const listed=await nodeProjectIO(project).local({operation:"list_artifacts",ref:id})();
+  const io=nodeProjectIO(project);
+  const settings=await nativeSettings(io);
+  if (!settings.ok) return settings;
+  if (scopeOf(settings.value)!==checked.value.expectedScope) return rejected("The tracker scope changed during Start recovery.");
+  const listed=await persist(io,settings.value,{operation:"list_artifacts",ref:id});
   return flatMap(listed,(result)=>{
     const proofs="items" in result && !result.hasMore ? result.items.filter((item)=>isArtifact(item)&& item.kind===START_CHECKPOINT_KIND
       && item.revision===readyDigest && item.content===JSON.stringify({id,branch,readyRevision:readyDigest})) : [];

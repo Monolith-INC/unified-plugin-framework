@@ -24,8 +24,8 @@ const configSteps: Readonly<Record<string, readonly ToolingStep[]>> = {
   [native]: ["knowledge-server", "tracker"],
 };
 
-export const pluginEvidence = (plugin: string, steps: readonly ToolingOutcome[], local: boolean): PluginCheck => {
-  if (plugin === native && !local) return { plugin, installed: "not-verified", configured: "not-supported", live: "not-verified",
+export const pluginEvidence = (plugin: string, steps: readonly ToolingOutcome[], nativeTracker: boolean): PluginCheck => {
+  if (plugin === native && !nativeTracker) return { plugin, installed: "not-verified", configured: "not-supported", live: "not-verified",
     reason: "This tracker does not yet support UPF’s native Start binding." };
   const pass = (step: ToolingStep) => steps.some((check) => check.step === step && check.status === "ready");
   return {
@@ -36,10 +36,10 @@ export const pluginEvidence = (plugin: string, steps: readonly ToolingOutcome[],
   };
 };
 
-export const pluginChecks = (plan: AcceptedPlan, setup: HostSetup, local: boolean): readonly HostChecks[] =>
+export const pluginChecks = (plan: AcceptedPlan, setup: HostSetup, nativeTracker: boolean): readonly HostChecks[] =>
   setup.hosts.map(({ host, tooling }) => {
     const input = forHost(plan, host);
     const plugins = [...pluginNames(input), ...(needsNativeCodex(input) ? [native] : [])];
     const steps = [...setup.project.steps, ...tooling.steps];
-    return { host, plugins: plugins.map((plugin) => pluginEvidence(plugin, steps, local)) };
+    return { host, plugins: plugins.map((plugin) => pluginEvidence(plugin, steps, nativeTracker)) };
   });
