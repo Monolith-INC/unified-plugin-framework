@@ -158,3 +158,13 @@ Select an unsupported provider or call an unsupported operation; verify specific
 | Delivery | Record reviewed head and required CI/test-merge evidence; release from verified merged SHA; verify immutable tag, signed artifacts, checksums and public installer separately | Not run |
 
 If a live environment is unavailable, record the exact blocker and affected requirements. Do not mark that slice, host or provider verified. Select a new release version only when the scope and release decision are clear; the earlier local candidate is not a published release.
+
+## UPF-7 slice evidence
+
+Source `9ad8684`; local fixture package `0.12.1-upf7.local`, archive SHA-256 `26c49ae3e9f2ecc55332e0f7f78ebfd87b018c21621ef421b171b2609fa18de7`. This is not combined release evidence.
+
+- **V7.1 partial:** A fresh dual-host installer verified both hosts after the normal source-backed knowledge handoff. Both installed skill copies point to the same UPF launcher and the pinned source was not changed. Real Codex CLI 0.175.0 opened the installed skill and ran `find`, returning the sourced `identity/purpose` result. The packaged native hook emitted the same command; live hook display was not established. Claude Code 2.1.332 rejected the signed-in subscription before a model turn, so a live Claude query could not be verified.
+- **V7.2 packaged pass:** There was no legacy launcher alias. The installed gate blocked before the real query, suggested the same project command, then allowed the next read with `observed_query`. No extra store was created.
+- **V7.3 partial:** Focused tests verified upgrade of the unchanged previous skill projection and preservation of a local edit; a packaged reinstall preserved both skill copies and hook-file fingerprints. The full source suite, TypeScript, strict host payload and architecture checks passed. A live standalone-host upgrade remains unqualified.
+
+The fixture returned to clean `develop`; the temporary test branch was deleted after archiving evidence. No branch was pushed and no release was tagged.
