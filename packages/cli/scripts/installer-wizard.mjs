@@ -11,6 +11,7 @@ import { HOST_NAMES } from '../dist/host-names.js';
 import { HOSTS, claudeStateFile } from '../dist/host-table.js';
 import { bootstrapHosts } from '../dist/tooling-bootstrap.js';
 import { nodeToolingIO } from '../dist/tooling-node.js';
+import { safePath } from '../dist/tooling-files.js';
 import { pick } from './installer-picker.mjs';
 
 const canceled = () => fail('installation-canceled', 'Installation canceled; project files were not changed.', 'Rerun the installer when ready.');
@@ -23,15 +24,10 @@ const relativePath = value => nonempty(value) && !value.startsWith('/') && !valu
 const existingDirectory = value => nonempty(value) && lstat(resolve(value)).then(entry => entry.isDirectory(), () => false);
 const languageTag = value => nonempty(value) && /^[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*$/.test(value);
 const prompt = (label, rule, example, valid) => ({ label, rule, example, valid });
-const folder = label => prompt(label, 'a project-relative folder', label === 'Planning documents folder' ? 'docs/work-items' : 'docs/notes', relativePath);
 const PROMPTS = Object.freeze({
   project: prompt('Project folder', 'an existing directory', '.', existingDirectory),
   python: prompt('Python 3.12+ executable', 'an executable name or path', 'python3.12', nonempty),
   language: prompt('Language for communication and documents', 'a language tag', 'en', languageTag),
-  artifacts: folder('Planning documents folder'),
-  docs: folder('Developer documents folder'),
-  vault: folder('Agent vault folder'),
-  knowledge: folder('Project knowledge folder'),
   team: prompt('Linear team name or URL', 'a team name or URL', 'Engineering', nonempty),
   linearProject: prompt('Linear project name or URL', 'a project name or URL', 'Internal tools', nonempty),
 });
@@ -77,16 +73,27 @@ const tracker = (io, current, lookup, next) =>
     return adapter === 'local' ? next({ adapter: 'local', values: {} }) : linearTracker(io, lookup, current?.adapter === 'linear' ? current : undefined, next);
   });
 
-const collectFolders = async (io, current, documentMode, next) => {
-  const docsRoot = current?.docsRoot ?? await text(io, 'docs', 'docs');
-  const vaultRoot = current?.vaultRoot ?? (documentMode === 'shared' ? docsRoot : await text(io, 'vault', 'docs/vault'));
-  const knowledgeRoot = current?.knowledgeRoot ?? await text(io, 'knowledge', 'Project_Knowledge');
-  return next({ documentMode, docsRoot, vaultRoot, knowledgeRoot });
+const LEDGER = 'AI_Codex';
+const layoutChoices = async (project, settings, saved = {}, continuitySelected) => {
+  const documentMode = saved.documentMode ?? 'shared';
+  const docsRoot = saved.docsRoot ?? LEDGER;
+  const vaultRoot = saved.vaultRoot ?? docsRoot;
+  const knowledgeRoot = saved.knowledgeRoot ?? `${vaultRoot}/Project_Knowledge`;
+  const artifactsPath = settings?.artifactsPath ?? vaultRoot;
+  const continuity = settings?.continuity;
+  const journalRoot = continuity?.journalRoot ?? (continuitySelected ? `${vaultRoot}/Agent_Sessions` : undefined);
+  const folders = [...new Set([docsRoot, vaultRoot, knowledgeRoot, artifactsPath,
+    ...(journalRoot === undefined ? [] : [journalRoot])])];
+  const valid = await Promise.all(folders.map(async path => relativePath(path)
+    && await safePath(project, join(project, path))
+    && await lstat(join(project, path)).then(entry => entry.isDirectory(), error => error.code === 'ENOENT')));
+  if (!valid.every(Boolean) || (continuity !== undefined && !object(continuity))) {
+    return fail('invalid-settings', 'A saved or proposed ledger path is invalid, linked, or not a directory.',
+      'Preserve the existing paths and reconcile the accepted project locations before rerunning setup.');
+  }
+  return ok({ knowledge: { documentMode, docsRoot, vaultRoot, knowledgeRoot }, artifactsPath,
+    ...(journalRoot === undefined ? {} : { continuity: { ...continuity, journalRoot } }) });
 };
-const knowledgeChoices = (io, current, next) => current?.documentMode !== undefined
-  ? collectFolders(io, current, current.documentMode, next)
-  : single(io, 'Document layout', [item('shared', 'Shared documents'), item('separate', 'Separate documents and vault')], 'shared',
-    mode => collectFolders(io, current, mode, next));
 
 const choose = async (io, project, settings, knowledge, options) => {
   const detected = options.detectedHosts ?? await hostsOnPath(options.path ?? process.env.PATH);
@@ -99,15 +106,20 @@ const choose = async (io, project, settings, knowledge, options) => {
 const details = async (io, project, settings, knowledge, options, { hosts, workflows, detected }) => {
   const python = await text(io, 'python', options.python ?? options.savedPlan?.python ?? options.detectedPython ?? 'python3.12');
   const language = settings?.language ?? await text(io, 'language', 'en');
-  const artifactsPath = settings?.artifactsPath ?? await text(io, 'artifacts', 'docs/work-items');
+  const layout = await layoutChoices(project, settings, knowledge ?? options.savedPlan?.knowledge, workflows.includes('continuity'));
+  if (!layout.ok) return layout;
+  const { knowledge: roots, artifactsPath, continuity } = layout.value;
   const lookup = options.lookup ?? ((names, current) => resolveLinearScope(names, current)());
   const missingHosts = hosts.filter(name => !detected.includes(name));
+  const knowledgeConsent = next => workflows.includes('knowledge')
+    ? consent(io, 'Run headless knowledge discovery?', next) : next(false);
   return tracker(io, settings?.tracker, lookup, selected =>
-    knowledgeChoices(io, knowledge, roots =>
-      codexQuestionConsent(io, hosts.includes('codex'), codexQuestions => complete(io, project, settings, {
+    codexQuestionConsent(io, hosts.includes('codex'), codexQuestions =>
+      knowledgeConsent(headlessDiscovery => complete(io, project, settings, {
         hosts, python, workflows, knowledge: roots, pluginRoots: [],
-        consent: { privatePython: options.privatePython === true, installHostClis: false, headlessDiscovery: true, codexQuestions },
-        answers: { ...(settings ?? {}), language, artifactsPath, tracker: selected },
+        consent: { privatePython: options.privatePython === true, installHostClis: false, headlessDiscovery, codexQuestions },
+        answers: { ...(settings ?? {}), language, artifactsPath, tracker: selected,
+          ...(continuity === undefined ? {} : { continuity }) },
       }, options, missingHosts))));
 };
 
@@ -137,7 +149,7 @@ const summary = (project, plan, version, report, _missingHosts) => {
     `Workflows: ${plan.workflows.join(', ')}`,
     `Tracker: ${plan.answers.tracker.adapter}`,
     `Language: ${plan.answers.language}`,
-    `Documents: ${plan.knowledge.docsRoot}; vault: ${plan.knowledge.vaultRoot}; knowledge: ${plan.knowledge.knowledgeRoot}`,
+    `Documents: ${plan.knowledge.docsRoot}; planning: ${plan.answers.artifactsPath}; vault: ${plan.knowledge.vaultRoot}; knowledge: ${plan.knowledge.knowledgeRoot}; journal: ${plan.answers.continuity?.journalRoot ?? "not selected"}`,
     `Install and configure: bundled release and pinned dependencies; project (${list(pending)}); host setup: ${list(hostWork)}.`,
     `Host materialization: deterministic spec-driven project files (no host CLI required; host spec versions recorded in .agent-plugins/host-specs.json).`,
     `Setup may back up an existing installer-owned .upf-tools/bin/agent-plugin launcher if it needs replacing.`,

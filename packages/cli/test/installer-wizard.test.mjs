@@ -56,7 +56,7 @@ test('unattended interactive setup returns needs-input without reading stdin', {
   assert.equal(result.error.code, 'needs-input');
 });
 
-test('fresh wizard defaults headless discovery on without prompting for host CLIs and previews both hosts before accepting', async () => {
+test('fresh wizard previews one ledger and keeps discovery consent separate', async () => {
   const project = await mkdtemp(join(tmpdir(), 'upf-wizard-fresh-'));
   const planCalls = [];
   const q = questions({
@@ -68,10 +68,15 @@ test('fresh wizard defaults headless discovery on without prompting for host CLI
   });
   const result = await q.run(project);
   assert.equal(result.ok, true, JSON.stringify(result));
-  assert.ok(!q.shown.some(prompt => prompt.title === 'Run headless knowledge discovery?'));
+  assert.deepEqual(q.shown.find(prompt => prompt.title === 'Run headless knowledge discovery?').initial,['no']);
+  assert.ok(!q.shown.some(prompt => prompt.title === 'Document layout'));
+  assert.ok(!q.asked.some(prompt => /Planning documents|Developer documents|Agent vault|Project knowledge/.test(prompt)));
+  assert.deepEqual(result.value.plan.knowledge,{documentMode:'shared', docsRoot:'AI_Codex',vaultRoot:'AI_Codex',knowledgeRoot:'AI_Codex/Project_Knowledge'});
+  assert.equal(result.value.plan.answers.artifactsPath,'AI_Codex');
+  assert.equal(result.value.plan.answers.continuity.journalRoot,'AI_Codex/Agent_Sessions');
   assert.ok(!q.shown.some(prompt => prompt.title === 'Install missing host CLIs?'));
   assert.deepEqual(result.value.plan.hosts, ['codex', 'claude']);
-  assert.deepEqual(result.value.plan.consent, {privatePython: false, installHostClis: false, headlessDiscovery: true, codexQuestions: false});
+  assert.deepEqual(result.value.plan.consent, {privatePython: false, installHostClis: false, headlessDiscovery: false, codexQuestions: false});
   assert.equal(result.value.plan.answers.tracker.adapter, 'local');
   assert.equal(result.value.plan.workflows.length, 6);
   assert.deepEqual(planCalls, [{target: project, plan: result.value.plan}]);
@@ -100,15 +105,19 @@ test('only executable hosts found on PATH start checked and saved workflows and 
   assert.match(q.output.join('\n'), /Not changing[^\n]*Codex/);
 });
 
-test('rejected free-text answers are explained with a valid example and never echoed', async () => {
-  const project = await setup({ ...savedSettings, artifactsPath: undefined });
-  const q = questions({ answers: ['', '', '../invalid-secret-path', 'docs/plans'], choices: { 'Apply this setup?': ['install'] } });
-  const result = await q.run(project);
-  assert.equal(result.ok, true, JSON.stringify(result));
-  assert.equal(result.value.plan.answers.artifactsPath, 'docs/plans');
-  assert.equal(result.value.plan.answers.unrelated, 'keep');
-  assert.match(q.output.join('\n'), /That planning documents folder must be a project-relative folder, for example docs\/work-items\./);
-  assert.doesNotMatch(q.output.join('\n'), /invalid-secret-path/);
+test('invalid saved folders stop without replacing them, and valid overrides are retained', async () => {
+  const invalid = await setup({ ...savedSettings, artifactsPath: '../private-path' });
+  const bad = questions({ choices: { 'Apply this setup?': ['install'] } });
+  assert.equal((await bad.run(invalid)).error.code, 'invalid-settings');
+  assert.ok(!bad.shown.some(prompt => prompt.title === 'Apply this setup?'));
+  assert.doesNotMatch(bad.output.join('\n'), /private-path/);
+  const existing = await setup({ ...savedSettings, continuity: { journalRoot: 'sessions/current', option: 'preserve' } });
+  const q = questions({ choices: { 'Apply this setup?': ['install'] } });
+  const result = await q.run(existing);
+  assert.equal(result.ok,true);
+  assert.equal(result.value.plan.answers.artifactsPath,'plans');
+  assert.deepEqual(result.value.plan.answers.continuity,{journalRoot:'sessions/current',option:'preserve'});
+  assert.deepEqual(result.value.plan.knowledge,savedKnowledge);
 });
 
 test('canceling a picker produces the cancellation message and leaves project files untouched', async () => {
@@ -125,7 +134,7 @@ test('canceling a picker produces the cancellation message and leaves project fi
 
 test('Linear lookup failure is surfaced as its own failure before confirmation', async () => {
   const project = await mkdtemp(join(tmpdir(), 'upf-wizard-linear-'));
-  const q = questions({ answers: ['', '', '', '', 'Team', 'Project'], choices: { Tracker: ['linear'] }, options: {lookup: async names => {
+  const q = questions({ answers: ['', '', '', 'Team', 'Project'], choices: { Tracker: ['linear'] }, options: {lookup: async names => {
     assert.deepEqual(names, {team: 'Team', project: 'Project'});
     return {ok:false, error:{code:'authentication-needed', message:'Set environment', recovery:'retry'}};
   }} });
