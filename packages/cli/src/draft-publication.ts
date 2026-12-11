@@ -110,8 +110,19 @@ const verifyNative = async (project: string, plan: Plan): Promise<Result<true>> 
   }),Promise.resolve(ok(true)));
   return checked;
 };
-const identity = (item: unknown, plan: PlannedItem, parent: string): item is WorkItem => object(item) && text(item.id)
-  && item.kind === plan.kind && item.parent === parent && item.title === plan.title && item.description === plan.body;
+const rawDescription = (actual:string,expected:string):boolean=>actual===expected;
+/** Azure stores Markdown with some characters escaped. Allow only a corresponding
+ * literal, not decoded markup or an entity that would change the approved draft. */
+const azureDescription = (actual:string,expected:string):boolean => [...expected].reduce((offset,char)=>{
+  if (offset < 0) return offset;
+  if (actual.startsWith(char,offset)) return offset+char.length;
+  const point=char.codePointAt(0);
+  const escaped=char==="<"?"&lt;":char===">"?"&gt;":point!==undefined&&point>127?`&#${point};`:undefined;
+  return escaped!==undefined&&actual.startsWith(escaped,offset)?offset+escaped.length:-1;
+},0)===actual.length;
+const identity = (item: unknown, plan: PlannedItem, parent: string, description=rawDescription): item is WorkItem => object(item) && text(item.id)
+  && item.kind === plan.kind && item.parent === parent && item.title === plan.title && typeof item.description==="string"
+  && description(item.description,plan.body);
 const creationKey = (plan: Plan, node: PlannedItem): string => sha256(JSON.stringify([plan.destination,plan.approval.session,node.ref]));
 const keyedCreate = (plan: Plan, node: PlannedItem, parent: string): Extract<Request,{operation:"create_work_item"}> =>
   ({ operation:"create_work_item", kind:node.kind, title:node.title, description:node.body,
@@ -191,8 +202,7 @@ const publicationProof = (plan: Plan): PublicationProof => plan.items.map((node)
 const checkNativeItem = async (io: ProjectIO, tracker: TrackerSettings, node: PlannedItem, id: string, parent: string): Promise<Result<Bound>> => {
   const found = await io.remote(tracker, {operation:"get_work_item",ref:id})();
   if (!found.ok) return found;
-  const expected = {...node,body:node.body.replaceAll("<","&lt;").replaceAll(">","&gt;")};
-  if ((!identity(found.value,node,parent) && !identity(found.value,expected,parent)) || found.value.id !== id || found.value.state !== "backlog")
+  if (!identity(found.value,node,parent,azureDescription) || found.value.id !== id || found.value.state !== "backlog")
     return conflict("Azure did not return the exact approved unpublished-to-Backlog item and verified parent.");
   const checked = await io.remote(tracker,{operation:"list_artifacts",ref:id})();
   return flatMap(checked, (value) => object(value) && value.hasMore === false && Array.isArray(value.items)

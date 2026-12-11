@@ -37,7 +37,7 @@ const makeFixture = (t, tracker = {adapter:'local',values:{}}) => {
   writeFileSync(join(native,'agile-backlog-toolkit'),'#!/bin/sh\n[ "$1" = validate ] && [ "$2" = --file ] && test -f "$3" && ! grep -q FAIL_NATIVE "$3"\n',{mode:0o700});
   const epic={ref:'draft:epic',kind:'epic',title:'Improve daily task activity visibility',parent:null};
   const feature={ref:'draft:feature',kind:'feature',title:'Show active and completed task totals',parent:epic.ref};
-  const draft=(kind,title)=>`---\ntype: ticket\nwork_item_type: ${kind}\n---\n\n# ${title}\n\nApproved fixture scope.\n`;
+  const draft=(kind,title)=>`---\ntype: ticket\nwork_item_type: ${kind}\n---\n\n# ${title}\n\nApproved fixture scope. 🎯 ação <example> literal &#127919;.\n`;
   const bodies={epic:draft('Epic',epic.title),feature:draft('Feature',feature.title)};
   for (const [name,body] of Object.entries(bodies)){
     writeFileSync(join(root,`docs/${name}.md`),body);
@@ -227,7 +227,7 @@ test('Azure preview and approved handoff use the configured native connector onc
   assert.equal(question('next',{session:proposal.session}).workflow.next,'publication-receipt');
   assert.equal(existsSync(store),false);
   const catalog={
-    '100':{kind:'epic',title:'Improve daily task activity visibility',parent:'',description:bodies.epic},
+    '100':{kind:'epic',title:'Improve daily task activity visibility',parent:'',description:bodies.epic.replace('🎯','&#127919;').replace('ç','&#231;').replace('<example>','&lt;example&gt;')},
     '101':{kind:'feature',title:'Show active and completed task totals',parent:'100',description:bodies.feature},
   };
   const settings=JSON.parse(readFileSync(join(root,'.unified-plugin-framework.json'),'utf8'));
@@ -255,6 +255,9 @@ test('Azure preview and approved handoff use the configured native connector onc
   assert.equal(checked.value.kind,'publication-read-back');
   assert.deepEqual(checked.value.items.map(x=>[x.id,x.parent]),[['100',''],['101','100']]);
   assert.deepEqual(calls,['get_work_item','list_artifacts','get_work_item','list_artifacts']);
+  catalog['100'].description=catalog['100'].description.replace('literal &#127919;','literal 🎯');
+  assert.equal((await verifyNativePublication(root,proposal,receipt,io)).ok,false);
+  catalog['100'].description=bodies.epic;
   catalog['101'].parent='555';
   assert.equal((await verifyNativePublication(root,proposal,receipt,io)).ok,false);
 });
