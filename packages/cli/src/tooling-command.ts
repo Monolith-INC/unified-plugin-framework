@@ -92,6 +92,10 @@ const backupPaths = (project: string): Promise<readonly string[]> => readdir(joi
     .map((entry) => join(project, ".upf-tools", "bin", entry.name))].sort())
   .catch(() => []);
 const fullHost = (run: HostRun) => HOST_STEPS.every((step) => run.tooling.steps.some((entry) => entry.step === step));
+/** Read-only or incomplete setup must not retire a record from an earlier full run. */
+export const shouldPublishHandoffs = (apply: boolean, hasTasks: boolean, complete: boolean,
+  status: ToolingReport["status"]): boolean => apply && (hasTasks || (complete && status === "ready"));
+
 const respond = async (project: string, plan: AcceptedPlan, apply: boolean, request: Request | null, io: CliIo,
   setup: HostSetup, hostClis: ReadonlyMap<HostName, HostCli>, logPath?: string): Promise<number> => {
   const report = summarizeSteps([...setup.project.steps, ...setup.hosts.flatMap(({ tooling }) => tooling.steps)]);
@@ -102,9 +106,9 @@ const respond = async (project: string, plan: AcceptedPlan, apply: boolean, requ
   const handoffs = apply ? pendingTasks(report) : [];
   const tasks = apply && complete && plan.workflows.includes("continuity") && plan.workflows.includes("knowledge")
     ? [...handoffs, "reconciliation-offer" as const] : handoffs;
-  const publishTasks = apply && (tasks.length > 0 || complete && report.status === "ready");
+  const publishTasks = shouldPublishHandoffs(apply, tasks.length > 0, complete, report.status);
   const recorded = publishTasks ? await recordHandoffs(project, handoffStateRoot(), plan, tasks) : ok(null);
-  const handoff = !recorded.ok && handoffs.length === 0 ? ok(null) : recorded;
+  const handoff = !recorded.ok && handoffs.length === 0 && report.status !== "ready" ? ok(null) : recorded;
   const pending = handoff.ok && handoff.value !== null && tasks.includes("reconciliation-offer")
     ? await manageHandoffs(project, handoffStateRoot(), { kind: "list" }, async () => false) : null;
   const optionalHandoff = pending?.ok === true && pending.value.status === "pending"

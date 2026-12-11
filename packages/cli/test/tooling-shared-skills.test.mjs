@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { HOSTS } from '../dist/host-table.js';
+import { HOST_SPECS } from '../dist/host-specs.js';
 import { installSkills, installedSkills } from '../dist/tooling-runtime.js';
 import { skillSource } from '../dist/skill-source.js';
 
@@ -11,10 +12,10 @@ test('both hosts install and verify the same physical framework skills without r
   const root=await mkdtemp(join(tmpdir(),'upf-shared-skills-'));
   t.after(()=>rm(root,{recursive:true,force:true}));
   await mkdir(join(root,'.claude'));
-  const alias=join(root,HOSTS.claude.bareSkills);
+  const alias=join(root,HOST_SPECS.claude.skillsDir);
   await symlink('../.agents/skills',alias);
   assert.equal((await installSkills(root,'codex')).ok,true);
-  const marker=join(root,HOSTS.codex.bareSkills,'project-bootstrap','.upf-source');
+  const marker=join(root,HOST_SPECS.codex.skillsDir,'project-bootstrap','.upf-source');
   const before=await readFile(marker,'utf8');
   assert.equal((await installSkills(root,'claude')).ok,true);
   assert.equal(await installedSkills(root,'codex'),true);
@@ -30,7 +31,7 @@ test('Claude skills alias refuses unsafe upstream components and non-canonical l
   const root=await mkdtemp(join(tmpdir(),'upf-unsafe-skills-'));
   t.after(()=>rm(root,{recursive:true,force:true}));
   await mkdir(join(root,'.claude'));
-  const alias=join(root,HOSTS.claude.bareSkills);
+  const alias=join(root,HOST_SPECS.claude.skillsDir);
   await symlink('../.agents/skills',alias);
   const other=join(root,'unrelated');
   await mkdir(other);

@@ -24,12 +24,14 @@ const fixture=async(t)=>{
 test('both hosts materialize working commands and leave the upstream source untouched', {skip:process.platform==='win32'},async(t)=>{
   const {project,source}=await fixture(t);
   for(const host of ['codex','claude']){
-    const {bareSkills}=HOSTS[host];
-    assert.equal((await materializeSkill(project,bareSkills,spec,'python3.12')).ok,true);
-    const active=join(project,bareSkills,skill,'SKILL.md');
+    const selected=await HOSTS[host].skillsFolder(project);
+    assert.equal(selected.ok,true);
+    const folder=selected.value;
+    assert.equal((await materializeSkill(project,folder,spec,'python3.12')).ok,true);
+    const active=join(folder,skill,'SKILL.md');
     const first=await readFile(active,'utf8');
     assert.equal(first,raw.replace('python3.12 <plugin-root>/scripts/query.py',KNOWLEDGE_COMMAND));
-    assert.equal((await materializeSkill(project,bareSkills,spec,'python3.12')).ok,true);
+    assert.equal((await materializeSkill(project,folder,spec,'python3.12')).ok,true);
     assert.equal(await readFile(active,'utf8'),first);
   }
   assert.equal(await readFile(join(source,'SKILL.md'),'utf8'),raw);
@@ -37,8 +39,10 @@ test('both hosts materialize working commands and leave the upstream source unto
 
 test('an unchanged previous projection upgrades in place; an edited skill is preserved', {skip:process.platform==='win32'},async(t)=>{
   const {project}=await fixture(t);
-  const folder=HOSTS.codex.bareSkills;
-  const target=join(project,folder,skill);
+  const selected=await HOSTS.codex.skillsFolder(project);
+  assert.equal(selected.ok,true);
+  const folder=selected.value;
+  const target=join(folder,skill);
   await mkdir(target,{recursive:true});
   await writeFile(join(target,'.upf-source'),`${plugin}/${skill}@0.4.1`);
   await writeFile(join(target,'SKILL.md'),raw);
@@ -75,4 +79,14 @@ sys.exit(2)`);
   assert.equal(value.suggested_command,KNOWLEDGE_COMMAND+' find --project .');
   assert.equal(value.snippets[0].snippet,'python3.12 scripts/query.py find --project .');
   assert.equal(response.stderr.trim(),'Blocked: Query required. '+KNOWLEDGE_COMMAND+' find --project .');
+});
+
+test('real dependency spec selection applies the knowledge projection only where declared', async () => {
+  const {WORKFLOWS}=await import('@agent-plugins/workflows');
+  const {dependencyMaterializations}=await import('../dist/tooling-host.js');
+  const selected=dependencyMaterializations([{adapter:WORKFLOWS.knowledge},{adapter:WORKFLOWS['code-review']}]);
+  const query=selected.find(entry=>entry.plugin===plugin && entry.sourceSkill===skill);
+  assert.equal(query?.projection?.render(raw),raw.replace('python3.12 <plugin-root>/scripts/query.py',KNOWLEDGE_COMMAND));
+  assert.ok(selected.some(entry=>entry.plugin!==plugin));
+  assert.ok(selected.filter(entry=>entry.plugin!==plugin).every(entry=>entry.projection===undefined));
 });

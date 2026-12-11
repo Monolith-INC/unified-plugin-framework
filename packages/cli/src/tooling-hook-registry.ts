@@ -69,7 +69,7 @@ export const mergeHookGroups = (raw: unknown, groups: readonly ManagedGroup[]): 
 };
 
 type HookPlan = { readonly path: string; readonly raw: string | null; readonly next: HookRows; readonly ready: boolean };
-export const planHookGroups = async (project: string, host: HostName, python: string,
+const planHookGroups = async (project: string, host: HostName, python: string,
   groups: readonly ManagedGroup[]): Promise<Result<HookPlan>> => {
   const adapter = HOSTS[host];
   const registry = await adapter.checkHookRegistry(project, python);
@@ -82,18 +82,27 @@ export const planHookGroups = async (project: string, host: HostName, python: st
     (next) => ok({ path, raw: raw.value, next, ready: isDeepStrictEqual(value, next) })));
 };
 
-export const planLifecycleHooks = (project: string, host: HostName, python: string, script: string,
-  specs: readonly LifecycleGroup[], args: readonly string[] = []): Promise<Result<HookPlan>> => {
+export const lifecycleGroups = (project: string, python: string, script: string,
+  specs: readonly LifecycleGroup[], args: readonly string[] = []): readonly ManagedGroup[] => {
   const invocation = command(python, script, project, args);
-  const groups = specs.map(({ event, matcher }) => ({
+  return specs.map(({ event, matcher }) => ({
     event, desired: group(matcher, invocation),
     owns: (candidate: unknown) => ownsGroup(candidate, matcher, script, project, args),
   }));
-  return planHookGroups(project, host, python, groups);
 };
 
-export const writeHookPlan = async (project: string, python: string, plan: HookPlan): Promise<Result<string>> => {
+const writeHookPlan = async (project: string, python: string, plan: HookPlan): Promise<Result<string>> => {
   if (plan.ready) return ok(plan.path);
   const parent = await directory(project, dirname(plan.path));
   return parent.ok ? writeText(project, plan.path, JSON.stringify(plan.next, null, 2) + "\n", plan.raw, python, true) : parent;
+};
+
+export const hookGroupsReady = async (project: string, host: HostName, python: string,
+  groups: readonly ManagedGroup[]): Promise<Result<boolean>> =>
+  flatMap(await planHookGroups(project, host, python, groups), (plan) => ok(plan.ready));
+
+export const wireHookGroups = async (project: string, host: HostName, python: string,
+  groups: readonly ManagedGroup[]): Promise<Result<string>> => {
+  const plan = await planHookGroups(project, host, python, groups);
+  return plan.ok ? writeHookPlan(project, python, plan.value) : plan;
 };

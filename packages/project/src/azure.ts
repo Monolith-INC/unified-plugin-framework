@@ -27,8 +27,10 @@ const reply = (settings: TrackerSettings, ref: string, value: unknown): Result<T
   flatMap(rawItem(settings,ref,value), fields=>{
     const kind=Object.entries(kinds).find(([key,name])=>(settings.values[`kind.${key}`]??name)===fields["System.WorkItemType"])?.[0];
     const state=Object.entries(states).find(([key,name])=>(settings.values[`state.${key}`]??name)===fields["System.State"])?.[0];
-    if (!isKind(kind)) return failed("unmapped-kind","The Azure Boards work-item type has no project mapping.");
-    if (!isState(state)) return failed("unmapped-state","The Azure Boards state has no project mapping.");
+    if (!isKind(kind)) return fail("unmapped-kind", "The Azure Boards work-item type has no project mapping.",
+      "Set the matching kind.<key> label in tracker.values and retry the same item.");
+    if (!isState(state)) return fail("unmapped-state", "The Azure Boards state has no project mapping.",
+      "Set the matching state.<key> label in tracker.values and retry the same item.");
     const title=fields["System.Title"];
     return text(title) ? ok({id:ref,kind,state,title,description:typeof fields["System.Description"]==="string" ? fields["System.Description"] : "",
       parent:"",url:`https://dev.azure.com/${encodeURIComponent(settings.values.organization??"")}/${encodeURIComponent(settings.values.project??"")}/_workitems/edit/${ref}`})

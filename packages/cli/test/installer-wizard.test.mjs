@@ -83,6 +83,8 @@ test('fresh wizard previews one ledger and keeps discovery consent separate', as
   assert.equal(q.output.filter(line => line.includes('Install UPF')).length, 1);
   assert.match(q.output.join('\n'), /knowledge runtime|knowledge-runtime/i);
   assert.match(q.output.join('\n'), /may back up/i);
+  assert.match(q.output.join('\n'), /May update: Claude Code[^\n]*\.claude\/settings.local.json[^\n]*\.mcp.json/);
+  assert.match(q.output.join('\n'), /machine-local MCP paths out of shared commits/);
   assert.match(q.output.join('\n'), /Not changing/);
   assert.deepEqual(await readdir(project), []);
 });
@@ -197,4 +199,15 @@ test('Azure inputs re-prompt without echoing rejected values', async () => {
   assert.equal(result.value.plan.trackerRef,'17');
   assert.equal(q.asked.length,9);
   assert.doesNotMatch(q.output.join('\n'),/<wrong-(org|project|id)>/);
+});
+
+test('conflicting tracker hints do not displace the explicit Local default', async () => {
+  const project=await mkdtemp(join(tmpdir(),'upf-wizard-azure-ambiguous-'));
+  await writeFile(join(project,'.mcp.json'),JSON.stringify({mcpServers:{'Azure DevOps':{},Linear:{}}}));
+  const q=questions({choices:{'Apply this setup?':['install']}});
+  const result=await q.run(project);
+  assert.equal(result.ok,true,JSON.stringify(result));
+  assert.deepEqual(q.shown.find(x=>x.title==='Tracker').initial,['local']);
+  assert.equal(result.value.plan.answers.tracker.adapter,'local');
+  assert.doesNotMatch(q.output.join('\n'),/declaration detected/);
 });

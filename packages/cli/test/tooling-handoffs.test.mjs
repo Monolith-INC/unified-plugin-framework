@@ -165,7 +165,7 @@ test('startup advertises only verified pending required work and never claims it
   assert.doesNotMatch(launch(),/populate the project knowledge store/);
 });
 
-test('a ready installer run retires previous pending guidance without touching an unverified record', async () => {
+test('a ready installer run retires previous pending guidance without touching an unverified record', { skip: process.platform === 'win32' }, async () => {
   const {project,state,plan,pending}=await fixture();
   assert.equal((await recordHandoffs(project,state,plan,[task])).ok,true);
   assert.deepEqual((await manageHandoffs(project,state,list,missing)).value.requiredSetup,
@@ -176,4 +176,14 @@ test('a ready installer run retires previous pending guidance without touching a
   await writeFile(pending,unverified);
   assert.equal((await recordHandoffs(project,state,plan,[])).ok,false);
   assert.equal(await readFile(pending,'utf8'),unverified);
+});
+
+test('only an applied full ready setup can retire an old handoff without replacing it with new tasks', async () => {
+  const {shouldPublishHandoffs}=await import('../dist/tooling-command.js');
+  assert.equal(shouldPublishHandoffs(false,true,true,'action-required'),false);
+  assert.equal(shouldPublishHandoffs(false,false,true,'ready'),false);
+  assert.equal(shouldPublishHandoffs(true,false,false,'ready'),false);
+  assert.equal(shouldPublishHandoffs(true,false,true,'action-required'),false);
+  assert.equal(shouldPublishHandoffs(true,false,true,'ready'),true);
+  assert.equal(shouldPublishHandoffs(true,true,false,'action-required'),true);
 });

@@ -194,8 +194,10 @@ const summary = (project, plan, version, report, _missingHosts) => {
     `Documents: ${plan.knowledge.docsRoot}; planning: ${plan.answers.artifactsPath}; vault: ${plan.knowledge.vaultRoot}; knowledge: ${plan.knowledge.knowledgeRoot}; journal: ${plan.answers.continuity?.journalRoot ?? "not selected"}`,
     `Install and configure: bundled release and pinned dependencies; project (${list(pending)}); host setup: ${list(hostWork)}.`,
     `Host materialization: deterministic spec-driven project files (no host CLI required; host spec versions recorded in .agent-plugins/host-specs.json).`,
-    ...plan.hosts.map(host => `May update: ${HOSTS[host].changes}.`),
-    ...(plan.hosts.includes('claude') ? ['Keep generated machine-local MCP paths out of shared commits. Claude still asks for project MCP approval.'] : []),
+    ...plan.hosts.flatMap(host => {
+      const {changes, notice}=HOSTS[host];
+      return [`May update: ${changes}.`, ...(notice === undefined ? [] : [notice])];
+    }),
     `Setup may back up an existing installer-owned .upf-tools/bin/agent-plugin launcher if it needs replacing.`,
     `Private Python: ${plan.consent.privatePython ? 'install the approved private runtime' : 'use the selected executable'}.`,
     `Headless knowledge discovery: ${plan.consent.headlessDiscovery ? 'allowed when a selected host CLI is signed in (falls back cleanly to project-bootstrap)' : 'disabled'}.`,

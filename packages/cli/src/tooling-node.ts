@@ -123,8 +123,10 @@ const inspectKnowledgeContent = async (project: string, input: BootstrapInput): 
     : missing("Run discover-project-knowledge to derive source-backed indexed units, then rerun bootstrap.");
 };
 const configureMaks = async (project: string, input: BootstrapInput): Promise<Result<string>> => {
+  const hooks = await installedMaksHooks(project, input.host, input.python);
+  if (!hooks.ok) return hooks;
   const launcher = await installedMaks(project, input.python) ? ok(project) : await wireMaks(project, input.python);
-  return launcher.ok ? wireMaksHooks(project, input.host, input.python) : launcher;
+  return launcher.ok && !hooks.value ? wireMaksHooks(project, input.host, input.python) : launcher;
 };
 
 const inspectServer = async (project: string, input: BootstrapInput, environment: HostEnvironment): Promise<Result<ToolingObservation>> => {
@@ -134,18 +136,23 @@ const inspectServer = async (project: string, input: BootstrapInput, environment
   const needsMaks = input.workflows.includes("knowledge") && await hasStagedMaks(project);
   if (needsMaks) {
     const [launcher, hooks] = await Promise.all([installedMaks(project, input.python), installedMaksHooks(project, input.host, input.python)]);
-    if (!launcher || !hooks) return missing("Wire the .upf-tools/bin/maks launcher and project knowledge host hooks.");
+    if (!hooks.ok) return hooks;
+    if (!launcher || !hooks.value) return missing("Wire the .upf-tools/bin/maks launcher and project knowledge host hooks.");
     const catalog=await command(process.execPath,[maksPath(project),"catalog","--project",project],
       project,scaled(10_000,environment.patience));
     if (!catalog.ok) return fail("knowledge-catalog-unavailable","The installed knowledge launcher could not read the configured store.",
       "Reconcile the accepted knowledge locator and rerun the installed read-only catalog check.");
 
   }
-  if (needsAutomaticContinuity(input) && !await installedAutomaticContinuity(project, input.python, input.host)) {
-    return missing("Install the project-scoped UPF Continuity hooks, then review them through the host’s normal hook trust flow.");
+  if (needsAutomaticContinuity(input)) {
+    const hooks = await installedAutomaticContinuity(project, input.python, input.host);
+    if (!hooks.ok) return hooks;
+    if (!hooks.value) return missing("Install the project-scoped UPF Continuity hooks, then review them through the host’s normal hook trust flow.");
   }
-  if (needsOrientation(input) && !await installedOrientation(project,input.python,input.host)) {
-    return missing("Wire the guidance-only UPF SessionStart hook, then review it through normal host hook trust.");
+  if (needsOrientation(input)) {
+    const hooks = await installedOrientation(project, input.python, input.host);
+    if (!hooks.ok) return hooks;
+    if (!hooks.value) return missing("Wire the guidance-only UPF SessionStart hook, then review it through normal host hook trust.");
   }
   if (needsNativeCodex(input)) {
     const native=await nativeCodexReady(project,input.python,HOSTS[input.host].registerProjectServers);
@@ -173,12 +180,12 @@ const inspectDiscovery = async (project: string, input: BootstrapInput, environm
   if (!specOk.value) return missing("Record the pinned host specification receipt (.agent-plugins/host-specs.json) and materialize host skills.");
   const result = await discoverHost(project, input, environment);
   if (!result.ok) return result;
-  const expected = [...new Set([...frameworkSkills(project, input.host).map(({ name }) => name), ...requiredSkills(project, input)])];
+  const expected = [...new Set([...frameworkSkills(input.host).map(({ name }) => name), ...requiredSkills(project, input)])];
   const missingNames = expected.filter((name) => !result.value.some((skill) => skill.name === name));
   if (missingNames.length > 0) {
     return missing(`Materialize the pinned project skills for this host: ${missingNames.join(", ")}; then repeat verification.`);
   }
-  if (!await frameworkSkillsMatch(project, result.value, input.host)) {
+  if (!await frameworkSkillsMatch(result.value, input.host)) {
     return missing("Re-materialize framework skills so active copies match the verified release bundle.");
   }
   const drifted = await driftedSkills(project, input, result.value);

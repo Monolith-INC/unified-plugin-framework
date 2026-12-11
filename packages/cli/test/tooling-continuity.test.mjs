@@ -140,7 +140,7 @@ test("Claude uses its adapter's local hook registry and keeps unrelated hook gro
       assert.equal(commands.filter((command) => /codex-continuity\.py.* 'claude'$/.test(command)).length, 1);
       assert.deepEqual(config.hooks[event][0], unrelated.hooks[event][0]);
     }
-    assert.equal(await installedAutomaticContinuity(project, "python3", "claude"), true);
+    assert.deepEqual(await installedAutomaticContinuity(project, "python3", "claude"), {ok:true,value:true});
     await wireAutomaticContinuity(project, "python3", "claude");
     assert.equal(await readFile(path, "utf8"), bytes);
     await assert.rejects(readFile(join(project, ".codex", "hooks.json")));

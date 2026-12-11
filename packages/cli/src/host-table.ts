@@ -47,12 +47,11 @@ export interface HostTooling {
   readonly label: string;
   /** What setup changes for this host, as the installer shows it before asking to apply. */
   readonly changes: string;
+  readonly notice?: string;
   /** Legacy host payload folder relative to tools root (retained for path helpers). */
   readonly frameworkDir: string;
   /** The host manifest path defined by this host's spec. */
   readonly manifest: string;
-  /** Project folder the host reads project-local skills from. */
-  readonly bareSkills: string;
   readonly skillsFolder: (project: string) => Promise<Result<string>>;
   readonly hooksFile: string;
   readonly continuityArgs: readonly string[];
@@ -264,7 +263,6 @@ const CODEX = Object.freeze<HostTooling>({
   changes: "Codex project skills (.agents/skills), config (.codex/config.toml), hooks (.codex/hooks.json), and host spec receipt (.agent-plugins/host-specs.json)",
   frameworkDir: "plugins",
   manifest: ".codex-plugin/plugin.json",
-  bareSkills: HOST_SPECS.codex.skillsDir,
   skillsFolder: codexSkillsFolder,
   hooksFile: ".codex/hooks.json",
   continuityArgs: [],
@@ -286,9 +284,9 @@ const CODEX = Object.freeze<HostTooling>({
 const CLAUDE = Object.freeze<HostTooling>({
   label: "Claude Code",
   changes: "Claude Code project skills (.claude/skills), hooks (.claude/settings.local.json), selected project MCP servers (.mcp.json), and host spec receipt (.agent-plugins/host-specs.json)",
+  notice: "Keep generated machine-local MCP paths out of shared commits. Claude still asks for project MCP approval.",
   frameworkDir: "hosts/claude",
   manifest: ".claude-plugin/plugin.json",
-  bareSkills: HOST_SPECS.claude.skillsDir,
   skillsFolder: claudeSkillsFolder,
   hooksFile: ".claude/settings.local.json",
   continuityArgs: ["claude"],

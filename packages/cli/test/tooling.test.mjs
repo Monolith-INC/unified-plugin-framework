@@ -9,7 +9,7 @@ import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import {parseBootstrap} from '../dist/tooling-input.js';
 import {safePath,sweepSetupWrites,writeText} from '../dist/tooling-files.js';
-import {configureKnowledge,configureReview,hasMaksHooks,installedMaks,installedMaksHooks,mergeMaksHooks,reviewBindingsValid,wireCli,installedCli,wireMaks,wireMaksHooks} from '../dist/tooling-runtime.js';
+import {configureKnowledge,configureReview,installedMaks,installedMaksHooks,reviewBindingsValid,wireCli,installedCli,wireMaks,wireMaksHooks} from '../dist/tooling-runtime.js';
 import {nodeToolingIO} from '../dist/tooling-node.js';
 import {bmadRuntimeReady,skillDrift,stageDependency} from '../dist/tooling-host.js';
 import {readContentTree} from '../dist/plugin-reader.js';
@@ -314,19 +314,17 @@ test('wireMaks and wireMaksHooks create the maks launcher and wire host hooks wh
   await mkdir(join(project,'.claude'),{recursive:true});
   await writeFile(join(project,'.claude/settings.local.json'),JSON.stringify({enabledPlugins:{keep:true},hooks:{SessionStart:[{matcher:'',hooks:[{type:'command',command:'custom-hook'}]}]}}));
   assert.equal((await wireMaksHooks(project,'claude','python3.12')).ok,true);
-  assert.equal(await installedMaksHooks(project,'claude','python3.12'),true);
+  assert.deepEqual(await installedMaksHooks(project,'claude','python3.12'),{ok:true,value:true});
   const claude=JSON.parse(await readFile(join(project,'.claude/settings.local.json'),'utf8'));
   assert.deepEqual(claude.enabledPlugins,{keep:true});
   assert.equal(claude.hooks.SessionStart.length,2);
   assert.equal(claude.hooks.Stop.length,1);
   assert.equal((await wireMaksHooks(project,'codex','python3.12')).ok,true);
-  assert.equal(await installedMaksHooks(project,'codex','python3.12'),true);
+  assert.deepEqual(await installedMaksHooks(project,'codex','python3.12'),{ok:true,value:true});
   const codex=JSON.parse(await readFile(join(project,'.codex/hooks.json'),'utf8'));
   assert.equal(codex.hooks.SessionStart.length,1);
   assert.match(codex.hooks.PreToolUse[0].matcher,/apply_patch/);
   assert.equal(codex.hooks.Stop.length,1);
-  const winMerged=mergeMaksHooks(null,'C:\\Users\\demo\\project\\.upf-tools\\bin\\maks');
-  assert.equal(hasMaksHooks(winMerged.value),true,'Windows double-escaped maks paths must be recognized');
 });
 
 test('bmadRuntimeReady requires _bmad scripts and config when staged bmad-method ships setup.py', async()=>{

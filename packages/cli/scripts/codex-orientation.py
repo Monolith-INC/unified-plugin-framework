@@ -23,7 +23,10 @@ def pending_setup(project: Path, cli: Path) -> str:
         labels = value.get("requiredSetup")
         if not isinstance(labels, list) or not all(isinstance(label, str) for label in labels):
             raise ValueError("invalid required setup labels")
-    except (OSError, TypeError, ValueError, AttributeError, subprocess.TimeoutExpired):
+    except (OSError, subprocess.TimeoutExpired):
+        print("UPF could not run its read-only setup check; use project-bootstrap if setup is incomplete.", file=sys.stderr)
+        return ""
+    except (TypeError, ValueError, AttributeError):
         return ""
     if not labels:
         return ""

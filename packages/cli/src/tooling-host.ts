@@ -222,27 +222,25 @@ export const FRAMEWORK_PLUGINS: readonly string[] = Object.freeze(["unified-plug
 export interface FrameworkSkillRecord {
   readonly name: string;
   readonly plugin: string;
-  readonly source: string;
   readonly sha256: string;
 }
 
 /** Every framework skill expected in the host's project-local skills directory, paired with its compiled bundle digest. */
-export const frameworkSkills = (project: string, host: HostName): readonly FrameworkSkillRecord[] =>
+export const frameworkSkills = (host: HostName): readonly FrameworkSkillRecord[] =>
   FRAMEWORK_PLUGINS.flatMap((plugin) => {
     const compiled = resolveSourceBundle(frameworkPluginRoot(plugin), host);
     if (!compiled.ok) return [];
-    const skillsDir = join(project, HOSTS[host].bareSkills);
     return compiled.value.bundle.files
       .filter((file) => /^skills\/[^/]+\/SKILL\.md$/u.test(file.path))
       .map((file) => {
         const name = file.path.split("/")[1] ?? "";
-        return { name, plugin, source: join(skillsDir, name), sha256: sha256(file.content) };
+        return { name, plugin, sha256: sha256(file.content) };
       });
   });
 
 /** Verify every compiled framework skill exists in `discovered` and matches the compiled bundle byte-for-byte. */
-export const frameworkSkillsMatch = async (project: string, discovered: readonly DiscoveredSkill[], host: HostName): Promise<boolean> => {
-  const expected = frameworkSkills(project, host);
+export const frameworkSkillsMatch = async (discovered: readonly DiscoveredSkill[], host: HostName): Promise<boolean> => {
+  const expected = frameworkSkills(host);
   if (expected.length === 0) return false;
   const checks = await Promise.all(expected.map(async ({ name, sha256: expectedDigest }) => {
     const matches = selectActiveMatches(discovered, name, "unified-plugin-framework", true);
@@ -397,7 +395,7 @@ const materializeDependencies = async (project: string, input: BootstrapInput, n
 
 export const materializeSkill = async (project: string, folder: string, spec: MaterializedSkillSpec, python: string): Promise<Result<string>> => {
   const source = join(pluginTarget(project, spec.plugin), "source/skills", spec.sourceSkill);
-  const target = resolve(project, folder, spec.targetName);
+  const target = join(folder, spec.targetName);
   if (!await safePath(project, target)) {
     return fail("symlink-escape", `Skill directory ${spec.targetName} follows a linked path.`, "Preserve the link and reconcile the active skill directory.");
   }

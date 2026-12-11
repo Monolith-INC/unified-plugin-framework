@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { object, parseJson, type Result } from "@agent-plugins/project";
 import { HOSTS } from "./host-table.js";
 import type { BootstrapInput } from "./tooling-input.js";
-import { planLifecycleHooks, writeHookPlan, type LifecycleGroup } from "./tooling-hook-registry.js";
+import { hookGroupsReady, lifecycleGroups, wireHookGroups, type LifecycleGroup } from "./tooling-hook-registry.js";
 import { readConfinedText, safePath } from "./tooling-files.js";
 
 const bridge = fileURLToPath(new URL("../scripts/codex-continuity.py", import.meta.url));
@@ -26,15 +26,8 @@ export const continuityJournalReady = async (project: string, python: string): P
     object(error) && error.code === "ENOENT");
 };
 
-const hookPlan = (project: string, python: string, host: BootstrapInput["host"]) =>
-  planLifecycleHooks(project, host, python, bridge, groups, HOSTS[host].continuityArgs);
+export const installedAutomaticContinuity = (project: string, python: string, host: BootstrapInput["host"]): Promise<Result<boolean>> =>
+  hookGroupsReady(project, host, python, lifecycleGroups(project, python, bridge, groups, HOSTS[host].continuityArgs));
 
-export const installedAutomaticContinuity = async (project: string, python: string, host: BootstrapInput["host"]): Promise<boolean> => {
-  const plan = await hookPlan(project, python, host);
-  return plan.ok && plan.value.ready;
-};
-
-export const wireAutomaticContinuity = async (project: string, python: string, host: BootstrapInput["host"]): Promise<Result<string>> => {
-  const plan = await hookPlan(project, python, host);
-  return plan.ok ? writeHookPlan(project, python, plan.value) : plan;
-};
+export const wireAutomaticContinuity = (project: string, python: string, host: BootstrapInput["host"]): Promise<Result<string>> =>
+  wireHookGroups(project, host, python, lifecycleGroups(project, python, bridge, groups, HOSTS[host].continuityArgs));

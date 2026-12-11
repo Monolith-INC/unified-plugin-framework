@@ -109,7 +109,7 @@ const savePending = async (project: string, plan: AcceptedPlan, previous: string
   return previous === content ? ok(path) : writeText(project, path, content, previous, plan.python);
 };
 
-/** The installer alone issues receipts outside the checkout, bound to the canonical project and exact bytes. */
+/** Issue or retire trusted handoffs. A ready setup saves an empty list only when a pending record exists. */
 export const recordHandoffs = async (directoryPath: string, state: string, plan: AcceptedPlan, tasks: readonly TaskKind[]): Promise<Result<string | null>> => {
   try {
     const project = await realpath(directoryPath);

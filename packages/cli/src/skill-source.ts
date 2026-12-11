@@ -33,7 +33,7 @@ export const skillSource = async (project: string, host: HostName, selected: str
   const actual = await realpath(selected).catch(() => null);
   if (actual === null) return invalid('The selected skill path cannot be resolved.');
   if (!await stat(actual).then((file) => file.isFile(), () => false)) return invalid('The selected skill is not a regular file.');
-  const expected = frameworkSkills(project, host).find(({ name }) => name === basename(dirname(actual)));
+  const expected = frameworkSkills(host).find(({ name }) => name === basename(dirname(actual)));
   if (expected === undefined) return invalid('This skill name does not belong to this framework release.');
   const folder = await HOSTS[host].skillsFolder(project);
   if (!folder.ok) return folder;

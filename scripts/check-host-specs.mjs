@@ -13,7 +13,7 @@ import { CURSOR_SCHEMA_EVIDENCE, CURSOR_SCHEMA_VERSION } from "../packages/adapt
 import { loadPluginRoot, MCP_SCHEMA_URL, PLUGIN_SCHEMA_URL, SUPPORTED_SCHEMA_VERSION } from "../packages/core/dist/index.js";
 import { HOST_SPECS, HOST_SPECS_FILE, hasValidSkillFrontmatter, hostSpecMatches } from "../packages/cli/dist/host-specs.js";
 import { HOSTS } from "../packages/cli/dist/host-table.js";
-import { hasMaksHooks, installSkills, wireMaks, wireMaksHooks } from "../packages/cli/dist/tooling-runtime.js";
+import { installedMaksHooks, installSkills, wireMaks, wireMaksHooks } from "../packages/cli/dist/tooling-runtime.js";
 
 const REPO = resolve(import.meta.dirname, "..");
 const UPSTREAM = process.argv.includes("--upstream");
@@ -70,7 +70,7 @@ const verifyZeroCliMaterialization = async () => {
       assert.equal((await HOSTS[host].register(ctx)).ok, true, `${host}: register spec receipt`);
       assert.equal((await installSkills(project, host)).ok, true, `${host}: materialize framework skills`);
       assert.equal((await wireMaks(project, "python3")).ok, true, `${host}: wire maks launcher`);
-      assert.equal((await wireMaksHooks(project, host)).ok, true, `${host}: wire host hooks`);
+      assert.equal((await wireMaksHooks(project, host, "python3")).ok, true, `${host}: wire host hooks`);
 
       const receipt = JSON.parse(await readFile(join(project, HOST_SPECS_FILE), "utf8"));
       assert.equal(hostSpecMatches(receipt, host), true, `${host}: spec receipt must match pinned version`);
@@ -84,8 +84,8 @@ const verifyZeroCliMaterialization = async () => {
         assert.equal(/\{\{[a-z]+\}\}/.test(text), false, `${host}: raw template placeholder leaked in ${skill.path}`);
       }
 
-      const hooksDoc = JSON.parse(await readFile(join(project, HOST_SPECS[host].hooksFile), "utf8"));
-      assert.equal(hasMaksHooks(hooksDoc, HOST_SPECS[host].includeStopHook), true, `${host}: hooks file missing MAKS hooks`);
+      assert.deepEqual(await installedMaksHooks(project, host, "python3"), { ok: true, value: true },
+        `${host}: hooks file missing MAKS hooks`);
     }
     return project;
   } finally {

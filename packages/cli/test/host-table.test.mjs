@@ -8,7 +8,7 @@ import {CLAUDE_SCHEMA_VERSION} from '@agent-plugins/adapter-claude';
 import {CODEX_SCHEMA_VERSION} from '@agent-plugins/adapter-codex';
 import {SUPPORTED_SCHEMA_VERSION} from '@agent-plugins/core';
 import {HOST_NAMES} from '../dist/host-names.js';
-import {HOST_SPECS_FILE, rewriteSkillFrontmatterName} from '../dist/host-specs.js';
+import {HOST_SPECS,HOST_SPECS_FILE, rewriteSkillFrontmatterName} from '../dist/host-specs.js';
 import {HOSTS} from '../dist/host-table.js';
 import {parseBootstrap} from '../dist/tooling-input.js';
 
@@ -162,7 +162,7 @@ test('every setup host can be selected and is described before installation',()=
   HOST_NAMES.map(host=>assert.equal(parseBootstrap({...plan,host}).ok,true,host));
   assert.equal(parseBootstrap({...plan,host:'cursor'}).ok,false);
   HOST_NAMES.map(host=>assert.match(HOSTS[host].changes,/\S/));
-  assert.equal(new Set(HOST_NAMES.map(host=>HOSTS[host].bareSkills)).size,HOST_NAMES.length,'each host reads skills from its own project folder');
+  assert.equal(new Set(HOST_NAMES.map(host=>HOST_SPECS[host].skillsDir)).size,HOST_NAMES.length,'each host reads skills from its own project folder');
 });
 
 test('spec-driven registration records pinned Agent Plugins and host schema versions without touching user home state',async()=>{

@@ -2,7 +2,7 @@ import { chmod, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { sha256 } from "@agent-plugins/compiler";
 import { nodeProjectFiles, nodeProjectIO, parseSettings, flatMap, object, ok, fail, type Result } from "@agent-plugins/project";
-import { mergeHookGroups, planHookGroups, writeHookPlan, type ManagedGroup } from "./tooling-hook-registry.js";
+import { hookGroupsReady, wireHookGroups, type ManagedGroup } from "./tooling-hook-registry.js";
 import type { BootstrapInput } from "./tooling-input.js";
 import { command, scaled, sequence } from "./tooling-process.js";
 import { backupOwnedText, directory, readText, safePath, setupFailure, writeText } from "./tooling-files.js";
@@ -208,28 +208,12 @@ const maksHookSpecs = (maksCmd: string): Readonly<Record<string, Readonly<Record
 const maksGroups = (maksCmd: string): readonly ManagedGroup[] =>
   Object.entries(maksHookSpecs(maksCmd)).map(([event, desired]) => ({ event, desired, owns: isMaksHookEntry }));
 
-/** Purely merge MAKS lifecycle hooks into host hooks/settings JSON while preserving unrelated hooks and settings. */
-export const mergeMaksHooks = (existing: unknown, maksCmd: string): Result<Readonly<Record<string, unknown>>> =>
-  mergeHookGroups(existing, maksGroups(maksCmd));
+/** Inspect and wire the same MAKS groups through the shared hook registry. */
+export const installedMaksHooks = (project: string, host: HostName, python: string): Promise<Result<boolean>> =>
+  hookGroupsReady(project, host, python, maksGroups(maksPath(project)));
 
-/** Pure check that every expected MAKS lifecycle hook event has one recognized entry. */
-export const hasMaksHooks = (existing: unknown): boolean => {
-  if (!object(existing) || !object(existing.hooks)) return false;
-  const hooks = existing.hooks;
-  return ["SessionStart", "UserPromptSubmit", "PreToolUse", "Stop"].every((event) =>
-    Array.isArray(hooks[event]) && hooks[event].filter(isMaksHookEntry).length === 1);
-};
-
-/** Inspect and write MAKS hooks through the same confined plan as other lifecycle hooks. */
-export const installedMaksHooks = async (project: string, host: HostName, python: string): Promise<boolean> => {
-  const plan = await planHookGroups(project, host, python, maksGroups(maksPath(project)));
-  return plan.ok && plan.value.ready;
-};
-
-export const wireMaksHooks = async (project: string, host: HostName, python: string): Promise<Result<string>> => {
-  const plan = await planHookGroups(project, host, python, maksGroups(maksPath(project)));
-  return plan.ok ? writeHookPlan(project, python, plan.value) : plan;
-};
+export const wireMaksHooks = (project: string, host: HostName, python: string): Promise<Result<string>> =>
+  wireHookGroups(project, host, python, maksGroups(maksPath(project)));
 
 export const configureReview = async (project: string, input: BootstrapInput): Promise<Result<string>> => {
   const path = join(project, ".monolithic-code-review/sources.json");

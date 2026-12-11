@@ -214,7 +214,7 @@ Remaining maintainability triage includes the Azure setup probe lifecycle and wi
 
 Live, model-driven Claude setup is deferred at the owner's direction. Leave V6.2, V6.3 and the Claude part of V8.1 open; do not report them as qualified or hold the other implementation work for them. The native Thermos correctness pass and the authorized Azure Boards live read are separate remaining checks. The next Thermos retry is for review, not live fixture setup.
 
-The Azure verification item now lives in the accepted installer's `trackerRef`. It is not a prerequisite for ordinary Azure runtime reads and is not written into new tracker settings. The wizard reuses a saved reference only for the same Azure organization and project. Older accepted plans are read compatibly; regular runtime settings contain the Azure scope and mapping only. The adapter and wizard share the same scope/ID validation. The project MCP hint remains advisory, does not inspect a Git remote or CI data as evidence, and does not select Azure if a valid provider is already saved.
+The Azure verification item now lives in the accepted installer's `trackerRef`. It is not a prerequisite for ordinary Azure runtime reads and is not written into new tracker settings. The wizard reuses a saved reference only for the same Azure organization and project. Earlier qualification plans were read compatibly by this candidate; regular runtime settings contain the Azure scope and mapping only. The adapter and wizard share the same scope/ID validation. The project MCP hint remains advisory, does not inspect a Git remote or CI data as evidence, and does not select Azure if a valid provider is already saved.
 
 The installer now resolves the ledger layout before effectful path validation. The verified handoff reader supplies the required setup labels from the same trusted definition as the task kinds; the hook no longer maintains a second copy of that vocabulary. Optional reconciliation remains excluded, and the hook continues to give guidance without performing a setup action.
 
@@ -234,3 +234,9 @@ Both native passes completed on the same GitHub branch commit. Correctness found
 - The installer names the Claude files it may change before confirmation. The release notes distinguish installed hooks from live, model-driven behavior.
 
 These fixes require a repeat review of the new commit. They do not close the approved live Azure scoped-read gate or qualify deferred live Claude setup.
+
+### Follow-up on `420e58b`
+
+The first correction passed the full Linux suite and a checksum-verified dual-host packaged install and reinstall. Both hosts passed installation checks; project knowledge and review remained first-session handoffs. The existing direct Claude skills alias, user-owned Stop hook and denial setting survived, and both hook files were byte-identical on reinstall. No live model session was run.
+
+Thermos then found a stale host-spec verifier call and a hook conflict reported as missing during inspection. The follow-up updates the verifier and artifact checker to the live adapter contracts, propagates hook conflicts in inspection before writing, and makes an unsuccessful attempt to retire a verified handoff visible. Live Azure and deferred model-driven Claude evidence are unchanged.

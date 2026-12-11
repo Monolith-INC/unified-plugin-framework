@@ -18,7 +18,7 @@ test('the Codex orientation registration preserves groups and avoids duplication
   await writeFile(hooks,JSON.stringify(existing));
   assert.equal(needsOrientation({host:'claude',workflows:['discovery']}),true);
   assert.equal(needsOrientation({host:'codex',workflows:['discovery']}),true);
-  assert.equal(await installedOrientation(project,'python3','codex'),false);
+  assert.deepEqual(await installedOrientation(project,'python3','codex'),{ok:true,value:false});
   assert.equal((await wireOrientation(project,'python3','codex')).ok,true);
   const bytes=await readFile(hooks,'utf8');
   const parsed=JSON.parse(bytes);
@@ -60,6 +60,7 @@ test('TOML hooks block a competing JSON registry without writing either file', {
   const toml='[[hooks.SessionStart]]\nmatcher = "startup"\n';
   await writeFile(hooks,existing);
   await writeFile(config,toml);
+  assert.equal((await installedOrientation(project,'python3.12','codex')).error.code,'host-configuration-conflict');
   const result=await wireOrientation(project,'python3.12','codex');
   assert.equal(result.ok,false);
   assert.equal(result.error.code,'host-configuration-conflict');
@@ -80,7 +81,7 @@ test('Claude attaches the same playbook renderer without changing unrelated loca
   assert.deepEqual(parsed.permissions,other.permissions);
   assert.deepEqual(parsed.hooks.Stop,other.hooks.Stop);
   assert.match(parsed.hooks.SessionStart[0].hooks[0].command,/codex-orientation\.py/);
-  assert.equal(await installedOrientation(project,'python3','claude'),true);
+  assert.deepEqual(await installedOrientation(project,'python3','claude'),{ok:true,value:true});
   assert.equal((await wireOrientation(project,'python3','claude')).ok,true);
   assert.equal(await readFile(settings,'utf8'),bytes);
 });
