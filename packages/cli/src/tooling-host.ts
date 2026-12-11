@@ -16,6 +16,7 @@ import { command, scaled, sequence } from "./tooling-process.js";
 import { HOSTS, projectSkillFolder, type DiscoveredSkill, type HostContext, type HostEnvironment } from "./host-table.js";
 import type { HostName } from "./host-names.js";
 import { rewriteSkillFrontmatterName } from "./host-specs.js";
+import { projectKnowledgeSkill } from "./tooling-knowledge-command.js";
 import { resolveSourceBundle } from "./bundle-source.js";
 import { directory, readConfinedText, readText, safePath, setupFailure, withSetupStage, writeText } from "./tooling-files.js";
 
@@ -140,19 +141,20 @@ export const selectActiveMatches = (
 };
 
 const KNOWLEDGE_PLUGIN = "monolithic-agent-knowledge-store";
-const skillOverrides = async (source: string, spec: MaterializedSkillSpec, host: HostName) => {
+const skillOverrides = async (source: string, spec: MaterializedSkillSpec) => {
   const read = await readText(join(source, "SKILL.md"));
-  if (!read.ok || read.value === null) return { previous: undefined, current: undefined };
+  if (!read.ok || read.value === null) return { previous: undefined, current: undefined, previousMarkdown: undefined };
   const named = spec.sourceSkill === spec.targetName ? read.value : rewriteSkillFrontmatterName(read.value, spec.targetName);
-  const adapted = spec.plugin === KNOWLEDGE_PLUGIN ? HOSTS[host].renderKnowledgeSkill(named) : named;
+  const adapted = spec.plugin === KNOWLEDGE_PLUGIN ? projectKnowledgeSkill(named) : named;
   return {
     previous: named === read.value ? undefined : new Map([["SKILL.md", named]]),
+    previousMarkdown: named,
     current: adapted === read.value ? undefined : new Map([["SKILL.md", adapted]]),
   };
 };
 const priorSkillMatches = async (source: string, target: string, spec: MaterializedSkillSpec,
   overrides: Awaited<ReturnType<typeof skillOverrides>>, python: string, project: string): Promise<boolean> => {
-  if (spec.plugin !== KNOWLEDGE_PLUGIN || overrides.current?.get("SKILL.md") === overrides.previous?.get("SKILL.md")) return false;
+  if (spec.plugin !== KNOWLEDGE_PLUGIN || overrides.current?.get("SKILL.md") === overrides.previousMarkdown) return false;
   const marker = await readConfinedText(project, join(target, ".upf-source"), python);
   if (!marker.ok || marker.value !== `${spec.plugin}/${spec.sourceSkill}@${pinnedVersion(spec.plugin)}`) return false;
   const preceding = readContentTree(source, overrides.previous);
@@ -186,7 +188,7 @@ export const driftedSkills = async (project: string, input: BootstrapInput, disc
   const specs = dependencyMaterializations(bindings.value);
   const checked = await Promise.all(specs.map(async (spec) => {
     const sourceDir = join(pluginTarget(project, spec.plugin), "source/skills", spec.sourceSkill);
-    const overrides = await skillOverrides(sourceDir, spec, input.host);
+    const overrides = await skillOverrides(sourceDir, spec);
     const drift = skillDrift(discovered, spec.targetName, spec.plugin, true, sourceDir, overrides.current);
     if (drift === undefined || drift.paths.length !== 1) return drift;
     const previous = await priorSkillMatches(sourceDir, dirname(drift.paths[0] ?? ""), spec, overrides, input.python, project);
@@ -375,10 +377,10 @@ const materializeDependencies = async (project: string, input: BootstrapInput, n
   const fallback = bindings.ok ? bindings : pluginBindings(project, input);
   const specs = fallback.ok ? dependencyMaterializations(fallback.value).filter(({ plugin }) => names.includes(plugin)) : [];
   const folder = await projectSkillFolder(project, HOSTS[input.host].bareSkills);
-  return folder.ok ? sequence(specs, (spec) => materializeSkill(project, folder.value, spec, input.host, input.python), "Dependency skills materialized.") : folder;
+  return folder.ok ? sequence(specs, (spec) => materializeSkill(project, folder.value, spec, input.python), "Dependency skills materialized.") : folder;
 };
 
-export const materializeSkill = async (project: string, folder: string, spec: MaterializedSkillSpec, host: HostName, python: string): Promise<Result<string>> => {
+export const materializeSkill = async (project: string, folder: string, spec: MaterializedSkillSpec, python: string): Promise<Result<string>> => {
   const source = join(pluginTarget(project, spec.plugin), "source/skills", spec.sourceSkill);
   const target = join(project, folder, spec.targetName);
   if (!await safePath(project, target)) {
@@ -386,7 +388,7 @@ export const materializeSkill = async (project: string, folder: string, spec: Ma
   }
   const ownerPrefix = `${spec.plugin}/${spec.sourceSkill}@`;
   const expected = `${ownerPrefix}${pinnedVersion(spec.plugin)}`;
-  const overrides = await skillOverrides(source, spec, host);
+  const overrides = await skillOverrides(source, spec);
   const sourceDigest = readContentTree(source, overrides.current);
   if (!sourceDigest.ok) return setupFailure(`Staged source for ${spec.plugin}/${spec.sourceSkill} is unreadable.`);
   const marker = await readText(join(target, ".upf-source"));
@@ -397,8 +399,7 @@ export const materializeSkill = async (project: string, folder: string, spec: Ma
     const rendered = overrides.current?.get("SKILL.md");
     const targetFile = join(target, "SKILL.md");
     const old = await readConfinedText(project, targetFile, python);
-    const sourceMarkdown = await readText(join(source, "SKILL.md"));
-    const known = overrides.previous?.get("SKILL.md") ?? (sourceMarkdown.ok ? sourceMarkdown.value : null);
+    const known = overrides.previousMarkdown;
     return rendered !== undefined && old.ok && old.value !== null && old.value === known
       && await priorSkillMatches(source, target, spec, overrides, python, project)
       ? writeText(project, targetFile, rendered, old.value, python, true).then(saved => saved.ok ? ok(target) : saved)

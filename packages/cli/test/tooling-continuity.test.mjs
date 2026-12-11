@@ -119,3 +119,29 @@ test("a missing safe journal path is ready, while a file or escaping path is rej
   assert.equal(await continuityJournalReady(project, "python3"), false);
   assert.equal(await readFile(join(project, "file"), "utf8"), "preserve");
 });
+
+test("Claude uses its adapter's local hook registry and keeps unrelated hook groups and permissions",
+  { skip: process.platform === "win32" }, async (t) => {
+    const { wireAutomaticContinuity, installedAutomaticContinuity } = await import("../dist/tooling-continuity.js");
+    const { rm } = await import("node:fs/promises");
+    const project = await mkdtemp(join(tmpdir(), "upf-claude-continuity-"));
+    t.after(() => rm(project, { recursive: true, force: true }));
+    const path = join(project, ".claude", "settings.local.json");
+    await mkdir(join(project, ".claude"));
+    const permissions = { deny: ["Bash(example)"] };
+    await writeFile(path, JSON.stringify({ ...unrelated, permissions }));
+    assert.equal((await wireAutomaticContinuity(project, "python3", "claude")).value, path);
+    const bytes = await readFile(path, "utf8");
+    const config = JSON.parse(bytes);
+    assert.deepEqual(config.permissions, permissions);
+    assert.deepEqual(config.hooks.PreToolUse, unrelated.hooks.PreToolUse);
+    for (const event of ["SessionStart", "Stop"]) {
+      const commands = config.hooks[event].flatMap(({ hooks }) => hooks.map(({ command }) => command));
+      assert.equal(commands.filter((command) => /codex-continuity\.py.* 'claude'$/.test(command)).length, 1);
+      assert.deepEqual(config.hooks[event][0], unrelated.hooks[event][0]);
+    }
+    assert.equal(await installedAutomaticContinuity(project, "python3", "claude"), true);
+    await wireAutomaticContinuity(project, "python3", "claude");
+    assert.equal(await readFile(path, "utf8"), bytes);
+    await assert.rejects(readFile(join(project, ".codex", "hooks.json")));
+  });

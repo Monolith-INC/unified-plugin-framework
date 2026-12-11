@@ -2,6 +2,7 @@ import { chmod, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { sha256 } from "@agent-plugins/compiler";
 import { nodeProjectFiles, nodeProjectIO, parseSettings, flatMap, object, ok, fail, type Result } from "@agent-plugins/project";
+import { mergeHookGroups } from "./tooling-hook-registry.js";
 import type { BootstrapInput } from "./tooling-input.js";
 import { command, scaled, sequence } from "./tooling-process.js";
 import { backupOwnedText, directory, readText, safePath, setupFailure, writeText } from "./tooling-files.js";
@@ -159,7 +160,7 @@ export const configureKnowledge = async (project: string, input: BootstrapInput)
       );
 };
 
-const maksPath = (project: string): string => join(project, KNOWLEDGE_LAUNCHER);
+export const maksPath = (project: string): string => join(project, KNOWLEDGE_LAUNCHER);
 const maksContent = (project: string, python: string): string =>
   `#!/usr/bin/env node\nimport { runMaks } from ${JSON.stringify(new URL("./tooling-maks.js", import.meta.url).href)};\nprocess.exitCode = runMaks(${JSON.stringify(python)}, ${JSON.stringify(knowledgeQueryScript(project))}, process.argv.slice(2));\n`; // fp-allow: no-field-write, no-ambient-effect -- generated external CLI launcher boundary
 
@@ -193,49 +194,40 @@ const hasMaksMarker = (command: unknown): boolean =>
 const isMaksHookEntry = (entry: unknown): boolean => {
   if (!object(entry)) return false;
   if (hasMaksMarker(entry.command)) return true;
-  return Array.isArray(entry.hooks) && entry.hooks.some((hook: unknown) => object(hook) && hasMaksMarker(hook.command));
+  return Array.isArray(entry.hooks) && entry.hooks.length === 1
+    && entry.hooks.some((hook: unknown) => object(hook) && hasMaksMarker(hook.command));
 };
 
-const maksHookSpecs = (maksCmd: string, includeStop: boolean): Readonly<Record<string, Readonly<Record<string, unknown>>>> => ({
+const maksHookSpecs = (maksCmd: string): Readonly<Record<string, Readonly<Record<string, unknown>>>> => ({
   SessionStart: { matcher: "", hooks: [{ type: "command", command: `${JSON.stringify(maksCmd)} orient` }] },
   UserPromptSubmit: { matcher: "", hooks: [{ type: "command", command: `${JSON.stringify(maksCmd)} inject` }] },
   PreToolUse: { matcher: "Read|Edit|Write|MultiEdit|apply_patch|Bash|Grep|Glob", hooks: [{ type: "command", command: `${JSON.stringify(maksCmd)} gate` }] },
-  ...(includeStop ? { Stop: { matcher: "", hooks: [{ type: "command", command: `${JSON.stringify(maksCmd)} session-end` }] } } : {}),
+  Stop: { matcher: "", hooks: [{ type: "command", command: `${JSON.stringify(maksCmd)} session-end` }] },
 });
 
 /** Purely merge MAKS lifecycle hooks into host hooks/settings JSON while preserving unrelated hooks and settings. */
-export const mergeMaksHooks = (existing: unknown, maksCmd: string, includeStop: boolean): Readonly<Record<string, unknown>> => {
-  const base = object(existing) ? existing : {};
-  const existingHooks = object(base.hooks) ? base.hooks : {};
-  const specs = maksHookSpecs(maksCmd, includeStop);
-  const mergedEvents = Object.fromEntries(Object.entries(specs).map(([event, spec]) => {
-    const current = Array.isArray(existingHooks[event]) ? existingHooks[event].filter((entry: unknown) => !isMaksHookEntry(entry)) : [];
-    return [event, [...current, spec]];
-  }));
-  return { ...base, hooks: { ...existingHooks, ...mergedEvents } };
-};
+export const mergeMaksHooks = (existing: unknown, maksCmd: string): Result<Readonly<Record<string, unknown>>> =>
+  mergeHookGroups(existing, Object.entries(maksHookSpecs(maksCmd)).map(([event, desired]) =>
+    ({ event, desired, owns: isMaksHookEntry })));
 
-/** Pure check that every expected MAKS lifecycle hook event is wired. */
-export const hasMaksHooks = (existing: unknown, includeStop: boolean): boolean => {
+/** Pure check that every expected MAKS lifecycle hook event has one recognized entry. */
+export const hasMaksHooks = (existing: unknown): boolean => {
   if (!object(existing) || !object(existing.hooks)) return false;
   const hooks = existing.hooks;
-  const events = includeStop ? ["SessionStart", "UserPromptSubmit", "PreToolUse", "Stop"] : ["SessionStart", "UserPromptSubmit", "PreToolUse"];
-  return events.every((event) => Array.isArray(hooks[event]) && hooks[event].some(isMaksHookEntry));
+  return ["SessionStart", "UserPromptSubmit", "PreToolUse", "Stop"].every((event) =>
+    Array.isArray(hooks[event]) && hooks[event].filter(isMaksHookEntry).length === 1);
 };
-
-const maksHooksTarget = (project: string, host: HostName): { readonly path: string; readonly includeStop: boolean } =>
-  ({ path: join(project, ...HOSTS[host].knowledgeHooks), includeStop: true });
 
 /** Whether the selected host's config file has MAKS hooks wired. */
 export const installedMaksHooks = async (project: string, host: HostName): Promise<boolean> => {
-  const { path, includeStop } = maksHooksTarget(project, host);
+  const path = join(project, HOSTS[host].hooksFile);
   const raw = await nodeProjectFiles.read(path)();
-  return raw.ok && hasMaksHooks(raw.value, includeStop);
+  return raw.ok && hasMaksHooks(raw.value);
 };
 
 /** Wire MAKS lifecycle hooks into `.codex/hooks.json` (Codex) or `.claude/settings.local.json` (Claude Code). */
 export const wireMaksHooks = async (project: string, host: HostName): Promise<Result<string>> => {
-  const { path, includeStop } = maksHooksTarget(project, host);
+  const path = join(project, HOSTS[host].hooksFile);
   if (!await safePath(project, path)) {
     return fail("symlink-escape", "The host hooks file escapes the project or follows a symbolic link.",
       "Preserve the linked path and choose an unlinked location inside the project.");
@@ -244,8 +236,8 @@ export const wireMaksHooks = async (project: string, host: HostName): Promise<Re
   if (!dir.ok) return dir;
   const raw = await nodeProjectFiles.read(path)();
   if (!raw.ok) return raw;
-  const next = mergeMaksHooks(raw.value, maksPath(project), includeStop);
-  return nodeProjectFiles.write(path, next, raw.value)().then((saved) => saved.ok ? ok(path) : saved);
+  const next = mergeMaksHooks(raw.value, maksPath(project));
+  return next.ok ? nodeProjectFiles.write(path, next.value, raw.value)().then((saved) => saved.ok ? ok(path) : saved) : next;
 };
 
 export const configureReview = async (project: string, input: BootstrapInput): Promise<Result<string>> => {

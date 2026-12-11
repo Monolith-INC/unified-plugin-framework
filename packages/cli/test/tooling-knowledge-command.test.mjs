@@ -25,11 +25,11 @@ test('both hosts materialize working commands and leave the upstream source unto
   const {project,source}=await fixture(t);
   for(const host of ['codex','claude']){
     const {bareSkills}=HOSTS[host];
-    assert.equal((await materializeSkill(project,bareSkills,spec,host,'python3.12')).ok,true);
+    assert.equal((await materializeSkill(project,bareSkills,spec,'python3.12')).ok,true);
     const active=join(project,bareSkills,skill,'SKILL.md');
     const first=await readFile(active,'utf8');
     assert.equal(first,raw.replace('python3.12 <plugin-root>/scripts/query.py',KNOWLEDGE_COMMAND));
-    assert.equal((await materializeSkill(project,bareSkills,spec,host,'python3.12')).ok,true);
+    assert.equal((await materializeSkill(project,bareSkills,spec,'python3.12')).ok,true);
     assert.equal(await readFile(active,'utf8'),first);
   }
   assert.equal(await readFile(join(source,'SKILL.md'),'utf8'),raw);
@@ -42,11 +42,11 @@ test('an unchanged previous projection upgrades in place; an edited skill is pre
   await mkdir(target,{recursive:true});
   await writeFile(join(target,'.upf-source'),`${plugin}/${skill}@0.4.1`);
   await writeFile(join(target,'SKILL.md'),raw);
-  assert.equal((await materializeSkill(project,folder,spec,'codex','python3.12')).ok,true);
+  assert.equal((await materializeSkill(project,folder,spec,'python3.12')).ok,true);
   assert.match(await readFile(join(target,'SKILL.md'),'utf8'),/node \.upf-tools\/bin\/maks/);
   const edited=raw+'\nAuthor note.\n';
   await writeFile(join(target,'SKILL.md'),edited);
-  assert.equal((await materializeSkill(project,folder,spec,'codex','python3.12')).error.code,'modified-file');
+  assert.equal((await materializeSkill(project,folder,spec,'python3.12')).error.code,'modified-file');
   assert.equal(await readFile(join(target,'SKILL.md'),'utf8'),edited);
 });
 

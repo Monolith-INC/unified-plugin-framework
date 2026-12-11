@@ -325,8 +325,8 @@ test('wireMaks and wireMaksHooks create the maks launcher and wire host hooks wh
   assert.equal(codex.hooks.SessionStart.length,1);
   assert.match(codex.hooks.PreToolUse[0].matcher,/apply_patch/);
   assert.equal(codex.hooks.Stop.length,1);
-  const winMerged=mergeMaksHooks(null,'C:\\Users\\demo\\project\\.upf-tools\\bin\\maks',true);
-  assert.equal(hasMaksHooks(winMerged,true),true,'Windows double-escaped maks paths must be recognized');
+  const winMerged=mergeMaksHooks(null,'C:\\Users\\demo\\project\\.upf-tools\\bin\\maks');
+  assert.equal(hasMaksHooks(winMerged.value),true,'Windows double-escaped maks paths must be recognized');
 });
 
 test('bmadRuntimeReady requires _bmad scripts and config when staged bmad-method ships setup.py', async()=>{

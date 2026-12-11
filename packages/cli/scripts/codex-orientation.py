@@ -35,8 +35,11 @@ def pending_setup(project: Path, cli: Path) -> str:
     if not labels:
         return ""
     return ("Verified setup still pending: " + "; ".join(labels) + ". "
-            "Before handling the first relevant request, use project-bootstrap to finish already-authorized steps. "
-            "Keep the original request, ask only for a real blocker, and resume it after readiness is verified.")
+            "For the first request about this project, invoke the installed project-bootstrap skill before answering "
+            "or starting work. This includes read-only questions about the project: finding the answer in a README "
+            "does not complete setup. Finish only the verified, already-authorized steps. "
+            "Keep the original request and resume it after verifying readiness. If a permission or prerequisite "
+            "is missing, report that blocker and preserve the request; do not bypass it.")
 
 
 def orientation(payload: dict, project: Path, playbook: Path) -> dict:

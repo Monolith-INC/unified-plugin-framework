@@ -1,17 +1,17 @@
 import { chmod } from "node:fs/promises";
 import { join } from "node:path";
 import { configure, fail, nodeProjectFiles, nodeProjectIO, object, ok, operate, parseSettings, probeProjectRead, setup, type Result, type ToolingIO, type ToolingObservation, type ToolingStep } from "@agent-plugins/project";
-import type { HostEnvironment } from "./host-table.js";
+import { HOSTS, type HostEnvironment } from "./host-table.js";
 import { requireHost, type BootstrapInput } from "./tooling-input.js";
 import { command, scaled } from "./tooling-process.js";
 import { readText, setupFailure } from "./tooling-files.js";
 import { DISCOVERY_MARKER } from "./tooling-recovery.js";
 import { configureNativeCodex, nativeCodexReady, needsNativeCodex } from "./tooling-native-codex.js";
-import { checkCodexHookRegistry, installedOrientation, needsOrientation, wireOrientation } from "./tooling-orientation.js";
+import { installedOrientation, needsOrientation, wireOrientation } from "./tooling-orientation.js";
 import { configureBacklogArtifacts, inspectBacklogArtifacts } from "./tooling-backlog.js";
 import { continuityJournalReady, installedAutomaticContinuity, needsAutomaticContinuity, wireAutomaticContinuity } from "./tooling-continuity.js";
 import { bmadRuntimeReady, discoverHost, driftedSkills, FRAMEWORK_PLUGINS, frameworkSkills, frameworkSkillsMatch, expectedDependencySkills, hostRegistered, installHostPlugins, pendingSources, pluginBindings, pluginNames, pluginTarget, registerHost, resolvedInput, stageDependencies, stagedBindings, toolsRoot } from "./tooling-host.js";
-import { configureKnowledge, configureReview, hasStagedMaks, installKnowledge, installSkills, installedCli, installedMaks, installedMaksHooks, installedSkills, reviewBindingsValid, wireCli, wireMaks, wireMaksHooks } from "./tooling-runtime.js";
+import { maksPath, configureKnowledge, configureReview, hasStagedMaks, installKnowledge, installSkills, installedCli, installedMaks, installedMaksHooks, installedSkills, reviewBindingsValid, wireCli, wireMaks, wireMaksHooks } from "./tooling-runtime.js";
 
 const ready = (evidence: string): Result<ToolingObservation> => ok({ status: "ready", evidence });
 const missing = (recovery: string): Result<ToolingObservation> => ok({ status: "missing", recovery });
@@ -71,8 +71,8 @@ const configureStep = (project: string, input: BootstrapInput, resolved: Bootstr
     case "knowledge-content": return inputNeeded("knowledge-discovery-needed", "Project knowledge has not been populated.", "Run the installed discover-project-knowledge skill on the accepted root, preserving authored decisions and citing source evidence; then rerun bootstrap.");
     case "knowledge-server": return registerHost(project, input, environment).then(async (registered) => {
       if (!registered.ok) return registered;
-      const registry=input.host==="codex" && (needsOrientation(input)||needsAutomaticContinuity(input))
-        ? await checkCodexHookRegistry(project,input.python) : registered;
+      const registry=needsOrientation(input) || needsAutomaticContinuity(input) || input.workflows.includes("knowledge")
+        ? await HOSTS[input.host].checkHookRegistry(project,input.python) : registered;
       if (!registry.ok) return registry;
       const knowledge = input.workflows.includes("knowledge") && await hasStagedMaks(project)
         ? await configureMaks(project, input) : registered;
@@ -132,7 +132,7 @@ const configureMaks = async (project: string, input: BootstrapInput): Promise<Re
 };
 
 const inspectServer = async (project: string, input: BootstrapInput, environment: HostEnvironment): Promise<Result<ToolingObservation>> => {
-  const registry=input.host==="codex" && (needsOrientation(input)||needsAutomaticContinuity(input)) ? await checkCodexHookRegistry(project,input.python) : ok(true);
+  const registry=needsOrientation(input) || needsAutomaticContinuity(input) || input.workflows.includes("knowledge") ? await HOSTS[input.host].checkHookRegistry(project,input.python) : ok(true);
   if (!registry.ok) return registry;
   const registered = await hostRegistered(project, input, environment);
   if (!registered.ok) return missing("Reconcile the host specification receipt (.agent-plugins/host-specs.json); preserve unrelated entries.");
@@ -141,7 +141,7 @@ const inspectServer = async (project: string, input: BootstrapInput, environment
   if (needsMaks) {
     const [launcher, hooks] = await Promise.all([installedMaks(project, input.python), installedMaksHooks(project, input.host)]);
     if (!launcher || !hooks) return missing("Wire the .upf-tools/bin/maks launcher and project knowledge host hooks.");
-    const catalog=await command(process.execPath,[join(toolsRoot(project),"bin/maks"),"catalog","--project",project],
+    const catalog=await command(process.execPath,[maksPath(project),"catalog","--project",project],
       project,scaled(10_000,environment.patience));
     if (!catalog.ok) return fail("host-activation-needed","The installed knowledge launcher could not read the configured store.",
       "Reconcile the accepted knowledge locator and rerun the installed read-only catalog check.");

@@ -2,13 +2,13 @@ import { execFile } from "node:child_process";
 import { readlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { codexDiscoveryRegistration } from "@agent-plugins/adapter-codex";
-import { fail, nodeProjectFiles, ok, type Result } from "@agent-plugins/project";
+import { fail, nodeProjectFiles, object, ok, type Result } from "@agent-plugins/project";
 import type { HostName } from "./host-names.js";
 import { hasValidSkillFrontmatter, HOST_SPECS, HOST_SPECS_FILE, hostSpecMatches, mergeHostSpecReceipt, type HostSpecContract } from "./host-specs.js";
 import { skillNames } from "./plugin-reader.js";
-import { directory, readConfinedText, readText, safePath, writeText } from "./tooling-files.js";
+import { directory, readConfinedText, readText, readToml, safePath, setupFailure, writeText } from "./tooling-files.js";
 import type { HostCli } from "./tooling-host-cli.js";
-import { projectKnowledgeSkill } from "./tooling-knowledge-command.js";
+import { setupClaudeServers } from "./tooling-claude-mcp.js";
 
 export interface DiscoveredSkill {
   readonly name: string;
@@ -52,8 +52,10 @@ export interface HostTooling {
   readonly manifest: string;
   /** Project folder the host reads project-local skills from. */
   readonly bareSkills: string;
-  readonly knowledgeHooks: readonly string[];
-  readonly renderKnowledgeSkill: (markdown: string) => string;
+  readonly hooksFile: string;
+  readonly continuityArgs: readonly string[];
+  readonly checkHookRegistry: (project: string, python: string) => Promise<Result<true>>;
+  readonly registerProjectServers: typeof setupCodexServers;
   /** Pinned host specification contract recorded in `.agent-plugins/host-specs.json`. */
   readonly spec: HostSpecContract;
   readonly catalog: (context: HostContext, plugins: readonly HostPlugin[]) => Promise<Result<string>>;
@@ -239,14 +241,28 @@ export const setupCodexServers = async (project:string, python:string, servers:r
   return saved.ok ? ok(true) : saved;
 };
 
+/** Avoid installing competing hook registries or changing existing host trust. */
+const checkCodexHookRegistry = async(project:string,python:string):Promise<Result<true>>=>{
+  const path=join(project, CODEX_CONFIG_FILE);
+  if (!await safePath(project,path)) return setupFailure("The Codex configuration path is unsafe.");
+  const config=await readToml(python,path,project);
+  if (!config.ok) return config;
+  const hooks=object(config.value) ? config.value.hooks : undefined;
+  return hooks===undefined || object(hooks) && Object.keys(hooks).length===0 ? ok(true)
+    : fail("host-configuration-conflict","Codex project TOML already declares hooks; UPF will not create a competing .codex/hooks.json registry.",
+      "Reconcile the project hook declarations in .codex/config.toml and .codex/hooks.json, preserving unrelated hooks and reviewing normal host trust.");
+};
+
 const CODEX = Object.freeze<HostTooling>({
   label: "Codex",
   changes: "Codex project skills (.agents/skills), config (.codex/config.toml), hooks (.codex/hooks.json), and host spec receipt (.agent-plugins/host-specs.json)",
   frameworkDir: "plugins",
   manifest: ".codex-plugin/plugin.json",
   bareSkills: HOST_SPECS.codex.skillsDir,
-  knowledgeHooks: [".codex", "hooks.json"],
-  renderKnowledgeSkill: projectKnowledgeSkill,
+  hooksFile: ".codex/hooks.json",
+  continuityArgs: [],
+  checkHookRegistry: checkCodexHookRegistry,
+  registerProjectServers: setupCodexServers,
   spec: HOST_SPECS.codex,
   catalog: (_context, _plugins) => Promise.resolve(ok(HOST_SPECS_FILE)),
   register: (context) => registerSpec(context, "codex").then((saved) => saved.ok && context.codexQuestions === true ? ensureCodexConfig(context).then((cfg) => cfg.ok ? saved : cfg) : saved),
@@ -266,8 +282,10 @@ const CLAUDE = Object.freeze<HostTooling>({
   frameworkDir: "hosts/claude",
   manifest: ".claude-plugin/plugin.json",
   bareSkills: HOST_SPECS.claude.skillsDir,
-  knowledgeHooks: [".claude", "settings.local.json"],
-  renderKnowledgeSkill: projectKnowledgeSkill,
+  hooksFile: ".claude/settings.local.json",
+  continuityArgs: ["claude"],
+  checkHookRegistry: async () => ok<true>(true),
+  registerProjectServers: setupClaudeServers,
   spec: HOST_SPECS.claude,
   catalog: (_context, _plugins) => Promise.resolve(ok(HOST_SPECS_FILE)),
   register: (context) => registerSpec(context, "claude"),

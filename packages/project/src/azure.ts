@@ -48,16 +48,16 @@ export const azureProbe = (settings:TrackerSettings, port:ReadPort):Task<string>
   const ref=settings.values.probeId;
   if (!text(ref)) return Promise.resolve(fail("tracker-attention","Azure Boards needs an existing item ID for setup verification.",
     "Provide probeId in the accepted Azure Boards settings, then resume setup."));
-  return read(settings,ref,port)().then(result=>flatMap(result,value=>flatMap(rawItem(settings,ref,value),()=>
+  return read(settings,ref,port)().then(result=>flatMap(result,value=>flatMap(reply(settings,ref,value),()=>
     ok("Azure Boards returned the exact work item in the confirmed project without a write."))));
 };
 
 /** Fixed Azure DevOps endpoint, no redirects, and no credential or provider body in error messages. */
-export const azureHttpsRead = (token: string): ReadPort => url => async () => {
+export const azureHttpsRead = (token: string, request: typeof fetch = fetch): ReadPort => url => async () => {
   if (!token) return failed("authentication-needed","Set AZURE_DEVOPS_PAT with read access in the connector environment.");
   if (url.origin !== "https://dev.azure.com") return failed("invalid-request","The Azure Boards URL is outside the permitted provider.");
   try {
-    const response=await fetch(url,{ method:"GET",redirect:"error",signal:AbortSignal.timeout(10000),
+    const response=await request(url,{ method:"GET",redirect:"error",signal:AbortSignal.timeout(10000),
       headers:{Accept:"application/json",Authorization:`Basic ${Buffer.from(`:${token}`).toString("base64")}`} });
     if (response.status===401 || response.status===403) return failed("authentication-needed","Azure Boards rejected the read credential or scope.");
     if (response.status===404) return failed("not-found","Azure Boards did not find that item in the configured project.");

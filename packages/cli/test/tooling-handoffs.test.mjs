@@ -150,7 +150,11 @@ test('startup advertises only verified pending required work and never claims it
     input:JSON.stringify({cwd:project,source:'startup',hook_event_name})}).stdout)
     .hookSpecificOutput?.additionalContext ?? '';
   assert.match(launch(),/Verified setup still pending: populate the project knowledge store/);
-  assert.match(launch("UserPromptSubmit"),/Verified setup still pending/);
+  const firstRequest=launch("UserPromptSubmit");
+  assert.match(firstRequest,/Verified setup still pending/);
+  assert.match(firstRequest,/invoke the installed project-bootstrap skill before answering/);
+  assert.match(firstRequest,/includes read-only questions about the project/);
+  assert.match(firstRequest,/only the verified, already-authorized steps/);
   assert.equal(await readFile(pending,'utf8'),initial);
   const claimed=await manageHandoffs(project,receipts,claim,missing);
   assert.equal(claimed.value.status,'claimed');

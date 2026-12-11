@@ -6,8 +6,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { fileURLToPath } from "node:url";
 import { sha256 } from "@agent-plugins/compiler";
 import { fail, flatMap, KINDS, nodeProjectIO, object, ok, parseJson, parseSettings, STATES, type Result } from "@agent-plugins/project";
-import { setupCodexServers, type CodexServer } from "./host-table.js";
-import { setupClaudeServers } from "./tooling-claude-mcp.js";
+import { HOSTS, type CodexServer } from "./host-table.js";
 import { NATIVE_CODEX_RELEASE } from "./native-codex-pin.js";
 import { directory, readConfinedText, safePath, withSetupStage, writeText } from "./tooling-files.js";
 import type { BootstrapInput } from "./tooling-input.js";
@@ -26,7 +25,7 @@ const gated = (message:string):Result<never>=>fail("host-configuration-conflict"
 const unavailable = ():Result<never>=>fail("distribution-incomplete","The verified Codex Workflows release asset is unavailable.",
   "Use a full UPF distribution containing the pinned native release.");
 const pairs = (values: readonly string[])=>Object.fromEntries(values.map((value)=>[value,value]));
-export const needsNativeCodex = (input:BootstrapInput):boolean => (input.host==="codex" || input.host==="claude") && process.platform==="linux"
+export const needsNativeCodex = (input:BootstrapInput):boolean => process.platform==="linux"
   && input.workflows.includes("project-tracking") && input.workflows.includes("implementation");
 
 const configuration = (project:string)=>({
@@ -158,8 +157,7 @@ const adopt = async(project:string,selected:string,host:BootstrapInput["host"],a
   if (!interpreter.ok || !interpreter.value) return interpreter;
   const connected=await binding(project,python,apply);
   if (!connected.ok || !connected.value) return connected;
-  const register=host==="claude" ? setupClaudeServers : setupCodexServers;
-  const wired=await register(project,python,servers(project,python),apply);
+  const wired=await HOSTS[host].registerProjectServers(project,python,servers(project,python),apply);
   if (!wired.ok || !wired.value) return wired;
   const probe=await command(python,[...gatewayArgs(project),"--probe"],project,15_000);
   return probe.ok && probe.value.trim()==="UPF scoped read verified" ? ok(true)
