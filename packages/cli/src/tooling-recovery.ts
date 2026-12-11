@@ -14,8 +14,20 @@ export const EXIT_CODES: Readonly<Record<RecoveryClass, ExitCode>> = Object.free
 });
 
 /** Tasks the first agent session may run; a closed set, so a hand-off file can never carry free text. */
-export const TASK_KINDS = Object.freeze(["knowledge-discovery", "review-setup", "continuity-setup", "host-sign-in", "reconciliation-offer"] as const);
-export type TaskKind = (typeof TASK_KINDS)[number];
+const TASK_GUIDANCE = Object.freeze({
+  "knowledge-discovery": "populate the project knowledge store",
+  "review-setup": "configure review providers",
+  "continuity-setup": "configure the Continuity journal",
+  "host-sign-in": "complete host sign-in",
+  "reconciliation-offer": null,
+});
+export type TaskKind = keyof typeof TASK_GUIDANCE;
+export const TASK_KINDS = Object.freeze(Object.keys(TASK_GUIDANCE) as TaskKind[]);
+export const requiredSetupLabels = (tasks: readonly TaskKind[]): readonly string[] =>
+  TASK_KINDS.flatMap((kind) => {
+    const label = TASK_GUIDANCE[kind];
+    return label !== null && tasks.includes(kind) ? [label] : [];
+  });
 
 export type RecoveryAction =
   | { readonly kind: "retry" }

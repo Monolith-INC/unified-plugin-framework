@@ -129,6 +129,14 @@ def claude_event_id(payload: dict, chat: str) -> str | None:
     return None
 
 
+def codex_event_id(payload: dict, _chat: str) -> str | None:
+    turn = payload.get("turn_id")
+    return f"codex:stop:{turn}" if isinstance(turn, str) and turn.strip() else None
+
+
+STOP_EVENT_ID = {"codex": codex_event_id, "claude": claude_event_id}
+
+
 def handle(payload: dict, host: str) -> dict:
     event = payload.get("hook_event_name")
     chat = payload.get("session_id")
@@ -142,11 +150,7 @@ def handle(payload: dict, host: str) -> dict:
     ):
         return {}
 
-    turn = payload.get("turn_id")
-    event_id = (
-        claude_event_id(payload, chat) if host == "claude" else
-        f"codex:stop:{turn}" if isinstance(turn, str) and turn.strip() else None
-    ) if event == "Stop" and payload.get("last_assistant_message") else None
+    event_id = STOP_EVENT_ID[host](payload, chat) if event == "Stop" and payload.get("last_assistant_message") else None
     if event == "Stop" and event_id is None:
         return {}
 

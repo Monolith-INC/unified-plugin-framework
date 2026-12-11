@@ -7,14 +7,6 @@ import subprocess
 import sys
 
 
-REQUIRED_HANDOFFS = {
-    "knowledge-discovery": "populate the project knowledge store",
-    "review-setup": "configure review providers",
-    "continuity-setup": "configure the Continuity journal",
-    "host-sign-in": "complete host sign-in",
-}
-
-
 def pending_setup(project: Path, cli: Path) -> str:
     """Ask the shipped read-only handoff command, never read untrusted task contents here."""
     if not (project / ".upf-tools/pending-tasks.json").is_file():
@@ -28,8 +20,9 @@ def pending_setup(project: Path, cli: Path) -> str:
         value = reply.get("value", {})
         if result.returncode or reply.get("ok") is not True or value.get("status") != "pending":
             return "UPF could not verify the pending setup record. Use project-bootstrap to check it before making setup changes."
-        kinds = value.get("tasks", [])
-        labels = [REQUIRED_HANDOFFS[kind] for kind in REQUIRED_HANDOFFS if kind in kinds]
+        labels = value.get("requiredSetup")
+        if not isinstance(labels, list) or not all(isinstance(label, str) for label in labels):
+            raise ValueError("invalid required setup labels")
     except (OSError, TypeError, ValueError, AttributeError, subprocess.TimeoutExpired):
         return "UPF could not check pending setup. If setup was incomplete, use project-bootstrap; do not infer readiness."
     if not labels:

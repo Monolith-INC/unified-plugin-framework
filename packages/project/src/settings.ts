@@ -1,3 +1,4 @@
+import { validAzureOrganization, validAzureProject } from "./azure-scope.js";
 import { fail, flatMap, object, objectPatches, ok, text, type JsonObject, type Result } from "./model.js";
 
 export const SETTINGS_FILE = ".unified-plugin-framework.json";
@@ -21,7 +22,7 @@ export interface Settings extends JsonObject {
 }
 
 const LINEAR = Object.freeze({ label: "Linear", required: ["team", "project"], instruction: "Resolve the selected team and project through the connector and save their UUIDs; ask the user to select names, not type identifiers.", connection: { url: "https://mcp.linear.app/mcp", tokenEnv: "LINEAR_API_KEY" } });
-export const TRACKERS = Object.freeze({ local: { label: "Local files", required: [] }, linear: LINEAR, azure_devops: {label:"Azure DevOps Boards", required:["organization","project","probeId"]} });
+export const TRACKERS = Object.freeze({ local: { label: "Local files", required: [] }, linear: LINEAR, azure_devops: {label:"Azure DevOps Boards", required:["organization","project"]} });
 
 const languageValid = (value: unknown): value is string => text(value) && /^[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*$/.test(value);
 const strings = (value: unknown): value is Readonly<Record<string, string>> => object(value) && Object.values(value).every((entry) => typeof entry === "string");
@@ -41,6 +42,9 @@ const tracker = (value: unknown): Result<TrackerSettings> => {
   }
 };
 
+/** A read-verification item belongs to the installer plan, not saved tracker settings. */
+const withoutProbe = ({ probeId: _previous, ...scope }: Readonly<Record<string, string>>) => scope;
+
 const trackerObject = (value: JsonObject): Result<TrackerSettings> => {
   const values = strings(value.values) ? value.values : {};
   switch (value.adapter) {
@@ -49,12 +53,10 @@ const trackerObject = (value: JsonObject): Result<TrackerSettings> => {
       && (value.connection === undefined || connectionValid(value.connection))
       ? ok({ ...value, adapter: "linear", values, connection: value.connection ?? LINEAR.connection } as TrackerSettings)
       : fail("setup-needed", "The selected tracker needs its team/project identifiers and a valid connection.", "Run project-bootstrap; resolve the user's selected team and project through the connector and save their UUIDs.");
-    case "azure_devops": return /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/u.test(values.organization ?? "")
-      && typeof values.project === "string" && /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,63}$/u.test(values.project)
-      && /^[1-9][0-9]{0,9}$/u.test(values.probeId ?? "")
-      ? ok({ adapter: "azure_devops", values })
-      : fail("setup-needed", "Azure Boards needs an organization, project name and existing numeric work-item ID.",
-        "Keep the existing tracker; complete the accepted Azure Boards read scope and retry.");
+    case "azure_devops": return validAzureOrganization(values.organization) && validAzureProject(values.project)
+      ? ok({ adapter: "azure_devops", values: withoutProbe(values) })
+      : fail("setup-needed", "Azure Boards needs an organization and project name.",
+        "Keep the existing tracker; complete the accepted Azure Boards scope and retry.");
     default: return fail("setup-needed", "The selected tracker adapter is unavailable.", "Run project-bootstrap and choose an available adapter.");
   }
 };

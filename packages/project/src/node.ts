@@ -1,3 +1,4 @@
+import { legacyAzureProbe } from "./azure-scope.js";
 import { azureHttpsRead, azureProbe, azureWorkItem } from "./azure.js";
 import { createHash, randomUUID } from "node:crypto";
 import { open, readFile, rename, unlink, mkdir, lstat } from "node:fs/promises";
@@ -199,17 +200,20 @@ export const probeLinearWithConnector = (client: Client, settings: TrackerSettin
     flatMap(raw, (value) => object(value) && Array.isArray(value.issues) ? ok("Selected tracker completed a scoped read without creating a test item.")
       : fail("invalid-reply", "The tracker returned no readable listing.", "Restore the configured connector and retry verification.")));
 };
-/** Adapter verification has its own outcome; normal work-item reads retain their strict domain decoding. */
+const probeTracker = (project: string, settings: TrackerSettings, legacyProbe: unknown): Task<string> => {
+  switch (settings.adapter) {
+    case "azure_devops": return azureProbe(settings, legacyProbe, azurePort());
+    case "linear": return withLinearConnector(settings, (client) => probeLinearWithConnector(client, settings));
+    case "local": return () => nodeProjectIO(project).local({ operation: "search_work_items", query: "" })().then((result) =>
+      flatMap(result, () => ok("Selected adapter completed a read in the configured project without creating a test item.")));
+  }
+};
+
+/** Adapter verification shares the runtime's decoding and read-only connector. */
 export const probeProjectRead = (project: string): Task<string> => () => nodeProjectIO(project).readSettings()
-  .then((raw) => flatMap(raw, parseSettings)).then((settings) => {
-    switch (settings.ok) {
-      case false: return settings;
-      case true: return settings.value.tracker.adapter === "azure_devops"
-        ? azureProbe(settings.value.tracker, azurePort())()
-        : settings.value.tracker.adapter === "linear" ? withLinearConnector(settings.value.tracker, (client) => probeLinearWithConnector(client, settings.value.tracker))()
-        : nodeProjectIO(project).local({ operation: "search_work_items", query: "" })().then((result) =>
-          flatMap(result, () => ok("Selected adapter completed a read in the configured project without creating a test item.")));
-    }
+  .then((raw) => {
+    const settings = flatMap(raw, parseSettings);
+    return settings.ok ? probeTracker(project, settings.value.tracker, raw.ok ? legacyAzureProbe(raw.value) : undefined)() : settings;
   });
 
 /** The production connector path is also usable by an embedded host with an existing MCP client. */
@@ -225,9 +229,14 @@ export const requestWithConnector = (client: Client, settings: TrackerSettings, 
     });
   }
 };
-const remoteRequest = (settings: TrackerSettings, request: Request): Task<TrackerReply> =>
-  settings.adapter === "azure_devops" ? azureWorkItem(settings, request, azurePort())
-    : withLinearConnector(settings, (client) => requestWithConnector(client, settings, request));
+const remoteRequest = (settings: TrackerSettings, request: Request): Task<TrackerReply> => {
+  switch (settings.adapter) {
+    case "azure_devops": return azureWorkItem(settings, request, azurePort());
+    case "linear": return withLinearConnector(settings, (client) => requestWithConnector(client, settings, request));
+    case "local": return () => Promise.resolve(fail("invalid-request", "The local tracker cannot use a remote connection.",
+      "Use the selected local tracker through the project operation."));
+  }
+};
 const azurePort = () => azureHttpsRead(process.env.AZURE_DEVOPS_PAT ?? ""); // fp-allow: no-ambient-effect -- credential boundary; never persisted or logged
 
 /** Node effects for the target project; all business decisions remain in the shared service. */

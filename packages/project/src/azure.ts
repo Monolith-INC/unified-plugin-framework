@@ -1,14 +1,14 @@
+import { validAzureItem, validAzureOrganization, validAzureProject } from "./azure-scope.js";
 import { fail, flatMap, isKind, isState, object, ok, text, type Request, type Result, type Task, type TrackerReply } from "./model.js";
 import type { TrackerSettings } from "./settings.js";
 
 const kinds = Object.freeze({epic:"Epic",feature:"Feature",user_story:"User Story",task:"Task",bug:"Bug"});
 const states = Object.freeze({backlog:"New",ready:"Approved",in_progress:"Active",done:"Closed",canceled:"Removed"});
-const validRef = (value: string): boolean => /^[1-9][0-9]{0,9}$/u.test(value);
 const failed = (code: string, message: string) => fail(code, message,
   "Check the accepted Azure Boards scope, read credential, and existing work-item ID. No write was attempted.");
 
 export const azureReadUrl = (settings: TrackerSettings, ref: string): Result<URL> => {
-  if (!validRef(ref) || !text(settings.values.organization) || !text(settings.values.project))
+  if (!validAzureItem(ref) || !validAzureOrganization(settings.values.organization) || !validAzureProject(settings.values.project))
     return failed("invalid-request", "Azure Boards needs an exact numeric work-item ID and the accepted organization and project.");
   const url = new URL(`https://dev.azure.com/${encodeURIComponent(settings.values.organization)}/${encodeURIComponent(settings.values.project)}/_apis/wit/workitems/${ref}`);
   url.searchParams.set("api-version","7.1");
@@ -44,12 +44,11 @@ export const azureWorkItem = (settings:TrackerSettings, request:Request, port:Re
   request.operation!=="get_work_item" ? () => Promise.resolve(fail("unsupported-operation",
     `Azure Boards ${request.operation} is not supported by this release.`, "Keep using the same Azure Boards item; do not create a Local copy."))
     : () => read(settings,request.ref,port)().then(result=>flatMap(result,value=>reply(settings,request.ref,value)));
-export const azureProbe = (settings:TrackerSettings, port:ReadPort):Task<string> => () => {
-  const ref=settings.values.probeId;
-  if (!text(ref)) return Promise.resolve(fail("tracker-attention","Azure Boards needs an existing item ID for setup verification.",
-    "Provide probeId in the accepted Azure Boards settings, then resume setup."));
-  return read(settings,ref,port)().then(result=>flatMap(result,value=>flatMap(reply(settings,ref,value),()=>
-    ok("Azure Boards returned the exact work item in the confirmed project without a write."))));
+export const azureProbe = (settings: TrackerSettings, ref: unknown, port: ReadPort): Task<string> => () => {
+  if (!validAzureItem(ref)) return Promise.resolve(fail("tracker-attention", "Azure Boards needs an existing item ID for setup verification.",
+    "Set trackerRef in the accepted installer plan to an existing work item in the selected project; then resume setup."));
+  return azureWorkItem(settings, { operation: "get_work_item", ref }, port)().then(result =>
+    flatMap(result, () => ok("Azure Boards returned the exact work item in the confirmed project without a write.")));
 };
 
 /** Fixed Azure DevOps endpoint, no redirects, and no credential or provider body in error messages. */

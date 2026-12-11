@@ -13,7 +13,7 @@ import { directory, readText, safePath, writeText } from "./tooling-files.js";
 import { forHost, parseBootstrap, planFile, type AcceptedPlan } from "./tooling-input.js";
 import { nodeToolingIO } from "./tooling-node.js";
 import { prepareHostCli } from "./tooling-host-cli.js";
-import { TASK_KINDS, type TaskKind } from "./tooling-recovery.js";
+import { requiredSetupLabels, TASK_KINDS, type TaskKind } from "./tooling-recovery.js";
 import type { HostEnvironment } from "./host-table.js";
 
 const PENDING = ".upf-tools/pending-tasks.json";
@@ -30,7 +30,7 @@ interface Manifest {
 type Claim = { readonly status: "active"; readonly token: string; readonly expires: number } | { readonly status: "done" };
 export type HandoffAction = { readonly kind: "list" } | { readonly kind: "claim"; readonly task: TaskKind }
   | { readonly kind: "finish"; readonly task: TaskKind; readonly token: string };
-type HandoffReply = { readonly status: "pending"; readonly tasks: readonly TaskKind[] }
+type HandoffReply = { readonly status: "pending"; readonly tasks: readonly TaskKind[]; readonly requiredSetup: readonly string[] }
   | { readonly status: "claimed"; readonly token: string; readonly hosts: AcceptedPlan["hosts"] }
   | { readonly status: "ignored"; readonly message: string }
   | { readonly status: "ready" | "busy" | "done" | "not-claimed" | "not-ready" };
@@ -187,8 +187,8 @@ const perform = async (project: string, manifest: Manifest, action: Exclude<Hand
 const pending = async (project: string, manifest: Manifest): Promise<Result<HandoffReply>> => {
   const entries = await Promise.all(manifest.tasks.map(async (task) => ({ task, claim: await checkedClaim(project, manifest, task) })));
   if (entries.some(({ claim }) => !claim.ok)) return invalid();
-  return ok({ status: "pending", tasks: entries.flatMap(({ task, claim }) =>
-    claim.ok && readClaim(claim.value)?.status !== "done" ? [task] : []) });
+  const tasks = entries.flatMap(({ task, claim }) => claim.ok && readClaim(claim.value)?.status !== "done" ? [task] : []);
+  return ok({ status: "pending", tasks, requiredSetup: requiredSetupLabels(tasks) });
 };
 
 /** Verify the receipt before reading plan inputs or taking any task effect. */
@@ -198,7 +198,7 @@ export const manageHandoffs = async (directoryPath: string, state: string, actio
     const project = await realpath(directoryPath);
     const text = await readPending(project);
     if (!text.ok) return ignored();
-    if (text.value === null) return ok({ status: "pending", tasks: [] });
+    if (text.value === null) return ok({ status: "pending", tasks: [], requiredSetup: [] });
     const receipt = await readReceipt(await receiptPath(project, state));
     const manifest = receiptMatches(text.value, receipt) ? decodeManifest(text.value) : null;
     if (manifest === null) return ignored();

@@ -182,7 +182,27 @@ test('the wizard suggests explicitly declared Azure tooling and asks for an exis
   const result=await q.run(project);
   assert.equal(result.ok,true,JSON.stringify(result));
   assert.deepEqual(q.shown.find(x=>x.title==='Tracker').initial,['azure_devops']);
-  assert.deepEqual(result.value.plan.answers.tracker,{adapter:'azure_devops',values:{organization:'contoso',project:'Research Lab',probeId:'17'}});
+  assert.deepEqual(result.value.plan.answers.tracker,{adapter:'azure_devops',values:{organization:'contoso',project:'Research Lab'}});
+  assert.equal(result.value.plan.trackerRef,'17');
   assert.ok(q.output.some(x=>x.includes('declaration detected')));
   assert.deepEqual(await readdir(project),['.mcp.json']);
+});
+
+test('legacy accepted Azure plans carry the probe forward without requiring it in settings', async () => {
+  const { parseBootstrap } = await import('../dist/tooling-input.js');
+  const plan = {
+    hosts:['codex'],python:'python3.12',workflows:['project-tracking'],pluginRoots:[],
+    knowledge:{documentMode:'shared',docsRoot:'AI_Codex',vaultRoot:'AI_Codex',knowledgeRoot:'AI_Codex/Project_Knowledge'},
+    answers:{language:'en',artifactsPath:'AI_Codex',tracker:{adapter:'azure_devops',
+      values:{organization:'contoso',project:'Research Lab',probeId:'17'}}},
+  };
+  assert.equal(parseBootstrap(plan).value.trackerRef,'17');
+  assert.equal(parseBootstrap({...plan,trackerRef:'24'}).value.trackerRef,'24');
+  const project=await mkdtemp(join(tmpdir(),'upf-wizard-azure-reinstall-'));
+  await writeFile(join(project,'.unified-plugin-framework.json'),JSON.stringify(plan.answers));
+  const q=questions({answers:['','',''],choices:{'Apply this setup?':['install']}});
+  const result=await q.run(project);
+  assert.equal(result.ok,true,JSON.stringify(result));
+  assert.equal(result.value.plan.trackerRef,'17');
+  assert.deepEqual(result.value.plan.answers.tracker.values,{organization:'contoso',project:'Research Lab'});
 });
