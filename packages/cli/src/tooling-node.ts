@@ -131,7 +131,7 @@ const configureMaks = async (project: string, input: BootstrapInput): Promise<Re
 
 const inspectServer = async (project: string, input: BootstrapInput, environment: HostEnvironment): Promise<Result<ToolingObservation>> => {
   const registered = await hostRegistered(project, input, environment);
-  if (!registered.ok) return missing("Reconcile the host specification receipt (.agent-plugins/host-specs.json); preserve unrelated entries.");
+  if (!registered.ok) return registered;
   if (!registered.value) return missing("Record the pinned host specification receipt in .agent-plugins/host-specs.json.");
   const needsMaks = input.workflows.includes("knowledge") && await hasStagedMaks(project);
   if (needsMaks) {

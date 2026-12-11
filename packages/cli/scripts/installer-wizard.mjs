@@ -180,6 +180,9 @@ const complete = async (io, project, settings, plan, options, missingHosts) => {
 };
 const labels = hosts => hosts.map(name => HOSTS[name].label).join(', ');
 const pendingSteps = report => report.steps.filter(({ status }) => status !== 'ready').map(({ step }) => step);
+const hostConflicts = report => report.hosts.flatMap(({host,tooling}) => tooling.steps
+  .filter(({failure}) => failure?.code === 'host-configuration-conflict')
+  .map(({failure}) => `${HOSTS[host].label}: ${failure.message} ${failure.recovery}`));
 const list = values => values.length > 0 ? values.join(', ') : 'none';
 const summary = (project, plan, version, report, _missingHosts) => {
   const pending = pendingSteps(report.project);
@@ -193,6 +196,7 @@ const summary = (project, plan, version, report, _missingHosts) => {
     `Language: ${plan.answers.language}`,
     `Documents: ${plan.knowledge.docsRoot}; planning: ${plan.answers.artifactsPath}; vault: ${plan.knowledge.vaultRoot}; knowledge: ${plan.knowledge.knowledgeRoot}; journal: ${plan.answers.continuity?.journalRoot ?? "not selected"}`,
     `Install and configure: bundled release and pinned dependencies; project (${list(pending)}); host setup: ${list(hostWork)}.`,
+    ...new Set(hostConflicts(report)),
     `Host materialization: deterministic spec-driven project files (no host CLI required; host spec versions recorded in .agent-plugins/host-specs.json).`,
     ...plan.hosts.flatMap(host => {
       const {changes, notice}=HOSTS[host];

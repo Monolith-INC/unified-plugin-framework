@@ -211,3 +211,14 @@ test('conflicting tracker hints do not displace the explicit Local default', asy
   assert.equal(result.value.plan.answers.tracker.adapter,'local');
   assert.doesNotMatch(q.output.join('\n'),/declaration detected/);
 });
+
+test('the confirmation preview names an existing hook conflict and its recovery', async () => {
+  const project = await mkdtemp(join(tmpdir(), 'upf-wizard-hook-conflict-'));
+  const failure = {code:'host-configuration-conflict',message:'Codex project TOML already declares hooks.',
+    recovery:'Reconcile .codex/config.toml and .codex/hooks.json.'};
+  const q = questions({options:{preview:async()=>({ok:true,value:{project:{steps:[]},
+    hosts:[{host:'codex',tooling:{steps:[{step:'knowledge-server',status:'action-required',failure}]}}]}})}});
+  assert.equal((await q.run(project)).error.code,'installation-canceled');
+  assert.match(q.output.join('\n'), /Codex project TOML already declares hooks/);
+  assert.match(q.output.join('\n'), /Reconcile \.codex\/config\.toml and \.codex\/hooks\.json/);
+});

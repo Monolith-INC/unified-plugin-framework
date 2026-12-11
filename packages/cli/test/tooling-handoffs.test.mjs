@@ -165,8 +165,8 @@ test('startup advertises only verified pending required work and never claims it
   assert.doesNotMatch(launch(),/populate the project knowledge store/);
 });
 
-test('a ready installer run retires previous pending guidance without touching an unverified record', { skip: process.platform === 'win32' }, async () => {
-  const {project,state,plan,pending}=await fixture();
+test('a ready installer run retires previous pending guidance without touching an unverified record', async () => {
+  const {project,state,plan,pending}=await fixture(process.platform === 'win32' ? homedir() : tmpdir());
   assert.equal((await recordHandoffs(project,state,plan,[task])).ok,true);
   assert.deepEqual((await manageHandoffs(project,state,list,missing)).value.requiredSetup,
     ['populate the project knowledge store']);

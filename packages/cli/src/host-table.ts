@@ -6,7 +6,7 @@ import { fail, nodeProjectFiles, object, ok, type Result } from "@agent-plugins/
 import type { HostName } from "./host-names.js";
 import { hasValidSkillFrontmatter, HOST_SPECS, HOST_SPECS_FILE, hostSpecMatches, mergeHostSpecReceipt, type HostSpecContract } from "./host-specs.js";
 import { skillNames } from "./plugin-reader.js";
-import { directory, readConfinedText, readText, readToml, safePath, setupFailure, writeText } from "./tooling-files.js";
+import { directory, readConfinedText, readText, safePath, writeText } from "./tooling-files.js";
 import type { HostCli } from "./tooling-host-cli.js";
 import type { ProjectServer, RegisterProjectServers } from "./project-server.js";
 import { setupClaudeServers } from "./tooling-claude-mcp.js";
@@ -187,24 +187,31 @@ def registration(content, requested):
     return choose((content.rstrip('\r\n') + newline * 2 + section + newline,), expected)
 
 try:
-    native = feature(original, 'default_mode_request_user_input') if request.get('questions', True) else original
-    requested = request.get('discovery')
-    content = native if requested is None else registration(feature(native, requested['feature']), requested)
-    for server in request.get('servers', []):
-        content = registration(content, server)
-    print(json.dumps({'kind': 'existing' if original == content else 'change', 'content': content}))
+    hooks = tomllib.loads(original).get('hooks', {})
+    if not isinstance(hooks, dict) or hooks:
+        print(json.dumps({'kind': 'hook-conflict'}))
+    else:
+        native = feature(original, 'default_mode_request_user_input') if request.get('questions', True) else original
+        requested = request.get('discovery')
+        content = native if requested is None else registration(feature(native, requested['feature']), requested)
+        for server in request.get('servers', []):
+            content = registration(content, server)
+        print(json.dumps({'kind': 'existing' if original == content else 'change', 'content': content}))
 except (ValueError, TypeError, AttributeError, StopIteration):
     print(json.dumps({'kind': 'invalid'}))
 `;
 
 type ConfigPlan = { readonly kind: "existing" | "change"; readonly content: string };
 const configFailure = (): Result<never> => fail("invalid-codex-config", "The Codex configuration cannot be safely updated.", "Preserve the file and resolve its TOML or path before rerunning setup.");
+const codexHookConflict = (): Result<never> =>
+  fail("host-configuration-conflict", "Codex project TOML already declares hooks; UPF will not create a competing .codex/hooks.json registry.",
+    "Reconcile the project hook declarations in .codex/config.toml and .codex/hooks.json, preserving unrelated hooks and reviewing normal host trust.");
 const planConfig = (python: string, project: string, existing: string | null, discovery: HostContext["discoveryRegistration"], servers:readonly ProjectServer[]=[], questions=true): Promise<Result<ConfigPlan>> => new Promise((resolve) => {
   const child = execFile(python, ["-I", "-c", TOML_PLAN], { cwd: project, timeout: 30000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
     try {
       const value: unknown = error === null ? JSON.parse(stdout) : null;
-      resolve(typeof value === "object" && value !== null && "kind" in value && "content" in value
-        && (value.kind === "existing" || value.kind === "change") && typeof value.content === "string"
+      if (object(value) && value.kind === "hook-conflict") return resolve(codexHookConflict());
+      resolve(object(value) && (value.kind === "existing" || value.kind === "change") && typeof value.content === "string"
         ? ok({ kind: value.kind, content: value.content }) : configFailure());
     } catch { resolve(configFailure()); }
   });
@@ -247,15 +254,18 @@ export const setupCodexServers = async (project:string, python:string, servers:r
 };
 
 /** Avoid installing competing hook registries or changing existing host trust. */
-const checkCodexHookRegistry = async(project:string,python:string):Promise<Result<true>>=>{
-  const path=join(project, CODEX_CONFIG_FILE);
-  if (!await safePath(project,path)) return setupFailure("The Codex configuration path is unsafe.");
-  const config=await readToml(python,path,project);
-  if (!config.ok) return config;
-  const hooks=object(config.value) ? config.value.hooks : undefined;
-  return hooks===undefined || object(hooks) && Object.keys(hooks).length===0 ? ok(true)
-    : fail("host-configuration-conflict","Codex project TOML already declares hooks; UPF will not create a competing .codex/hooks.json registry.",
-      "Reconcile the project hook declarations in .codex/config.toml and .codex/hooks.json, preserving unrelated hooks and reviewing normal host trust.");
+const checkCodexHookRegistry = async (project: string, python: string): Promise<Result<true>> => {
+  const path = join(project, CODEX_CONFIG_FILE);
+  if (!await safePath(project, path)) return configFailure();
+  const raw = await readConfinedText(project, path, python);
+  if (!raw.ok) return configFailure();
+  const plan = await planConfig(python, project, raw.value, undefined, [], false);
+  return plan.ok ? ok(true) : plan;
+};
+
+const withCodexHookRegistry = async <A>(context: HostContext, action: () => Promise<Result<A>>): Promise<Result<A>> => {
+  const registry = await checkCodexHookRegistry(context.project, context.python);
+  return registry.ok ? action() : registry;
 };
 
 const CODEX = Object.freeze<HostTooling>({
@@ -270,13 +280,14 @@ const CODEX = Object.freeze<HostTooling>({
   registerProjectServers: setupCodexServers,
   spec: HOST_SPECS.codex,
   catalog: (_context, _plugins) => Promise.resolve(ok(HOST_SPECS_FILE)),
-  register: (context) => registerSpec(context, "codex").then((saved) => saved.ok && context.codexQuestions === true ? ensureCodexConfig(context).then((cfg) => cfg.ok ? saved : cfg) : saved),
-  registered: async (context) => {
+  register: (context) => withCodexHookRegistry(context, () => registerSpec(context, "codex").then((saved) =>
+    saved.ok && context.codexQuestions === true ? ensureCodexConfig(context).then((cfg) => cfg.ok ? saved : cfg) : saved)),
+  registered: (context) => withCodexHookRegistry(context, async () => {
     const spec = await specRegistered(context, "codex");
     if (!spec.ok || !spec.value || context.codexQuestions !== true) return spec;
     const cfg = await configPlan(context);
     return cfg.ok ? ok(cfg.value.plan.kind === "existing") : cfg;
-  },
+  }),
   activate: (_context, plugin) => Promise.resolve(ok(plugin.name)),
   discover: (context) => discoverLocalSkills(context, codexSkillsFolder),
 });

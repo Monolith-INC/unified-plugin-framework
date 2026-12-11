@@ -197,3 +197,19 @@ test('deterministic zero-CLI host discovery validates project-local skills and r
   const rewritten=rewriteSkillFrontmatterName('---\nname: review-task\ndescription: Task review.\n---\n# Review\n','monolithic-code-review-toolkit-review-task');
   assert.match(rewritten,/^---\nname: monolithic-code-review-toolkit-review-task\ndescription: Task review\.\n---\n# Review\n/);
 });
+
+test('Codex detects competing hooks before a fresh receipt or consented question controls', async()=>{
+  const ctx=await context({codexQuestions:true});
+  const config=join(ctx.project,'.codex/config.toml');
+  const hooks=join(ctx.project,'.codex/hooks.json');
+  const toml='[[hooks.SessionStart]]\nmatcher = "startup"\n';
+  const json='{"hooks":{"Stop":[]}}\n';
+  await mkdir(join(ctx.project,'.codex'),{recursive:true});
+  await writeFile(config,toml);
+  await writeFile(hooks,json);
+  assert.equal((await HOSTS.codex.registered(ctx)).error.code,'host-configuration-conflict');
+  assert.equal((await HOSTS.codex.register(ctx)).error.code,'host-configuration-conflict');
+  assert.equal(await readFile(config,'utf8'),toml);
+  assert.equal(await readFile(hooks,'utf8'),json);
+  await assert.rejects(readFile(join(ctx.project,HOST_SPECS_FILE)),{code:'ENOENT'});
+});

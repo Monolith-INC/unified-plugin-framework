@@ -116,7 +116,6 @@ const respond = async (project: string, plan: AcceptedPlan, apply: boolean, requ
     && setup.project.steps.some((step) => step.step === "knowledge-content" && step.status === "ready")
     && setup.hosts.every(({ tooling }) => tooling.steps.some((step) => step.step === "knowledge-server" && step.status === "ready"))
     && await reconciliationEvidenceAvailable(project, plan.python);
-  if (!handoff.ok) io.err(`${handoff.error.message} ${handoff.error.recovery}\n`);
   const common = { mode: apply ? "apply" : "plan", host: plan.hosts[0], workflows: plan.workflows, tooling: classified(report), request,
     project: classified(setup.project), backups, hosts: setup.hosts.map((run) => ({ ...run, tooling: classified(run.tooling), status: run.tooling.status === "action-required" || fullHost(run) ? run.tooling.status : "not-verified" })),
     pluginChecks: pluginChecks(plan,setup,local), handoffs, optionalHandoff, pendingTasks: handoff.ok ? handoff.value : null, events: setup.events,
@@ -125,17 +124,18 @@ const respond = async (project: string, plan: AcceptedPlan, apply: boolean, requ
     next: !handoff.ok ? handoff.error.recovery : handoffs.includes("knowledge-discovery") ? recoveryFor("knowledge-content", "knowledge-discovery-needed").onFailure.instruction
       : report.status === "action-required" ? "Complete the reported recoveries and rerun this accepted plan. Successful capabilities are reused."
         : complete ? "Installation and configuration checks passed. Verify host and remote capabilities in a live session before relying on them." : "The selected steps passed. Other setup capabilities were not verified." };
-  const resumed = apply && request !== null && report.status === "ready" && report.steps.length > 0
+  const resumed = handoff.ok && apply && request !== null && report.status === "ready" && report.steps.length > 0
     ? await resumeTooling(report, operate(nodeProjectIO(project), request))() : null;
-  const result = resumed === null ? ok(common) : resumed.ok ? ok({ ...common, ...resumed.value }) : resumed;
+  const result = !handoff.ok ? handoff
+    : resumed === null ? ok(common) : resumed.ok ? ok({ ...common, ...resumed.value }) : resumed;
   const stored = apply || logPath !== undefined ? await writeInstallLog(project, [
     ...setup.events.map((event) => ({ type: "recovery", ...event })),
     ...[...hostClis].map(([host, cli]) => ({ type: "host-cli", host, ...cli })),
     { type: "bootstrap", mode: common.mode, status: common.status, project: common.project, hosts: common.hosts, pluginChecks: common.pluginChecks, handoffs: common.handoffs },
-    ...(result.ok ? [] : [{ type: "resume-failure", failure: result.error }]),
+    ...(result.ok ? [] : [{ type: handoff.ok ? "resume-failure" : "handoff-failure", failure: result.error }]),
   ], logPath) : null;
   const response = result.ok ? ok({ ...result.value, ...(stored === null ? {} : { log: stored }) })
     : { ...result, ...(stored === null ? {} : { log: stored }) };
-  const resumeExit = result.ok ? reportExit(report, apply) : exitCodeOf(recoveryFor("launcher", result.error.code).onFailure.class);
-  return output(io, response, handoff.ok ? resumeExit : 1);
+  const exit = result.ok ? reportExit(report, apply) : exitCodeOf(recoveryFor("launcher", result.error.code).onFailure.class);
+  return output(io, response, exit);
 };

@@ -240,3 +240,9 @@ These fixes require a repeat review of the new commit. They do not close the app
 The first correction passed the full Linux suite and a checksum-verified dual-host packaged install and reinstall. Both hosts passed installation checks; project knowledge and review remained first-session handoffs. The existing direct Claude skills alias, user-owned Stop hook and denial setting survived, and both hook files were byte-identical on reinstall. No live model session was run.
 
 Thermos then found a stale host-spec verifier call and a hook conflict reported as missing during inspection. The follow-up updates the verifier and artifact checker to the live adapter contracts, propagates hook conflicts in inspection before writing, and makes an unsuccessful attempt to retire a verified handoff visible. Live Azure and deferred model-driven Claude evidence are unchanged.
+
+### Codex Thermos recheck on `3c7af8f`
+
+The two installed native reviewers reached READY in Codex, but the harness refused assignments because the checkout had no bound work session. Both Thermos rubrics then ran in independent read-only Codex sessions on the verified diff. Both withheld approval on two cases: a competing hook registry could be masked before host registration, and the installer receipt could discard a typed failure retiring a stale handoff.
+
+Codex registration now checks the registry before reading or writing the spec receipt or applying question settings. Installer confirmation shows the specific conflict. The handoff storage failure is returned as a structured failure, logged, and prevents automatic resume. Linux testing does not qualify either the Windows receipt path or a live host session.
