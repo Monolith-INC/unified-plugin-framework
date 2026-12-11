@@ -156,5 +156,7 @@ test('a board without Approved records Ready on New and discards it after return
   assert.equal((await invoke(read)).value.state,'ready');
   raw={...raw,rev:9};
   history=[...history,event(8,undefined,'Doing'),event(9,undefined,'New')];
-  assert.equal((await invoke(read)).value.state,'backlog');
+  const reopened=await invoke(read);
+  assert.equal(reopened.value.state,'backlog');
+  assert.equal(reopened.value.readyCycle,9);
 });

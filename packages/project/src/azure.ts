@@ -63,7 +63,7 @@ const readLogicalItem = async(settings:TrackerSettings,ref:string,port:ReadPort|
   if (!result.ok || typeof port==="function" || !logicalReady(settings)
     || result.value.item.kind!=="user_story" || result.value.item.state!=="backlog") return result;
   const {raw,item}=result.value;
-  return flatMap(await azureReadyInCurrentState(settings,ref,raw,port),ready=>ok({raw,item:ready?{...item,state:"ready"}:item}));
+  return flatMap(await azureReadyInCurrentState(settings,ref,raw,port),({ready,cycle})=>ok({raw,item:{...item,state:ready?"ready":item.state,...(cycle===undefined?{}:{readyCycle:cycle})}}));
 };
 const discoverySubject = (settings:TrackerSettings,ref:string,fields:JsonObject):Result<DiscoverySubject>=>{
   const sourceKind=fields["System.WorkItemType"];

@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import test from 'node:test';
 import { draftPublication, verifyNativePublication } from '../dist/draft-publication.js';
+import { checkpointDraftDelivery } from '../dist/discovery-continuity.js';
 import { cli, discoveryTestProject } from './discovery-test-project.mjs';
 
 const makeFixture = (t, tracker = {adapter:'local',values:{}}) => {
@@ -232,6 +233,7 @@ test('Azure preview and approved handoff use the configured native connector onc
   };
   const settings=JSON.parse(readFileSync(join(root,'.unified-plugin-framework.json'),'utf8'));
   const calls=[];
+  let includeProviderProof=true;
   const effect=(scope,request)=>async()=>{
     assert.deepEqual(scope,tracker);
     calls.push(request.operation);
@@ -240,7 +242,10 @@ test('Azure preview and approved handoff use the configured native connector onc
     assert.equal(request.operation,'list_artifacts');
     const content=readFileSync(join(root,ref==='100'?'docs/epic-spec.md':'docs/feature-spec.md'),'utf8');
     const revision='sha256:'+createHash('sha256').update(content).digest('hex');
-    return {ok:true,value:{items:[{kind:'draft-spec',title:'draft-spec.md',content,revision}],hasMore:false}};
+    const linked=approved.value.items.find(x=>x.ref===(ref==='100'?'draft:epic':'draft:feature'));
+    const correlation=JSON.stringify({publicationRef:linked.publicationRef,id:ref});
+    return {ok:true,value:{items:[{kind:'draft-spec',title:'draft-spec.md',content,revision},
+      ...(includeProviderProof?[{kind:'upf-publication',title:'upf-publication.json',content:correlation,revision:'sha256:'+createHash('sha256').update(correlation).digest('hex')}]:[])],hasMore:false}};
   };
   const io={readSettings:async()=>({ok:true,value:settings}),remote:effect};
   const receipt={approvalDigest:preview.approvalDigest,items:{'draft:epic':'100','draft:feature':'101'}};
@@ -250,6 +255,10 @@ test('Azure preview and approved handoff use the configured native connector onc
   const changedScope={...io,readSettings:async()=>({ok:true,value:{...settings,tracker:changed}})};
   assert.equal((await verifyNativePublication(root,proposal,receipt,changedScope)).ok,false);
   assert.deepEqual(calls,[]);
+  includeProviderProof=false;
+  assert.equal((await verifyNativePublication(root,proposal,receipt,io)).ok,false);
+  includeProviderProof=true;
+  calls.length=0;
   const checked=await verifyNativePublication(root,proposal,receipt,io);
   assert.equal(checked.ok,true,JSON.stringify(checked));
   assert.equal(checked.value.kind,'publication-read-back');
@@ -260,4 +269,14 @@ test('Azure preview and approved handoff use the configured native connector onc
   catalog['100'].description=bodies.epic;
   catalog['101'].parent='555';
   assert.equal((await verifyNativePublication(root,proposal,receipt,io)).ok,false);
+  catalog['101'].parent='100';
+  const file=join(root,'proposal.json');
+  assert.equal((await checkpointDraftDelivery(root,undefined,proposal,file,checked.value)).recorded,true);
+  const swapped={...checked.value,items:checked.value.items.map(item=>item.id==='101'?{...item,id:'102'}:item)};
+  assert.equal((await checkpointDraftDelivery(root,undefined,proposal,file,swapped)).recorded,false);
+  assert.equal((await checkpointDraftDelivery(root,undefined,proposal,file,checked.value)).recorded,true);
+  calls.length=0;
+  assert.equal((await verifyNativePublication(root,proposal,{...receipt,items:{'draft:epic':'100','draft:feature':'102'}},io)).ok,false);
+  assert.deepEqual(calls,[]);
+  assert.equal((await verifyNativePublication(root,proposal,receipt,io)).ok,true);
 });

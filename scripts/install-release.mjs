@@ -93,9 +93,9 @@ const pythonExecutable=(preferred,io)=>{
  return selected ?? null;
 };
 // Python's data extraction filter validates member paths and link targets before writes.
-const extract=(python,archive,scratch,version,io)=>{
+const extract=async(python,archive,scratch,version,io)=>{
  const destination=join(scratch,'extract');
- io.execFileSync(python,['-c',`import pathlib,sys,tarfile
+ const arguments_=['-c',`import pathlib,sys,tarfile
 archive,destination,version=sys.argv[1:]
 with tarfile.open(archive) as source:
  members=source.getmembers()
@@ -105,7 +105,17 @@ with tarfile.open(archive) as source:
  base=(pathlib.Path(destination)/expected).resolve()
  assert all(not m.issym() or (pathlib.Path(destination)/m.name).parent.joinpath(m.linkname).resolve().is_relative_to(base) for m in members), 'link escapes distribution'
  source.extractall(destination,filter='data')
-`,archive,destination,version],{stdio:'inherit',timeout:120_000});
+`,archive,destination,version];
+ await new Promise((resolve,reject)=>{
+  const child=io.spawn(python,arguments_,{stdio:'inherit'});
+  const deadline=setTimeout(()=>{child.kill('SIGKILL');reject(new Error('Verified distribution unpacking exceeded 2 minutes.'));},120_000);
+  child.once('error',error=>{clearTimeout(deadline);reject(error);});
+  child.once('close',(status,signal)=>{
+   clearTimeout(deadline);
+   if(status===0&&signal===null)resolve();
+   else reject(new Error('Could not unpack the verified distribution. Check the Python and archive errors above.'));
+  });
+ });
  return join(destination,`unified-plugin-framework-${version}`);
 };
 const publish=async(source,target)=>{

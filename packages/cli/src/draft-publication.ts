@@ -1,7 +1,8 @@
+import { isDeepStrictEqual } from "node:util";
 import { realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { sha256 } from "@agent-plugins/compiler";
-import { azureScopeKey, validAzureItem, collect, fail, flatMap, isArtifact, keyedCreationDigest, matchesLocalCreation, nodeProjectIO, object, ok, parseSettings, readLocalCreates, text,
+import { azureScopeKey, validAzureItem, collect, fail, flatMap, isArtifact, keyedCreationDigest, matchesLocalCreation, nodeProjectIO, object, ok, parseJson, parseSettings, readLocalCreates, text,
   type Artifact, type Kind, type ProjectIO, type Request, type Result, type TrackerSettings, type WorkItem } from "@agent-plugins/project";
 import { readSavedDiscovery, type PublicationProof } from "./question-session.js";
 import { discoveryState, draftTreeRequest } from "./question-command.js";
@@ -123,7 +124,7 @@ const azureDescription = (actual:string,expected:string):boolean => [...expected
 const identity = (item: unknown, plan: PlannedItem, parent: string, description=rawDescription): item is WorkItem => object(item) && text(item.id)
   && item.kind === plan.kind && item.parent === parent && item.title === plan.title && typeof item.description==="string"
   && description(item.description,plan.body);
-const creationKey = (plan: Plan, node: PlannedItem): string => sha256(JSON.stringify([plan.destination,plan.approval.session,node.ref]));
+const creationKey = (plan: Plan, node: Pick<PlannedItem,"ref">): string => sha256(JSON.stringify([plan.destination,plan.approval.session,node.ref]));
 const keyedCreate = (plan: Plan, node: PlannedItem, parent: string): Extract<Request,{operation:"create_work_item"}> =>
   ({ operation:"create_work_item", kind:node.kind, title:node.title, description:node.body,
     ...(parent === "" ? {} : { parent }), requestKey:creationKey(plan,node) });
@@ -188,8 +189,8 @@ export const draftPublication = async (project: string, raw: unknown, accepted?:
     return conflict("The exact publication recovery reference could not be saved. No tracker writes were made.");
   if (plan.destination.adapter === "azure_devops") return ok({
     kind: "publication-native-handoff", approvalDigest, destination: plan.destination, items: plan.items.map(({body,artifact,...node}) =>
-      ({...node, draftRevision: digest(body), specRevision: artifact.revision, attachmentName: "draft-spec.md"})),
-    instruction: "Use the project’s existing Azure Boards connector and the approved draft files. Create only these items, parents first. Use the real parent ID for children. Write the exact draft as the Markdown description and attach the exact specification as draft-spec.md. Record each returned Azure ID immediately. If an outcome is uncertain, locate the existing item before proceeding; never replay a create. Verify the resulting IDs with project publication-receipt.",
+      ({...node, draftRevision: digest(body), specRevision: artifact.revision, attachmentName: "draft-spec.md", publicationRef: creationKey(plan,node)})),
+    instruction: "Use the project’s existing Azure Boards connector and the approved draft files. Create only these items, parents first. Use the real parent ID for children. Write the exact draft as the Markdown description and attach the exact specification as draft-spec.md. Record each returned Azure ID immediately. Attach upf-publication.json with exactly the publicationRef from this item and its returned id (both strings). If an outcome is uncertain, locate the existing item before proceeding; never replay a create. Verify the resulting IDs with project publication-receipt.",
   });
   return flatMap(await applyPlan(io,root,raw,plan,accepted,liveInput),(items)=>ok({kind:"publication-read-back",approvalDigest,items}));
 };
@@ -199,16 +200,22 @@ const publicationProof = (plan: Plan): PublicationProof => plan.items.map((node)
   body: digest(node.body), spec: { title: node.artifact.title, revision: node.artifact.revision },
 }));
 
-const checkNativeItem = async (io: ProjectIO, tracker: TrackerSettings, node: PlannedItem, id: string, parent: string): Promise<Result<Bound>> => {
+const checkNativeItem = async (io: ProjectIO, tracker: TrackerSettings, node: PlannedItem, id: string, parent: string, publicationRef:string, recorded:boolean): Promise<Result<Bound>> => {
   const found = await io.remote(tracker, {operation:"get_work_item",ref:id})();
   if (!found.ok) return found;
-  if (!identity(found.value,node,parent,azureDescription) || found.value.id !== id || found.value.state !== "backlog")
+  if (!identity(found.value,node,parent,azureDescription) || found.value.id !== id || (!recorded && found.value.state !== "backlog"))
     return conflict("Azure did not return the exact approved unpublished-to-Backlog item and verified parent.");
   const checked = await io.remote(tracker,{operation:"list_artifacts",ref:id})();
+  const linked = (candidate:unknown):boolean => {
+    if (!isArtifact(candidate) || candidate.kind!=="upf-publication") return false;
+    const value=parseJson(candidate.content);
+    return value.ok&&object(value.value)&&value.value.publicationRef===publicationRef&&value.value.id===id;
+  };
   return flatMap(checked, (value) => object(value) && value.hasMore === false && Array.isArray(value.items)
+    && value.items.filter(linked).length===1
     && value.items.filter((artifact: unknown) => isArtifact(artifact) && artifact.kind === "draft-spec"
       && artifact.revision === node.artifact.revision && artifact.content === node.artifact.content).length === 1
-    ? ok({ref:node.ref,id,kind:node.kind,parent}) : conflict("Azure did not return one exact draft-spec.md attachment."));
+    ? ok({ref:node.ref,id,kind:node.kind,parent}) : conflict("Azure did not return the exact draft spec and approval-linked publication receipt."));
 };
 
 /** Verify IDs returned by the existing project connector; this command never creates a work item. */
@@ -219,10 +226,13 @@ export const verifyNativePublication = async (root: string, raw: unknown, receip
   const plan = prepared.value;
   const approvalDigest = planDigest(plan);
   const saved = readSavedDiscovery(root, plan.approval.session, discoveryState)?.record.publication;
-  if (plan.destination.adapter !== "azure_devops" || saved?.pending !== true || saved.azureScope !== plan.destination.scope || saved.digest !== approvalDigest
+  if (plan.destination.adapter !== "azure_devops" || saved === undefined || saved.azureScope !== plan.destination.scope || saved.digest !== approvalDigest
     || !object(receipt) || !object(receipt.items) || receipt.approvalDigest !== approvalDigest)
     return conflict("The native receipt does not match the recorded Azure publication approval.");
   const ids = receipt.items;
+  const recorded = saved.published !== undefined;
+  if (recorded ? !isDeepStrictEqual(saved.published,ids) : saved.pending !== true)
+    return conflict("This proposal is already bound to different Azure IDs or lacks an active approval.");
   if (Object.keys(ids).length !== plan.items.length || new Set(Object.values(ids)).size !== plan.items.length
     || plan.items.some(({ref}) => !validAzureItem(ids[ref])))
     return invalid("Supply exactly one distinct canonical Azure ID for each approved draft reference.");
@@ -235,7 +245,7 @@ export const verifyNativePublication = async (root: string, raw: unknown, receip
     const id = ids[node.ref];
     const parent = node.parent === null ? "" : result.value.find((item) => item.ref === node.parent)?.id;
     if (!validAzureItem(id) || parent === undefined) return invalid("A verified Azure ID or parent is missing.");
-    const next = await checkNativeItem(io,tracker,node,id,parent);
+    const next = await checkNativeItem(io,tracker,node,id,parent,creationKey(plan,node),recorded);
     return next.ok ? ok([...result.value,next.value]) : next;
   }),Promise.resolve(ok([])));
   if (!verified.ok) return verified;

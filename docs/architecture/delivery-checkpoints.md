@@ -121,3 +121,15 @@ same tracker for a local project without Git remotes. Its review setup declares
 PR operations and direct parent fetch unsupported; it does not create a second
 tracker or grant a write operation. Projects with remotes and projects with an
 existing review configuration retain their explicit review setup.
+
+The native Azure creation handoff includes a publication reference for each
+draft. Link a provider attachment named `upf-publication.json` containing
+`publicationRef` and the returned `id` (strings), in addition to the exact
+`draft-spec.md`. Read-back pins the resulting draft-to-ID map; a later receipt
+cannot replace an already accepted map. Stop and reconcile uncertain creates.
+
+Azure local fixture closeout must be enabled for the exact ref via
+`tracker.values["delivery.fixtureRef"]` in the fixture's local settings. It
+does not apply to production remote branches. Azure closeout also compares the
+reviewed and landed trees; an ancestor relationship alone cannot prove a
+reverted change shipped. A different merged tree needs separate provider proof.

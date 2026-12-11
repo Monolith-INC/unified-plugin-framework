@@ -44,7 +44,7 @@ const tracker = (value: unknown): Result<TrackerSettings> => {
 
 /** A read-verification item belongs to the installer plan, not saved tracker settings. */
 const azureValues = (values: Readonly<Record<string, string>>) => Object.fromEntries(
-  Object.entries(values).filter(([key]) => key === "organization" || key === "project" || /^(kind|state)\./u.test(key)),
+  Object.entries(values).filter(([key]) => key === "organization" || key === "project" || key === "delivery.fixtureRef" || /^(kind|state)\./u.test(key)),
 );
 
 const trackerObject = (value: JsonObject): Result<TrackerSettings> => {

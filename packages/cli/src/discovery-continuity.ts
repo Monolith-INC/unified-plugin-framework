@@ -144,7 +144,7 @@ export const savePendingPublication = async (project: string, input: unknown, fi
 
 export const finishedPublication = (ref: PublicationRef, items: readonly unknown[]): PublicationRef => {
   const { pending: _pending, proof: _proof, ...base } = ref;
-  return { ...base, stories: items.flatMap((item) => object(item) && item.kind === 'user_story' && identity(item.id) ? [item.id] : []),
+  return { ...base, published: Object.fromEntries(items.flatMap((item)=>object(item)&&text(item.ref)&&identity(item.id)?[[item.ref,item.id]]:[])), stories: items.flatMap((item) => object(item) && item.kind === 'user_story' && identity(item.id) ? [item.id] : []),
     scope: items.flatMap((item) => object(item) && (item.kind === 'feature' || item.kind === 'epic') && identity(item.id) ? [{ id: item.id, kind: item.kind }] : []) };
 };
 
@@ -157,8 +157,14 @@ export const checkpointDraftDelivery = async (project: string, chat: string | un
   const { verified, ref } = source;
   const last = verified.record.publication;
   const matching = last?.approval === ref.approval ? last : undefined;
-  if (matching?.stories !== undefined || matching?.pending === true && result.kind === 'publication-preview')
+  if (matching?.stories !== undefined) {
+    const sameReceipt = result.kind !== 'publication-read-back' || (Array.isArray(result.items)
+      && isDeepStrictEqual(matching.published,finishedPublication(ref,result.items).published));
+    return { recorded: matching.digest === ref.digest && sameReceipt, continuity: 'not-saved' };
+  }
+  if (matching?.pending === true && result.kind === 'publication-preview')
     return { recorded: matching.digest === ref.digest, continuity: 'not-saved' };
+  if (result.kind === 'publication-read-back' && (matching?.pending !== true || matching.digest !== ref.digest)) return failure;
   const saved = result.kind === 'publication-read-back' && Array.isArray(result.items) ? finishedPublication({ ...ref, ...(matching?.azureScope === undefined ? {} : {azureScope: matching.azureScope}) }, result.items) : ref;
   if (!storePublicationRef(verified, saved)) return failure;
   if (chat === undefined) return { recorded: true, continuity: 'not-saved' };

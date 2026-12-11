@@ -42,6 +42,7 @@ export interface WorkItem {
   readonly state: State;
   readonly parent: string;
   readonly url: string;
+  readonly readyCycle?: number;
 }
 
 /** Read-only Discovery intake; a provider's source kind need not be a delivery kind. */

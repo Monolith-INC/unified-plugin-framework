@@ -101,6 +101,12 @@ const originLanding = async(root:string,input:Input,tracker:TrackerSettings):Pro
 };
 const landing = async(root:string,input:Input,tracker:TrackerSettings):Promise<Result<string | null>>=>{
   if (!await ancestry(root,input)) return denied("The delivered revision does not contain the reviewed source and approved base; squash delivery needs separate provider proof.");
+  if (tracker.adapter==="azure_devops") {
+    if (fixtureRef(input.destination) && tracker.values["delivery.fixtureRef"]!==input.destination)
+      return denied("Azure fixture closeout requires the exact configured local delivery ref.");
+    const same=await command("git",["diff","--quiet",input.reviewedSha,input.landedSha,"--"],root,10_000);
+    if (!same.ok) return denied("The delivered tree differs from the reviewed tree. Verify the actual landed change before closing Azure.");
+  }
   if (fixtureRef(input.destination)) return fixtureLanding(root,input);
   return tracker.adapter==="azure_devops" ? originLanding(root,input,tracker)
     : denied("Local closeout requires the approved local fixture delivery ref.");

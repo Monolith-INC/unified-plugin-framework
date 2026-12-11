@@ -22,7 +22,7 @@ export const azureScopeKey = (settings:TrackerSettings):string => JSON.stringify
   Object.entries(settings.values).filter(([key])=>key.startsWith("kind.")||key.startsWith("state.")).sort(([a],[b])=>a.localeCompare(b)),
 ]);
 
-const named = Object.freeze({"draft-spec.md":"draft-spec","requirements.md":"requirements","implementation-plan.md":"implementation-plan","tech-spec.md":"tech-spec","implementation-verification.json":"implementation-verification","requirements-review.json":"requirements-review"} as const);
+const named = Object.freeze({"draft-spec.md":"draft-spec","upf-publication.json":"upf-publication","requirements.md":"requirements","implementation-plan.md":"implementation-plan","tech-spec.md":"tech-spec","implementation-verification.json":"implementation-verification","requirements-review.json":"requirements-review"} as const);
 const rels = (raw:JsonObject):readonly JsonObject[] => Array.isArray(raw.relations) ? raw.relations.filter(object) : [];
 const urlOf = (value:unknown):URL|undefined => typeof value==="string" ? URL.parse(value) ?? undefined : undefined;
 const suffix = (settings:TrackerSettings,rel:JsonObject,path:RegExp):string|undefined =>{
@@ -93,7 +93,7 @@ const currentMarkers = (rows:readonly JsonObject[],rev:number,includeHistoricalT
     :updatedArtifact(row).filter(artifact=>includeHistoricalTransitions||artifact.kind===READY_CHECKPOINT_KIND||row===lastStateChange));
 };
 /** A board without a dedicated Ready state can use an approved marker in its current Backlog state. */
-export const azureReadyInCurrentState = async (settings:TrackerSettings,ref:string,raw:JsonObject,effects:AzureEffects):Promise<Result<boolean>> => {
+export const azureReadyInCurrentState = async (settings:TrackerSettings,ref:string,raw:JsonObject,effects:AzureEffects):Promise<Result<{ readonly ready:boolean;readonly cycle?:number }>> => {
   const rev=revisionOf(raw);
   if (rev===undefined || rev<1) return azureFailure("invalid-reply","Azure did not supply an auditable item revision.");
   return flatMap(await readRevisions(settings,ref,effects),rows=>{
@@ -101,10 +101,12 @@ export const azureReadyInCurrentState = async (settings:TrackerSettings,ref:stri
     const last=current.at(-1);
     if (revisionOf(last)!==rev || state(last)!==state(raw)) return azureFailure("state-conflict","Azure item and audit history are not at the same revision.");
     const entered=current.reduce((lastState,row,index)=>typeof state(row)==="string"&&state(row)!==state(current[index-1])?index:lastState,-1);
-    return ok(current.some((row,index)=>index>=entered&&history(row)!==history(current[index-1])&&updatedArtifact(row).some(artifact=>{
+    const cycle=entered>0?revisionOf(current[entered]):undefined;
+    const ready=current.some((row,index)=>index>=entered&&history(row)!==history(current[index-1])&&updatedArtifact(row).some(artifact=>{
       const check=parseJson(artifact.content);
       return artifact.kind===READY_CHECKPOINT_KIND&&check.ok&&object(check.value)&&check.value.id===ref;
-    })));
+    }));
+    return ok({ready,...(cycle===undefined?{}:{cycle})});
   });
 };
 export const azureArtifacts = async (settings:TrackerSettings,ref:string,raw:JsonObject,effects:AzureEffects,includeHistoricalTransitions=false) => {

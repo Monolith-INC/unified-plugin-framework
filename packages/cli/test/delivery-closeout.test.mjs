@@ -19,7 +19,9 @@ const fixture=(t)=>{
   git('commit','-qm','Fixture base','--allow-empty');
   const base=git('rev-parse','HEAD');
   git('switch','-qc','user-story/0005-closeout');
-  git('commit','-qm','Reviewed fixture work','--allow-empty');
+  writeFileSync(join(root,'proof.txt'),'Exact reviewed fixture content\n');
+  git('add','proof.txt');
+  git('commit','-qm','Reviewed fixture work');
   const reviewedSha=git('rev-parse','HEAD');
   const destination='refs/upf-fixture-delivery/0005-closeout';
   const id='existing-story';
@@ -90,7 +92,9 @@ const azureFixture=(t)=>{
   git('commit','-qm','Fixture base','--allow-empty');
   const baseSha=git('rev-parse','HEAD');
   git('switch','-qc','user-story/1042-closeout');
-  git('commit','-qm','Reviewed fixture work','--allow-empty');
+  writeFileSync(join(root,'proof.txt'),'Exact reviewed fixture content\n');
+  git('add','proof.txt');
+  git('commit','-qm','Reviewed fixture work');
   const reviewedSha=git('rev-parse','HEAD');
   const id='1042';
   const verify=artifact('implementation-verification',{id,revision:reviewedSha,result:'passed'});
@@ -99,7 +103,7 @@ const azureFixture=(t)=>{
   const input={id,destination,baseSha,reviewedSha,landedSha:reviewedSha,review:review.revision,verification:verify.revision};
   const settings=join(root,'.unified-plugin-framework.json');
   const config={schemaVersion:1,language:'en',artifactsPath:'docs',tracker:{adapter:'azure_devops',
-    values:{organization:'fixture-org',project:'Fixture Project'}}};
+    values:{organization:'fixture-org',project:'Fixture Project','delivery.fixtureRef':destination}}};
   writeFileSync(settings,JSON.stringify(config));
   const store=join(root,'azure.json');
   const prefix='https://dev.azure.com/fixture-org/_apis/wit/attachments/';
@@ -231,3 +235,17 @@ test('Azure origin delivery reads the scoped remote branch and verifies it conta
     assert.deepEqual(JSON.parse(preview.repository),['fixture-org','Fixture Project','FixtureRepo']);
     assert.equal(get().writes.length,0);
   });
+
+test('Azure fixture closeout rejects an undeclared fixture or a landed tree that drops the reviewed change', {skip:process.platform==='win32'}, (t)=>{
+  const {run,input,git,get,landFixture,settings,config}=azureFixture(t);
+  landFixture();
+  const {['delivery.fixtureRef']:_unused,...values}=config.tracker.values;
+  writeFileSync(settings,JSON.stringify({...config,tracker:{...config.tracker,values}}));
+  assert.match(run().error.message,/configured local delivery ref/);
+  writeFileSync(settings,JSON.stringify(config));
+  git('revert','--no-edit',input.reviewedSha);
+  const landedSha=git('rev-parse','HEAD');
+  git('update-ref','--create-reflog','-m','upf-delivery:'+input.review,input.destination,landedSha);
+  assert.match(run({...input,landedSha}).error.message,/differs from the reviewed tree/);
+  assert.equal(get().writes.length,0);
+});
