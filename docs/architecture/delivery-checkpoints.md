@@ -54,6 +54,13 @@ tracker capabilities and existing approval boundaries still apply.
 Every required setup, identity, requirement or approval failure has a stop or recovery path. Preserve the last verified checkpoint; do not silently swap the tracker, create a replacement ticket, repeat a successful effect, or mark Done to clear a slot. If review or delivery is not supported in the current environment, leave that checkpoint blocked. When the owner asks to stop and retain a fixture, leave the work and unclosed state in place.
 
 
+On Azure Boards, a project can explicitly map a distinct Ready state. Without
+that mapping, Ready is a UPF checkpoint on the same Backlog item; UPF does not
+write a provider state such as Approved. If the item leaves Backlog and later
+returns to it, a prior checkpoint does not make the new Backlog state Ready.
+The approved Start still requires the exact Story, current Ready evidence and
+valid implementation branch.
+
 ## Verified local closeout
 
 For a project with an explicitly agreed local delivery ref, record the

@@ -122,3 +122,39 @@ test('the generic project request parser cannot mint or directly commit a delive
   assert.equal(parseRequest({operation:'commit_checkpoint',ref:storyId,from:'in_progress',to:'done',checkpoint:delivery,
     expectedScope:azureScopeKey(settings),evidence:[],activeKind:'requirements-review',activeRevision:delivery.revision}).ok,false);
 });
+
+test('a board without Approved records Ready on New and discards it after returning to New',async()=>{
+  const {['state.ready']:_unused,...values}=settings.values;
+  const scoped={...settings,values};
+  const initial=story('New');
+  const readyMarker={...receipt,content:JSON.stringify({id:storyId})};
+  let raw=initial;
+  let history=[event(6,undefined,'New')];
+  const writes=[];
+  const effects={
+    read:id=>async()=>ok(id===storyId?raw:task),
+    revisions:()=>async()=>ok(history),
+    attachment:()=>async()=>ok(requirements),
+    patch:(_id,changes)=>async()=>{
+      writes.push(changes);
+      raw={...raw,rev:7};
+      history=[...history,event(7,readyMarker,'New')];
+      return ok(raw);
+    },
+  };
+  const invoke=request=>azureWorkItem(scoped,request,effects)();
+  const read={operation:'get_work_item',ref:storyId};
+  assert.equal((await invoke(read)).value.state,'backlog');
+  assert.equal((await invoke({operation:'commit_checkpoint',ref:storyId,from:'backlog',to:'ready',
+    checkpoint:readyMarker,expectedScope:azureScopeKey(scoped),activeKind:READY_CHECKPOINT_KIND,evidence:[artifact],
+    childIds:[taskId],title:'Original Story',parent:'',descriptionRevision:digestAzureText('')})).value.state,'ready');
+  assert.equal(writes.length,1);
+  assert.deepEqual(writes[0],[
+    {op:'test',path:'/rev',value:6},
+    {op:'add',path:'/fields/System.History',value:azureMarker(readyMarker)},
+  ]);
+  assert.equal((await invoke(read)).value.state,'ready');
+  raw={...raw,rev:9};
+  history=[...history,event(8,undefined,'Doing'),event(9,undefined,'New')];
+  assert.equal((await invoke(read)).value.state,'backlog');
+});

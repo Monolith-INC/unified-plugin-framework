@@ -1,4 +1,4 @@
-import { azureArtifacts, azureChildIds, azureFailure, azureMarker, azureParent, azureScopeKey, digestAzureText,
+import { azureArtifacts, azureChildIds, azureFailure, azureMarker, azureParent, azureReadyInCurrentState, azureScopeKey, digestAzureText,
   type AzureEffects } from "./azure-evidence.js";
 import { canonicalAzureDiscoveryRef, validAzureItem, validAzureOrganization, validAzureProject } from "./azure-scope.js";
 import { collect, fail, flatMap, isKind, isState, object, ok, page, DELIVERY_CHECKPOINT_KIND, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, text,
@@ -57,6 +57,14 @@ const readScoped = async(settings:TrackerSettings,ref:string,port:ReadPort)=>{
 const readItem = async(settings:TrackerSettings,ref:string,port:ReadPort):Promise<Result<AzureItem>> =>
   flatMap(await readScoped(settings,ref,port),({raw,fields})=>
     flatMap(mappedItem(settings,ref,raw,fields),item=>ok({raw,item})));
+const logicalReady = (settings:TrackerSettings):boolean=>settings.values["state.ready"]===undefined;
+const readLogicalItem = async(settings:TrackerSettings,ref:string,port:ReadPort|AzureEffects):Promise<Result<AzureItem>> => {
+  const result=await readItem(settings,ref,typeof port==="function"?port:port.read);
+  if (!result.ok || typeof port==="function" || !logicalReady(settings)
+    || result.value.item.kind!=="user_story" || result.value.item.state!=="backlog") return result;
+  const {raw,item}=result.value;
+  return flatMap(await azureReadyInCurrentState(settings,ref,raw,port),ready=>ok({raw,item:ready?{...item,state:"ready"}:item}));
+};
 const discoverySubject = (settings:TrackerSettings,ref:string,fields:JsonObject):Result<DiscoverySubject>=>{
   const sourceKind=fields["System.WorkItemType"];
   const sourceState=fields["System.State"];
@@ -124,15 +132,17 @@ const patchState = async(settings:TrackerSettings,target:AzureItem,plan:Guarded,
   const rev=raw.rev;
   if (typeof rev!=="number"||!Number.isSafeInteger(rev)||rev<1)
     return failed("invalid-reply","Azure did not supply a work-item revision for the guarded update.");
+  const state=object(raw.fields)?raw.fields["System.State"]:undefined;
+  const nextState=plan.to==="ready"&&logicalReady(settings)&&state===azureState(settings,"backlog")?state:azureState(settings,plan.to);
   const patched=await effects.patch(item.id,[
     {op:"test",path:"/rev",value:rev},
-    {op:"add",path:"/fields/System.State",value:azureState(settings,plan.to)},
+    ...(state===nextState?[]:[{op:"add" as const,path:"/fields/System.State",value:nextState}]),
     {op:"add",path:"/fields/System.History",value:azureMarker(plan.marker)},
   ])();
   if (!patched.ok) return patched;
   return flatMap(rawItem(settings,item.id,patched.value),({raw:updated,fields})=>
-    flatMap(mappedItem(settings,item.id,updated,fields),next=>next.state===plan.to && updated.rev===rev+1
-      ? ok(next) : failed("invalid-reply","Azure did not confirm the exact next work-item revision and state.")));
+    flatMap(mappedItem(settings,item.id,updated,fields),next=>fields["System.State"]===nextState && updated.rev===rev+1
+      ? ok({...next,state:plan.to}) : failed("invalid-reply","Azure did not confirm the exact next work-item revision and state.")));
 };
 const matchesChildTasks = (parent:string,expected:readonly string[],actual:readonly WorkItem[]):boolean =>
   actual.length===expected.length && new Set(actual.map(({id})=>id)).size===actual.length
@@ -158,7 +168,7 @@ const unsupported=(request:Request)=>fail("unsupported-operation",`Azure Boards 
 
 export const azureWorkItem = (settings:TrackerSettings,request:Request,port:ReadPort|AzureEffects):Task<TrackerReply>=>async()=>{
   const read=typeof port==="function"?port:port.read;
-  if (request.operation==="get_work_item") return flatMap(await readItem(settings,request.ref,read),({item})=>ok(item));
+  if (request.operation==="get_work_item") return flatMap(await readLogicalItem(settings,request.ref,port),({item})=>ok(item));
   if (typeof port==="function") return unsupported(request);
   switch (request.operation) {
     case "list_children": {
@@ -174,7 +184,7 @@ export const azureWorkItem = (settings:TrackerSettings,request:Request,port:Read
     case "transition_work_item": {
       const plan=writePlan(settings,request);
       if (plan===undefined) return unsupported(request);
-      const result=await readItem(settings,request.ref,read);
+      const result=await readLogicalItem(settings,request.ref,port);
       return result.ok?guardedWrite(settings,result.value,plan,port):result;
     }
     default:return unsupported(request);

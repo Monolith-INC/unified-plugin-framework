@@ -92,6 +92,21 @@ const currentMarkers = (rows:readonly JsonObject[],rev:number,includeHistoricalT
   return ordered.flatMap((row,index)=>history(row)===history(ordered[index-1])?[]
     :updatedArtifact(row).filter(artifact=>includeHistoricalTransitions||artifact.kind===READY_CHECKPOINT_KIND||row===lastStateChange));
 };
+/** A board without a dedicated Ready state can use an approved marker in its current Backlog state. */
+export const azureReadyInCurrentState = async (settings:TrackerSettings,ref:string,raw:JsonObject,effects:AzureEffects):Promise<Result<boolean>> => {
+  const rev=revisionOf(raw);
+  if (rev===undefined || rev<1) return azureFailure("invalid-reply","Azure did not supply an auditable item revision.");
+  return flatMap(await readRevisions(settings,ref,effects),rows=>{
+    const current=rows.filter(row=>(revisionOf(row)??0)<=rev).sort((a,b)=>(revisionOf(a)??0)-(revisionOf(b)??0));
+    const last=current.at(-1);
+    if (revisionOf(last)!==rev || state(last)!==state(raw)) return azureFailure("state-conflict","Azure item and audit history are not at the same revision.");
+    const entered=current.findLastIndex((row,index)=>typeof state(row)==="string"&&state(row)!==state(current[index-1]));
+    return ok(current.some((row,index)=>index>=entered&&history(row)!==history(current[index-1])&&updatedArtifact(row).some(artifact=>{
+      const check=parseJson(artifact.content);
+      return artifact.kind===READY_CHECKPOINT_KIND&&check.ok&&object(check.value)&&check.value.id===ref;
+    })));
+  });
+};
 export const azureArtifacts = async (settings:TrackerSettings,ref:string,raw:JsonObject,effects:AzureEffects,includeHistoricalTransitions=false) => {
   const rev=revisionOf(raw);
   const links=attachmentLinks(raw);
