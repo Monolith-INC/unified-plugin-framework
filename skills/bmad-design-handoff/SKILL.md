@@ -15,7 +15,7 @@ Run `agent-plugin design-handoff inspect <workspace>` first.
 
 ## Collect mockups
 
-For an empty handoff, read the active BMAD UX customization and use its configured creative tools for the brief. Use a visual tool suitable for the choice, such as its design directions or wireframe. Preview the resulting artifact before showing it.
+For an empty handoff, read the active BMAD UX customization and the project’s theme before making a visual mockup. Inspect the real screens, reuse their components and labels, and use the project’s tokens and responsive breakpoints. Use only synthetic example data. If the source theme is missing, label the result a layout sketch rather than a faithful prototype. Use BMAD’s configured creative tools for the brief. Use a visual tool suitable for the choice, such as its design directions or wireframe. Preview the resulting artifact before showing it.
 
 If generation stops early, keep the original brief and decision log in the workspace and leave the completed renderer files in `.working/`. On resume, read that material and run `inspect`. If there is no saved choice set, recover the completed files and finish collecting the options before asking for a selection. If a set is already saved, use its stored order and files.
 

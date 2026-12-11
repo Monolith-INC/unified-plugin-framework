@@ -14,8 +14,20 @@ export const EXIT_CODES: Readonly<Record<RecoveryClass, ExitCode>> = Object.free
 });
 
 /** Tasks the first agent session may run; a closed set, so a hand-off file can never carry free text. */
-export const TASK_KINDS = Object.freeze(["knowledge-discovery", "review-setup", "continuity-setup", "host-sign-in", "reconciliation-offer"] as const);
-export type TaskKind = (typeof TASK_KINDS)[number];
+const TASK_GUIDANCE = Object.freeze({
+  "knowledge-discovery": "populate the project knowledge store",
+  "review-setup": "configure review providers",
+  "continuity-setup": "configure the Continuity journal",
+  "host-sign-in": "complete host sign-in",
+  "reconciliation-offer": null,
+});
+export type TaskKind = keyof typeof TASK_GUIDANCE;
+export const TASK_KINDS = Object.freeze(Object.keys(TASK_GUIDANCE) as TaskKind[]);
+export const requiredSetupLabels = (tasks: readonly TaskKind[]): readonly string[] =>
+  TASK_KINDS.flatMap((kind) => {
+    const label = TASK_GUIDANCE[kind];
+    return label !== null && tasks.includes(kind) ? [label] : [];
+  });
 
 export type RecoveryAction =
   | { readonly kind: "retry" }
@@ -75,6 +87,8 @@ const BY_CODE: ReadonlyMap<string, Recovery> = new Map<string, Recovery>([
   ["tooling-missing", auto({ kind: "retry" }, 1, stop("Follow the reported recovery for this setup capability, then run the installer again."))],
   ["review-setup-needed", handOff("review-setup", "Review provider bindings will be set up in your first session: say \"Use the project-bootstrap skill to finish setup\".")],
   ["continuity-setup-needed", handOff("continuity-setup", "Session continuity will be initialized in your first session: say \"Use the project-bootstrap skill to finish setup\".")],
+  ["azure-item-required", final({ class: "user-action", instruction: "Use an existing Azure Boards work-item ID in the accepted installer plan's trackerRef field and rerun setup." })],
+  ["knowledge-catalog-unavailable", final({ class: "user-action", instruction: "Reconcile the accepted knowledge locator and rerun the installed read-only catalog check." })],
   ["tracker-attention", final({ class: "user-action", instruction: "Set the tracker's access key in your environment (for Linear, LINEAR_API_KEY), then run the installer again." })],
   ["authentication-needed", final({ class: "user-action", instruction: "Set the tracker credential in your environment, then run the installer again." })],
   ["connection-unavailable", final({ class: "user-action", instruction: "Restore the tracker connection, then run the installer again." })],
@@ -107,7 +121,7 @@ const BY_CODE: ReadonlyMap<string, Recovery> = new Map<string, Recovery>([
   ["answers-required", final(stop("Some setup choices are missing. Run the installer in a terminal to answer them, or complete the --input plan."))],
   ["invalid-bootstrap", final(stop("The setup plan is not valid. Correct it as the message describes, then run the installer again."))],
   ["host-required", final(stop("A per-host step received the whole plan. This is an installer defect; report it with the log."))],
-  ["symlink-escape", PRESERVE],
+  ["symlink-escape", final({ class: "preserve", instruction: "A tooling path is linked or outside the project. The installer left it unchanged. Check the reported path and reconcile it before rerunning." })],
   ["modified-file", PRESERVE],
   ["unmanaged-file", PRESERVE],
   ["active-skill-drift", PRESERVE],

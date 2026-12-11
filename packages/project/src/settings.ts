@@ -1,3 +1,4 @@
+import { validAzureOrganization, validAzureProject } from "./azure-scope.js";
 import { fail, flatMap, object, objectPatches, ok, text, type JsonObject, type Result } from "./model.js";
 
 export const SETTINGS_FILE = ".unified-plugin-framework.json";
@@ -8,7 +9,7 @@ export interface Connection {
 }
 
 export interface TrackerSettings {
-  readonly adapter: "local" | "linear";
+  readonly adapter: "local" | "linear" | "azure_devops";
   readonly values: Readonly<Record<string, string>>;
   readonly connection?: Connection;
 }
@@ -21,7 +22,7 @@ export interface Settings extends JsonObject {
 }
 
 const LINEAR = Object.freeze({ label: "Linear", required: ["team", "project"], instruction: "Resolve the selected team and project through the connector and save their UUIDs; ask the user to select names, not type identifiers.", connection: { url: "https://mcp.linear.app/mcp", tokenEnv: "LINEAR_API_KEY" } });
-export const TRACKERS = Object.freeze({ local: { label: "Local files", required: [] }, linear: LINEAR });
+export const TRACKERS = Object.freeze({ local: { label: "Local files", required: [] }, linear: LINEAR, azure_devops: {label:"Azure DevOps Boards", required:["organization","project"]} });
 
 const languageValid = (value: unknown): value is string => text(value) && /^[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*$/.test(value);
 const strings = (value: unknown): value is Readonly<Record<string, string>> => object(value) && Object.values(value).every((entry) => typeof entry === "string");
@@ -41,6 +42,11 @@ const tracker = (value: unknown): Result<TrackerSettings> => {
   }
 };
 
+/** A read-verification item belongs to the installer plan, not saved tracker settings. */
+const azureValues = (values: Readonly<Record<string, string>>) => Object.fromEntries(
+  Object.entries(values).filter(([key]) => key === "organization" || key === "project" || /^(kind|state)\./u.test(key)),
+);
+
 const trackerObject = (value: JsonObject): Result<TrackerSettings> => {
   const values = strings(value.values) ? value.values : {};
   switch (value.adapter) {
@@ -49,6 +55,10 @@ const trackerObject = (value: JsonObject): Result<TrackerSettings> => {
       && (value.connection === undefined || connectionValid(value.connection))
       ? ok({ ...value, adapter: "linear", values, connection: value.connection ?? LINEAR.connection } as TrackerSettings)
       : fail("setup-needed", "The selected tracker needs its team/project identifiers and a valid connection.", "Run project-bootstrap; resolve the user's selected team and project through the connector and save their UUIDs.");
+    case "azure_devops": return validAzureOrganization(values.organization) && validAzureProject(values.project)
+      ? ok({ adapter: "azure_devops", values: azureValues(values) })
+      : fail("setup-needed", "Azure Boards needs an organization and project name.",
+        "Keep the existing tracker; complete the accepted Azure Boards scope and retry.");
     default: return fail("setup-needed", "The selected tracker adapter is unavailable.", "Run project-bootstrap and choose an available adapter.");
   }
 };
@@ -77,10 +87,12 @@ export const configure = (existing: unknown, answers: unknown): Result<Settings>
   : fail("invalid-settings", "Setup answers must be an object.", "Collect the missing project choices and submit them as JSON.");
 
 const asObject = (value: unknown): JsonObject => object(value) ? value : objectPatches.empty;
-const trackerPatch = (existing: JsonObject, answers: JsonObject): JsonObject => objectPatches.concat(
-  objectPatches.concat(existing, answers), objectPatches.concat(
-    { values: objectPatches.concat(asObject(existing.values), asObject(answers.values)) },
-    existing.connection === undefined && answers.connection === undefined ? {} : { connection: objectPatches.concat(asObject(existing.connection), asObject(answers.connection)) }));
+const trackerPatch = (existing: JsonObject, answers: JsonObject): JsonObject =>
+  answers.adapter !== undefined && existing.adapter !== undefined && answers.adapter !== existing.adapter
+    ? answers
+    : objectPatches.concat(objectPatches.concat(existing, answers), objectPatches.concat(
+      { values: objectPatches.concat(asObject(existing.values), asObject(answers.values)) },
+      existing.connection === undefined && answers.connection === undefined ? {} : { connection: objectPatches.concat(asObject(existing.connection), asObject(answers.connection)) }));
 const projectPatch = (existing: JsonObject, answers: JsonObject): JsonObject => objectPatches.concat(
   objectPatches.concat(existing, answers), { tracker: trackerPatch(asObject(existing.tracker), asObject(answers.tracker)) });
 

@@ -68,17 +68,20 @@ const railway = (value: JsonObject): Result<true> => FIELD_CHECKS.reduce<Result<
 const consentOf = (value: unknown): Consent => object(value)
   ? { privatePython: value.privatePython === true, installHostClis: value.installHostClis === true, headlessDiscovery: value.headlessDiscovery === true, codexQuestions: value.codexQuestions === true }
   : NO_CONSENT;
-const accepted = (value: JsonObject): AcceptedPlan => ({
-  hosts: listedHosts(value) as Hosts,
-  python: value.python as string,
-  workflows: value.workflows as readonly string[],
-  pluginRoots: value.pluginRoots as readonly string[],
-  steps: (value.steps ?? TOOLING_STEPS) as readonly ToolingStep[],
-  knowledge: value.knowledge as AcceptedPlan["knowledge"],
-  consent: consentOf(value.consent),
-  ...(value.answers === undefined ? {} : { answers: value.answers }),
-  ...(value.trackerRef === undefined ? {} : { trackerRef: value.trackerRef as string }),
-});
+const accepted = (value: JsonObject): AcceptedPlan => {
+  const trackerRef = value.trackerRef as string | undefined;
+  return {
+    hosts: listedHosts(value) as Hosts,
+    python: value.python as string,
+    workflows: value.workflows as readonly string[],
+    pluginRoots: value.pluginRoots as readonly string[],
+    steps: (value.steps ?? TOOLING_STEPS) as readonly ToolingStep[],
+    knowledge: value.knowledge as AcceptedPlan["knowledge"],
+    consent: consentOf(value.consent),
+    ...(value.answers === undefined ? {} : { answers: value.answers }),
+    ...(trackerRef === undefined ? {} : { trackerRef }),
+  };
+};
 
 /** Accepted choices are parsed once; unsupported hosts and arbitrary setup steps cannot appear later. */
 export const parseBootstrap = (value: unknown): Result<AcceptedPlan> => object(value)

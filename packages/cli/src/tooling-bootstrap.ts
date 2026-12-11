@@ -88,10 +88,10 @@ const selectedSteps = (plan: AcceptedPlan, host: HostName): readonly ToolingStep
 export const bootstrapHosts = (ioFor: (host: HostName, patience?: number) => ToolingIO, apply: boolean, plan: AcceptedPlan,
   progress?: (host: HostName | undefined, step: ToolingStep) => void): Task<HostSetup> => async () => {
   const patient = (host: HostName): PatientIO => (patience) => ioFor(host, patience);
-  // Local Codex review can bind to the native read server only after the selected host provisions it.
-  const reviewHost=plan.hosts.includes("codex") && plan.steps.includes("review")
+  // Local review binds to the shared native read server only after a selected host provisions it.
+  const reviewHost=plan.steps.includes("review")
     && plan.steps.includes("knowledge-server") && plan.workflows.includes("project-tracking")
-    && plan.workflows.includes("implementation") ? "codex" : undefined;
+    && plan.workflows.includes("implementation") ? (plan.hosts.includes("codex") ? "codex" : plan.hosts[0]) : undefined;
   const projectSteps=TOOLING_STEPS.filter((step)=>plan.steps.includes(step) && !HOST_STEPS.includes(step)
     && !(reviewHost!==undefined && step==="review"));
   const project=await runPhase(patient(plan.hosts[0]),apply,projectSteps,undefined,progress);

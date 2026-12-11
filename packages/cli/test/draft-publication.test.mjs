@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
+import { draftPublication } from '../dist/draft-publication.js';
 import { cli, discoveryTestProject } from './discovery-test-project.mjs';
 
 const makeFixture = (t) => {
@@ -24,6 +25,11 @@ const makeFixture = (t) => {
   const waiting=step({kind:'ask',capabilities:{native:null,canvas:null,reply:true}});
   const approved=step({kind:'answer',revision:design.revision,response:{channel:'text',instance:waiting.state.pending.instance,value:'I approve this design'}});
   assert.ok(approved.handoff);
+  const resumed = step({kind:'resume'});
+  assert.equal(resumed.kind, 'ready');
+  assert.equal(resumed.state.occurrence, approved.state.occurrence);
+  assert.deepEqual(resumed.handoff, approved.handoff);
+  assert.deepEqual(resumed.handoff.nextAction, {plugin:'agile-backlog-toolkit',skill:'generate-work-item'});
   const native=join(root,'.upf-tools/plugins/agile-backlog-toolkit/source/bin');
   mkdirSync(native,{recursive:true});
   // Only the command boundary is stubbed here; real toolkit behavior is qualified in the designated fixture.
@@ -43,11 +49,11 @@ const makeFixture = (t) => {
   save('proposal.json',proposal);
   const publish=(approvedDigest)=>JSON.parse(spawnSync(process.execPath,[cli,'project','draft-publication','--input','proposal.json',
     ...(approvedDigest===undefined?[]:['--approve-digest',approvedDigest])],{cwd:root,encoding:'utf8'}).stdout);
-  return {root,proposal,bodies,publish,store:join(root,'.unified-plugin-framework/items.json')};
+  return {root,proposal,bodies,publish,question,store:join(root,'.unified-plugin-framework/items.json')};
 };
 
 test('local publication pins approved inputs, resolves real parents, verifies specs and is replay-safe',{skip:process.platform==='win32'},(t)=>{
-  const {root,bodies,publish,store}=makeFixture(t);
+  const {root,bodies,publish,question,proposal,store}=makeFixture(t);
   const preview=publish().value;
   assert.equal(preview.kind,'publication-preview');
   assert.equal(existsSync(store),false);
@@ -67,6 +73,10 @@ test('local publication pins approved inputs, resolves real parents, verifies sp
   assert.ok(items.every((item)=>item.artifacts.length===1&&item.state==='backlog'));
   assert.deepEqual(publish(preview.approvalDigest),result);
   assert.equal(readFileSync(store,'utf8'),first);
+  const scope=question('next',{session:proposal.session});
+  assert.equal(scope.workflow.next,'track-decompose');
+  assert.deepEqual(scope.workflow.options,[{id:epic.id,kind:'epic'},{id:feature.id,kind:'feature'}]);
+  assert.equal(scope.handoff,undefined);
 });
 
 test('native validation cannot be skipped to get an approval preview',{skip:process.platform==='win32'},(t)=>{
@@ -75,3 +85,128 @@ test('native validation cannot be skipped to get an approval preview',{skip:proc
   assert.match(publish().error.message,/Native draft validation failed/);
   assert.equal(existsSync(store),false);
 });
+
+test('approved publication stops if the proposal file changes while validating',
+  {skip:process.platform==='win32'},(t)=>{
+    const {root,publish,store}=makeFixture(t);
+    const preview=publish().value;
+    assert.equal(preview.kind,'publication-preview');
+    const launcher=join(root,'.upf-tools/plugins/agile-backlog-toolkit/source/bin/agile-backlog-toolkit');
+    writeFileSync(launcher,`#!/bin/sh
+printf '%s' '{"changed":true}' > proposal.json
+exit 0
+`);
+    const stopped=publish(preview.approvalDigest);
+    assert.equal(stopped.ok,false);
+    assert.match(stopped.error.message,/recovery reference could not be saved/);
+    assert.equal(existsSync(store),false);
+  });
+
+test('publication rechecks the approved input before the spec write',
+  {skip:process.platform==='win32'},async(t)=>{
+    const {root,proposal,publish,store}=makeFixture(t);
+    const preview=publish().value;
+    let checks=0;
+    const result=await draftPublication(root,proposal,preview.approvalDigest,async()=>true,async()=>++checks===1);
+    assert.equal(result.ok,false);
+    assert.match(result.error.message,/changed before spec attachment/);
+    const [item,...unused]=JSON.parse(readFileSync(store,'utf8'));
+    assert.equal(unused.length,0);
+    assert.equal(item.kind,'epic');
+    assert.deepEqual(item.artifacts,[]);
+  });
+
+test('a fresh chat recovers the exact approved design, then the validated draft preview without tracker writes',
+  {skip:process.platform==='win32'}, (t)=>{
+    const {root,proposal,bodies,publish,store}=makeFixture(t);
+    writeFileSync(join(root,'.unified-plugin-framework.json'),JSON.stringify({
+      schemaVersion:1,language:'en',artifactsPath:'docs',tracker:{adapter:'local',values:{}},continuity:{journalRoot:'sessions'},
+    }));
+    const scripts=join(root,'.upf-tools/plugins/agent-continuity/source/skills/session-continue/scripts');
+    mkdirSync(scripts,{recursive:true});
+    // Exercise the real CLI contract; the packaged fixture runs the actual pinned journal.
+    writeFileSync(join(scripts,'session.py'),`import json,sys
+from pathlib import Path
+request=json.load(sys.stdin)
+receipt=Path('test-journal.json')
+session=json.loads(receipt.read_text()) if receipt.exists() else {'progress':{'orientation':['keep'],'decisions':[],'evidence':[],'unfinished':[]},'events':[]}
+if request['operation']=='checkpoint':
+    assert request['expectedRevision']=='a'*64
+    session['progress']=request['event']['progress']
+    session['events'].append(request['event'])
+    receipt.write_text(json.dumps(session))
+print(json.dumps({'ok':True,'revision':'a'*64,'session':session}))
+`);
+    const next=(input)=>JSON.parse(execFileSync(process.execPath,[cli,'question','next',JSON.stringify(input)],{cwd:root,encoding:'utf8'}));
+    const drafting=next({session:proposal.session,chat:'first',event:{kind:'resume'}});
+    assert.equal(drafting.handoff.nextAction.skill,'generate-work-item');
+    assert.equal(drafting.continuity.status,'saved');
+    assert.equal(next({chat:'fresh'}).handoff.revision,proposal.revision);
+    const storyTitle='Show current task totals in the header';
+    const secondTitle='Explain how task totals update';
+    const stories=[{ref:'draft:story',kind:'story',title:storyTitle,parent:null},
+      {ref:'draft:second-story',kind:'story',title:secondTitle,parent:null}];
+    const proposalFiles={...proposal.files};
+    for (const [i,story] of stories.entries()) {
+      const draft=`docs/story-${i}.md`,spec=`docs/story-${i}-spec.md`;
+      writeFileSync(join(root,draft),`---\nwork_item_type: User Story\n---\n\n# ${story.title}\n`);
+      writeFileSync(join(root,spec),`Spec for ${proposal.revision}`);
+      proposalFiles[story.ref]={draft,spec};
+    }
+    const batch={...proposal,items:[...proposal.items,...stories],files:proposalFiles};
+    writeFileSync(join(root,'proposal.json'),JSON.stringify({...batch,chat:'fresh'}));
+    const preview=publish().value;
+    assert.equal(preview.continuity,'saved');
+    const resumed=next({chat:'third',event:{kind:'resume'}});
+    assert.equal(resumed.workflow.next,'publication-approval');
+    assert.equal(resumed.workflow.preview.approvalDigest,preview.approvalDigest);
+    assert.equal(resumed.handoff,undefined);
+    const saved=JSON.parse(readFileSync(join(root,'test-journal.json'),'utf8'));
+    assert.equal(saved.events.length,2);
+    assert.equal(saved.progress.orientation[0],'keep');
+    writeFileSync(join(root,'docs/feature.md'),bodies.feature+'Changed after preview.');
+    const stale=next({chat:'third'});
+    assert.equal(stale.kind,'recovery');
+    assert.equal(stale.handoff,undefined);
+    assert.equal(existsSync(store),false);
+    writeFileSync(join(root,'docs/feature.md'),bodies.feature);
+    const publication=publish(preview.approvalDigest).value;
+    const ids=publication.items.filter((item)=>item.kind==='user_story').map((item)=>item.id);
+    assert.equal(ids.length,2);
+    // Simulate a process stop after local tracker read-back but before the final Discovery receipt.
+    const sessions=join(root,'.upf-tools/discovery-sessions');
+    const recordPath=join(sessions,readdirSync(sessions)[0]);
+    const versions=readdirSync(recordPath).filter((file)=>/^\d{12}\.json$/.test(file)).sort();
+    const latest=versions.at(-1);
+    const pending=JSON.parse(readFileSync(join(recordPath,versions.at(-2)),'utf8'));
+    assert.equal(pending.publication.pending,true);
+    renameSync(join(recordPath,latest),join(root,'published-receipt-before-stop.json'));
+    const trackerBeforeRecovery=readFileSync(store,'utf8');
+    const inconsistent=JSON.parse(trackerBeforeRecovery);
+    inconsistent[0].creation.digest='0'.repeat(64);
+    writeFileSync(store,JSON.stringify(inconsistent));
+    const beforeMismatch=readFileSync(store,'utf8');
+    const failedRecovery=next({session:proposal.session});
+    assert.equal(failedRecovery.kind,'recovery');
+    assert.equal(readFileSync(store,'utf8'),beforeMismatch);
+    writeFileSync(store,trackerBeforeRecovery);
+    // Recovery uses the frozen proof even when the editable proposal was moved after the first write.
+    renameSync(join(root,'proposal.json'),join(root,'moved-proposal.json'));
+    // A new chat can inherit an older native journal snapshot even though the same design has advanced.
+    const oldEntry={...saved,progress:{...saved.progress,orientation:['keep', 'UPF Discovery checkpoint: '+JSON.stringify({session:proposal.session,entryStep:'extras'})]}};
+    writeFileSync(join(root,'test-journal.json'),JSON.stringify(oldEntry));
+    const choices=next({chat:'fourth'});
+    assert.equal(choices.workflow.next,'select-published-story');
+    assert.deepEqual(choices.workflow.options,ids);
+    assert.equal(readFileSync(store,'utf8'),trackerBeforeRecovery);
+    renameSync(join(root,'moved-proposal.json'),join(root,'proposal.json'));
+    assert.equal(next({chat:'fourth',story:'different-id'}).kind,'recovery');
+    const selected=next({chat:'fourth',story:ids[0]});
+    assert.equal(selected.workflow.next,'story-readiness');
+    assert.equal(selected.workflow.id,ids[0]);
+    assert.equal(next({chat:'fifth'}).workflow.id,ids[0]);
+    const bytes=readFileSync(store,'utf8');
+    writeFileSync(join(root,'docs/feature.md'),bodies.feature+'Changed after publication.');
+    assert.equal(publish().ok,false);
+    assert.equal(readFileSync(store,'utf8'),bytes);
+  });

@@ -4,13 +4,14 @@ import { access, lstat, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
-import { configure, fail, ok, object, resolveLinearScope } from '@agent-plugins/project';
+import { configure, fail, ok, object, resolveLinearScope, TRACKERS, validAzureOrganization, validAzureProject, validAzureItem } from '@agent-plugins/project';
 import { WORKFLOWS } from '@agent-plugins/workflows';
 import { forHost, parseBootstrap } from '../dist/tooling-input.js';
 import { HOST_NAMES } from '../dist/host-names.js';
 import { HOSTS, claudeStateFile } from '../dist/host-table.js';
 import { bootstrapHosts } from '../dist/tooling-bootstrap.js';
 import { nodeToolingIO } from '../dist/tooling-node.js';
+import { safePath } from '../dist/tooling-files.js';
 import { pick } from './installer-picker.mjs';
 
 const canceled = () => fail('installation-canceled', 'Installation canceled; project files were not changed.', 'Rerun the installer when ready.');
@@ -23,17 +24,15 @@ const relativePath = value => nonempty(value) && !value.startsWith('/') && !valu
 const existingDirectory = value => nonempty(value) && lstat(resolve(value)).then(entry => entry.isDirectory(), () => false);
 const languageTag = value => nonempty(value) && /^[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*$/.test(value);
 const prompt = (label, rule, example, valid) => ({ label, rule, example, valid });
-const folder = label => prompt(label, 'a project-relative folder', label === 'Planning documents folder' ? 'docs/work-items' : 'docs/notes', relativePath);
 const PROMPTS = Object.freeze({
   project: prompt('Project folder', 'an existing directory', '.', existingDirectory),
   python: prompt('Python 3.12+ executable', 'an executable name or path', 'python3.12', nonempty),
   language: prompt('Language for communication and documents', 'a language tag', 'en', languageTag),
-  artifacts: folder('Planning documents folder'),
-  docs: folder('Developer documents folder'),
-  vault: folder('Agent vault folder'),
-  knowledge: folder('Project knowledge folder'),
   team: prompt('Linear team name or URL', 'a team name or URL', 'Engineering', nonempty),
   linearProject: prompt('Linear project name or URL', 'a project name or URL', 'Internal tools', nonempty),
+  azureOrganization: prompt('Azure DevOps organization', 'an organization name', 'contoso', validAzureOrganization),
+  azureProject: prompt('Azure Boards project name', 'a project name', 'Internal Tools', validAzureProject),
+  azureItem: prompt('Existing Azure work-item ID for read verification', 'a positive numeric ID', '1234', validAzureItem),
 });
 const text = async (io, field, fallback) => {
   const { label, rule, example, valid } = PROMPTS[field];
@@ -71,22 +70,69 @@ const linearTracker = async (io, lookup, current, next) => {
   const scope = await lookup({ team, project }, current);
   return scope.ok ? next({ ...current, adapter: 'linear', values: { ...current?.values, ...scope.value } }) : scope;
 };
-const tracker = (io, current, lookup, next) =>
-  single(io, 'Tracker', [item('local', 'Local project files'), item('linear', 'Linear')], current?.adapter ?? 'local', adapter => {
-    if (adapter === current?.adapter && configure(null, { language: 'en', artifactsPath: 'docs', tracker: current }).ok) return next(current);
-    return adapter === 'local' ? next({ adapter: 'local', values: {} }) : linearTracker(io, lookup, current?.adapter === 'linear' ? current : undefined, next);
-  });
-
-const collectFolders = async (io, current, documentMode, next) => {
-  const docsRoot = current?.docsRoot ?? await text(io, 'docs', 'docs');
-  const vaultRoot = current?.vaultRoot ?? (documentMode === 'shared' ? docsRoot : await text(io, 'vault', 'docs/vault'));
-  const knowledgeRoot = current?.knowledgeRoot ?? await text(io, 'knowledge', 'Project_Knowledge');
-  return next({ documentMode, docsRoot, vaultRoot, knowledgeRoot });
+const previousAzureItem = (saved, scope) => {
+  const earlier = saved?.answers?.tracker;
+  const same = earlier?.adapter === 'azure_devops'
+    && earlier.values?.organization === scope.organization && earlier.values?.project === scope.project;
+  return same && validAzureItem(saved.trackerRef) ? saved.trackerRef : undefined;
 };
-const knowledgeChoices = (io, current, next) => current?.documentMode !== undefined
-  ? collectFolders(io, current, current.documentMode, next)
-  : single(io, 'Document layout', [item('shared', 'Shared documents'), item('separate', 'Separate documents and vault')], 'shared',
-    mode => collectFolders(io, current, mode, next));
+const azureTracker = async (io, current, saved, next) => {
+  await io.say('Azure Boards setup verifies a scoped read. Use AZURE_DEVOPS_PAT in your local environment; do not enter credentials here.');
+  const organization = validAzureOrganization(current?.values?.organization) ? current.values.organization : await text(io, 'azureOrganization');
+  const project = validAzureProject(current?.values?.project) ? current.values.project : await text(io, 'azureProject');
+  const scope = { organization, project };
+  const trackerRef = await text(io, 'azureItem', previousAzureItem(saved, scope));
+  return next({ adapter: 'azure_devops', values: { ...current?.values, ...scope } }, trackerRef);
+};
+const tracker = (io, current, lookup, suggested, saved, next) => {
+  if (current?.adapter !== undefined && !Object.hasOwn(TRACKERS, current.adapter)) {
+    return fail('unsupported-settings', 'The saved tracker is not supported by this installer.',
+      'Preserve the configured provider and use a separate supported adapter setup. No Local tracker was created.');
+  }
+  return single(io, 'Tracker', Object.entries(TRACKERS).map(([adapter, { label }]) => item(adapter, label)),
+    current?.adapter ?? suggested ?? 'local', adapter => {
+      const prior = adapter === current?.adapter ? current : undefined;
+      if (adapter === 'azure_devops') return azureTracker(io, prior, saved, next);
+      if (prior && configure(null, { language: 'en', artifactsPath: 'docs', tracker: prior }).ok) return next(prior);
+      return adapter === 'local' ? next({ adapter: 'local', values: {} }) : linearTracker(io, lookup, prior, next);
+    });
+};
+const suggestsAzureBoards = (value) => {
+  const names = object(value) && object(value.mcpServers) ? Object.keys(value.mcpServers) : [];
+  return names.some(name => /^(azure[-_ ]devops|azure[-_ ]boards)$/iu.test(name))
+    && !names.some(name => /^(linear|jira|github[-_ ]issues)$/iu.test(name));
+};
+const azureHint = async (project) => {
+  const path = join(project, '.mcp.json');
+  if (!await safePath(project, path)) return false;
+  const report = await readJson(path);
+  return report.ok && suggestsAzureBoards(report.value);
+};
+
+const LEDGER = 'AI_Codex';
+const resolveLayout = (settings, saved = {}, workflows = []) => {
+  const documentMode = saved.documentMode ?? 'shared';
+  const docsRoot = saved.docsRoot ?? LEDGER;
+  const vaultRoot = saved.vaultRoot ?? docsRoot;
+  const knowledgeRoot = saved.knowledgeRoot ?? `${vaultRoot}/Project_Knowledge`;
+  const artifactsPath = settings?.artifactsPath ?? vaultRoot;
+  const continuity = settings?.continuity;
+  const journalRoot = continuity?.journalRoot ?? (workflows.includes('continuity') ? `${vaultRoot}/Agent_Sessions` : undefined);
+  return { knowledge: { documentMode, docsRoot, vaultRoot, knowledgeRoot }, artifactsPath,
+    ...(journalRoot === undefined ? {} : { continuity: { ...continuity, journalRoot } }) };
+};
+
+const validateLayout = async (project, layout, previousContinuity) => {
+  const { knowledge: { docsRoot, vaultRoot, knowledgeRoot }, artifactsPath, continuity } = layout;
+  const folders = [...new Set([docsRoot, vaultRoot, knowledgeRoot, artifactsPath,
+    ...(continuity === undefined ? [] : [continuity.journalRoot])])];
+  const valid = await Promise.all(folders.map(async path => relativePath(path)
+    && await safePath(project, join(project, path))
+    && await lstat(join(project, path)).then(entry => entry.isDirectory(), error => error.code === 'ENOENT')));
+  return valid.every(Boolean) && (previousContinuity === undefined || object(previousContinuity)) ? ok(layout)
+    : fail('invalid-settings', 'A saved or proposed ledger path is invalid, linked, or not a directory.',
+      'Preserve the existing paths and reconcile the accepted project locations before rerunning setup.');
+};
 
 const choose = async (io, project, settings, knowledge, options) => {
   const detected = options.detectedHosts ?? await hostsOnPath(options.path ?? process.env.PATH);
@@ -99,15 +145,23 @@ const choose = async (io, project, settings, knowledge, options) => {
 const details = async (io, project, settings, knowledge, options, { hosts, workflows, detected }) => {
   const python = await text(io, 'python', options.python ?? options.savedPlan?.python ?? options.detectedPython ?? 'python3.12');
   const language = settings?.language ?? await text(io, 'language', 'en');
-  const artifactsPath = settings?.artifactsPath ?? await text(io, 'artifacts', 'docs/work-items');
+  const layout = await validateLayout(project, resolveLayout(settings, knowledge ?? options.savedPlan?.knowledge, workflows), settings?.continuity);
+  if (!layout.ok) return layout;
+  const { knowledge: roots, artifactsPath, continuity } = layout.value;
   const lookup = options.lookup ?? ((names, current) => resolveLinearScope(names, current)());
   const missingHosts = hosts.filter(name => !detected.includes(name));
-  return tracker(io, settings?.tracker, lookup, selected =>
-    knowledgeChoices(io, knowledge, roots =>
-      codexQuestionConsent(io, hosts.includes('codex'), codexQuestions => complete(io, project, settings, {
+  const knowledgeConsent = next => workflows.includes('knowledge')
+    ? consent(io, 'Run headless knowledge discovery?', next) : next(false);
+  const suggested = settings?.tracker === undefined && await azureHint(project) ? 'azure_devops' : undefined;
+  if (suggested) await io.say('Azure DevOps declaration detected in .mcp.json. Verify whether Azure Boards is the project tracker before accepting.');
+  return tracker(io, settings?.tracker, lookup, suggested, options.savedPlan, (selected, trackerRef) =>
+    codexQuestionConsent(io, hosts.includes('codex'), codexQuestions =>
+      knowledgeConsent(headlessDiscovery => complete(io, project, settings, {
         hosts, python, workflows, knowledge: roots, pluginRoots: [],
-        consent: { privatePython: options.privatePython === true, installHostClis: false, headlessDiscovery: true, codexQuestions },
-        answers: { ...(settings ?? {}), language, artifactsPath, tracker: selected },
+        ...(trackerRef === undefined ? {} : { trackerRef }),
+        consent: { privatePython: options.privatePython === true, installHostClis: false, headlessDiscovery, codexQuestions },
+        answers: { ...(settings ?? {}), language, artifactsPath, tracker: selected,
+          ...(continuity === undefined ? {} : { continuity }) },
       }, options, missingHosts))));
 };
 
@@ -126,6 +180,9 @@ const complete = async (io, project, settings, plan, options, missingHosts) => {
 };
 const labels = hosts => hosts.map(name => HOSTS[name].label).join(', ');
 const pendingSteps = report => report.steps.filter(({ status }) => status !== 'ready').map(({ step }) => step);
+const hostConflicts = report => report.hosts.flatMap(({host,tooling}) => tooling.steps
+  .filter(({failure}) => failure?.code === 'host-configuration-conflict')
+  .map(({failure}) => `${HOSTS[host].label}: ${failure.message} ${failure.recovery}`));
 const list = values => values.length > 0 ? values.join(', ') : 'none';
 const summary = (project, plan, version, report, _missingHosts) => {
   const pending = pendingSteps(report.project);
@@ -137,13 +194,18 @@ const summary = (project, plan, version, report, _missingHosts) => {
     `Workflows: ${plan.workflows.join(', ')}`,
     `Tracker: ${plan.answers.tracker.adapter}`,
     `Language: ${plan.answers.language}`,
-    `Documents: ${plan.knowledge.docsRoot}; vault: ${plan.knowledge.vaultRoot}; knowledge: ${plan.knowledge.knowledgeRoot}`,
+    `Documents: ${plan.knowledge.docsRoot}; planning: ${plan.answers.artifactsPath}; vault: ${plan.knowledge.vaultRoot}; knowledge: ${plan.knowledge.knowledgeRoot}; journal: ${plan.answers.continuity?.journalRoot ?? "not selected"}`,
     `Install and configure: bundled release and pinned dependencies; project (${list(pending)}); host setup: ${list(hostWork)}.`,
+    ...new Set(hostConflicts(report)),
     `Host materialization: deterministic spec-driven project files (no host CLI required; host spec versions recorded in .agent-plugins/host-specs.json).`,
+    ...plan.hosts.flatMap(host => {
+      const {changes, notice}=HOSTS[host];
+      return [`May update: ${changes}.`, ...(notice === undefined ? [] : [notice])];
+    }),
     `Setup may back up an existing installer-owned .upf-tools/bin/agent-plugin launcher if it needs replacing.`,
     `Private Python: ${plan.consent.privatePython ? 'install the approved private runtime' : 'use the selected executable'}.`,
     `Headless knowledge discovery: ${plan.consent.headlessDiscovery ? 'allowed when a selected host CLI is signed in (falls back cleanly to project-bootstrap)' : 'disabled'}.`,
-    `Codex question controls: ${plan.consent.codexQuestions ? 'configure for this project and preserve existing choices' : 'leave project configuration unchanged'}.`,
+    `Codex question controls: ${plan.consent.codexQuestions ? 'configure for this project and preserve existing choices' : 'do not change Codex question controls'}.`,
     `Not changing: unrelated project settings${otherHosts.length > 0 ? ` and deselected hosts (${labels(otherHosts)})` : ''}.`,
   ].join('\n');
 };

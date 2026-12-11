@@ -1,17 +1,17 @@
 import { chmod } from "node:fs/promises";
 import { join } from "node:path";
 import { configure, fail, nodeProjectFiles, nodeProjectIO, object, ok, operate, parseSettings, probeProjectRead, setup, type Result, type ToolingIO, type ToolingObservation, type ToolingStep } from "@agent-plugins/project";
-import type { HostEnvironment } from "./host-table.js";
+import { HOSTS, type HostEnvironment } from "./host-table.js";
 import { requireHost, type BootstrapInput } from "./tooling-input.js";
 import { command, scaled } from "./tooling-process.js";
 import { readText, setupFailure } from "./tooling-files.js";
 import { DISCOVERY_MARKER } from "./tooling-recovery.js";
 import { configureNativeCodex, nativeCodexReady, needsNativeCodex } from "./tooling-native-codex.js";
-import { checkCodexHookRegistry, installedOrientation, needsOrientation, wireOrientation } from "./tooling-orientation.js";
+import { installedOrientation, needsOrientation, wireOrientation } from "./tooling-orientation.js";
 import { configureBacklogArtifacts, inspectBacklogArtifacts } from "./tooling-backlog.js";
-import { continuityJournalReady, installedCodexContinuity, needsCodexContinuity, wireCodexContinuity } from "./tooling-continuity.js";
+import { continuityJournalReady, installedAutomaticContinuity, needsAutomaticContinuity, wireAutomaticContinuity } from "./tooling-continuity.js";
 import { bmadRuntimeReady, discoverHost, driftedSkills, FRAMEWORK_PLUGINS, frameworkSkills, frameworkSkillsMatch, expectedDependencySkills, hostRegistered, installHostPlugins, pendingSources, pluginBindings, pluginNames, pluginTarget, registerHost, resolvedInput, stageDependencies, stagedBindings, toolsRoot } from "./tooling-host.js";
-import { configureKnowledge, configureReview, hasStagedMaks, installKnowledge, installSkills, installedCli, installedMaks, installedMaksHooks, installedSkills, reviewBindingsValid, wireCli, wireMaks, wireMaksHooks } from "./tooling-runtime.js";
+import { maksPath, configureKnowledge, configureReview, hasStagedMaks, installKnowledge, installSkills, installedCli, installedMaks, installedMaksHooks, installedSkills, reviewBindingsValid, wireCli, wireMaks, wireMaksHooks } from "./tooling-runtime.js";
 
 const ready = (evidence: string): Result<ToolingObservation> => ok({ status: "ready", evidence });
 const missing = (recovery: string): Result<ToolingObservation> => ok({ status: "missing", recovery });
@@ -71,17 +71,14 @@ const configureStep = (project: string, input: BootstrapInput, resolved: Bootstr
     case "knowledge-content": return inputNeeded("knowledge-discovery-needed", "Project knowledge has not been populated.", "Run the installed discover-project-knowledge skill on the accepted root, preserving authored decisions and citing source evidence; then rerun bootstrap.");
     case "knowledge-server": return registerHost(project, input, environment).then(async (registered) => {
       if (!registered.ok) return registered;
-      const registry=needsOrientation(input)||needsCodexContinuity(input)
-        ? await checkCodexHookRegistry(project,input.python) : registered;
-      if (!registry.ok) return registry;
       const knowledge = input.workflows.includes("knowledge") && await hasStagedMaks(project)
         ? await configureMaks(project, input) : registered;
       if (!knowledge.ok) return knowledge;
-      const continuity = needsCodexContinuity(input) ? await wireCodexContinuity(project, input.python) : knowledge;
+      const continuity = needsAutomaticContinuity(input) ? await wireAutomaticContinuity(project, input.python, input.host) : knowledge;
       if (!continuity.ok) return continuity;
-      const orientation=needsOrientation(input) ? await wireOrientation(project,input.python) : continuity;
+      const orientation=needsOrientation(input) ? await wireOrientation(project,input.python,input.host) : continuity;
       if (!orientation.ok || !needsNativeCodex(input)) return orientation;
-      const native=await configureNativeCodex(project,input.python);
+      const native=await configureNativeCodex(project,input.python,HOSTS[input.host].registerProjectServers);
       return native.ok && native.value ? orientation : native.ok ? setupFailure("The native Codex Workflows binding is not ready.") : native;
     });
     case "review": return configureReview(project, input);
@@ -126,35 +123,44 @@ const inspectKnowledgeContent = async (project: string, input: BootstrapInput): 
     : missing("Run discover-project-knowledge to derive source-backed indexed units, then rerun bootstrap.");
 };
 const configureMaks = async (project: string, input: BootstrapInput): Promise<Result<string>> => {
+  const hooks = await installedMaksHooks(project, input.host, input.python);
+  if (!hooks.ok) return hooks;
   const launcher = await installedMaks(project, input.python) ? ok(project) : await wireMaks(project, input.python);
-  if (!launcher.ok || await installedMaksHooks(project, input.host)) return launcher;
-  return wireMaksHooks(project, input.host);
+  return launcher.ok && !hooks.value ? wireMaksHooks(project, input.host, input.python) : launcher;
 };
 
 const inspectServer = async (project: string, input: BootstrapInput, environment: HostEnvironment): Promise<Result<ToolingObservation>> => {
-  const registry=needsOrientation(input)||needsCodexContinuity(input) ? await checkCodexHookRegistry(project,input.python) : ok(true);
-  if (!registry.ok) return registry;
   const registered = await hostRegistered(project, input, environment);
-  if (!registered.ok) return missing("Reconcile the host specification receipt (.agent-plugins/host-specs.json); preserve unrelated entries.");
+  if (!registered.ok) return registered;
   if (!registered.value) return missing("Record the pinned host specification receipt in .agent-plugins/host-specs.json.");
   const needsMaks = input.workflows.includes("knowledge") && await hasStagedMaks(project);
   if (needsMaks) {
-    const [launcher, hooks] = await Promise.all([installedMaks(project, input.python), installedMaksHooks(project, input.host)]);
-    if (!launcher || !hooks) return missing("Wire the .upf-tools/bin/maks launcher and project knowledge host hooks.");
+    const [launcher, hooks] = await Promise.all([installedMaks(project, input.python), installedMaksHooks(project, input.host, input.python)]);
+    if (!hooks.ok) return hooks;
+    if (!launcher || !hooks.value) return missing("Wire the .upf-tools/bin/maks launcher and project knowledge host hooks.");
+    const catalog=await command(process.execPath,[maksPath(project),"catalog","--project",project],
+      project,scaled(10_000,environment.patience));
+    if (!catalog.ok) return fail("knowledge-catalog-unavailable","The installed knowledge launcher could not read the configured store.",
+      "Reconcile the accepted knowledge locator and rerun the installed read-only catalog check.");
+
   }
-  if (needsCodexContinuity(input) && !await installedCodexContinuity(project, input.python)) {
-    return missing("Install the project-scoped Codex Continuity hooks, then review them through Codex’s normal hook trust flow.");
+  if (needsAutomaticContinuity(input)) {
+    const hooks = await installedAutomaticContinuity(project, input.python, input.host);
+    if (!hooks.ok) return hooks;
+    if (!hooks.value) return missing("Install the project-scoped UPF Continuity hooks, then review them through the host’s normal hook trust flow.");
   }
-  if (needsOrientation(input) && !await installedOrientation(project,input.python)) {
-    return missing("Wire the guidance-only Codex SessionStart hook, then review it through normal host hook trust.");
+  if (needsOrientation(input)) {
+    const hooks = await installedOrientation(project, input.python, input.host);
+    if (!hooks.ok) return hooks;
+    if (!hooks.value) return missing("Wire the guidance-only UPF SessionStart hook, then review it through normal host hook trust.");
   }
   if (needsNativeCodex(input)) {
-    const native=await nativeCodexReady(project,input.python);
+    const native=await nativeCodexReady(project,input.python,HOSTS[input.host].registerProjectServers);
     if (!native.ok) return native;
     if (!native.value) return missing("Install the pinned Codex Workflows runtime and verify its read-only UPF binding.");
   }
-  if (needsCodexContinuity(input) && !await continuityJournalReady(project, input.python)) {
-    return fail("continuity-setup-needed", "Codex Continuity hooks are installed, but the project journal is not ready.",
+  if (needsAutomaticContinuity(input) && !await continuityJournalReady(project, input.python)) {
+    return fail("continuity-setup-needed", "UPF Continuity hooks are installed, but the project journal is not ready.",
       "Use project-bootstrap to configure the project journal before verifying automatic Continuity.");
   }
   return ready("Standalone project knowledge uses stdlib Python scripts (no MCP server required), host hooks are wired, and host spec receipt is recorded.");
@@ -174,15 +180,18 @@ const inspectDiscovery = async (project: string, input: BootstrapInput, environm
   if (!specOk.value) return missing("Record the pinned host specification receipt (.agent-plugins/host-specs.json) and materialize host skills.");
   const result = await discoverHost(project, input, environment);
   if (!result.ok) return result;
-  const expected = [...new Set([...frameworkSkills(project, input.host).map(({ name }) => name), ...requiredSkills(project, input)])];
+  const expected = [...new Set([...frameworkSkills(input.host).map(({ name }) => name), ...requiredSkills(project, input)])];
   const missingNames = expected.filter((name) => !result.value.some((skill) => skill.name === name));
   if (missingNames.length > 0) {
     return missing(`Materialize the pinned project skills for this host: ${missingNames.join(", ")}; then repeat verification.`);
   }
-  if (!await frameworkSkillsMatch(project, result.value, input.host)) {
+  if (!await frameworkSkillsMatch(result.value, input.host)) {
     return missing("Re-materialize framework skills so active copies match the verified release bundle.");
   }
   const drifted = await driftedSkills(project, input, result.value);
+  if (drifted.length > 0 && drifted.every(entry => entry.status === "upgradeable")) {
+    return missing("Refresh the unchanged preceding knowledge skill projection to use the verified UPF launcher.");
+  }
   return !stagedBindings(project, input).ok || drifted.length > 0
     ? fail("active-skill-drift",
         drifted.length > 0

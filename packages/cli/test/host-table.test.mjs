@@ -8,7 +8,7 @@ import {CLAUDE_SCHEMA_VERSION} from '@agent-plugins/adapter-claude';
 import {CODEX_SCHEMA_VERSION} from '@agent-plugins/adapter-codex';
 import {SUPPORTED_SCHEMA_VERSION} from '@agent-plugins/core';
 import {HOST_NAMES} from '../dist/host-names.js';
-import {HOST_SPECS_FILE, rewriteSkillFrontmatterName} from '../dist/host-specs.js';
+import {HOST_SPECS,HOST_SPECS_FILE, rewriteSkillFrontmatterName} from '../dist/host-specs.js';
 import {HOSTS} from '../dist/host-table.js';
 import {parseBootstrap} from '../dist/tooling-input.js';
 
@@ -162,7 +162,7 @@ test('every setup host can be selected and is described before installation',()=
   HOST_NAMES.map(host=>assert.equal(parseBootstrap({...plan,host}).ok,true,host));
   assert.equal(parseBootstrap({...plan,host:'cursor'}).ok,false);
   HOST_NAMES.map(host=>assert.match(HOSTS[host].changes,/\S/));
-  assert.equal(new Set(HOST_NAMES.map(host=>HOSTS[host].bareSkills)).size,HOST_NAMES.length,'each host reads skills from its own project folder');
+  assert.equal(new Set(HOST_NAMES.map(host=>HOST_SPECS[host].skillsDir)).size,HOST_NAMES.length,'each host reads skills from its own project folder');
 });
 
 test('spec-driven registration records pinned Agent Plugins and host schema versions without touching user home state',async()=>{
@@ -196,4 +196,20 @@ test('deterministic zero-CLI host discovery validates project-local skills and r
   assert.deepEqual(discovered.value.map(({name,scope})=>({name,scope})),[{name:'good-skill',scope:'repo'}]);
   const rewritten=rewriteSkillFrontmatterName('---\nname: review-task\ndescription: Task review.\n---\n# Review\n','monolithic-code-review-toolkit-review-task');
   assert.match(rewritten,/^---\nname: monolithic-code-review-toolkit-review-task\ndescription: Task review\.\n---\n# Review\n/);
+});
+
+test('Codex detects competing hooks before a fresh receipt or consented question controls', async()=>{
+  const ctx=await context({codexQuestions:true});
+  const config=join(ctx.project,'.codex/config.toml');
+  const hooks=join(ctx.project,'.codex/hooks.json');
+  const toml='[[hooks.SessionStart]]\nmatcher = "startup"\n';
+  const json='{"hooks":{"Stop":[]}}\n';
+  await mkdir(join(ctx.project,'.codex'),{recursive:true});
+  await writeFile(config,toml);
+  await writeFile(hooks,json);
+  assert.equal((await HOSTS.codex.registered(ctx)).error.code,'host-configuration-conflict');
+  assert.equal((await HOSTS.codex.register(ctx)).error.code,'host-configuration-conflict');
+  assert.equal(await readFile(config,'utf8'),toml);
+  assert.equal(await readFile(hooks,'utf8'),json);
+  await assert.rejects(readFile(join(ctx.project,HOST_SPECS_FILE)),{code:'ENOENT'});
 });

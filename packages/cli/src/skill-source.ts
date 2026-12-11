@@ -33,9 +33,11 @@ export const skillSource = async (project: string, host: HostName, selected: str
   const actual = await realpath(selected).catch(() => null);
   if (actual === null) return invalid('The selected skill path cannot be resolved.');
   if (!await stat(actual).then((file) => file.isFile(), () => false)) return invalid('The selected skill is not a regular file.');
-  const expected = frameworkSkills(project, host).find(({ name }) => name === basename(dirname(actual)));
+  const expected = frameworkSkills(host).find(({ name }) => name === basename(dirname(actual)));
   if (expected === undefined) return invalid('This skill name does not belong to this framework release.');
-  const expectedPath = join(expected.source, 'SKILL.md');
+  const folder = await HOSTS[host].skillsFolder(project);
+  if (!folder.ok) return folder;
+  const expectedPath = join(folder.value, expected.name, 'SKILL.md');
   const [content, projectPath, safe] = await Promise.all([readText(actual), realpath(expectedPath).catch(() => null), safePath(project, expectedPath)]);
   if (!content.ok || content.value === null || projectPath === null || !safe) return invalid('The selected file or the project skill cannot be verified.');
   const projectVersion = manifestVersion(join(FRAMEWORK_ROOT, 'plugin.json'));

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import {mkdtemp,writeFile,readFile,mkdir,readdir,rename,stat,symlink} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import {mkdtemp,writeFile,readFile,mkdir,readdir,rename,rm,stat,symlink} from 'node:fs/promises';
+import {homedir,tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync,spawn,spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
@@ -9,7 +9,7 @@ import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import {parseBootstrap} from '../dist/tooling-input.js';
 import {safePath,sweepSetupWrites,writeText} from '../dist/tooling-files.js';
-import {configureKnowledge,configureReview,hasMaksHooks,installedMaks,installedMaksHooks,mergeMaksHooks,reviewBindingsValid,wireCli,installedCli,wireMaks,wireMaksHooks} from '../dist/tooling-runtime.js';
+import {configureKnowledge,configureReview,installedMaks,installedMaksHooks,reviewBindingsValid,wireCli,installedCli,wireMaks,wireMaksHooks} from '../dist/tooling-runtime.js';
 import {nodeToolingIO} from '../dist/tooling-node.js';
 import {bmadRuntimeReady,skillDrift,stageDependency} from '../dist/tooling-host.js';
 import {readContentTree} from '../dist/plugin-reader.js';
@@ -306,27 +306,30 @@ test('configureKnowledge writes project-knowledge.json, creates docs/vault folde
   assert.match(conflict.error.message,/Conflicting knowledge locators/);
 });
 
-test('wireMaks and wireMaksHooks create the maks launcher and wire host hooks while preserving unrelated settings', async()=>{
-  const project=await mkdtemp(join(tmpdir(),'upf-maks-hooks-'));
-  assert.equal(await installedMaks(project,'python3.12'),false);
-  assert.equal((await wireMaks(project,'python3.12')).ok,true);
-  assert.equal(await installedMaks(project,'python3.12'),true);
+test('wireMaks and wireMaksHooks create the maks launcher and wire host hooks while preserving unrelated settings', async(t)=>{
+  // A writable Windows project fixture must have the home ACL rather than CI's shared temp ACL.
+  const project=await mkdtemp(join(process.platform==='win32'?homedir():tmpdir(),'upf-maks-hooks-'));
+  t.after(()=>rm(project,{recursive:true,force:true}));
+  const python=process.platform==='win32'?'python':'python3.12';
+  assert.equal(await installedMaks(project,python),false);
+  assert.equal((await wireMaks(project,python)).ok,true);
+  assert.equal(await installedMaks(project,python),true);
   await mkdir(join(project,'.claude'),{recursive:true});
   await writeFile(join(project,'.claude/settings.local.json'),JSON.stringify({enabledPlugins:{keep:true},hooks:{SessionStart:[{matcher:'',hooks:[{type:'command',command:'custom-hook'}]}]}}));
-  assert.equal((await wireMaksHooks(project,'claude')).ok,true);
-  assert.equal(await installedMaksHooks(project,'claude'),true);
+  const claudeHookResult=await wireMaksHooks(project,'claude',python);
+  assert.equal(claudeHookResult.ok,true,JSON.stringify(claudeHookResult));
+  assert.deepEqual(await installedMaksHooks(project,'claude',python),{ok:true,value:true});
   const claude=JSON.parse(await readFile(join(project,'.claude/settings.local.json'),'utf8'));
   assert.deepEqual(claude.enabledPlugins,{keep:true});
   assert.equal(claude.hooks.SessionStart.length,2);
   assert.equal(claude.hooks.Stop.length,1);
-  assert.equal((await wireMaksHooks(project,'codex')).ok,true);
-  assert.equal(await installedMaksHooks(project,'codex'),true);
+  const codexHookResult=await wireMaksHooks(project,'codex',python);
+  assert.equal(codexHookResult.ok,true,JSON.stringify(codexHookResult));
+  assert.deepEqual(await installedMaksHooks(project,'codex',python),{ok:true,value:true});
   const codex=JSON.parse(await readFile(join(project,'.codex/hooks.json'),'utf8'));
   assert.equal(codex.hooks.SessionStart.length,1);
   assert.match(codex.hooks.PreToolUse[0].matcher,/apply_patch/);
   assert.equal(codex.hooks.Stop.length,1);
-  const winMerged=mergeMaksHooks(null,'C:\\Users\\demo\\project\\.upf-tools\\bin\\maks',true);
-  assert.equal(hasMaksHooks(winMerged,true),true,'Windows double-escaped maks paths must be recognized');
 });
 
 test('bmadRuntimeReady requires _bmad scripts and config when staged bmad-method ships setup.py', async()=>{
@@ -366,6 +369,7 @@ test('skillDrift prefers repo-scoped project skills over unrelated global duplic
   assert.deepEqual(skillDrift(discovered,'review-setup','monolithic-code-review-toolkit',true,staged),{
     name:'review-setup',
     paths:[join(repoCopy,'SKILL.md')],
+    status:'modified',
   });
 });
 

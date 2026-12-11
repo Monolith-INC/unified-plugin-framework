@@ -123,7 +123,8 @@ test('MCP Apps negotiation opens the versioned resource and records a multi-sele
   const { root, connect } = fixture(t);
   const client = await connect(appExtension);
   const tools = await client.listTools();
-  const uri = tools.tools.find(({ name }) => name === 'upf_discovery_entry')._meta.ui.resourceUri;
+  assert.equal(tools.tools.find(({ name }) => name === 'upf_discovery_entry')._meta?.ui, undefined);
+  const uri = tools.tools.find(({ name }) => name === 'upf_show_discovery_choice')._meta.ui.resourceUri;
   const resource = (await client.readResource({ uri })).contents[0];
   assert.equal(resource.mimeType, appMime);
   assert.match(resource.text, /upf_submit_discovery_choice/);
@@ -131,6 +132,9 @@ test('MCP Apps negotiation opens the versioned resource and records a multi-sele
   const mode = await call(client, 'upf_discovery_entry', { project: root, ref: item.id });
   assert.equal(mode.choice.multiple, false);
   assert.equal(mode.choice.options.length, 4);
+  assert.equal(mode.showChoice.tool, 'upf_show_discovery_choice');
+  const shown = await call(client, mode.showChoice.tool, { project: root, ...mode.showChoice });
+  assert.equal(shown.choice.instance, mode.choice.instance);
   const extras = await submit(client, mode, ['discover-quick']);
   assert.equal(extras.choice.version, 1);
   assert.equal(extras.choice.multiple, true);
@@ -278,8 +282,8 @@ test('canvas approval separates its prompt from its revision-bound material', as
   assert.equal(approved.handoff.kind, 'prepare-work-item-preview');
   assert.equal(approved.handoff.revision, receipt.revision);
   assert.equal(approved.handoff.content, '# Due dates');
-  assert.match(approved.handoff.instruction, /source\/skills\/generate-work-item\/SKILL\.md/);
-  assert.match(approved.handoff.instruction, /Present the toolkit's returned drafts for review/);
+  assert.match(approved.handoff.instruction, /project-local generate-work-item skill/);
+  assert.match(approved.handoff.instruction, /Enrich the returned drafts with track-enrich and run track-validate before asking for publication approval/);
   assert.deepEqual(approved.handoff.nextAction, { plugin: 'agile-backlog-toolkit', skill: 'generate-work-item' });
   assert.deepEqual(approved.handoff.approval, { session, instance: approval.choice.instance });
 

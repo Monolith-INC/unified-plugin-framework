@@ -3,7 +3,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { CallToolRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema, type ClientCapabilities, type Tool } from '@modelcontextprotocol/sdk/types.js';
 import { bindChoice, choiceBlueprint, questionRecoveryUnit, reviewHeading, type DiscoveryDelivery, type DiscoveryMessage, type DiscoveryRuntime, type QuestionCapabilities, type QuestionRecoveryLookup } from '@agent-plugins/workflows';
-import { choiceApp, choiceHtml, choiceMime, choiceUri, entryTool, submitTool } from './discovery-choice-view.js';
+import { choiceApp, choiceHtml, choiceMime, choiceUri, entryTool, showChoiceTool, submitTool } from './discovery-choice-view.js';
 import { codexQuestionPort, formControls, formLabels, legacyQuestionTool } from './question-host.js';
 
 const uiKey = 'io.modelcontextprotocol/ui';
@@ -18,7 +18,7 @@ const tool = {
   inputSchema: {
     type: 'object', required: ['project'], properties: {
       project: { type: 'string' }, operation: { enum: ['entry', 'next', 'design'] }, ref: { type: 'string' }, title: { type: 'string' }, mode: { type: 'string' },
-      session: { type: 'string' }, state: { type: 'object' }, event: { type: 'object' }, path: { type: 'string' }, language: { type: 'string' },
+      session: { type: 'string' }, chat: { type: 'string' }, story: { type: 'string' }, state: { type: 'object' }, event: { type: 'object' }, path: { type: 'string' }, language: { type: 'string' },
       approvedRevision: { type: 'string' }, fallback: { type: 'string' }, response: { type: 'object' },
     },
   },
@@ -26,7 +26,13 @@ const tool = {
 const submit = {
   name: submitTool, description: 'Submit the displayed decision through the Discovery adapter.',
   _meta: { ui: { visibility: ['app'] } }, inputSchema: { type: 'object', required: ['session', 'instance', 'keys'],
-    properties: { session: { type: 'string' }, instance: { type: 'string' }, keys: { type: 'array', items: { type: 'string' } }, custom: { type: 'string' } } },
+    properties: { session: { type: 'string' }, chat: { type: 'string' }, instance: { type: 'string' }, keys: { type: 'array', items: { type: 'string' } }, custom: { type: 'string' } } },
+} satisfies Tool;
+const showChoice = {
+  name: showChoiceTool, description: 'Show a pending Discovery decision. Call only with showChoice from the latest UPF result.',
+  _meta: { ui: { resourceUri: choiceUri } },
+  inputSchema: { type: 'object', required: ['project', 'session', 'instance'],
+    properties: { project: { type: 'string' }, session: { type: 'string' }, instance: { type: 'string' }, chat: { type: 'string' } } },
 } satisfies Tool;
 const supportsUi = (client: ClientCapabilities | undefined): boolean => {
   const ui = client?.extensions?.[uiKey];
@@ -43,16 +49,17 @@ const mapDelivery = (result: ReturnType<DiscoveryRuntime['dispatch']>,
 
 const resumePresentation = (runtime: DiscoveryRuntime, message: DiscoveryMessage, host: QuestionCapabilities, delivery: DiscoveryDelivery) => {
   const { state, decision } = delivery;
-  if (message.event !== undefined || message.response !== undefined || message.fallback !== undefined
+  const read = message.event === undefined || object(message.event) && message.event.kind === 'resume';
+  if (!read || message.response !== undefined || message.fallback !== undefined
     || state === undefined || state.phase === 'paused' || decision === undefined
-    || (message.session === undefined && message.state === undefined)) return delivery;
+    || (message.session === undefined && message.state === undefined && message.chat === undefined)) return delivery;
   const session = state.session;
   if (message.operation === 'next' && decision.kind === 'needs-input' && delivery.message.kind === 'needs-input'
     && (host.reply || host.native !== null || host.canvas !== null))
-    return runtime.dispatch({ project: message.project, operation: 'next', session, event: { kind: 'connect' } }, host);
+    return runtime.dispatch({ project: message.project, operation: 'next', session, chat: message.chat, event: { kind: 'connect' } }, host);
   const unavailable = decision.kind === 'canvas' && host.canvas === null || decision.kind === 'native' && host.native === null;
   if (!unavailable) return delivery;
-  return mapDelivery(runtime.dispatch({ project: message.project, session, fallback: decision.instance, reply: host.reply }, host),
+  return mapDelivery(runtime.dispatch({ project: message.project, session, chat: message.chat, fallback: decision.instance, reply: host.reply }, host),
     (replacement) => replacement.decision === undefined ? replacement
       : { ...replacement, message: { ...replacement.message, reason: 'unavailable' } });
 };
@@ -78,7 +85,7 @@ const presentationFor = (decision: NonNullable<DiscoveryDelivery['decision']>, h
     default: return { code: 'interactive-capability-unavailable', detail: 'The host did not negotiate an interactive channel that can represent this choice.' };
   }
 };
-const envelope = ({ message, decision, state }: DiscoveryDelivery, submitted = false) => {
+const envelope = ({ message, decision, state }: DiscoveryDelivery, submitted = false, chat?: string) => {
   const view = decision?.kind === 'canvas' ? bindChoice(decision) : null;
   const accepted = submitted && (message.kind === 'selected' || message.kind === 'ready' || message.kind === 'needs-clarification');
   const reviewing = state?.phase === 'waiting' && state.node === 'review' && state.choiceScope === undefined
@@ -87,7 +94,10 @@ const envelope = ({ message, decision, state }: DiscoveryDelivery, submitted = f
     ? { ...view, title: view.title.slice(reviewHeading(state).length), review: { material: state.material, revision: state.revision } }
     : state?.phase === 'waiting' && state.choiceScope === 'elicitation-methods' ? { ...view, continueLabel: 'Run selected methods' } : view;
   return { content: [{ type: 'text' as const, text: JSON.stringify(message) }],
-    structuredContent: { ...message, ...(display === null ? {} : choiceApp.present(choiceBlueprint, display)), ...(accepted ? { answerRecorded: true } : {}) } };
+    structuredContent: { ...message, ...(display === null ? {} : {
+      ...choiceApp.present(choiceBlueprint, { ...display, ...(chat === undefined ? {} : { chat }) }),
+      ...(state === undefined ? {} : { showChoice: { tool: showChoiceTool, session: sessionId(state), instance: display.instance } }),
+    }), ...(accepted ? { answerRecorded: true } : {}) } };
 };
 const invalid = () => ({ ...envelope({ message: { kind: 'invalid-input' } }), isError: true });
 const publicResponse = (response: unknown): boolean => response === undefined || object(response) && (response.channel === 'text' || response.channel === 'dismissed');
@@ -132,7 +142,7 @@ export const serveCodexDiscovery = async (runtime: DiscoveryRuntime, project: st
   server.setRequestHandler(ListToolsRequestSchema, () => {
     if (compatibility) return { tools: [legacyQuestionTool] };
     const primary = tool;
-    return { tools: supportsUi(server.getClientCapabilities()) ? [{ ...primary, _meta: { ui: { resourceUri: choiceUri } } }, submit] : [primary] };
+    return { tools: supportsUi(server.getClientCapabilities()) ? [primary, showChoice, submit] : [primary] };
   });
   server.setRequestHandler(CallToolRequestSchema, async ({ params: { name, arguments: args = {} } }, { signal }) => {
     switch (name) {
@@ -155,14 +165,14 @@ export const serveCodexDiscovery = async (runtime: DiscoveryRuntime, project: st
         const instance = received.decision?.kind === 'native' ? received.decision.instance : undefined;
         const session = received.state === undefined ? undefined : sessionId(received.state);
         const previous = session === undefined ? undefined : openNative.get(session);
-        if (previous !== undefined && previous.instance === instance) return envelope(received);
+        if (previous !== undefined && previous.instance === instance) return envelope(received, false, text(args.chat) ? args.chat : undefined);
         const request = session !== undefined && instance !== undefined ? { instance, controller: new AbortController() } : undefined;
         if (request !== undefined && session !== undefined) {
           previous?.controller.abort();
           openNative.set(session, request);
         }
         const cancellation = request === undefined ? signal : AbortSignal.any([signal, request.controller.signal]);
-        const result = await nativeDelivery((event) => forwarded({ ...event, project, reply: selected.reply }, selected), server, received, cancellation, labels, timeoutMs)
+        const result = await nativeDelivery((event) => forwarded({ ...event, project, chat: args.chat, reply: selected.reply }, selected), server, received, cancellation, labels, timeoutMs)
           .finally(() => { if (session !== undefined && openNative.get(session) === request) openNative.delete(session); });
         const reason = result.message.reason;
         const interrupted = reason === 'dismissed' || reason === 'timeout' || reason === 'disconnect' || reason === 'unavailable';
@@ -173,13 +183,21 @@ export const serveCodexDiscovery = async (runtime: DiscoveryRuntime, project: st
         const delivered = { ...result, message: { ...result.message,
           ...(compatibility && interrupted ? { kind: reason === 'dismissed' ? 'dismissed' : 'host-unavailable' } : {}),
           ...(recoveryUnit === undefined ? {} : { recoveryUnit }), ...(guidance === null ? {} : { recoveryGuidance: guidance }) } };
-        return envelope(delivered);
+        return envelope(delivered, false, text(args.chat) ? args.chat : undefined);
+      }
+      case showChoiceTool: {
+        if (!supportsUi(server.getClientCapabilities()) || !text(args.project) || !text(args.session) || !text(args.instance)) return invalid();
+        const request = { project: args.project, session: args.session, chat: args.chat };
+        const recorded = await forwarded({ ...request, operation: 'next' });
+        const result = recorded.message.kind === 'recovery' ? await forwarded({ ...request, operation: 'entry' }) : recorded;
+        return result.decision?.kind === 'canvas' && result.decision.instance === args.instance
+          ? envelope(result, false, text(args.chat) ? args.chat : undefined) : invalid();
       }
       case submitTool: {
         if (!supportsUi(server.getClientCapabilities()) || !text(args.session) || !text(args.instance) || !strings(args.keys)
           || args.custom !== undefined && !text(args.custom)) return invalid();
-        return envelope(await forwarded({ project, session: args.session, response: { channel: 'canvas', instance: args.instance,
-          keys: args.keys, ...(args.custom === undefined ? {} : { custom: args.custom }) } }), true);
+        return envelope(await forwarded({ project, chat: args.chat, session: args.session, response: { channel: 'canvas', instance: args.instance,
+          keys: args.keys, ...(args.custom === undefined ? {} : { custom: args.custom }) } }), true, text(args.chat) ? args.chat : undefined);
       }
       default: return invalid();
     }

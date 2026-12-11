@@ -51,7 +51,7 @@ const projectChecks = (value) => {
   const checks = value.project?.steps ?? [];
   const knowledgeReady = checks.some((step) => step.step === 'knowledge-content' && ready(step))
     && (value.hosts ?? []).some(({ tooling }) => tooling?.steps?.some((step) => step.step === 'knowledge-server' && (ready(step) || continuityPending(step))));
-  return [...checks.filter((step) => ['tracker', 'review'].includes(step.step) && ready(step)).map(({ step }) => labelStep(step)),
+  return [...checks.filter((step) => step.step === 'tracker' && ready(step)).map(({ step }) => labelStep(step)),
     ...(knowledgeReady ? ['project knowledge'] : [])];
 };
 const preservedPath = ({ step, failure }) => {
@@ -89,7 +89,7 @@ const titleFor = (value, steps, bootstrapFailed, version) => {
   switch (true) {
     case bootstrapFailed || steps.some(terminalFailure): return `${release}: setup stopped`;
     case steps.length > 0 || value.status === 'action-required': return `${release} installed · setup needed`;
-    case value.status === 'ready': return `${release} ready to use`;
+    case value.status === 'ready': return `${release}: setup checks passed`;
     default: return `${release}: selected checks passed`;
   }
 };
@@ -110,6 +110,10 @@ const finishValue = (value, { strict, version, project, log, bootstrapFailed }) 
       ...(project === undefined ? [] : [`Project: ${clean(basename(project))}`]),
       ...hostLines(value),
       ...lineFor('Verified for this project', projectChecks(value)),
+      ...((value.project?.steps ?? []).some(step=>step.step === 'review' && ready(step))
+        ? ['Review settings checked; live requirements and pull-request access not verified.'] : []),
+      ...(value.pluginChecks ?? []).flatMap(({host,plugins}) => plugins.map(({plugin,installed,configured,live,reason}) =>
+        `${labelHost(host)} · ${clean(plugin)}: installed ${clean(installed)}, configured ${clean(configured)}, live ${clean(live)}.${reason ? " " + clean(reason) : ""}`)),
       ...lineFor('Needs setup in your next session', unique(deferred.map(outcomeLabel))),
       ...blockers.map(({ issue }) => `Needs attention: ${issue}`),
       ...diagnosticLines(value, log, project),

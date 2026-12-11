@@ -128,7 +128,7 @@ test('receipt names verified checks and prints the first-session instruction jus
   ].join('\n') });
   const clean = receipt([trackerReady], { status: 'ready', workflows: ['discovery'] });
   assert.equal(clean.exitCode, 0);
-  assert.match(clean.message, /^UPF 0.5.0 ready to use/);
+  assert.match(clean.message, /^UPF 0.5.0: setup checks passed/);
   assert.match(clean.message, /Next: Open Codex or Claude Code in this project and ask it to help shape an idea\.$/);
   assert.doesNotMatch(clean.message, /project knowledge/);
 });
@@ -169,4 +169,14 @@ test('a pending Codex journal is reported as continuity and does not hide verifi
   assert.match(result.message, /Verified for this project: project knowledge/);
   assert.match(result.message, /Needs setup in your next session: session continuity/);
   assert.doesNotMatch(result.message, /project knowledge server/);
+});
+
+test('configured Review and native plugin setup are not presented as live verification', () => {
+  const result=finishInstall(JSON.stringify({ok:true,value:{
+    status:'ready',project:{steps:[{step:'review',status:'ready'}]},
+    pluginChecks:[{host:'codex',plugins:[{plugin:'monolithic-code-review-toolkit',installed:'verified',configured:'verified',live:'not-verified'}]}],
+  }}));
+  assert.match(result.message,/Review settings checked; live requirements and pull-request access not verified/);
+  assert.match(result.message,/configured verified, live not-verified/);
+  assert.doesNotMatch(result.message,/Verified for this project: code review/);
 });

@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Installer readiness
+
+- Install Claude Code’s project skills and workflow wiring without replacing a direct, safe `.claude/skills` alias. Preserve unrelated hooks and host permissions on reinstall.
+- Default new projects to one `AI_Codex/` ledger. Keep existing valid paths and make headless knowledge discovery a separate opt-in.
+- Use the installed knowledge launcher and surface verified remaining bootstrap tasks at startup and before project requests while verified setup remains pending. Live first-request completion on Claude Code is not yet qualified. Installer results distinguish installed files, saved configuration, and live verification.
+- Offer Azure Boards as a read-only tracker. Setup verifies an existing item in the selected project; native Start, tracker writes and closeout are not available with Azure Boards in this batch. See the verification record for unqualified live paths.
+
+### Workflow fixes
+
+- Resume the approved Discovery revision into native Agile drafting, and use the existing Agent Continuity journal to recover the last verified step. Publication and implementation still require separate approval.
+- Allow standalone Features and User Stories. Tasks still require a correctly typed parent.
+- Open the Codex Discovery card only for an actual pending choice. Use project theme, components and breakpoints before creating visual mockups.
+
 ### UPF-5 checkpointed delivery
 
 - Resume the exact approved Discovery revision, check an unpublished Epic → Feature → Story → Task hierarchy, and use native drafting with a verified local parent.
@@ -24,7 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Replaced host-CLI plugin installation (`codex plugin add`, `codex app-server`, `claude plugin marketplace add`, `claude plugin install`) with deterministic, spec-driven project-local materialization (`.agents/skills`, `.codex/hooks.json`, `.claude/skills`, `.claude/settings.local.json`) recorded in `.agent-plugins/host-specs.json` so installs succeed offline, without LLM quota, without global `~/.codex` / `~/.claude` mutation, and without host CLIs on `PATH`; added `pnpm specs:verify` (PR CI) and `pnpm specs:check-upstream` (scheduled drift check).
 - Enforced Agent Plugins v1.0.0 manifest-first rejection in `loadPluginRoot`, pre-assembled release distribution `skills/` with stamped `plugin.json` version so `.upf-tools/distributions/<version>/` has zero raw `{{...}}` templates, and standardized project-local skill naming to collision-free kebab-case identifiers.
-- Interactive setup checklist now toggles `All` on/off with `Space`, and headless knowledge discovery defaults to enabled without prompting (and host CLI installation prompt is removed).
+- Interactive setup checklists toggle `All` with `Space` and no longer prompt to install host CLIs.
 - Command and headless discovery failures preserve bounded stderr diagnostics instead of hiding the root cause.
 - Knowledge setup creates configured `docsRoot`/`vaultRoot` directories, installs the cross-platform `.upf-tools/bin/maks` launcher, references it in `QUERY_GUIDE.md`, and wires MAKS lifecycle hooks into `.codex/hooks.json` (Codex) and `.claude/settings.local.json` (Claude Code).
 - Discovery exposes BMad's 5 agent persona skills (`bmad-agent-analyst`, `bmad-agent-architect`, `bmad-agent-dev`, `bmad-agent-pm`, `bmad-agent-ux-designer`) alongside `bmad`, `bmod-core-tools`, and `bmod-method`.

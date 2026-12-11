@@ -2,11 +2,13 @@ import { chmod, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { sha256 } from "@agent-plugins/compiler";
 import { nodeProjectFiles, nodeProjectIO, parseSettings, flatMap, object, ok, fail, type Result } from "@agent-plugins/project";
+import { hookGroupsReady, wireHookGroups, type ManagedGroup } from "./tooling-hook-registry.js";
 import type { BootstrapInput } from "./tooling-input.js";
 import { command, scaled, sequence } from "./tooling-process.js";
 import { backupOwnedText, directory, readText, safePath, setupFailure, writeText } from "./tooling-files.js";
 import { FRAMEWORK_PLUGINS, frameworkPluginRoot, pluginTarget, toolsRoot } from "./tooling-host.js";
 import type { HostName } from "./host-names.js";
+import { KNOWLEDGE_COMMAND, KNOWLEDGE_LAUNCHER } from "./tooling-knowledge-command.js";
 import { HOSTS } from "./host-table.js";
 import { resolveSourceBundle } from "./bundle-source.js";
 import { nativeCodexReady, needsNativeCodex } from "./tooling-native-codex.js";
@@ -41,7 +43,9 @@ const skillEntriesFromBundle = (project: string, host: HostName, name: string): 
 const installedPlugin = async (project: string, host: HostName, name: string): Promise<boolean> => {
   const bundle = skillEntriesFromBundle(project, host, name);
   if (!bundle.ok || bundle.value.skills.length === 0) return false;
-  const base = join(project, HOSTS[host].bareSkills);
+  const folder = await HOSTS[host].skillsFolder(project);
+  if (!folder.ok) return false;
+  const base = folder.value;
   const checks = await Promise.all(bundle.value.skills.map(async ({ skill, sha256: expected }) => {
     const file = join(base, skill, "SKILL.md");
     if (!await safePath(project, file)) return false;
@@ -54,7 +58,9 @@ const installedPlugin = async (project: string, host: HostName, name: string): P
 const installPlugin = async (project: string, host: HostName, name: string): Promise<Result<string>> => {
   const bundle = skillEntriesFromBundle(project, host, name);
   if (!bundle.ok) return bundle;
-  const base = join(project, HOSTS[host].bareSkills);
+  const folder = await HOSTS[host].skillsFolder(project);
+  if (!folder.ok) return folder;
+  const base = folder.value;
   const createdBase = await directory(project, base);
   if (!createdBase.ok) return createdBase;
   return sequence(bundle.value.skills, async ({ skill, content, sha256: expectedDigest }) => {
@@ -69,7 +75,7 @@ const installPlugin = async (project: string, host: HostName, name: string): Pro
     const [marker, existing] = await Promise.all([readText(markerFile), readText(skillFile)]);
     if (!marker.ok) return marker;
     if (!existing.ok) return existing;
-    if (marker.value === expectedMarker && existing.value !== null && sha256(Buffer.from(existing.value, "utf8")) === expectedDigest) {
+    if (marker.value?.startsWith(ownerPrefix) && existing.value !== null && sha256(Buffer.from(existing.value, "utf8")) === expectedDigest) {
       return ok(target);
     }
     if (marker.value !== null && !marker.value.startsWith(ownerPrefix)) {
@@ -103,7 +109,7 @@ export const installKnowledge = async (project: string, input: BootstrapInput, p
 
 const knowledgeSupportFiles = (relRoot: string, language: string): readonly (readonly [string, string])[] => [
   ["manifest.md", `---\nschema_version: 1\nstore_root: ${relRoot}\nlanguage: ${language}\n---\n\n# Project Knowledge Store\n\nFive-tier Markdown knowledge store (\`identity\`, \`structure\`, \`mechanics\`, \`rules\`, \`evolution\`).\n`],
-  ["QUERY_GUIDE.md", `# Project Knowledge Query Guide\n\nFrom the project root, run \`node .upf-tools/bin/maks find --project . \"<terms>\"\` before broad file reads.\n\n- Launcher: \`node .upf-tools/bin/maks\`\n- Store root: \`${relRoot}\`\n- Locator: \`project-knowledge.json\`\n- Commands: \`catalog\`, \`find\`, \`fetch\` (\`--history\`), \`glossary\`, \`links\`, \`rebuild-catalog\`, \`curate\`, \`validate-lineage\`\n`],
+  ["QUERY_GUIDE.md", `# Project Knowledge Query Guide\n\nFrom the project root, run \`${KNOWLEDGE_COMMAND} find --project . \"<terms>\"\` before broad file reads.\n\n- Launcher: \`${KNOWLEDGE_COMMAND}\`\n- Store root: \`${relRoot}\`\n- Locator: \`project-knowledge.json\`\n- Commands: \`catalog\`, \`find\`, \`fetch\` (\`--history\`), \`glossary\`, \`links\`, \`rebuild-catalog\`, \`curate\`, \`validate-lineage\`\n`],
   ["glossary.md", "# Project Glossary\n\nSourced project terms and aliases. Every entry cites its authoritative source.\n\n| Term | Aliases | Definition | Source |\n| --- | --- | --- | --- |\n"],
 ];
 
@@ -154,8 +160,7 @@ export const configureKnowledge = async (project: string, input: BootstrapInput)
       );
 };
 
-const MAKS_MARKER = ".upf-tools/bin/maks";
-const maksPath = (project: string): string => join(toolsRoot(project), "bin/maks");
+export const maksPath = (project: string): string => join(project, KNOWLEDGE_LAUNCHER);
 const maksContent = (project: string, python: string): string =>
   `#!/usr/bin/env node\nimport { runMaks } from ${JSON.stringify(new URL("./tooling-maks.js", import.meta.url).href)};\nprocess.exitCode = runMaks(${JSON.stringify(python)}, ${JSON.stringify(knowledgeQueryScript(project))}, process.argv.slice(2));\n`; // fp-allow: no-field-write, no-ambient-effect -- generated external CLI launcher boundary
 
@@ -184,67 +189,31 @@ export const wireMaks = async (project: string, python: string): Promise<Result<
 };
 
 const hasMaksMarker = (command: unknown): boolean =>
-  typeof command === "string" && command.replace(/[\\/]+/g, "/").includes(MAKS_MARKER);
+  typeof command === "string" && command.replace(/[\\/]+/g, "/").includes(KNOWLEDGE_LAUNCHER);
 
 const isMaksHookEntry = (entry: unknown): boolean => {
   if (!object(entry)) return false;
   if (hasMaksMarker(entry.command)) return true;
-  return Array.isArray(entry.hooks) && entry.hooks.some((hook: unknown) => object(hook) && hasMaksMarker(hook.command));
+  return Array.isArray(entry.hooks) && entry.hooks.length === 1
+    && entry.hooks.some((hook: unknown) => object(hook) && hasMaksMarker(hook.command));
 };
 
-const maksHookSpecs = (maksCmd: string, includeStop: boolean): Readonly<Record<string, Readonly<Record<string, unknown>>>> => ({
+const maksHookSpecs = (maksCmd: string): Readonly<Record<string, Readonly<Record<string, unknown>>>> => ({
   SessionStart: { matcher: "", hooks: [{ type: "command", command: `${JSON.stringify(maksCmd)} orient` }] },
   UserPromptSubmit: { matcher: "", hooks: [{ type: "command", command: `${JSON.stringify(maksCmd)} inject` }] },
   PreToolUse: { matcher: "Read|Edit|Write|MultiEdit|apply_patch|Bash|Grep|Glob", hooks: [{ type: "command", command: `${JSON.stringify(maksCmd)} gate` }] },
-  ...(includeStop ? { Stop: { matcher: "", hooks: [{ type: "command", command: `${JSON.stringify(maksCmd)} session-end` }] } } : {}),
+  Stop: { matcher: "", hooks: [{ type: "command", command: `${JSON.stringify(maksCmd)} session-end` }] },
 });
 
-/** Purely merge MAKS lifecycle hooks into host hooks/settings JSON while preserving unrelated hooks and settings. */
-export const mergeMaksHooks = (existing: unknown, maksCmd: string, includeStop: boolean): Readonly<Record<string, unknown>> => {
-  const base = object(existing) ? existing : {};
-  const existingHooks = object(base.hooks) ? base.hooks : {};
-  const specs = maksHookSpecs(maksCmd, includeStop);
-  const mergedEvents = Object.fromEntries(Object.entries(specs).map(([event, spec]) => {
-    const current = Array.isArray(existingHooks[event]) ? existingHooks[event].filter((entry: unknown) => !isMaksHookEntry(entry)) : [];
-    return [event, [...current, spec]];
-  }));
-  return { ...base, hooks: { ...existingHooks, ...mergedEvents } };
-};
+const maksGroups = (maksCmd: string): readonly ManagedGroup[] =>
+  Object.entries(maksHookSpecs(maksCmd)).map(([event, desired]) => ({ event, desired, owns: isMaksHookEntry }));
 
-/** Pure check that every expected MAKS lifecycle hook event is wired. */
-export const hasMaksHooks = (existing: unknown, includeStop: boolean): boolean => {
-  if (!object(existing) || !object(existing.hooks)) return false;
-  const hooks = existing.hooks;
-  const events = includeStop ? ["SessionStart", "UserPromptSubmit", "PreToolUse", "Stop"] : ["SessionStart", "UserPromptSubmit", "PreToolUse"];
-  return events.every((event) => Array.isArray(hooks[event]) && hooks[event].some(isMaksHookEntry));
-};
+/** Inspect and wire the same MAKS groups through the shared hook registry. */
+export const installedMaksHooks = (project: string, host: HostName, python: string): Promise<Result<boolean>> =>
+  hookGroupsReady(project, host, python, maksGroups(maksPath(project)));
 
-const maksHooksTarget = (project: string, host: HostName): { readonly path: string; readonly includeStop: boolean } =>
-  host === "claude"
-    ? { path: join(project, ".claude/settings.local.json"), includeStop: true }
-    : { path: join(project, ".codex/hooks.json"), includeStop: true };
-
-/** Whether the selected host's config file has MAKS hooks wired. */
-export const installedMaksHooks = async (project: string, host: HostName): Promise<boolean> => {
-  const { path, includeStop } = maksHooksTarget(project, host);
-  const raw = await nodeProjectFiles.read(path)();
-  return raw.ok && hasMaksHooks(raw.value, includeStop);
-};
-
-/** Wire MAKS lifecycle hooks into `.codex/hooks.json` (Codex) or `.claude/settings.local.json` (Claude Code). */
-export const wireMaksHooks = async (project: string, host: HostName): Promise<Result<string>> => {
-  const { path, includeStop } = maksHooksTarget(project, host);
-  if (!await safePath(project, path)) {
-    return fail("symlink-escape", "The host hooks file escapes the project or follows a symbolic link.",
-      "Preserve the linked path and choose an unlinked location inside the project.");
-  }
-  const dir = await directory(project, dirname(path));
-  if (!dir.ok) return dir;
-  const raw = await nodeProjectFiles.read(path)();
-  if (!raw.ok) return raw;
-  const next = mergeMaksHooks(raw.value, maksPath(project), includeStop);
-  return nodeProjectFiles.write(path, next, raw.value)().then((saved) => saved.ok ? ok(path) : saved);
-};
+export const wireMaksHooks = (project: string, host: HostName, python: string): Promise<Result<string>> =>
+  wireHookGroups(project, host, python, maksGroups(maksPath(project)));
 
 export const configureReview = async (project: string, input: BootstrapInput): Promise<Result<string>> => {
   const path = join(project, ".monolithic-code-review/sources.json");
@@ -317,7 +286,7 @@ const nativeReviewBindings = async(project:string,input:BootstrapInput):Promise<
   if (!configured.ok || configured.value.tracker.adapter!=="local") return undefined;
   const remotes=await command("git",["remote"],project,10_000);
   if (!remotes.ok || remotes.value.trim()!=="") return undefined;
-  const native=await nativeCodexReady(project,input.python);
+  const native=await nativeCodexReady(project,input.python,HOSTS[input.host].registerProjectServers);
   if (!native.ok || !native.value) return undefined;
   const binding=(tool:string,effect:string)=>({kind:"mcp_tool",server:"workflow-integrations",tool,access:"read",effect});
   return {version:2,scm:{provider:"local",capabilities:{},unsupported:Object.keys(scmEffects)},

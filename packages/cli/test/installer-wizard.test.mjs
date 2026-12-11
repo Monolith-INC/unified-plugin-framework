@@ -56,7 +56,7 @@ test('unattended interactive setup returns needs-input without reading stdin', {
   assert.equal(result.error.code, 'needs-input');
 });
 
-test('fresh wizard defaults headless discovery on without prompting for host CLIs and previews both hosts before accepting', async () => {
+test('fresh wizard previews one ledger and keeps discovery consent separate', async () => {
   const project = await mkdtemp(join(tmpdir(), 'upf-wizard-fresh-'));
   const planCalls = [];
   const q = questions({
@@ -68,16 +68,23 @@ test('fresh wizard defaults headless discovery on without prompting for host CLI
   });
   const result = await q.run(project);
   assert.equal(result.ok, true, JSON.stringify(result));
-  assert.ok(!q.shown.some(prompt => prompt.title === 'Run headless knowledge discovery?'));
+  assert.deepEqual(q.shown.find(prompt => prompt.title === 'Run headless knowledge discovery?').initial,['no']);
+  assert.ok(!q.shown.some(prompt => prompt.title === 'Document layout'));
+  assert.ok(!q.asked.some(prompt => /Planning documents|Developer documents|Agent vault|Project knowledge/.test(prompt)));
+  assert.deepEqual(result.value.plan.knowledge,{documentMode:'shared', docsRoot:'AI_Codex',vaultRoot:'AI_Codex',knowledgeRoot:'AI_Codex/Project_Knowledge'});
+  assert.equal(result.value.plan.answers.artifactsPath,'AI_Codex');
+  assert.equal(result.value.plan.answers.continuity.journalRoot,'AI_Codex/Agent_Sessions');
   assert.ok(!q.shown.some(prompt => prompt.title === 'Install missing host CLIs?'));
   assert.deepEqual(result.value.plan.hosts, ['codex', 'claude']);
-  assert.deepEqual(result.value.plan.consent, {privatePython: false, installHostClis: false, headlessDiscovery: true, codexQuestions: false});
+  assert.deepEqual(result.value.plan.consent, {privatePython: false, installHostClis: false, headlessDiscovery: false, codexQuestions: false});
   assert.equal(result.value.plan.answers.tracker.adapter, 'local');
   assert.equal(result.value.plan.workflows.length, 6);
   assert.deepEqual(planCalls, [{target: project, plan: result.value.plan}]);
   assert.equal(q.output.filter(line => line.includes('Install UPF')).length, 1);
   assert.match(q.output.join('\n'), /knowledge runtime|knowledge-runtime/i);
   assert.match(q.output.join('\n'), /may back up/i);
+  assert.match(q.output.join('\n'), /May update: Claude Code[^\n]*\.claude\/settings.local.json[^\n]*\.mcp.json/);
+  assert.match(q.output.join('\n'), /machine-local MCP paths out of shared commits/);
   assert.match(q.output.join('\n'), /Not changing/);
   assert.deepEqual(await readdir(project), []);
 });
@@ -100,15 +107,19 @@ test('only executable hosts found on PATH start checked and saved workflows and 
   assert.match(q.output.join('\n'), /Not changing[^\n]*Codex/);
 });
 
-test('rejected free-text answers are explained with a valid example and never echoed', async () => {
-  const project = await setup({ ...savedSettings, artifactsPath: undefined });
-  const q = questions({ answers: ['', '', '../invalid-secret-path', 'docs/plans'], choices: { 'Apply this setup?': ['install'] } });
-  const result = await q.run(project);
-  assert.equal(result.ok, true, JSON.stringify(result));
-  assert.equal(result.value.plan.answers.artifactsPath, 'docs/plans');
-  assert.equal(result.value.plan.answers.unrelated, 'keep');
-  assert.match(q.output.join('\n'), /That planning documents folder must be a project-relative folder, for example docs\/work-items\./);
-  assert.doesNotMatch(q.output.join('\n'), /invalid-secret-path/);
+test('invalid saved folders stop without replacing them, and valid overrides are retained', async () => {
+  const invalid = await setup({ ...savedSettings, artifactsPath: '../private-path' });
+  const bad = questions({ choices: { 'Apply this setup?': ['install'] } });
+  assert.equal((await bad.run(invalid)).error.code, 'invalid-settings');
+  assert.ok(!bad.shown.some(prompt => prompt.title === 'Apply this setup?'));
+  assert.doesNotMatch(bad.output.join('\n'), /private-path/);
+  const existing = await setup({ ...savedSettings, continuity: { journalRoot: 'sessions/current', option: 'preserve' } });
+  const q = questions({ choices: { 'Apply this setup?': ['install'] } });
+  const result = await q.run(existing);
+  assert.equal(result.ok,true);
+  assert.equal(result.value.plan.answers.artifactsPath,'plans');
+  assert.deepEqual(result.value.plan.answers.continuity,{journalRoot:'sessions/current',option:'preserve'});
+  assert.deepEqual(result.value.plan.knowledge,savedKnowledge);
 });
 
 test('canceling a picker produces the cancellation message and leaves project files untouched', async () => {
@@ -125,7 +136,7 @@ test('canceling a picker produces the cancellation message and leaves project fi
 
 test('Linear lookup failure is surfaced as its own failure before confirmation', async () => {
   const project = await mkdtemp(join(tmpdir(), 'upf-wizard-linear-'));
-  const q = questions({ answers: ['', '', '', '', 'Team', 'Project'], choices: { Tracker: ['linear'] }, options: {lookup: async names => {
+  const q = questions({ answers: ['', '', '', 'Team', 'Project'], choices: { Tracker: ['linear'] }, options: {lookup: async names => {
     assert.deepEqual(names, {team: 'Team', project: 'Project'});
     return {ok:false, error:{code:'authentication-needed', message:'Set environment', recovery:'retry'}};
   }} });
@@ -164,4 +175,50 @@ test('malformed configuration and a failed read-only preview stop before confirm
   assert.notEqual((await questions().run(project)).error?.code, 'invalid-saved-plan');
   await writeFile(join(project, '.unified-plugin-framework.json'), '{invalid');
   assert.equal((await questions().run(project)).error.code, 'unreadable-settings');
+});
+
+test('the wizard suggests explicitly declared Azure tooling and asks for an existing read-only probe', async () => {
+  const project = await mkdtemp(join(tmpdir(), 'upf-wizard-azure-'));
+  await writeFile(join(project,'.mcp.json'),JSON.stringify({mcpServers:{'Azure DevOps':{type:'stdio',command:'unexecuted'}}}));
+  const q=questions({answers:['','','','contoso','Research Lab','17'],choices:{'Apply this setup?':['install']}});
+  const result=await q.run(project);
+  assert.equal(result.ok,true,JSON.stringify(result));
+  assert.deepEqual(q.shown.find(x=>x.title==='Tracker').initial,['azure_devops']);
+  assert.deepEqual(result.value.plan.answers.tracker,{adapter:'azure_devops',values:{organization:'contoso',project:'Research Lab'}});
+  assert.equal(result.value.plan.trackerRef,'17');
+  assert.ok(q.output.some(x=>x.includes('declaration detected')));
+  assert.deepEqual(await readdir(project),['.mcp.json']);
+});
+
+test('Azure inputs re-prompt without echoing rejected values', async () => {
+  const project=await mkdtemp(join(tmpdir(),'upf-wizard-azure-invalid-'));
+  const q=questions({answers:['','','','<wrong-org>','contoso','<wrong-project>','Research Lab','<wrong-id>','17'],
+    choices:{Tracker:['azure_devops'],'Apply this setup?':['install']}});
+  const result=await q.run(project);
+  assert.equal(result.ok,true,JSON.stringify(result));
+  assert.equal(result.value.plan.trackerRef,'17');
+  assert.equal(q.asked.length,9);
+  assert.doesNotMatch(q.output.join('\n'),/<wrong-(org|project|id)>/);
+});
+
+test('conflicting tracker hints do not displace the explicit Local default', async () => {
+  const project=await mkdtemp(join(tmpdir(),'upf-wizard-azure-ambiguous-'));
+  await writeFile(join(project,'.mcp.json'),JSON.stringify({mcpServers:{'Azure DevOps':{},Linear:{}}}));
+  const q=questions({choices:{'Apply this setup?':['install']}});
+  const result=await q.run(project);
+  assert.equal(result.ok,true,JSON.stringify(result));
+  assert.deepEqual(q.shown.find(x=>x.title==='Tracker').initial,['local']);
+  assert.equal(result.value.plan.answers.tracker.adapter,'local');
+  assert.doesNotMatch(q.output.join('\n'),/declaration detected/);
+});
+
+test('the confirmation preview names an existing hook conflict and its recovery', async () => {
+  const project = await mkdtemp(join(tmpdir(), 'upf-wizard-hook-conflict-'));
+  const failure = {code:'host-configuration-conflict',message:'Codex project TOML already declares hooks.',
+    recovery:'Reconcile .codex/config.toml and .codex/hooks.json.'};
+  const q = questions({options:{preview:async()=>({ok:true,value:{project:{steps:[]},
+    hosts:[{host:'codex',tooling:{steps:[{step:'knowledge-server',status:'action-required',failure}]}}]}})}});
+  assert.equal((await q.run(project)).error.code,'installation-canceled');
+  assert.match(q.output.join('\n'), /Codex project TOML already declares hooks/);
+  assert.match(q.output.join('\n'), /Reconcile \.codex\/config\.toml and \.codex\/hooks\.json/);
 });

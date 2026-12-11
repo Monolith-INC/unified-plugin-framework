@@ -62,6 +62,9 @@ const createConflict = (): Result<never> => fail("create-request-conflict",
   "Read the saved publication evidence and reconcile the current work item. Do not retry with a new key to work around the conflict.");
 const matchesCreate = (item: LocalItem, request: Create): boolean => item.kind === request.kind
   && item.title === request.title && item.description === request.description && item.parent === (request.parent ?? "");
+export const matchesLocalCreation = (item: LocalItem, request: Create, digest: string): boolean =>
+  item.creation !== undefined && item.creation.key === request.requestKey && item.creation.digest === digest && matchesCreate(item, request);
+
 const create = (items: readonly LocalItem[], request: Create, freshId: string, digest?: string): Result<LocalChange> => {
   if (request.requestKey === undefined) return parentValid(items, freshId, request.parent ?? "")
     ? append(items, newItem(request, freshId)) : badParent();
@@ -70,7 +73,7 @@ const create = (items: readonly LocalItem[], request: Create, freshId: string, d
   switch (true) {
     case !isDigest(request.requestKey) || !isDigest(digest): return createConflict();
     case matches.length > 1: return createConflict();
-    case existing !== undefined: return existing.creation?.digest === digest && matchesCreate(existing, request)
+    case existing !== undefined: return digest !== undefined && matchesLocalCreation(existing, request, digest)
       ? read(items, view(existing)) : createConflict();
     case !parentValid(items, freshId, request.parent ?? ""): return badParent();
     default: return append(items, { ...newItem(request, freshId), creation: { key: request.requestKey, digest } });

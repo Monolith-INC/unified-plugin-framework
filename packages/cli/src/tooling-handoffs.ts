@@ -13,7 +13,7 @@ import { directory, readText, safePath, writeText } from "./tooling-files.js";
 import { forHost, parseBootstrap, planFile, type AcceptedPlan } from "./tooling-input.js";
 import { nodeToolingIO } from "./tooling-node.js";
 import { prepareHostCli } from "./tooling-host-cli.js";
-import { TASK_KINDS, type TaskKind } from "./tooling-recovery.js";
+import { requiredSetupLabels, TASK_KINDS, type TaskKind } from "./tooling-recovery.js";
 import type { HostEnvironment } from "./host-table.js";
 
 const PENDING = ".upf-tools/pending-tasks.json";
@@ -30,7 +30,7 @@ interface Manifest {
 type Claim = { readonly status: "active"; readonly token: string; readonly expires: number } | { readonly status: "done" };
 export type HandoffAction = { readonly kind: "list" } | { readonly kind: "claim"; readonly task: TaskKind }
   | { readonly kind: "finish"; readonly task: TaskKind; readonly token: string };
-type HandoffReply = { readonly status: "pending"; readonly tasks: readonly TaskKind[] }
+type HandoffReply = { readonly status: "pending"; readonly tasks: readonly TaskKind[]; readonly requiredSetup: readonly string[] }
   | { readonly status: "claimed"; readonly token: string; readonly hosts: AcceptedPlan["hosts"] }
   | { readonly status: "ignored"; readonly message: string }
   | { readonly status: "ready" | "busy" | "done" | "not-claimed" | "not-ready" };
@@ -109,18 +109,18 @@ const savePending = async (project: string, plan: AcceptedPlan, previous: string
   return previous === content ? ok(path) : writeText(project, path, content, previous, plan.python);
 };
 
-/** The installer alone issues receipts outside the checkout, bound to the canonical project and exact bytes. */
+/** Issue or retire trusted handoffs. A ready setup saves an empty list only when a pending record exists. */
 export const recordHandoffs = async (directoryPath: string, state: string, plan: AcceptedPlan, tasks: readonly TaskKind[]): Promise<Result<string | null>> => {
-  if (tasks.length === 0) return ok(null);
   try {
     const project = await realpath(directoryPath);
+    const previous = await readPending(project);
+    if (!previous.ok) return previous;
+    if (tasks.length === 0 && previous.value === null) return ok(null);
     const local = await directory(project, join(project, ".upf-tools"));
     if (!local.ok) return local;
     await mkdir(state, { recursive: true, mode: 0o700 });
     const receipt = await receiptPath(project, state);
     if (receipt === null) return invalid();
-    const previous = await readPending(project);
-    if (!previous.ok) return previous;
     const content = JSON.stringify({ version: 1, tasks, plan: planFile(plan) });
     if (Buffer.byteLength(content) > MAX_RECORD_BYTES) return invalid();
     if (previous.value !== null && previous.value !== content && !receiptMatches(previous.value, await readReceipt(receipt))) return invalid();
@@ -187,8 +187,8 @@ const perform = async (project: string, manifest: Manifest, action: Exclude<Hand
 const pending = async (project: string, manifest: Manifest): Promise<Result<HandoffReply>> => {
   const entries = await Promise.all(manifest.tasks.map(async (task) => ({ task, claim: await checkedClaim(project, manifest, task) })));
   if (entries.some(({ claim }) => !claim.ok)) return invalid();
-  return ok({ status: "pending", tasks: entries.flatMap(({ task, claim }) =>
-    claim.ok && readClaim(claim.value)?.status !== "done" ? [task] : []) });
+  const tasks = entries.flatMap(({ task, claim }) => claim.ok && readClaim(claim.value)?.status !== "done" ? [task] : []);
+  return ok({ status: "pending", tasks, requiredSetup: requiredSetupLabels(tasks) });
 };
 
 /** Verify the receipt before reading plan inputs or taking any task effect. */
@@ -198,7 +198,7 @@ export const manageHandoffs = async (directoryPath: string, state: string, actio
     const project = await realpath(directoryPath);
     const text = await readPending(project);
     if (!text.ok) return ignored();
-    if (text.value === null) return ok({ status: "pending", tasks: [] });
+    if (text.value === null) return ok({ status: "pending", tasks: [], requiredSetup: [] });
     const receipt = await readReceipt(await receiptPath(project, state));
     const manifest = receiptMatches(text.value, receipt) ? decodeManifest(text.value) : null;
     if (manifest === null) return ignored();

@@ -1,3 +1,4 @@
+import { azureHttpsRead, azureWorkItem } from "./azure.js";
 import { createHash, randomUUID } from "node:crypto";
 import { open, readFile, rename, unlink, mkdir, lstat } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -47,7 +48,7 @@ const atomicWrite = (path: string, value: unknown): Promise<Result<null>> => {
     .catch(() => unlink(temporary).catch(() => undefined).then(diskFailure));
 };
 
-const createDigest = (request: Request): string | undefined => request.operation !== "create_work_item" || request.requestKey === undefined
+export const keyedCreationDigest = (request: Request): string | undefined => request.operation !== "create_work_item" || request.requestKey === undefined
   ? undefined : createHash("sha256").update(JSON.stringify([request.kind, request.title, request.description, request.parent ?? ""])).digest("hex");
 
 const readyDescription = (items: readonly {readonly id:string; readonly description:string}[], request:Request):string|undefined =>
@@ -55,7 +56,7 @@ const readyDescription = (items: readonly {readonly id:string; readonly descript
     ? `sha256:${createHash("sha256").update(items.find((item)=>item.id===request.ref)?.description ?? "").digest("hex")}` : undefined;
 
 const localTransaction = (path: string, request: Request): Task<TrackerReply> => () => readJson(path)().then((raw) => {
-  const changed = flatMap(raw, (value) => flatMap(parseLocal(value), (items) => applyLocal(items, request, randomUUID(), createDigest(request), readyDescription(items,request))));
+  const changed = flatMap(raw, (value) => flatMap(parseLocal(value), (items) => applyLocal(items, request, randomUUID(), keyedCreationDigest(request), readyDescription(items,request))));
   switch (changed.ok) {
     case false: return changed;
     case true: return changed.value.changed ? writeJson(path, changed.value.items)().then((saved) => flatMap(saved, () => ok(changed.value.reply))) : ok(changed.value.reply);
@@ -66,6 +67,16 @@ const localRequest = (repo: string, request: Request): Task<TrackerReply> => () 
   const path = join(directory, "items.json");
   return isWrite(request) ? safeDirectory(directory).then((safe) => safe ? locked(path, localTransaction(path, request))() : diskFailure()).catch(diskFailure)
     : localTransaction(path, request)();
+};
+
+/** Inspect existing local keyed creates without replaying the write. */
+export const readLocalCreates = async (project: string, keys: readonly string[]) => {
+  const directory = join(resolve(project), ".unified-plugin-framework");
+  const file = join(directory, "items.json");
+  if (!await noSymlink(directory).catch(() => false) || !await noSymlink(file).catch(() => false)) return diskFailure();
+  const raw = await readJson(file)();
+  return flatMap(raw, (value) => flatMap(parseLocal(value), (items) =>
+    ok(items.filter((item) => item.creation !== undefined && keys.includes(item.creation.key)))));
 };
 
 const connectorContent = (reply: unknown): Result<unknown> => {
@@ -198,16 +209,21 @@ export const probeLinearWithConnector = (client: Client, settings: TrackerSettin
     flatMap(raw, (value) => object(value) && Array.isArray(value.issues) ? ok("Selected tracker completed a scoped read without creating a test item.")
       : fail("invalid-reply", "The tracker returned no readable listing.", "Restore the configured connector and retry verification.")));
 };
-/** Adapter verification has its own outcome; normal work-item reads retain their strict domain decoding. */
+const probeTracker = (project: string, settings: TrackerSettings): Task<string> => {
+  switch (settings.adapter) {
+    case "azure_devops": return async () => fail("azure-item-required", "Azure Boards needs an existing item ID for setup verification.",
+      "Set trackerRef in the accepted installer plan to an existing work item in the selected Azure Boards project; then resume setup.");
+    case "linear": return withLinearConnector(settings, (client) => probeLinearWithConnector(client, settings));
+    case "local": return () => nodeProjectIO(project).local({ operation: "search_work_items", query: "" })().then((result) =>
+      flatMap(result, () => ok("Selected adapter completed a read in the configured project without creating a test item.")));
+  }
+};
+
+/** Adapter verification shares the runtime's decoding and read-only connector. */
 export const probeProjectRead = (project: string): Task<string> => () => nodeProjectIO(project).readSettings()
-  .then((raw) => flatMap(raw, parseSettings)).then((settings) => {
-    switch (settings.ok) {
-      case false: return settings;
-      case true: return settings.value.tracker.adapter === "linear"
-        ? withLinearConnector(settings.value.tracker, (client) => probeLinearWithConnector(client, settings.value.tracker))()
-        : nodeProjectIO(project).local({ operation: "search_work_items", query: "" })().then((result) =>
-          flatMap(result, () => ok("Selected adapter completed a read in the configured project without creating a test item.")));
-    }
+  .then((raw) => {
+    const settings = flatMap(raw, parseSettings);
+    return settings.ok ? probeTracker(project, settings.value.tracker)() : settings;
   });
 
 /** The production connector path is also usable by an embedded host with an existing MCP client. */
@@ -223,8 +239,15 @@ export const requestWithConnector = (client: Client, settings: TrackerSettings, 
     });
   }
 };
-const remoteRequest = (settings: TrackerSettings, request: Request): Task<TrackerReply> =>
-  withLinearConnector(settings, (client) => requestWithConnector(client, settings, request));
+const remoteRequest = (settings: TrackerSettings, request: Request): Task<TrackerReply> => {
+  switch (settings.adapter) {
+    case "azure_devops": return azureWorkItem(settings, request, azurePort());
+    case "linear": return withLinearConnector(settings, (client) => requestWithConnector(client, settings, request));
+    case "local": return () => Promise.resolve(fail("invalid-request", "The local tracker cannot use a remote connection.",
+      "Use the selected local tracker through the project operation."));
+  }
+};
+const azurePort = () => azureHttpsRead(process.env.AZURE_DEVOPS_PAT ?? ""); // fp-allow: no-ambient-effect -- credential boundary; never persisted or logged
 
 /** Node effects for the target project; all business decisions remain in the shared service. */
 export const nodeProjectIO = (project: string): ProjectIO => {

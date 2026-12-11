@@ -1,11 +1,11 @@
+import { existsSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { object } from "@agent-plugins/project";
 
-const launcher = "node .upf-tools/bin/maks";
+import { projectKnowledgeHint } from "./tooling-knowledge-command.js";
 const hookCommands = new Set(["orient", "inject", "gate"]);
 const observedReads = new Set(["find", "fetch"]);
 const hintFields = new Set(["query_command", "reminder", "suggested_command"]);
-const upstreamLauncher = /(?:python3\.12 (?:\.monolithic-agent-knowledge-store\/)?scripts\/query\.py|\.monolithic-agent-knowledge-store\/bin\/maks)(?=\s|`|$)/u;
 
 // Read-only Codex can read the store even when Python cannot open any temporary directory.
 // In that case there is no query receipt. The query-first gate still requires a recorded read.
@@ -35,7 +35,6 @@ agent_hooks.record_observed_query = try_record_query
 runpy.run_path(str(script), run_name="__main__")
 `;
 
-const projectHint = (value: string): string => value.replace(upstreamLauncher, launcher);
 
 const parseReply = (stdout: string): unknown => {
   try { return JSON.parse(stdout); }
@@ -46,15 +45,19 @@ const hookOutput = (stdout: string, stderr: string): readonly [string, string] =
   const reply = parseReply(stdout);
   if (!object(reply)) return [stdout, stderr];
   const fields = Object.fromEntries(Object.entries(reply).map(([key, value]) =>
-    [key, typeof value === "string" && hintFields.has(key) ? projectHint(value) : value]));
+    [key, typeof value === "string" && hintFields.has(key) ? projectKnowledgeHint(value) : value]));
   const suggestion = reply.suggested_command;
   const block = typeof suggestion === "string" && stderr.startsWith("Blocked: ")
-    ? stderr.replace(suggestion, () => projectHint(suggestion)) : stderr;
+    ? stderr.replace(suggestion, () => projectKnowledgeHint(suggestion)) : stderr;
   return [`${JSON.stringify(fields, null, 2)}\n`, block];
 };
 
 /** Run the staged knowledge CLI without writing Python bytecode into plugin source trees. */
 export const runMaks = (python: string, script: string, args: readonly string[]): number => {
+  if (!existsSync(script)) {
+    process.stderr.write("UPF project knowledge runtime is missing. Run project-bootstrap or rerun the verified UPF installer for this project.\n");
+    return 1;
+  }
   const subcommand = args[0] ?? "";
   const pythonArgs = observedReads.has(subcommand) ? ["-B", "-P", "-c", readKnowledge, script, ...args] : ["-B", script, ...args];
   if (!hookCommands.has(subcommand)) return spawnSync(python, pythonArgs, { stdio: "inherit" }).status ?? 1;

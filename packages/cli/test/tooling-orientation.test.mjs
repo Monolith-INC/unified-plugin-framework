@@ -16,19 +16,19 @@ test('the Codex orientation registration preserves groups and avoids duplication
   const existing={hooks:{SessionStart:[{matcher:'startup',hooks:[{type:'command',command:'existing-orient'}]}],
     Stop:[{hooks:[{type:'command',command:'existing-journal'}]}],PreToolUse:[{hooks:[{type:'command',command:'native-enforce'}]}]}};
   await writeFile(hooks,JSON.stringify(existing));
-  assert.equal(needsOrientation({host:'claude',workflows:['discovery']}),false);
+  assert.equal(needsOrientation({host:'claude',workflows:['discovery']}),true);
   assert.equal(needsOrientation({host:'codex',workflows:['discovery']}),true);
-  assert.equal(await installedOrientation(project,'python3'),false);
-  assert.equal((await wireOrientation(project,'python3')).ok,true);
+  assert.deepEqual(await installedOrientation(project,'python3','codex'),{ok:true,value:false});
+  assert.equal((await wireOrientation(project,'python3','codex')).ok,true);
   const bytes=await readFile(hooks,'utf8');
   const parsed=JSON.parse(bytes);
   assert.deepEqual(parsed.hooks.SessionStart[0],existing.hooks.SessionStart[0]);
   assert.deepEqual(parsed.hooks.Stop,existing.hooks.Stop);
   assert.deepEqual(parsed.hooks.PreToolUse,existing.hooks.PreToolUse);
   assert.equal(parsed.hooks.SessionStart[1].matcher,'startup|resume');
-  assert.equal((await wireOrientation(project,'python3')).ok,true);
+  assert.equal((await wireOrientation(project,'python3','codex')).ok,true);
   assert.equal(await readFile(hooks,'utf8'),bytes);
-  assert.equal((await wireOrientation(project,'python3.12')).ok,true);
+  assert.equal((await wireOrientation(project,'python3.12','codex')).ok,true);
   assert.equal(JSON.parse(await readFile(hooks,'utf8')).hooks.SessionStart.length,2);
 });
 
@@ -60,9 +60,43 @@ test('TOML hooks block a competing JSON registry without writing either file', {
   const toml='[[hooks.SessionStart]]\nmatcher = "startup"\n';
   await writeFile(hooks,existing);
   await writeFile(config,toml);
-  const result=await wireOrientation(project,'python3.12');
+  assert.equal((await installedOrientation(project,'python3.12','codex')).error.code,'host-configuration-conflict');
+  const result=await wireOrientation(project,'python3.12','codex');
   assert.equal(result.ok,false);
   assert.equal(result.error.code,'host-configuration-conflict');
   assert.equal(await readFile(hooks,'utf8'),existing);
   assert.equal(await readFile(config,'utf8'),toml);
+});
+
+test('Claude attaches the same playbook renderer without changing unrelated local settings', {skip:process.platform==='win32'},async(t)=>{
+  const project=await mkdtemp(join(tmpdir(),'upf-claude-orientation-'));
+  t.after(()=>rm(project,{recursive:true,force:true}));
+  await mkdir(join(project,'.claude'));
+  const settings=join(project,'.claude','settings.local.json');
+  const other={permissions:{deny:['Bash(example)']},hooks:{Stop:[{hooks:[{type:'command',command:'other'}]}]}};
+  await writeFile(settings,JSON.stringify(other));
+  assert.equal((await wireOrientation(project,'python3','claude')).ok,true);
+  const bytes=await readFile(settings,'utf8');
+  const parsed=JSON.parse(bytes);
+  assert.deepEqual(parsed.permissions,other.permissions);
+  assert.deepEqual(parsed.hooks.Stop,other.hooks.Stop);
+  assert.match(parsed.hooks.SessionStart[0].hooks[0].command,/codex-orientation\.py/);
+  assert.deepEqual(await installedOrientation(project,'python3','claude'),{ok:true,value:true});
+  assert.equal((await wireOrientation(project,'python3','claude')).ok,true);
+  assert.equal(await readFile(settings,'utf8'),bytes);
+});
+
+test('the shared registry preserves group order and declines ambiguous or malformed entries', async()=>{
+  const { mergeHookGroups }=await import('../dist/tooling-hook-registry.js');
+  const own={matcher:'startup',hooks:[{type:'command',command:'owned-old'}]};
+  const desired={matcher:'startup',hooks:[{type:'command',command:'owned-current'}]};
+  const before={matcher:'startup',hooks:[{type:'command',command:'before'}]};
+  const after={matcher:'startup',hooks:[{type:'command',command:'after'}]};
+  const spec=[{event:'SessionStart',desired,owns:(entry)=>entry===own}];
+  const permissions={deny:['Bash(example)']};
+  const input={permissions,hooks:{SessionStart:[before,own,after]}};
+  assert.deepEqual(mergeHookGroups(input,spec).value,{permissions,hooks:{SessionStart:[before,desired,after]}});
+  assert.equal(mergeHookGroups({hooks:{SessionStart:[own,own]}},spec).ok,false);
+  assert.equal(mergeHookGroups({hooks:{SessionStart:null}},spec).ok,false);
+  assert.deepEqual(input.hooks.SessionStart,[before,own,after]);
 });

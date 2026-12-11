@@ -135,3 +135,55 @@ test('availability reads configured sources without creating a journal', async (
   assert.equal(await check('reconciliation-offer', plan), false);
   await assert.rejects(readFile(join(project, 'sessions')));
 });
+
+test('startup advertises only verified pending required work and never claims it', {skip:process.platform==='win32'}, async()=>{
+  const {spawnSync}=await import('node:child_process');
+  const {fileURLToPath}=await import('node:url');
+  const {project,state,plan,pending}=await fixture();
+  const home=join(state,'xdg');
+  const receipts=join(home,'unified-plugin-framework','handoffs');
+  assert.equal((await recordHandoffs(project,receipts,plan,[task,'reconciliation-offer'])).ok,true);
+  const initial=await readFile(pending,'utf8');
+  const hook=fileURLToPath(new URL('../scripts/codex-orientation.py',import.meta.url));
+  const launch=(hook_event_name="SessionStart")=>JSON.parse(spawnSync('python3',[hook,project],{encoding:'utf8',
+    env:{...process.env,XDG_STATE_HOME:home},
+    input:JSON.stringify({cwd:project,source:'startup',hook_event_name})}).stdout)
+    .hookSpecificOutput?.additionalContext ?? '';
+  assert.match(launch(),/Verified setup still pending: populate the project knowledge store/);
+  const firstRequest=launch("UserPromptSubmit");
+  assert.match(firstRequest,/Verified setup still pending/);
+  assert.match(firstRequest,/invoke the installed project-bootstrap skill before answering/);
+  assert.match(firstRequest,/includes read-only questions about the project/);
+  assert.match(firstRequest,/only the verified, already-authorized steps/);
+  assert.equal(await readFile(pending,'utf8'),initial);
+  const claimed=await manageHandoffs(project,receipts,claim,missing);
+  assert.equal(claimed.value.status,'claimed');
+  assert.equal((await manageHandoffs(project,receipts,{kind:'finish',task,token:claimed.value.token},ready)).value.status,'done');
+  assert.doesNotMatch(launch(),/Verified setup still pending/);
+  assert.equal(launch("UserPromptSubmit"),"");
+  await writeFile(pending,initial+'\n');
+  assert.doesNotMatch(launch(),/populate the project knowledge store/);
+});
+
+test('a ready installer run retires previous pending guidance without touching an unverified record', async () => {
+  const {project,state,plan,pending}=await fixture(process.platform === 'win32' ? homedir() : tmpdir());
+  assert.equal((await recordHandoffs(project,state,plan,[task])).ok,true);
+  assert.deepEqual((await manageHandoffs(project,state,list,missing)).value.requiredSetup,
+    ['populate the project knowledge store']);
+  assert.equal((await recordHandoffs(project,state,plan,[])).ok,true);
+  assert.deepEqual((await manageHandoffs(project,state,list,missing)).value.requiredSetup,[]);
+  const unverified='{"not":"installer-owned"}';
+  await writeFile(pending,unverified);
+  assert.equal((await recordHandoffs(project,state,plan,[])).ok,false);
+  assert.equal(await readFile(pending,'utf8'),unverified);
+});
+
+test('only an applied full ready setup can retire an old handoff without replacing it with new tasks', async () => {
+  const {shouldPublishHandoffs}=await import('../dist/tooling-command.js');
+  assert.equal(shouldPublishHandoffs(false,true,true,'action-required'),false);
+  assert.equal(shouldPublishHandoffs(false,false,true,'ready'),false);
+  assert.equal(shouldPublishHandoffs(true,false,false,'ready'),false);
+  assert.equal(shouldPublishHandoffs(true,false,true,'action-required'),false);
+  assert.equal(shouldPublishHandoffs(true,false,true,'ready'),true);
+  assert.equal(shouldPublishHandoffs(true,true,false,'action-required'),true);
+});

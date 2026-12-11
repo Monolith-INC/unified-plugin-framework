@@ -1,6 +1,6 @@
 # UPF main-session delivery checkpoints
 
-**Status: accepted design; runtime implementation and end-to-end qualification pending.** Follow [ADR-009](../adr/ADR-009-checkpointed-native-delivery.md) and the [single UPF-5 implementation plan](../work-items/Implementation_Plans/UPF-5-checkpointed-delivery.md). This describes the target workflow, not what v0.11.0 already enforces.
+**Release status:** See the [implementation roadmap](implementation-roadmap.md#current-delivery-checkpointed-native-workflow) for what shipped and was verified. [ADR-009](../adr/ADR-009-checkpointed-native-delivery.md) defines the contract.
 
 ## How the main session advances
 
@@ -34,6 +34,32 @@ checkpoint contract below as the source for routing rather than maintaining
 separate rules in the hook.
 
 Record the lifecycle and checkpoint identifiers, status (`passed`, `waiting`, `blocked`, or `fixture-assisted`), exact inputs, verified outcome, evidence reference, and next permitted action. Include the source revision and approval instance when relevant, and the canonical provider ID after publication. Keep immutable records or references to them, not new copies of native state. Never store authentication data or reusable grants. On resume, read back uncertain effects before retrying; a late or stale approval cannot advance a changed review target. A fixture-assisted checkpoint is not a passing release-path result.
+
+## Returning to a saved step
+
+On a related request in a fresh Codex chat, pass that host's chat ID to UPF
+`next`; it asks the installed Agent Continuity runtime for the last checkpoint
+and rechecks the referenced source. An unpaused Discovery session accepts a
+resume as a read, including at approved design. A formally paused session
+resumes at its saved node. The existing reducer still needs a legal event to
+advance; Continuity cannot approve work. Completed hardening reviews are
+checkpoint evidence for their exact design revision, not a second storyboard.
+The approved Discovery record links only the checked proposal and verified
+tracker IDs. If Continuity recovers an older copy, `next` follows that latest
+link in the same Discovery record and rechecks the tracker rather than asking
+to draft or publish again. Before the first approved tracker write, UPF records the original proposal’s
+path, approval digest, item keys, and proof digests in the existing Discovery
+record. It checks the proposal again at each write. After an interruption,
+UPF can recover the existing IDs and check their specs without writing to the
+tracker, even if the editable proposal file has moved.
+
+After design approval, return to Agile drafting, enrichment and validation.
+Only Tasks require parents. Existing links must still match the expected
+type. Native validation, approved publication and later Story checkpoints
+are read back through the configured project adapter. A changed draft or an
+unverifiable ticket stops at that step. Do not ask to choose another tracker
+or invoke outside technical refinement in place of the next UPF step. Native
+tracker capabilities and existing approval boundaries still apply.
 
 ## Checkpoints and evidence
 

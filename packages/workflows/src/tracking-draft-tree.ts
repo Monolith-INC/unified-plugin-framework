@@ -21,7 +21,7 @@ const item = (value: unknown): value is DraftItem => record(value)
   && Object.keys(value).length === 4 && ref(value.ref) && kind(value.kind)
   && typeof value.title === "string" && value.title.trim().length > 0
   && (value.parent === null || ref(value.parent));
-const requiredParent = { epic: null, feature: "epic", story: "feature", task: "story" } as const;
+const validParentKind = { epic: null, feature: "epic", story: "feature", task: "story" } as const;
 const order = ["epic", "feature", "story", "task"] as const;
 
 const failure = (reason: Failure, ref?: DraftRef): Extract<Result, { readonly ok: false }> =>
@@ -30,9 +30,9 @@ const failure = (reason: Failure, ref?: DraftRef): Extract<Result, { readonly ok
 const resolveNode = (node: DraftItem, items: ReadonlyMap<DraftRef, DraftItem>): DraftNode | Extract<Result, { readonly ok: false }> => {
   const parent = node.parent === null ? null : items.get(node.parent);
   switch (parent) {
-    case null: return { ...node, parent: null };
+    case null: return node.kind === "task" ? failure("missing-draft-parent", node.ref) : { ...node, parent: null };
     case undefined: return failure("missing-draft-parent", node.ref);
-    default: return parent.kind === requiredParent[node.kind]
+    default: return parent.kind === validParentKind[node.kind]
       ? { ...node, parent: { ref: parent.ref, kind: parent.kind, title: parent.title } }
       : failure("wrong-draft-parent", node.ref);
   }

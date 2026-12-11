@@ -279,17 +279,20 @@ await Promise.all(plans.map(async hostPlan=>{
  assert.deepEqual(pending.value,[],hostPlan.host);
 }));
 const {HOST_NAMES}=await load('host-names');
+const {HOSTS}=await load('host-table');
 const servedSkills=async name=>{
  assert.equal((await runtime.installSkills(project,name)).ok,true,name);
  assert.equal(await runtime.installedSkills(project,name),true,name);
- const served=host.frameworkSkills(project,name).map(({name,source})=>({name,path:join(source,'SKILL.md'),scope:'repo'}));
+ const folder=await HOSTS[name].skillsFolder(project);
+ assert.equal(folder.ok,true,name);
+ const served=host.frameworkSkills(name).map(({name})=>({name,path:join(folder.value,name,'SKILL.md'),scope:'repo'}));
  assert.equal(served.some(({name})=>name==='implement-work'),true,name);
  assert.equal(served.some(({name})=>name==='continuity-reconcile'),true,`${name}: reconciliation skill is in the installed host inventory`);
- assert.equal(await host.frameworkSkillsMatch(project,served,name),true,name);
- assert.equal(await host.frameworkSkillsMatch(project,served.slice(1),name),false,`${name}: a framework skill the host does not serve is not ready`);
+ assert.equal(await host.frameworkSkillsMatch(served,name),true,name);
+ assert.equal(await host.frameworkSkillsMatch(served.slice(1),name),false,`${name}: a framework skill the host does not serve is not ready`);
  const cached=join(await mkdtemp(join(tmpdir(),'upf-cached-')),'skill');
  await cp(dirname(served[0].path),cached,{recursive:true});await writeFile(join(cached,'SKILL.md'),'earlier release');
- assert.equal(await host.frameworkSkillsMatch(project,[{...served[0],path:join(cached,'SKILL.md')},...served.slice(1)],name),false,`${name}: a stale cached framework skill is not ready`);
+ assert.equal(await host.frameworkSkillsMatch([{...served[0],path:join(cached,'SKILL.md')},...served.slice(1)],name),false,`${name}: a stale cached framework skill is not ready`);
 };
 // Distribution itself must be a directly loadable Agent Plugins v1.0.0 package with pre-assembled skills (zero raw placeholders).
 const distSkill=await readFile(join(root,'skills/discover-quick/SKILL.md'),'utf8');

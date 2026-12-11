@@ -45,6 +45,8 @@ The launcher downloads and verifies the release installer. The wizard defaults t
 
 Complete setup supports Codex and Claude Code on Linux and requires Bash, curl, Node.js 22+ and Python 3.12+. Set `UPF_VERSION=<version>` to pin a release. If Python is missing, the launcher asks before downloading a checksum-verified `uv` and a pinned private Python. The wizard shows proposed changes, possible backups, and consent choices before applying setup. Headless knowledge discovery requires separate consent. A selected SCM tool may require GitHub CLI.
 
+On Linux with the repository-local tracker, selecting tracking and implementation prepares the same pinned workflow runtime on both hosts. Claude setup registers the named project MCP servers in `.mcp.json` without enabling all project servers or modifying user-level settings. Open a fresh session and review those servers using Claude Code’s own approval flow. Keep machine-specific generated configuration out of shared commits. A project may share skills through the direct `.claude/skills` → `../.agents/skills` link; the installer preserves this link and writes only to its checked in-project target. Other linked skill directories are refused. Remote trackers and repositories with Git remotes may still require explicit Review provider setup.
+
 For Linear, set the credential environment required by the existing adapter (normally `LINEAR_API_KEY`); never enter the token into setup answers. New team/project selections use names or URLs resolved by the connector. Unavailable authentication or ambiguous scope is reported explicitly. A local tracker can be verified by a read-only search even when empty; setup never creates test work items.
 
 The complete archive contains the CLI and production Node dependencies, canonical framework sources and lock, and all six unchanged pinned upstream repositories (including `monolithic-agent-knowledge-store`) with supporting files and licenses. Installed releases stage bundled plugins locally; missing or changed bundled content fails rather than downloading plugin repositories.
@@ -223,3 +225,13 @@ Current versions:
 | Unified Plugin Framework plugin | `0.1.0` |
 
 The installer accepts an upgrade or reinstall only when the bundle validates against the selected adapter and target preflight succeeds. Adapter or vendor-schema identity mismatches fail before mutation. Plugin version movement is recorded in `.agent-plugins/installed/*.json`; compatibility is determined by bundle integrity and adapter ownership, not by hidden target state. Payload digests are published with each release in `SHA256SUMS` and inside each asset's `bundle.json`; they are not pinned in the documentation.
+
+### Installer readiness and tracker scope
+
+The fresh interactive setup proposes one `AI_Codex/` ledger for UPF-managed documents, `AI_Codex/Project_Knowledge` for indexed knowledge and `AI_Codex/Agent_Sessions` for a new Continuity journal. The preview shows the resolved paths; previously accepted locations take precedence. Reinstall does not move existing notes, journals or tracker records. Explicit `--input` plans still accept custom paths.
+
+Azure DevOps Boards is an explicit read-only tracker option. Confirm the organization, project name and an existing numeric work-item ID. Use `AZURE_DEVOPS_PAT` with work-item read access in the environment; never place it in a setup file. A recognized project MCP declaration can suggest Azure, but it does not authorize a connection or establish the project scope. Azure write operations and the native Start/closeout path are not supported by this adapter; Azure PR review is separate.
+
+The setup check uses the same kind and state mappings as ordinary ticket reads. If the project uses a different Azure process, set the applicable keys in `tracker.values` in `.unified-plugin-framework.json`, for example `"kind.user_story": "Product Backlog Item"` or `"state.done": "Resolved"`. Match the actual Azure labels and keep each mapped label distinct. Rerun setup with the same scope and an existing item; an unmapped item is not verified.
+
+Setup receipts distinguish installed files, checked configuration and live verification. In particular, a configured Review provider is not evidence that an authorized work-item or PR read succeeded. The project’s startup hook lists verified pending handoffs when available. If the host does not load the hook, use **Bootstrap UPF** / the installed `project-bootstrap` skill; only already-authorized tasks are resumed automatically.
