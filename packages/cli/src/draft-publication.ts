@@ -117,6 +117,7 @@ const finishItem = async (io: ProjectIO, node: PlannedItem, parent: string, plan
   const actual = await operateExact(io,{ operation:"get_work_item", ref:id });
   if (!actual.ok) return actual;
   if (!identity(actual.value,node,parent) || actual.value.id !== id) return conflict("The published item could not be verified by its real ID.");
+  if (!await approvedNow()) return conflict("The approved proposal changed before spec attachment. Reconcile the existing item.");
   const attached = await operateExact(io,{ operation:"publish_artifact", ref:id, artifact:node.artifact });
   if (!attached.ok) return attached;
   const checked = await operateExact(io,{ operation:"list_artifacts", ref:id });
