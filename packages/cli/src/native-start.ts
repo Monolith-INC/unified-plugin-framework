@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { sha256 } from "@agent-plugins/compiler";
-import { AZURE_DESKTOP_SIGN_IN, fail, flatMap, isArtifact, nodeProjectIO, object, ok, parseJson, parseSettings, text, type Result } from "@agent-plugins/project";
+import { trackerCapabilities, trackerRecovery, fail, flatMap, isArtifact, nodeProjectIO, object, ok, parseJson, parseSettings, text, type Result } from "@agent-plugins/project";
 import { nativeCodexInvocation } from "./tooling-native-codex.js";
 import { applyScopedStoryStart, recheckStoryReadyForStart, recoverStoryStart, verifyStartBranch } from "./story-readiness.js";
 import { readConfinedText, withSetupStage, writeText } from "./tooling-files.js";
@@ -11,11 +11,12 @@ import { readConfinedText, withSetupStage, writeText } from "./tooling-files.js"
 const block = (message:string):Result<never>=>fail("invalid-request",message,
   "Reconcile the native gateway’s ticket, named artifacts and approved branch. Keep the original Story; do not replay an unknown transition.");
 const nativeFailure=(payload:unknown):Result<never>=>{
-  if (object(payload)&&payload.code==="azure-desktop-sign-in")
-    return fail("azure-desktop-sign-in","Azure sign-in did not complete. Verify the same Story before trying Start again.",AZURE_DESKTOP_SIGN_IN);
+  const recovery=object(payload)&&text(payload.code)?trackerRecovery(payload.code):undefined;
+  if (recovery!==undefined&&object(payload)&&text(payload.code))
+    return fail(payload.code,"Tracker access was not confirmed. Verify the same Story before retrying.",recovery);
   if (object(payload)&&payload.code==="authentication-needed")
     return fail("authentication-needed","The tracker rejected the credential for this native operation.",
-      "Verify access through the project’s configured tracker. Azure uses the existing browser sign-in and requires work-item edit permission. Check the same Story before retrying.");
+      "Verify access through the project’s configured tracker. Check the same Story before retrying.");
   if (object(payload)&&payload.code==="state-conflict")
     return fail("state-conflict","The tracker rejected the approved revision or state change.","Read the same item, check process mappings and preview again.");
   return block("The stock native gateway or orchestrator did not confirm the requested action.");
@@ -40,11 +41,10 @@ const isMatchingArtifact = (native:unknown,artifact:unknown):boolean=>object(nat
 
 type NativeInvocation = Extract<Awaited<ReturnType<typeof nativeCodexInvocation>>, {ok:true}>["value"];
 
-const checkNative = async (root:string,native:NativeInvocation,id:string,key:string,readyDigest:string,azure:boolean):Promise<Result<true>>=>{
+const checkNative = async (root:string,native:NativeInvocation,id:string,key:string,readyDigest:string,viaGateway:boolean):Promise<Result<true>>=>{
   const evidence=await recheckStoryReadyForStart(root,id,readyDigest);
   if (!evidence.ok) return evidence;
-  if (azure && id!==key) return block("Use the exact Azure ID as the canonical key.");
-  if (!azure) {
+  if (viaGateway) {
     const found=await tool(root,native.python,native.gateway,"tracker_get_work_item",{ref:id});
     if (!found.ok || !same(found.value,id,key,"ready")) return block("The native gateway does not see the same canonical Ready item.");
     const byKey=id===key?found:await tool(root,native.python,native.gateway,"tracker_get_work_item",{ref:key});
@@ -101,12 +101,15 @@ export const startNativeStory = async(project:string, input:unknown, approved?:s
   const io=nodeProjectIO(root);
   const configured=flatMap(await io.readSettings(),parseSettings);
   if (!configured.ok) return configured;
-  const azure=configured.value.tracker.adapter==="azure_devops";
-  const ready=await checkNative(root,native.value,id,key,readyDigest,azure);
+  const capability=trackerCapabilities(configured.value.tracker.adapter);
+  if (capability.nativeStart===undefined) return block("The configured adapter does not support native Start.");
+  const canonical=capability.canonicalStartKey?.(id,key)??ok(key);
+  if (!canonical.ok) return canonical;
+  const ready=await checkNative(root,native.value,id,key,readyDigest,capability.nativeStart==="gateway");
   if (!ready.ok) return ready;
   if (approved===undefined) return ok({kind:"native-start-preview",id,key,branch,readyDigest,approvalDigest});
-  // Azure uses the same scoped effect and provider checks without a second browser session in a temporary gateway.
-  if (azure) {
+  // A scoped adapter does not need a temporary gateway round-trip.
+  if (capability.nativeStart==="scoped") {
     const changed=await applyScopedStoryStart(io,configured.value,root,id,readyDigest,branch);
     const recovered=await recoverStoryStart(root,{id,readyDigest,branch});
     return recovered.ok?ok({kind:"native-start-confirmed",id,key,branch,readyDigest}):changed.ok?recovered:changed;

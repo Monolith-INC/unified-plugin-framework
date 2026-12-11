@@ -92,11 +92,11 @@ const azureFixture=(t,{cleanup=false}={})=>{
   const gitCommand=execFileSync('which',['git'],{encoding:'utf8'}).trim();
   git('init','-q','-b','develop');
   if(cleanup){
-    mkdirSync(join(root,'.ci'));
+    mkdirSync(join(root,'policy'));
     mkdirSync(join(root,'docs','framework-fixture-drafts'),{recursive:true});
-    writeFileSync(join(root,'.ci','framework-paths'),'# Owned by the target branch\ndocs/framework-fixture-drafts/\n');
+    writeFileSync(join(root,'policy','draft-cleanup.txt'),'# Owned by the target branch\ndocs/framework-fixture-drafts/\n');
     writeFileSync(join(root,'docs','framework-fixture-drafts','keep.md'),'Already present in the target.\n');
-    git('add','.ci/framework-paths','docs/framework-fixture-drafts/keep.md');
+    git('add','policy/draft-cleanup.txt','docs/framework-fixture-drafts/keep.md');
   }
   git('commit','-qm','Fixture base','--allow-empty');
   const baseSha=git('rev-parse','HEAD');
@@ -116,7 +116,7 @@ const azureFixture=(t,{cleanup=false}={})=>{
   const input={id,destination,baseSha,reviewedSha,landedSha:reviewedSha,review:review.revision,verification:verify.revision};
   const settings=join(root,'.unified-plugin-framework.json');
   const config={schemaVersion:1,language:'en',artifactsPath:'docs',tracker:{adapter:'azure_devops',
-    values:{organization:'fixture-org',project:'Fixture Project','delivery.fixtureRef':destination}}};
+    values:{organization:'fixture-org',project:'Fixture Project','delivery.fixtureRef':destination,...(cleanup?{'delivery.cleanupPolicyPath':'policy/draft-cleanup.txt'}:{})}}};
   writeFileSync(settings,JSON.stringify(config));
   const store=join(root,'azure.json');
   const prefix='https://dev.azure.com/fixture-org/_apis/wit/attachments/';
@@ -307,7 +307,7 @@ test('Azure squash closeout uses scoped PR proof and preserves one exact Story a
 
 test('Story-to-Feature squash allows target-approved branch draft cleanup but not application or target-owned deletions',
   {skip:process.platform==='win32'},(t)=>{
-  const {run,input,get,git,put,provider,lsRemote}=azureFixture(t,{cleanup:true});
+  const {run,input,get,git,put,provider,lsRemote,settings,config}=azureFixture(t,{cleanup:true});
   git('remote','add','origin','git@ssh.dev.azure.com:v3/fixture-org/Fixture%20Project/FixtureRepo');
   const sourceRef='refs/heads/user-story/1042-closeout';
   const destination='refs/heads/feature/1030-fixture';
@@ -326,6 +326,11 @@ test('Story-to-Feature squash allows target-approved branch draft cleanup but no
   const preview=testSource(good);
   assert.equal(preview.ok,true,JSON.stringify(preview));
   assert.equal(preview.value.squash.sourceSha,good);
+  assert.equal(preview.value.squash.cleanupPolicy,'policy/draft-cleanup.txt');
+  const {['delivery.cleanupPolicyPath']:_omitted,...values}=config.tracker.values;
+  writeFileSync(settings,JSON.stringify({...config,tracker:{...config.tracker,values}}));
+  assert.match(testSource(good).error.message,/more than approved framework-draft cleanup/);
+  writeFileSync(settings,JSON.stringify(config));
   git('rm','proof.txt');
   git('commit','-qm','Remove reviewed application content');
   assert.match(testSource(git('rev-parse','HEAD')).error.message,/more than approved framework-draft cleanup/);

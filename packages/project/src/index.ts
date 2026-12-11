@@ -1,7 +1,4 @@
-export { AZURE_DESKTOP_SIGN_IN } from "./azure-evidence.js";
-export { azureBrowserEnvironment, withAzureBrowserSession } from "./azure-mcp.js";
-export { azureScopeKey } from "./azure-evidence.js";
-export { validAzureOrganization, validAzureProject, validAzureItem } from "./azure-scope.js";
+export * from "./tracker-adapters.js";
 export * from "./model.js";
 export * from "./settings.js";
 export * from "./service.js";
@@ -10,3 +7,4 @@ export { nodeProjectIO, nodeProjectFiles, readLocalCreates, keyedCreationDigest,
 export { applyLocal, matchesLocalCreation, parseLocal } from "./local.js";
 export { linearCall, linearReply } from "./linear.js";
 export { deliveryDenied, deliverySha, type DeliveryInput } from "./delivery.js";
+export { withProjectTrackerSession } from "./node.js";

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { azureWorkItem } from '../dist/azure.js';
-import { azureMcpEffects } from '../dist/azure-mcp.js';
+import { azureWorkItem } from '../dist/adapters/azure/azure.js';
+import { azureMcpEffects } from '../dist/adapters/azure/azure-mcp.js';
 import { ok,fail } from '../dist/model.js';
-import { azureMarker, azureScopeKey, digestAzureText } from '../dist/azure-evidence.js';
+import { azureMarker, azureScopeKey, digestAzureText } from '../dist/adapters/azure/azure-evidence.js';
 import { READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND } from '../dist/model.js';
 
 const settings={adapter:'azure_devops',values:{organization:'fixture-org',project:'Fixture Team',

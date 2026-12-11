@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { sha256 } from '@agent-plugins/compiler';
-import { fail, isArtifact, nodeProjectIO, object, operate, readDiscoverySubject, text, withAzureBrowserSession, type Artifact, type ProjectIO } from '@agent-plugins/project';
+import { fail, isArtifact, nodeProjectIO, object, operate, readDiscoverySubject, text, withProjectTrackerSession, type Artifact, type ProjectIO } from '@agent-plugins/project';
 import { entryChoice, extrasQuestion, isDiscoveryOperation, modeQuestion, nextDiscovery, normalizeQuestionAnswer,
   type DiscoveryOperation, type DiscoveryState, type QuestionCapabilities, type QuestionResponse } from '@agent-plugins/workflows';
 import { discoveryState, questionResponse } from './question-command.js';
@@ -73,7 +73,7 @@ const openNew = (root: string, item: { readonly id: string; readonly title: stri
   return 'kind' in opened ? opened : openMode(opened, item, language, mode, capabilities);
 };
 export const startEntry = (root: string, ref: string, mode: DiscoveryOperation | undefined, capabilities: QuestionCapabilities, approvedRevision?: string) =>
-  withAzureBrowserSession(async () => {
+  withProjectTrackerSession(root,async () => {
   const project = nodeProjectIO(root);
   const reply = await readDiscoverySubject(project, ref)();
   if (!reply.ok) return recover(reply.error.recovery, reply.error.code);

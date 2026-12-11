@@ -100,3 +100,7 @@ Preview is read-only. Apply only with the accepted `--approve-digest`. Verify
 the same Story’s Done state and matching delivery receipt after the adapter
 writes. On an uncertain response, read back through the same adapter before
 considering another write.
+
+Where supported, draft-only cleanup between review and delivery requires an
+explicit project policy supplied to the configured adapter. It is not a shared
+workflow convention. Missing policy does not authorize a difference.

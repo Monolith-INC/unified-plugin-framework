@@ -1,5 +1,3 @@
-import { azureWorkItem, readAzureDiscoverySubject, verifyAzureDelivery } from "./azure.js";
-import { azureMcpEffects, withAzureBrowserSession } from "./azure-mcp.js";
 import { createHash, randomUUID } from "node:crypto";
 import { open, readFile, rename, unlink, mkdir, lstat } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -10,6 +8,7 @@ import { applyLocal, parseLocal } from "./local.js";
 import { artifactPage, linearCall, linearReply, verifyLinearScope, type ToolCall } from "./linear.js";
 import { fail, flatMap, isWrite, object, ok, parseJson, publication, type Artifact, type Request, type Result, type Task, type TrackerReply } from "./model.js";
 import { SETTINGS_FILE, parseSettings, type TrackerSettings } from "./settings.js";
+import { trackerCapabilities } from "./tracker-adapters.js";
 import type { ProjectIO } from "./service.js";
 
 const codeOf = (error: unknown): unknown => object(error) ? error.code : undefined;
@@ -242,7 +241,8 @@ export const requestWithConnector = (client: Client, settings: TrackerSettings, 
 };
 const remoteRequest = (settings: TrackerSettings, request: Request): Task<TrackerReply> => {
   switch (settings.adapter) {
-    case "azure_devops": return () => withAzureBrowserSession(azureWorkItem(settings, request, azureMcpEffects(settings)));
+    case "azure_devops": return trackerCapabilities(settings.adapter).request?.(settings,request)
+      ?? (async()=>fail("unsupported-operation","No request capability is available for this adapter.","Check the configured tracker."));
     case "linear": return withLinearConnector(settings, (client) => requestWithConnector(client, settings, request));
     case "local": return () => Promise.resolve(fail("invalid-request", "The local tracker cannot use a remote connection.",
       "Use the selected local tracker through the project operation."));
@@ -264,8 +264,15 @@ export const nodeProjectIO = (project: string): ProjectIO => {
     })),
     local: (request) => localRequest(repo, request),
     remote: remoteRequest,
-    remoteDelivery: (selected,input,git) => withAzureBrowserSession(()=>verifyAzureDelivery(selected,input,git,
-      azureMcpEffects(selected).readPullRequest)),
-    discoverySubject: (selected,ref) => () => withAzureBrowserSession(readAzureDiscoverySubject(selected,ref,azureMcpEffects(selected).read)),
+    remoteDelivery: (selected,input,git) => trackerCapabilities(selected.adapter).verifyDelivery?.(selected,input,git)
+      ?? Promise.resolve(fail("unsupported-operation","The configured adapter cannot verify delivery.","Retain the existing Story and use its configured adapter.")),
+    discoverySubject: (selected,ref) => trackerCapabilities(selected.adapter).discovery?.(selected,ref)
+      ?? (async()=>fail("unsupported-operation","The configured adapter cannot read this Discovery subject.","Use the existing scoped tracker reference.")),
   };
+};
+
+/** Bind the adapter's connection lifetime without starting a connector or exposing it to callers. */
+export const withProjectTrackerSession = async <A>(project:string,run:()=>Promise<A>):Promise<A> => {
+  const settings=flatMap(await nodeProjectIO(project).readSettings(),parseSettings);
+  return settings.ok ? trackerCapabilities(settings.value.tracker.adapter).session(run) : run();
 };

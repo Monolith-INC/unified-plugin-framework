@@ -1,17 +1,18 @@
 import { realpath } from "node:fs/promises";
 import { sha256 } from "@agent-plugins/compiler";
-import { deliveryDenied as denied, deliverySha as sha, DELIVERY_CHECKPOINT_KIND, fail, flatMap, isArtifact, nodeProjectIO, object, ok, parseJson, parseSettings, route, routeDelivery, text,
-  withAzureBrowserSession, type DeliveryInput as Input, type JsonObject, type Artifact, type ProjectIO, type Request, type Result, type Settings, type WorkItem } from "@agent-plugins/project";
+import { deliveryDenied as denied, deliverySha as sha, DELIVERY_CHECKPOINT_KIND, fail, flatMap, isArtifact, nodeProjectIO, object, ok, parseJson, parseSettings, route, routeDelivery, text, trackerCapabilities,
+  withProjectTrackerSession, type DeliveryInput as Input, type JsonObject, type Artifact, type ProjectIO, type Request, type Result, type Settings, type WorkItem } from "@agent-plugins/project";
 import { command } from "./tooling-process.js";
 
-type AzureTarget = { readonly scope:string; readonly repository:string | null; readonly squash?:JsonObject; readonly title:string;
+type ScopedTarget = { readonly scope:string; readonly repository:string | null; readonly squash?:JsonObject; readonly title:string;
   readonly parent:string; readonly descriptionRevision:string };
 type Proven = Input & {
   readonly state:"in_progress"|"done";
   readonly activeReview:Artifact;
   readonly tested:Artifact;
   readonly project:string;
-  readonly azure?:AzureTarget;
+  readonly binding?:ScopedTarget;
+  readonly receipt:{readonly digestKey:string;readonly label:string;readonly kind:string};
 };
 const rev = (value:unknown):value is string => typeof value==="string" && /^sha256:[a-f0-9]{64}$/u.test(value);
 const digest = (value:string):string => `sha256:${sha256(value)}`;
@@ -60,7 +61,8 @@ const inspect = async(io:ProjectIO,root:string,raw:unknown,localOnly:boolean):Pr
   const settings=flatMap(await io.readSettings(),parseSettings);
   if (!settings.ok) return settings;
   const {tracker}=settings.value;
-  if ((localOnly && tracker.adapter!=="local") || tracker.adapter==="linear")
+  const receipt=trackerCapabilities(tracker.adapter).deliveryReceipt;
+  if ((localOnly && receipt?.kind!=="local") || receipt===undefined)
     return denied(localOnly ? "Local closeout requires the configured UPF local tracker." : "Closeout requires a supported configured tracker.");
   const item=await readStory(io,settings.value,input.id);
   if (!item.ok) return item;
@@ -71,23 +73,24 @@ const inspect = async(io:ProjectIO,root:string,raw:unknown,localOnly:boolean):Pr
   if (!linked.ok) return linked;
   const landed=await routeDelivery(io,settings.value,input,(args,timeout)=>command("git",args,root,timeout));
   if (!landed.ok) return landed;
-  const azure=landed.value.scope!==undefined ? {scope:landed.value.scope,repository:landed.value.repository,...(landed.value.squash===undefined?{}:{squash:landed.value.squash}),
+  const binding=landed.value.scope!==undefined ? {scope:landed.value.scope,repository:landed.value.repository,...(landed.value.squash===undefined?{}:{squash:landed.value.squash}),
     title:item.value.title,parent:item.value.parent,descriptionRevision:digest(item.value.description)} : undefined;
   const {id,review,verification,reviewedSha,landedSha,destination,baseSha,pullRequest:request}=input;
   return ok({settings:settings.value,record:{id,state:item.value.state,review,verification,reviewedSha,landedSha,destination,baseSha,...(request===undefined?{}:{pullRequest:request}),
-    ...linked.value,project:root,...(azure===undefined?{}:{azure})}});
+    ...linked.value,project:root,receipt,...(binding===undefined?{}:{binding})}});
 };
 
-const pin = ({state: _state, ...fixed}:Proven):string=>digest(JSON.stringify(fixed));
+const pin = ({state: _state, receipt, binding, ...fixed}:Proven):string=>
+  digest(JSON.stringify(binding===undefined?fixed:{...fixed,[receipt.digestKey]:binding}));
 const evidence = (record:Proven):Artifact=>({
-  kind:DELIVERY_CHECKPOINT_KIND,title:record.azure===undefined?"Verified UPF local delivery":"Verified UPF Azure delivery",revision:pin(record),
+  kind:DELIVERY_CHECKPOINT_KIND,title:record.receipt.label,revision:pin(record),
   content:JSON.stringify({id:record.id,review:record.review,verification:record.verification,reviewedSha:record.reviewedSha,landedSha:record.landedSha,destination:record.destination,baseSha:record.baseSha,...(record.pullRequest===undefined?{}:{pullRequest:record.pullRequest})}),
 });
 const transition = (record:Proven,checkpoint:Artifact):Request=>({
   operation:"commit_checkpoint",ref:record.id,from:"in_progress",to:"done",checkpoint,
   evidence:[record.activeReview,record.tested],activeKind:"requirements-review",activeRevision:record.review,
-  ...(record.azure===undefined?{}:{expectedScope:record.azure.scope,title:record.azure.title,parent:record.azure.parent,
-    descriptionRevision:record.azure.descriptionRevision}),
+  ...(record.binding===undefined?{}:{expectedScope:record.binding.scope,title:record.binding.title,parent:record.binding.parent,
+    descriptionRevision:record.binding.descriptionRevision}),
 });
 const sameEvidence = (actual:unknown,expected:Artifact):boolean => isArtifact(actual) && actual.kind===expected.kind
   && actual.title===expected.title && actual.revision===expected.revision && actual.content===expected.content;
@@ -108,9 +111,9 @@ const closeout = async(project:string,raw:unknown,approved:string|undefined,loca
   const {record,settings}=checked.value;
   const {id,reviewedSha,landedSha,destination}=record;
   const approvalDigest=pin(record);
-  const name=record.azure===undefined?"local":"azure";
+  const name=record.receipt.kind;
   if (approved===undefined) return ok({kind:`${name}-delivery-preview`,approvalDigest,id,reviewedSha,landedSha,destination,
-    ...(record.azure===undefined?{}:{scope:record.azure.scope,repository:record.azure.repository,...(record.azure.squash===undefined?{}:{squash:record.azure.squash})})});
+    ...(record.binding===undefined?{}:{scope:record.binding.scope,repository:record.binding.repository,...(record.binding.squash===undefined?{}:{squash:record.binding.squash})})});
   if (approved!==approvalDigest) return denied("Approval does not match the exact review and landed delivery evidence.");
   const artifact=evidence(record);
   if (record.state==="in_progress") {
@@ -141,5 +144,5 @@ const verifyClosed = async(root:string,id:string,receipt:Artifact,localOnly:bool
 };
 /** Read-only recovery for the exact delivery receipt, with the same checks as closeout. */
 export const verifyClosedDelivery = (root:string,id:string,receipt:Artifact):Promise<boolean> =>
-  withAzureBrowserSession(()=>verifyClosed(root,id,receipt,false));
+  withProjectTrackerSession(root,()=>verifyClosed(root,id,receipt,false));
 export const verifyClosedLocalDelivery = (root:string,id:string,receipt:Artifact):Promise<boolean> => verifyClosed(root,id,receipt,true);

@@ -3,8 +3,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { azureFailure, failAzureDesktopSignIn, type AzureEffects, type AzurePatch } from "./azure-evidence.js";
 import { validAzureItem, validAzureOrganization, validAzureProject } from "./azure-scope.js";
-import { flatMap, object, ok, parseJson, type JsonObject, type Result, type Task } from "./model.js";
-import type { TrackerSettings } from "./settings.js";
+import { flatMap, object, ok, parseJson, type JsonObject, type Result, type Task } from "../../model.js";
+import type { TrackerSettings } from "../../settings.js";
 
 const browserNames=["DISPLAY","WAYLAND_DISPLAY","XDG_RUNTIME_DIR","XDG_CURRENT_DESKTOP","XDG_CONFIG_HOME","XDG_CONFIG_DIRS","XDG_DATA_HOME","XDG_DATA_DIRS","DBUS_SESSION_BUS_ADDRESS","XAUTHORITY"];
 /** Forward desktop routing, not credentials or an auth callback. The Microsoft MCP owns the browser flow. */

@@ -1,10 +1,11 @@
-import { ancestor, ancestry, deliveryDenied, deliverySha, fixtureLanding, fixtureRef, type DeliveryGit, type DeliveryInput, type DeliveryLanding } from "./delivery.js";
+import type { NativePublicationEvidence } from "../../tracker-adapters.js";
+import { ancestor, ancestry, deliveryDenied, deliverySha, fixtureLanding, fixtureRef, type DeliveryGit, type DeliveryInput, type DeliveryLanding } from "../../delivery.js";
 import { azureArtifacts, azureChildIds, azureFailure, azureMarker, azureParent, azureReadyInCurrentState, azureScopeKey, digestAzureText,
   type AzureEffects } from "./azure-evidence.js";
 import { canonicalAzureDiscoveryRef, validAzureItem, validAzureOrganization, validAzureProject } from "./azure-scope.js";
-import { collect, fail, flatMap, isKind, isState, object, ok, page, DELIVERY_CHECKPOINT_KIND, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, text,
-  type Artifact, type CheckpointTransition, type DiscoverySubject, type JsonObject, type Request, type Result, type State, type Task, type TrackerReply, type WorkItem } from "./model.js";
-import type { TrackerSettings } from "./settings.js";
+import { collect, fail, flatMap, isArtifact, parseJson, isKind, isState, object, ok, page, DELIVERY_CHECKPOINT_KIND, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, text,
+  type Artifact, type CheckpointTransition, type DiscoverySubject, type JsonObject, type Request, type Result, type State, type Task, type TrackerReply, type WorkItem } from "../../model.js";
+import type { TrackerSettings } from "../../settings.js";
 
 const kinds = Object.freeze({epic:"Epic",feature:"Feature",user_story:"User Story",task:"Task",bug:"Bug"});
 const states = Object.freeze({backlog:"New",ready:"Approved",in_progress:"Active",done:"Closed",canceled:"Removed"});
@@ -214,7 +215,7 @@ const azureDeliveryRepository = (tracker:TrackerSettings,remote:string) => {
 
 type SquashInput = {readonly pullRequestId:string;readonly sourceRef:string;readonly destination:string;
   readonly id:string;readonly reviewedSha:string;readonly baseSha:string;readonly landedSha:string};
-type SquashProof = {readonly pullRequestId:string;readonly sourceRef:string;readonly targetRef:string;
+type SquashProof = {readonly cleanupPolicy?:string;readonly pullRequestId:string;readonly sourceRef:string;readonly targetRef:string;
   readonly repositoryId:string;readonly targetSha:string;readonly sourceSha:string;readonly landedSha:string};
 
 const reject = (message:string):Result<never> => fail("invalid-request",message,
@@ -250,10 +251,10 @@ const squashProof = (raw:unknown, input:SquashInput, repository:string, project:
 };
 
 // Only the target's committed policy can authorize removing draft-only files.
-const approvedCleanups = async(git:DeliveryGit,input:SquashInput,sourceSha:string):Promise<boolean>=>{
-  if (input.reviewedSha===sourceSha) return true;
+const approvedCleanups = async(git:DeliveryGit,input:SquashInput,sourceSha:string,policyPath:string|undefined):Promise<boolean>=>{
+  if (policyPath===undefined||!safeGitPath(policyPath)) return false;
   if (!await ancestor(git,input.reviewedSha,sourceSha)) return false;
-  const policy=await git(["--no-replace-objects","show",`${input.baseSha}:.ci/framework-paths`],10_000);
+  const policy=await git(["--no-replace-objects","show",`${input.baseSha}:${policyPath}`],10_000);
   if (!policy.ok) return false;
   const paths=policy.value.split(/\r?\n/u).map(line=>line.trim()).filter(line=>line!==""&&!line.startsWith("#"));
   if (paths.length===0||paths.some(path=>!path.endsWith("/")||!safeGitPath(path.slice(0,-1)))) return false;
@@ -276,11 +277,12 @@ const verifyAzureSquash = async(git:DeliveryGit,tracker:TrackerSettings,reposito
   const ancestry=await git(["--no-replace-objects","rev-list","--parents","-n","1",input.landedSha],10_000);
   if (!ancestry.ok||ancestry.value.trim()!==`${input.landedSha} ${input.baseSha}`)
     return reject("The local squash commit does not have Azure’s confirmed target parent as its single parent.");
-  if (!await approvedCleanups(git,input,sourceSha))
+  const cleanupPolicy=input.reviewedSha===sourceSha?undefined:tracker.values["delivery.cleanupPolicyPath"];
+  if (input.reviewedSha!==sourceSha&&!await approvedCleanups(git,input,sourceSha,cleanupPolicy))
     return reject("The Azure PR source differs from review by more than approved framework-draft cleanup.");
   const [sourceTree,landedTree]=await Promise.all([sourceSha,input.landedSha].map(revision=>
     git(["--no-replace-objects","rev-parse","--verify",revision+"^{tree}"],10_000)));
-  return sourceTree?.ok&&landedTree?.ok&&sourceTree.value.trim()===landedTree.value.trim()?proof:reject("The landed Azure tree differs from the verified PR source tree.");
+  return sourceTree?.ok&&landedTree?.ok&&sourceTree.value.trim()===landedTree.value.trim()?ok({...proof.value,...(cleanupPolicy===undefined?{}:{cleanupPolicy})}):reject("The landed Azure tree differs from the verified PR source tree.");
 };
 
 const originLanding = async(input:DeliveryInput,tracker:TrackerSettings,git:DeliveryGit,read:PullRequestPort):Promise<Result<DeliveryLanding>>=>{
@@ -318,3 +320,30 @@ export const verifyAzureDelivery = async(tracker:TrackerSettings,input:DeliveryI
     ? flatMap(await fixtureLanding(git,input),result=>ok({...result,scope:azureScopeKey(tracker)}))
     : originLanding(input,tracker,git,read);
 };
+
+/** Azure stores Markdown with some characters escaped. Allow only a corresponding
+ * literal, not decoded markup or an entity that would change the approved draft. */
+const azureDescription = (actual:string,expected:string):boolean => [...expected].reduce((offset,char)=>{
+  if (offset < 0) return offset;
+  if (actual.startsWith(char,offset)) return offset+char.length;
+  const point=char.codePointAt(0);
+  const escaped=char==="<"?"&lt;":char===">"?"&gt;":point!==undefined&&point>127?`&#${point};`:undefined;
+  return escaped!==undefined&&actual.startsWith(escaped,offset)?offset+escaped.length:-1;
+},0)===actual.length;
+
+/** Provider normalization stays on the adapter side of the publication checkpoint. */
+export const nativePublicationReceipt = (raw:unknown, artifacts:unknown, expected:NativePublicationEvidence):Result<true>=>{
+  if (!object(raw)||raw.id!==expected.id||raw.kind!==expected.kind||raw.parent!==expected.parent||raw.title!==expected.title
+    ||typeof raw.description!=="string"||!azureDescription(raw.description,expected.body)||(!expected.recorded&&raw.state!=="backlog"))
+    return fail("create-request-conflict","The adapter could not verify the exact approved Story and parent.","Read the existing item before retrying.");
+  const linked=(candidate:unknown):boolean=>{
+    if (!isArtifact(candidate)||candidate.kind!=="upf-publication") return false;
+    const value=parseJson(candidate.content);
+    return value.ok&&object(value.value)&&value.value.publicationRef===expected.publicationRef&&value.value.id===expected.id;
+  };
+  return object(artifacts)&&artifacts.hasMore===false&&Array.isArray(artifacts.items)&&artifacts.items.filter(linked).length===1
+    && artifacts.items.filter(candidate=>isArtifact(candidate)&&candidate.kind==="draft-spec"&&candidate.revision===expected.artifact.revision
+      && candidate.content===expected.artifact.content).length===1
+    ? ok(true):fail("create-request-conflict","The adapter could not verify the draft spec and approved receipt.","Reconcile the existing item before retrying.");
+};
+export const nativePublicationInstruction = "Use the project’s existing configured tracker connector and the approved draft files. Create only these items, parents first. Use the real parent ID for children. Write the exact draft as the Markdown description and attach the exact specification as draft-spec.md. Record each returned Azure ID immediately. Attach upf-publication.json with exactly the publicationRef from this item and its returned id (both strings). If an outcome is uncertain, locate the existing item before proceeding; never replay a create. Verify the resulting IDs with project publication-receipt.";

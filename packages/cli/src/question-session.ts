@@ -15,7 +15,7 @@ export type PublicationProof = readonly {
 }[];
 export type PublicationRef = {
   readonly session: string; readonly revision: string; readonly approval: string;
-  readonly proposal: string; readonly digest: string; readonly stories?: readonly string[]; readonly selectedStory?: string; readonly pending?: true; readonly azureScope?: string; readonly proof?: PublicationProof;
+  readonly proposal: string; readonly digest: string; readonly stories?: readonly string[]; readonly selectedStory?: string; readonly pending?: true; readonly trackerScope?: string; readonly azureScope?: string; readonly proof?: PublicationProof;
   readonly published?: Readonly<Record<string, string>>;
   readonly scope?: readonly { readonly id: string; readonly kind: 'feature' | 'epic' }[];
 };
@@ -56,7 +56,9 @@ const decodePublication = (value: unknown): value is PublicationRef => object(va
   && typeof value.proposal === "string" && typeof value.digest === "string"
   && (value.published === undefined || object(value.published) && Object.values(value.published).every((id)=>typeof id==="string"))
   && (value.stories === undefined || Array.isArray(value.stories) && value.stories.every((id) => typeof id === "string"))
-  && (value.pending === undefined || value.pending === true) && (value.azureScope === undefined || typeof value.azureScope === "string") && (value.proof === undefined || decodeProof(value.proof))
+  && (value.pending === undefined || value.pending === true) && (value.trackerScope === undefined || typeof value.trackerScope === "string")
+  && (value.azureScope === undefined || typeof value.azureScope === "string")
+  && (value.trackerScope === undefined || value.azureScope === undefined || value.trackerScope === value.azureScope) && (value.proof === undefined || decodeProof(value.proof))
   && (value.scope === undefined || Array.isArray(value.scope) && value.scope.every((item) => object(item)
     && typeof item.id === 'string' && (item.kind === 'feature' || item.kind === 'epic')))
   && (value.selectedStory === undefined || typeof value.selectedStory === "string" && Array.isArray(value.stories) && value.stories.includes(value.selectedStory));
@@ -239,3 +241,6 @@ export const reviewRecord = (state: DiscoveryState, previous: SessionRecord, des
   ({ state, ...(design !== undefined && stateOf(state).revision === design.revision ? { design } : {}),
     ...(previous.entry === undefined ? {} : { entry: previous.entry }),
     ...(previous.publication === undefined ? {} : { publication: previous.publication }) });
+
+/** Older saved publications used a provider-named wire key. Read it without rewriting the journal. */
+export const publicationTrackerScope = (ref:PublicationRef):string|undefined=>ref.trackerScope??ref.azureScope;

@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { withAzureBrowserSession, fail, flatMap, nodeProjectIO, object, ok, operate, parseJson, parseRequest, setup, type ProjectIO, type Request, type Result } from "@agent-plugins/project";
+import { withProjectTrackerSession, fail, flatMap, nodeProjectIO, object, ok, operate, parseJson, parseRequest, setup, type ProjectIO, type Request, type Result } from "@agent-plugins/project";
 import type { CliIo } from "./index.js";
 import { serveLocalTrackerReads } from "./local-tracker-reader.js";
 import { startNativeStory } from "./native-start.js";
@@ -69,7 +69,7 @@ const validArgs = (args: readonly string[]): boolean => args.slice(1).length % 2
 export const runProject = (args: readonly string[], io: CliIo): Promise<number> => args[0] === "bootstrap" ? runTooling(args.slice(1), io)
   : args[0] === "skill-source" ? runSkillSource(args.slice(1), io)
   : args[0] === "handoffs" ? runHandoff(args.slice(1), io)
-  : validArgs(args) ? withAzureBrowserSession(()=>runAction(args,io)) : Promise.resolve(respond(io, fail("usage", USAGE, "Correct the option names and provide one value for each option.")));
+  : validArgs(args) ? withProjectTrackerSession(resolve(io.cwd(),argument(args,"--project")??"."),()=>runAction(args,io)) : Promise.resolve(respond(io, fail("usage", USAGE, "Correct the option names and provide one value for each option.")));
 
 const runSkillSource = async (args: readonly string[], io: CliIo): Promise<number> => {
   const [host, selected] = args;
@@ -118,7 +118,7 @@ const runAction = (args: readonly string[], io: CliIo): Promise<number> => {
       if (!raw.ok) return respond(io, raw);
       const file = argument(args, "--input") ?? "";
       const result = await draftPublication(root, raw.value, argument(args, "--approve-digest"),
-        (digest, proof, azureScope) => savePendingPublication(root, raw.value, file, digest, proof, azureScope),
+        (digest, proof, trackerScope) => savePendingPublication(root, raw.value, file, digest, proof, trackerScope),
         () => matchesPublicationInput(root, file, raw.value));
       const chat = discoveryChat(object(raw.value) ? raw.value.chat : undefined) ?? discoveryChat(process.env["CODEX_THREAD_ID"]);
       if (!result.ok || !object(result.value) || (result.value.kind !== "publication-preview" && result.value.kind !== "publication-read-back")) return respond(io, result);
@@ -133,12 +133,12 @@ const runAction = (args: readonly string[], io: CliIo): Promise<number> => {
       const receipt = await readInput(root,argument(args,"--receipt"));
       if (!receipt.ok) return respond(io,receipt);
       const file = argument(args,"--input") ?? "";
-      if (!await matchesPublicationInput(root,file,raw.value)) return respond(io,fail("invalid-request","Use the same project-confined approved proposal.","Recover the existing Azure IDs before continuing."));
+      if (!await matchesPublicationInput(root,file,raw.value)) return respond(io,fail("invalid-request","Use the same project-confined approved proposal.","Recover the existing tracker IDs before continuing."));
       const checked = await verifyNativePublication(root,raw.value,receipt.value);
       if (!checked.ok || !object(checked.value)) return respond(io,checked);
       const chat = discoveryChat(object(raw.value) ? raw.value.chat : undefined) ?? discoveryChat(process.env["CODEX_THREAD_ID"]);
       const saved = await matchesPublicationInput(root,file,raw.value) && (await checkpointDraftDelivery(root,chat,raw.value,file,checked.value)).recorded;
-      return respond(io,saved ? checked : fail("create-request-conflict","Could not save verification of those exact Azure IDs.","Reconcile the same saved publication; do not create new items."));
+      return respond(io,saved ? checked : fail("create-request-conflict","Could not save verification of those exact tracker IDs.","Reconcile the same saved publication; do not create new items."));
     });
     case "story-readiness": return readInput(root, argument(args, "--input")).then(async (raw) =>
       respond(io, raw.ok ? await verifyStoryReadiness(root, raw.value, argument(args, "--approve-digest")) : raw));

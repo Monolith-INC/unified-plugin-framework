@@ -1,9 +1,9 @@
 import { matchesDiscoveryReference } from '../dist/service.js';
-import { readAzureDiscoverySubject } from '../dist/azure.js';
+import { readAzureDiscoverySubject } from '../dist/adapters/azure/azure.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { azureReadUrl, azureWorkItem } from '../dist/azure.js';
-import { azureMcpEffects,azureBrowserEnvironment } from '../dist/azure-mcp.js';
+import { azureReadUrl, azureWorkItem } from '../dist/adapters/azure/azure.js';
+import { azureMcpEffects,azureBrowserEnvironment } from '../dist/adapters/azure/azure-mcp.js';
 import { ok } from '../dist/model.js';
 import { configure } from '../dist/settings.js';
 const settings={adapter:'azure_devops',values:{organization:'contoso',project:'Research Lab'}};

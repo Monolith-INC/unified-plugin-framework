@@ -31,8 +31,7 @@ The rules below formalize the approved architecture constraints. The M1 architec
   machine-specific paths. Keep private trial evidence outside the repository.
   Check the PR body and historical references as well as changed source files.
 - A sanitized branch tip does not erase older commits or published artifacts.
-  Verify and handle historical exposure separately. These checks require
-  review; the workspace fitness check does not prove them automatically.
+  Verify and handle historical exposure separately. The workspace fitness check catches named provider bindings in shared tracker commands. Broader coupling and evidence privacy still require review.
 
 ## Running the architecture fitness check
 

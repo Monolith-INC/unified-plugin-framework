@@ -9,6 +9,7 @@ import {
 import { analyzeDependencies } from './dependencies.mjs';
 import { checkPureModules } from './functional-rules.mjs';
 import { checkWorkspaceImports } from './imports.mjs';
+import { checkTrackerBoundary } from './tracker-boundary.mjs';
 import { readArchitecturePolicy, readWorkspaceManifests } from './policy.mjs';
 
 const policyPath = 'docs/architecture/policy.json';
@@ -103,7 +104,7 @@ const checkStatic = async (root, today) => {
   const dependencies = analyzeDependencies(manifests, policy);
   if (dependencies.kind === 'invalid') return [dependencies];
   const results = await Promise.all([
-    checkWorkspaceImports(root, manifests, policy), checkPureModules(root, policy), checkInstalledContracts(root),
+    checkWorkspaceImports(root, manifests, policy), checkPureModules(root, policy), checkInstalledContracts(root), checkTrackerBoundary(root),
   ]);
   return results.flat();
 };
