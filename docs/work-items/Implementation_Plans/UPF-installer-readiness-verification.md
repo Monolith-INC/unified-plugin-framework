@@ -1,6 +1,6 @@
 # Installer readiness release verification
 
-**Status:** Draft test plan. No checks have been executed against the combined release. UPF-6’s earlier candidate remains separate evidence.
+**Status:** Release qualification in progress. The acceptance cases below define the required checks. The dated evidence sections record observed results, candidate scope, and blockers. Earlier UPF-6 evidence is not proof for the combined archive.
 
 [Requirements](../Specs/UPF-installer-readiness-release.md) · [Implementation plan](UPF-installer-readiness-release.md) · [Proposed ADR](../../adr/ADR-010-adapter-owned-bootstrap-and-readiness.md)
 
@@ -17,21 +17,21 @@ Run only in the designated fixture checkout on an issue-numbered test branch fro
 
 Install with both hosts against the direct alias; confirm its target and unrelated settings are unchanged. Repeat with an escaping target; installation refuses it and target bytes remain unchanged.
 
-**Combined candidate:** Not run.
+**Evidence:** See candidate results and limits below.
 
 <a id="v6-2"></a>
 ### V6.2 · [R6.2](../Specs/UPF-installer-readiness-release.md#r6-2)
 
 From a fresh signed-in Claude session, observe installed skill provenance, host-approved UPF server connectivity, and Startup/Stop. In denied/untrusted mode no approval is fabricated.
 
-**Combined candidate:** Not run.
+**Evidence:** See candidate results and limits below.
 
 <a id="v6-3"></a>
 ### V6.3 · [R6.3](../Specs/UPF-installer-readiness-release.md#r6-3)
 
 With the exact candidate, read the same item and specs in Claude, compare tracker before preview/invalid approval, start once after valid approval, and recover/read back the same ID with no duplicate transition.
 
-**Combined candidate:** Not run.
+**Evidence:** See candidate results and limits below.
 
 ## Story UPF-7 · Installed knowledge launcher
 
@@ -40,21 +40,21 @@ With the exact candidate, read the same item and specs in Claude, compare tracke
 
 In a fresh Codex-only and Claude-only fixture, follow the actual guidance from each surface. Both reach the same executable and return one sourced knowledge result.
 
-**Combined candidate:** Not run.
+**Evidence:** See candidate results and limits below.
 
 <a id="v7-2"></a>
 ### V7.2 · [R7.2](../Specs/UPF-installer-readiness-release.md#r7-2)
 
 Run the next ordinary gated action after a genuine query with no workaround present. Check precisely one active store and that a stray read before the query still follows normal gate behavior.
 
-**Combined candidate:** Not run.
+**Evidence:** See candidate results and limits below.
 
 <a id="v7-3"></a>
 ### V7.3 · [R7.3](../Specs/UPF-installer-readiness-release.md#r7-3)
 
 Test missing runtime, conflicting locator, and a valid standalone configuration. No fallback points to a nonexistent script; accepted settings and unrelated hooks remain unchanged on reinstall.
 
-**Combined candidate:** Not run.
+**Evidence:** See candidate results and limits below.
 
 ## Story UPF-9 · One AI Codex ledger
 
@@ -63,21 +63,21 @@ Test missing runtime, conflicting locator, and a valid standalone configuration.
 
 Fresh/no ledger, existing compatible ledger and valid custom paths produce the expected layouts. On cancel no folders are created. Hash authored files before and after upgrade to prove preservation.
 
-**Combined candidate:** Not run.
+**Evidence:** See candidate results and limits below.
 
 <a id="v9-2"></a>
 ### V9.2 · [R9.2](../Specs/UPF-installer-readiness-release.md#r9-2)
 
 Assert complete prompt sequences: fresh, saved defaults, custom advanced input, missing Python, Linear scope, cancel and non-interactive. No normal-path planning/docs/vault/knowledge or defaulted journal-location prompt.
 
-**Combined candidate:** Not run.
+**Evidence:** See candidate results and limits below.
 
 <a id="v9-3"></a>
 ### V9.3 · [R9.3](../Specs/UPF-installer-readiness-release.md#r9-3)
 
 Compare Codex-only, Claude-only and dual setups. Conflicting locators stop without creating another root. The accepted journal and tracker identity survive rerun with no unrelated writes.
 
-**Combined candidate:** Not run.
+**Evidence:** See candidate results and limits below.
 
 ## Story UPF-8 · First-session setup
 
@@ -86,21 +86,21 @@ Compare Codex-only, Claude-only and dual setups. Conflicting locators stop witho
 
 In fresh real Codex and Claude sessions with pending setup, issue an ordinary request without saying Bootstrap. Verify required handoffs are completed before the same request proceeds. If sign-in is missing it remains pending and does not run early.
 
-**Combined candidate:** Not run.
+**Evidence:** See candidate results and limits below.
 
 <a id="v8-2"></a>
 ### V8.2 · [R8.2](../Specs/UPF-installer-readiness-release.md#r8-2)
 
 Compare project and handoff state before/after hook execution, including negative receipt cases. The hook emits only guidance; explicitly denied permissions remain denied.
 
-**Combined candidate:** Not run.
+**Evidence:** See candidate results and limits below.
 
 <a id="v8-3"></a>
 ### V8.3 · [R8.3](../Specs/UPF-installer-readiness-release.md#r8-3)
 
 Test ready, two concurrent sessions, interrupted lease, resume and hook unavailable. Exactly one completion per handoff, with the manual path reporting the same pending work.
 
-**Combined candidate:** Not run.
+**Evidence:** See candidate results and limits below.
 
 ## Story UPF-11 · Native plugin setup and evidence
 
@@ -109,21 +109,21 @@ Test ready, two concurrent sessions, interrupted lease, resume and hook unavaila
 
 For selected plugins, run the per-plugin checks below on the packaged fixture. Inspect before/after tracked and tool-managed paths: no shadow tracker, duplicate store, unrequested hook permission or vendor edit.
 
-**Combined candidate:** Not run.
+**Evidence:** See candidate results and limits below.
 
 <a id="v11-2"></a>
 ### V11.2 · [R11.2](../Specs/UPF-installer-readiness-release.md#r11-2)
 
 Force a Review connector timeout and a host sign-in failure; validate that configuration can still pass but the live capability remains not verified. A real authorized PR read promotes only that SCM capability.
 
-**Combined candidate:** Not run.
+**Evidence:** See candidate results and limits below.
 
 <a id="v11-3"></a>
 ### V11.3 · [R11.3](../Specs/UPF-installer-readiness-release.md#r11-3)
 
 Run fresh, upgrade, rerun and injected conflict/timeout cases. The conflicting settings remain unchanged, and recovery resolves only the affected capability without a duplicate write.
 
-**Combined candidate:** Not run.
+**Evidence:** See candidate results and limits below.
 
 ## Story UPF-10 · Azure DevOps Boards
 
@@ -132,21 +132,21 @@ Run fresh, upgrade, rerun and injected conflict/timeout cases. The conflicting s
 
 Exercise explicit Azure, valid Local/Linear, credible Azure config, remote-only, CI-only and ambiguous evidence. Verify the displayed recommendation and that no default is silently switched.
 
-**Combined candidate:** Not run.
+**Evidence:** See candidate results and limits below.
 
 <a id="v10-2"></a>
 ### V10.2 · [R10.2](../Specs/UPF-installer-readiness-release.md#r10-2)
 
 Test bad scope, missing auth and successful read; record the exact project and same item ID with a read-only operation trace. No issue created, updated or transitioned.
 
-**Combined candidate:** Not run.
+**Evidence:** See candidate results and limits below.
 
 <a id="v10-3"></a>
 ### V10.3 · [R10.3](../Specs/UPF-installer-readiness-release.md#r10-3)
 
 Select an unsupported provider or call an unsupported operation; verify specific recovery, no Local store initialization, and no false success from a working Azure PR read.
 
-**Combined candidate:** Not run.
+**Evidence:** See candidate results and limits below.
 
 ## Integration and release sign-off
 
@@ -184,3 +184,28 @@ The fixture returned to clean `develop`; the temporary test branch was deleted a
 | Thermos review | The native Thermos plugin loaded; Claude rejected the signed-in subscription before the review could run. A local correctness and maintainability pass fixed provider-settings carryover, added a real knowledge catalog read, reported unsupported bindings, and added prompt-time fallback for verified handoffs. This is not a completed Thermos review. | Blocked |
 
 The fixture returned to clean `develop`. No push, merge, or release tag: the requested review and live checks must pass before delivery.
+
+## Claude sign-in retry and partial native Thermos review
+
+**Reviewed head:** `c2aaa02`, against `origin/main`. **Installed fixture archive:** `0.13.0-qualification.2` from `2b596fa`, as identified above. The archive was built before the changes made in response to this review.
+
+- **V6.2 partial:** After reauthentication, the actual signed-in Claude Code CLI completed model turns. Its fresh Claude-only installation connected the two selected project MCP servers. Its `SessionStart` hook emitted the verified setup guidance, and fixture-only Continuity checkpoint files were written. No new host permissions were granted. Connection and startup do not prove the same-ticket workflow.
+- **V6.3 not verified:** An existing synthetic Ready Story was prepared in the fixture with named requirements, plan and tech spec. The live Claude MCP read hit the host's five-hour usage limit before the read; the tracker fingerprints matched before and after.
+- **V8.1 failed on the earlier archive:** In a normal question about Daybook's purpose, Claude received the pending knowledge handoff but answered from source files first. The explicit `project-bootstrap` fallback invoked the installed skill and claimed the task, but the host usage limit prevented it from finishing. A passing model test must verify handoff completion before answering the same ordinary request; emitted guidance alone is not proof.
+- **Thermos partial, not approved:** Both native passes launched. Maintainability completed and withheld approval; the correctness pass was interrupted by the host usage limit. The CLI reported reset at 02:30 Recife. Repeat both passes on the corrected head, and record their outcomes before pushing.
+
+Changes made after this retry, with regression tests:
+
+| Finding | Change | Still needed |
+| --- | --- | --- |
+| Host wiring was scattered; several paths merged the same hook registry independently | The host table now owns each hook file, registry preflight, Continuity arguments and native MCP registration. All three hook publishers share a guarded, position-preserving merge. Existing permissions and unrelated groups are retained. Duplicate owned groups and malformed event arrays are not overwritten. | Reinstall the corrected archive against both hosts and rerun the exact live lifecycle. |
+| First-request guidance let Claude treat the verified setup step as optional for a read-only project question | Startup and the prompt-time fallback now instruct the session to invoke the installed bootstrap before answering a question about the project, restrict it to verified and previously authorized work, and preserve the original request on a real blocker. The hook remains read-only. | Repeat an ordinary first request with no bootstrap keyword in fresh real Codex and Claude sessions. |
+| The knowledge projection re-read the staged Markdown during migration | Reuse the previous Markdown already loaded by the projection and retain both the exact old-byte compare and the full-tree ownership check. The shared launcher contract is not an artificial host-specific override. | Verify the unchanged-projection upgrade and preservation of a locally edited copy on the corrected package. |
+| Plugin reporting lacked producer coverage | Extracted the typed status computation and added Claude-only and remote-tracker coverage. It does not elevate installation/configuration evidence into live verification. | Native plugin live checks retain their original acceptance gates. |
+| Azure probe could pass an item that runtime mapping rejected; HTTP port lacked policy tests | Setup now verifies the mapped item, not only its identity. Synthetic tests verify a scoped GET, no redirects, credential/scope handling, status mapping, non-JSON and connection failures without emitting provider content. | Review the remaining Azure setup-input/validation and pinned-provider reuse concerns. An approved live non-production item and local read credential are still required. |
+
+Remaining maintainability triage includes the Azure setup probe lifecycle and wizard structure, cross-language handoff vocabulary, and whether the previous-projection migration needs a separate lifecycle. Keep the existing hook entry point filenames compatible with installed registrations. No findings from the interrupted correctness pass were assumed. The fixture evidence was retained outside the checkout; the designated fixture returned to clean `develop` and the temporary test branch was deleted. No push, merge, or release was attempted.
+
+**Azure pin evaluation (I10.2):** The shipped Agile Backlog Toolkit 0.12.1 provides `AzureCapacityClient.get_work_items(ids)` under `orchestrator_core/providers/azure_devops/client.py`. It is a batch, expanded-field capacity fallback. It reads any of three PAT variables, accepts a base URL and uses the default `urllib` redirect behavior. The toolkit's normal work-item workflow instead receives data from MCP or curl. No pinned entry point offers the exact project membership check, restricted field list, and redirect policy of the UPF single-item read. Keep the current restricted reader behind UPF's project tracker adapter for this candidate, without invoking a second tracker or editing the pin. Revisit reuse when the pin has a compatible scoped method or an existing approved Azure Boards MCP binding is selected.
+
+**Corrected package:** Runtime commit `c6aa0ba`, candidate `0.13.0-qualification.3`, SHA-256 `17e76d34bbac069ea3edf3e935c4b1a79e4bedd670da88a58a85693d293de434`. Build, typecheck, full tests (CLI 337 passed and 8 platform skips), payload verification, and architecture checks passed. The checksum-verified distribution passed installation checks for Codex and Claude Code and correctly reported project knowledge still pending. A reinstall preserved both host hook registries, the unrelated Claude hook and its denied permission, the project MCP file, and the direct skills alias. The packaged prompt hook emitted the revised guidance from the verified pending record. This is not a successful model-driven first request or a full review. The fixture was returned to clean `develop`.
