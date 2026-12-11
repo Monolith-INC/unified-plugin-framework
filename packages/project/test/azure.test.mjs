@@ -52,8 +52,14 @@ test('Azure connector uses the pinned MCP tool contract and unwraps its framing'
   assert.deepEqual(await port.read('17')(),{ok:true,value:raw});
   assert.equal((await port.read('../other')()).ok,false);
   assert.deepEqual(calls,[{tool:{name:'wit_work_item',arguments:{project:'Research Lab',action:'get',id:17,expand:'Relations'}},write:false}]);
-  const env=azureBrowserEnvironment({DISPLAY:':9',AZURE_DEVOPS_PAT:'never-forward'});
+  const env=azureBrowserEnvironment({DISPLAY:':9',XDG_CONFIG_HOME:'/custom/config',XDG_CONFIG_DIRS:'/custom/xdg',
+    XDG_DATA_HOME:'/custom/user-apps',XDG_DATA_DIRS:'/custom/shared-apps',BROWSER:'wrong-browser',AZURE_DEVOPS_PAT:'never-forward'});
   assert.equal(env.DISPLAY,':9');
+  assert.equal(env.XDG_CONFIG_HOME,'/custom/config');
+  assert.equal(env.XDG_CONFIG_DIRS,'/custom/xdg');
+  assert.equal(env.XDG_DATA_HOME,'/custom/user-apps');
+  assert.equal(env.XDG_DATA_DIRS,'/custom/shared-apps');
+  assert.equal(env.BROWSER,undefined);
   assert.equal(env.AZURE_DEVOPS_PAT,undefined);
 });
 

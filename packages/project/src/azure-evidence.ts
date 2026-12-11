@@ -6,6 +6,9 @@ import type { TrackerSettings } from "./settings.js";
 
 export const azureFailure = (code:string,message:string) => fail(code,message,
   "Keep the original Azure item. Recheck its scope, permissions and evidence before retrying.");
+export const AZURE_DESKTOP_SIGN_IN =
+  "Retry the read from a terminal on your local desktop, or use your host’s approved local execution. Let Microsoft open the system-default browser. Confirm that your account can read the same item. Do not enter a PAT.";
+export const failAzureDesktopSignIn = (message: string) => fail("azure-desktop-sign-in", message, AZURE_DESKTOP_SIGN_IN);
 export type AzurePatch = readonly {readonly op:"test"|"add"; readonly path:string; readonly value:unknown}[];
 export type AzureEffects = {
   readonly read:(ref:string)=>Task<unknown>;

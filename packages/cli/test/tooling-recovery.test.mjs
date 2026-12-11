@@ -6,7 +6,7 @@ import { RECOVERY_CODES, UNEXPECTED, exitCodeOf, headlessDiscovery, recoveryFor 
 const expected = {
   auto: ["network-unavailable", "checksum-mismatch", "python-missing", "invalid-saved-plan", "stale-lock", "write-busy", "host-cli-missing", "tool-timeout", "tool-command-failed", "partial-step", "dependency-fetch", "knowledge-discovery-needed", "tooling-missing", "host-unavailable", "host-skill-errors", "host-activation-needed", "tooling-storage"],
   "hand-off": ["review-setup-needed", "continuity-setup-needed"],
-  "user-action": ["host-sign-in-needed", "azure-item-required", "knowledge-catalog-unavailable", "tracker-attention", "authentication-needed", "connection-unavailable", "tracker-error", "outcome-unknown", "invalid-reply", "invalid-scope", "setup-needed", "invalid-pagination", "invalid-parent", "invalid-request", "not-found", "outside-project", "unmapped-kind", "unmapped-state", "unsupported-operation"],
+  "user-action": ["host-sign-in-needed", "azure-desktop-sign-in", "azure-item-required", "knowledge-catalog-unavailable", "tracker-attention", "authentication-needed", "connection-unavailable", "tracker-error", "outcome-unknown", "invalid-reply", "invalid-scope", "setup-needed", "invalid-pagination", "invalid-parent", "invalid-request", "not-found", "outside-project", "unmapped-kind", "unmapped-state", "unsupported-operation"],
   stop: ["platform-unsupported", "extractor-missing", "unsupported-runtime", "invalid-settings", "write-denied", "storage-error", "project-busy", "state-conflict", "invalid-json", "unreadable-input", "usage", "answers-required", "invalid-bootstrap", "host-required", "distribution-incomplete", "handoff-storage", "missing-input"],
   preserve: ["host-configuration-conflict", "settings-changed", "unsupported-settings", "symlink-escape", "modified-file", "unmanaged-file", "active-skill-drift", "dependency-fetch-mismatch", "dependency-source", "dependency-pin", "dependency-binding", "artifact-conflict", "backlog-artifacts-conflict", "create-request-conflict", "invalid-local-store", "invalid-codex-config"],
 };
@@ -59,4 +59,12 @@ test("the table covers failures propagated by project settings and tracker setup
   const sources = await Promise.all(files.map((file) => readFile(new URL(`../../project/src/${file}`, import.meta.url), "utf8")));
   const emitted = sources.flatMap((source) => [...source.matchAll(/fail\("([a-z][a-z-]+)"/g)].map((match) => match[1]));
   assert.deepEqual([...new Set(emitted.filter((code) => !RECOVERY_CODES.includes(code)))].sort(), []);
+});
+
+test("Azure sign-in follows the local desktop instead of requesting tracker credentials", () => {
+  const { onFailure } = recoveryFor("tracker", "azure-desktop-sign-in");
+  assert.equal(onFailure.class, "user-action");
+  assert.match(onFailure.instruction, /local desktop.*system-default browser/);
+  assert.match(onFailure.instruction, /Do not enter a PAT/);
+  assert.match(recoveryFor("tracker", "authentication-needed").onFailure.instruction, /credential/);
 });
