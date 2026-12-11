@@ -4,3 +4,7 @@ export const validAzureProject = (value: unknown): value is string =>
   typeof value === "string" && /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,63}$/u.test(value);
 export const validAzureItem = (value: unknown): value is string =>
   typeof value === "string" && /^[1-9][0-9]{0,9}$/u.test(value);
+
+/** Only Discovery accepts displayed references; typed tracker operations still require the bare ID. */
+export const canonicalAzureDiscoveryRef = (ref: string): string | undefined =>
+  /^(?:[\p{L}][\p{L} ._-]{0,39} +)?#?([1-9][0-9]{0,9})$/u.exec(ref.trim())?.[1];

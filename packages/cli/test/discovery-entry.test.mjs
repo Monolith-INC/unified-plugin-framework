@@ -466,6 +466,9 @@ test('a draft title without a delivery type starts fresh and cannot resume anoth
   const draft = question(root,'route',{ operation:'entry', title:'A rough idea to explore' });
   assert.equal(draft.kind,'entry-choice');
   assert.equal(draft.entry.title,'A rough idea to explore');
+  const resumed = question(root,'route',{ operation:'next', session:draft.state.session, ref:'idea' });
+  assert.equal(resumed.kind,'entry-choice');
+  assert.equal(resumed.entry.decision.instance,draft.entry.decision.instance);
   const mismatch = question(root,'route',{ operation:'next', session:draft.state.session, ref:'different-item' });
   assert.equal(mismatch.kind,'recovery');
   assert.equal(mismatch.reason,'discovery-reference-mismatch');

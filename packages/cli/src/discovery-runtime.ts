@@ -3,7 +3,7 @@ import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { isAbsolute, resolve, relative, sep } from 'node:path';
 import { dispatchCodexClientMessage, dispatchCodexDiscovery, serveCodexDiscovery } from '@agent-plugins/adapter-codex';
-import { isArtifact, nodeProjectIO, object, operate, parseJson, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, text } from '@agent-plugins/project';
+import { isArtifact, matchesDiscoveryReference, nodeProjectIO, object, operate, parseJson, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, text } from '@agent-plugins/project';
 import type { DiscoveryDelivery, DiscoveryMessage, DiscoveryRuntime, QuestionCapabilities, QuestionRecoveryLookup } from '@agent-plugins/workflows';
 import { checkpointDiscovery, checkpointPublishedStage, choosePublishedStory, discoveryChat, saveRecoveredPublication, verifiedPublicationRef, workflowFromContinuity } from './discovery-continuity.js';
 import { verifyClosedLocalDelivery } from './delivery-closeout.js';
@@ -181,7 +181,7 @@ const resolveRecordedDelivery = (root: string, result: DiscoveryDelivery, chat?:
 const mismatchedReference = (root: string, request: DiscoveryMessage, session: unknown) => {
   if (!text(request.ref)) return false;
   const entry = text(session) ? readSavedDiscovery(root, session, discoveryState)?.record.entry : undefined;
-  return entry?.ref !== request.ref && entry?.source?.requestedRef !== request.ref;
+  return entry === undefined || !matchesDiscoveryReference(request.ref, entry);
 };
 const referenceMismatch = () => deliver({
   ...discoveryRecovery(undefined, 'The saved Discovery checkpoint is not for this reference. Use fresh entry with the requested ref.'),
@@ -191,19 +191,23 @@ const referenceMismatch = () => deliver({
 const continueRecorded = (root: string, message: DiscoveryMessage, capabilities: QuestionCapabilities, chat?: string) => {
   const read = message.event === undefined || object(message.event) && message.event.kind === 'resume';
   const next = (request: DiscoveryMessage) => resolveRecordedDelivery(root, deliver(recordedRequest(root, request, capabilities)), chat, request.story, read);
-  if (text(message.session) || message.state !== undefined || chat === undefined)
-    return mismatchedReference(root, message, message.session) ? referenceMismatch() : next(message);
+  const restore = (session: string, request: DiscoveryMessage) => {
+    if (mismatchedReference(root, message, session)) return referenceMismatch();
+    const entry = read ? readSavedDiscovery(root, session, discoveryState)?.record.entry : undefined;
+    return entry !== undefined && entry.step !== 'selected'
+      ? Promise.resolve(entryRequest(root, { session }, capabilities)).then((value) => resolveRecordedDelivery(root, deliver(value), chat))
+      : next(request);
+  };
+  if (text(message.session)) return restore(message.session, message);
+  if (message.state !== undefined || chat === undefined)
+    return mismatchedReference(root, message, undefined) ? referenceMismatch() : next(message);
   if (!read) return deliver(discoveryRecovery(undefined, 'Choose a saved Discovery session before submitting an event.'));
   return workflowFromContinuity(root, chat).then((saved) => {
     if (!text(saved?.session)) return deliver({
       ...discoveryRecovery(undefined, 'No Discovery checkpoint was recovered. For fresh work, use entry with the actual ref or idea title.'),
       reason: 'no-discovery-checkpoint',
     });
-    if (mismatchedReference(root, message, saved.session)) return referenceMismatch();
-    const entry = readSavedDiscovery(root, saved.session, discoveryState)?.record.entry;
-    return entry !== undefined && entry.step !== 'selected'
-      ? Promise.resolve(entryRequest(root, { session: saved.session }, capabilities)).then((value) => resolveRecordedDelivery(root, deliver(value), chat))
-      : next({ session: saved.session, story: message.story, ...(message.event === undefined ? {} : { event: message.event }) });
+    return restore(saved.session, { session: saved.session, story: message.story, ...(message.event === undefined ? {} : { event: message.event }) });
   });
 };
 
