@@ -1,4 +1,4 @@
-import { azureHttpsRead, azureWorkItem } from "./azure.js";
+import { azureHttps, azureWorkItem } from "./azure.js";
 import { createHash, randomUUID } from "node:crypto";
 import { open, readFile, rename, unlink, mkdir, lstat } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -247,7 +247,7 @@ const remoteRequest = (settings: TrackerSettings, request: Request): Task<Tracke
       "Use the selected local tracker through the project operation."));
   }
 };
-const azurePort = () => azureHttpsRead(process.env.AZURE_DEVOPS_PAT ?? ""); // fp-allow: no-ambient-effect -- credential boundary; never persisted or logged
+const azurePort = () => azureHttps(process.env.AZURE_DEVOPS_PAT ?? ""); // fp-allow: no-ambient-effect -- credential boundary; never persisted or logged
 
 /** Node effects for the target project; all business decisions remain in the shared service. */
 export const nodeProjectIO = (project: string): ProjectIO => {

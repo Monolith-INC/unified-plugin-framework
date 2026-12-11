@@ -6,6 +6,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { fileURLToPath } from "node:url";
 import { sha256 } from "@agent-plugins/compiler";
 import { fail, flatMap, KINDS, nodeProjectIO, object, ok, parseJson, parseSettings, STATES, type Result } from "@agent-plugins/project";
+import { supportsNativeTracker } from "./story-readiness.js";
 import type { ProjectServer, RegisterProjectServers } from "./project-server.js";
 import { NATIVE_CODEX_RELEASE } from "./native-codex-pin.js";
 import { directory, readConfinedText, safePath, withSetupStage, writeText } from "./tooling-files.js";
@@ -38,9 +39,9 @@ const configuration = (project:string)=>({
 });
 const gatewayArgs = (project:string):readonly string[] =>
   ["-I",gateway(project),runner(project,"integrations/run_gateway.py"),project,configPath(project)];
-const servers = (project:string,python:string):readonly ProjectServer[] => [
+const servers = (project:string,python:string,azure:boolean):readonly ProjectServer[] => [
   {name:"agentic-orchestrator",command:python,args:["-I",runner(project,"orchestrator/run_mcp_server.py")]},
-  {name:"workflow-integrations",command:python,args:gatewayArgs(project)},
+  {name:"workflow-integrations",command:python,args:gatewayArgs(project),...(azure?{envNames:["AZURE_DEVOPS_PAT"]}:{})},
 ];
 
 const resolvePython = async(project:string,python:string):Promise<Result<string>>=>{
@@ -92,9 +93,9 @@ const orchestratorAvailable = async(project:string,python:string):Promise<boolea
   finally { await client.close().catch(()=>undefined); }
 };
 
-const enabled = async (project:string):Promise<Result<boolean>> => {
+const selectedTracker = async (project:string) => {
   const settings=flatMap(await nodeProjectIO(project).readSettings(),parseSettings);
-  return settings.ok ? ok(settings.value.tracker.adapter==="local") : settings;
+  return flatMap(settings,value=>ok(value.tracker.adapter));
 };
 const nativeInstalled = async(project:string,python:string):Promise<Result<boolean>> => {
   const manifest=join(runtime(project),"codex-workflows-plugin.json");
@@ -138,11 +139,11 @@ const binding = async(project:string,python:string,apply:boolean):Promise<Result
   }
   const parsed=parseJson(raw.value);
   return parsed.ok && isDeepStrictEqual(parsed.value,expected) ? ok(true)
-    : gated("The installed native tracker binding differs from the accepted UPF local, read-only binding.");
+    : gated("The installed native tracker binding differs from the accepted UPF read-only binding.");
 };
 const adopt = async(project:string,selected:string,register: RegisterProjectServers,apply:boolean):Promise<Result<boolean>> => {
-  const active=await enabled(project);
-  if (!active.ok || !active.value) return active.ok ? ok(true) : active;
+  const active=await selectedTracker(project);
+  if (!active.ok || !supportsNativeTracker(active.value)) return active.ok ? ok(true) : active;
   const resolved=await resolvePython(project,selected);
   if (!resolved.ok) return resolved;
   const python=resolved.value;
@@ -157,11 +158,11 @@ const adopt = async(project:string,selected:string,register: RegisterProjectServ
   if (!interpreter.ok || !interpreter.value) return interpreter;
   const connected=await binding(project,python,apply);
   if (!connected.ok || !connected.value) return connected;
-  const wired=await register(project,python,servers(project,python),apply);
+  const wired=await register(project,python,servers(project,python,active.value==="azure_devops"),apply);
   if (!wired.ok || !wired.value) return wired;
   const probe=await command(python,[...gatewayArgs(project),"--probe"],project,15_000);
   return probe.ok && probe.value.trim()==="UPF scoped read verified" ? ok(true)
-    : fail("host-activation-needed","Codex Workflows could not prove a scoped read against UPF’s configured local tracker.",
+    : fail("host-activation-needed","Codex Workflows could not prove a scoped read against UPF’s configured tracker.",
       "Check the native gateway and UPF launcher, then retry the read-only verification.");
 };
 

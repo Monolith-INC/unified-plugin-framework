@@ -1,4 +1,4 @@
-import { flatMap, ok, type Request, type Result, type Task, type TrackerReply } from "./model.js";
+import { fail, flatMap, isWrite, ok, type Request, type Result, type Task, type TrackerReply } from "./model.js";
 import { configure, parseSettings, setupPrompt, type Settings, type TrackerSettings } from "./settings.js";
 
 /** Effects supplied once at the application edge. */
@@ -13,15 +13,19 @@ export type ProjectReply =
   | { readonly status: "setup-needed"; readonly setup: ReturnType<typeof setupPrompt>; readonly request: Request | null }
   | { readonly status: "completed"; readonly language: string; readonly artifactsPath: string; readonly value: Settings | TrackerReply };
 
-const route = (io: ProjectIO, settings: Settings, request: Request): Task<TrackerReply> => {
+export const route = (io: ProjectIO, settings: Settings, request: Request): Task<TrackerReply> => {
   switch (settings.tracker.adapter) {
     case "local": return io.local(request);
     case "azure_devops":
     case "linear": return io.remote(settings.tracker, request);
   }
 };
-const execute = (io: ProjectIO, settings: Settings, request: Request): Task<ProjectReply> => () => route(io, settings, request)()
-  .then((result) => flatMap(result, (value) => ok(completed(settings, value))));
+const execute = (io: ProjectIO, settings: Settings, request: Request): Task<ProjectReply> => {
+  if (settings.tracker.adapter==="azure_devops" && isWrite(request))
+    return async()=>fail("unsupported-operation","Azure writes require the native, approved checkpoint command.",
+      "Use story-readiness or native-start for the same Azure work item.");
+  return ()=>route(io,settings,request)().then(result=>flatMap(result,value=>ok(completed(settings,value))));
+};
 const completed = (settings: Settings, value: Settings | TrackerReply): ProjectReply => ({ status: "completed", language: settings.language, artifactsPath: settings.artifactsPath, value });
 
 const configured = (io: ProjectIO, raw: unknown, request: Request | null): Task<ProjectReply> => () => {

@@ -1,7 +1,7 @@
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { sha256 } from "@agent-plugins/compiler";
 import { fail, isArtifact, object, ok, parseJson, text, type Result } from "@agent-plugins/project";
 import { nativeCodexInvocation } from "./tooling-native-codex.js";
@@ -10,15 +10,25 @@ import { readConfinedText, withSetupStage, writeText } from "./tooling-files.js"
 
 const block = (message:string):Result<never>=>fail("invalid-request",message,
   "Reconcile the native gateway’s ticket, named artifacts and approved branch. Keep the original Story; do not replay an unknown transition.");
+const nativeFailure=(payload:unknown):Result<never>=>{
+  if (object(payload)&&payload.code==="authentication-needed")
+    return fail("authentication-needed","The tracker rejected the credential for this native operation.",
+      "Set the connector credential in the local environment; Azure Ready and Start require Work Items Read & write.");
+  if (object(payload)&&payload.code==="state-conflict")
+    return fail("state-conflict","The tracker rejected the approved revision or state change.","Read the same item, check process mappings and preview again.");
+  return block("The stock native gateway or orchestrator did not confirm the requested action.");
+};
 const tool = async(project:string, python:string, args:readonly string[], name:string, parameters:Readonly<Record<string,unknown>>):Promise<Result<unknown>>=>{
   const client=new Client({name:"upf-native-start",version:"1"});
-  const transport=new StdioClientTransport({command:python,args:[...args],cwd:project,stderr:"pipe"});
+  const token=name.startsWith("tracker_")?process.env.AZURE_DEVOPS_PAT:undefined; // fp-allow: no-ambient-effect -- forward only the transient connector credential
+  const env=token===undefined?getDefaultEnvironment():{...getDefaultEnvironment(),AZURE_DEVOPS_PAT:token};
+  const transport=new StdioClientTransport({command:python,args:[...args],cwd:project,stderr:"pipe",env});
   try {
     await client.connect(transport);
     const value=await client.callTool({name,arguments:parameters},undefined,{timeout:15_000});
     const content=Array.isArray(value.content)?value.content.find((item)=>object(item)&&item.type==="text"):undefined;
-    return value.isError!==true && object(content) && text(content.text) ? parseJson(content.text)
-      : block("The stock native gateway or orchestrator did not confirm the requested action.");
+    const decoded=object(content)&&text(content.text)?parseJson(content.text):nativeFailure(null);
+    return value.isError===true ? nativeFailure(decoded.ok?decoded.value:null) : decoded;
   } catch { return block("The stock native gateway or orchestrator could not be reached."); }
   finally { await client.close().catch(()=>undefined); }
 };
@@ -35,14 +45,14 @@ const checkNative = async (root:string,native:NativeInvocation,id:string,key:str
   if (!evidence.ok) return evidence;
   const found=await tool(root,native.python,native.gateway,"tracker_get_work_item",{ref:id});
   if (!found.ok || !same(found.value,id,key,"ready")) return block("The native gateway does not see the same canonical Ready item.");
-  const byKey=await tool(root,native.python,native.gateway,"tracker_get_work_item",{ref:key});
+  const byKey=id===key?found:await tool(root,native.python,native.gateway,"tracker_get_work_item",{ref:key});
   if (!byKey.ok || !same(byKey.value,id,key,"ready")) return block("The canonical key is ambiguous or identifies a different Story.");
   const artifacts=await tool(root,native.python,native.gateway,"tracker_list_artifacts",{ref:id});
   if (!artifacts.ok || !Array.isArray(artifacts.value)) return block("The native gateway did not return the approved named artifacts.");
   const available=artifacts.value as readonly unknown[];
   if (!evidence.value.artifacts.every((artifact)=>available.some((row)=>isMatchingArtifact(row,artifact))))
     return block("The native gateway’s artifacts differ from the Ready evidence.");
-  const planned=await tool(root,native.python,["-I",native.orchestrator],"start-ticket",{ticket_id:id});
+  const planned=await tool(root,native.python,["-I",native.orchestrator],"start-ticket",{ticket_id:id,existing_artifacts:evidence.value.artifacts.map(({kind})=>kind)});
   return planned.ok && object(planned.value) && planned.value.status==="completed" && object(planned.value.output)
     && planned.value.output.ticket_id===id && planned.value.output.transition_required==="in_progress"
     ? ok(true) : block("The native start plan did not confirm the intended existing Story.");
@@ -77,7 +87,7 @@ const transition = async(root:string,native:NativeInvocation,id:string,key:strin
 export const startNativeStory = async(project:string, input:unknown, approved?:string):Promise<Result<unknown>>=>{
   if (!object(input) || !text(input.id) || !text(input.key) || !/^[A-Za-z0-9][A-Za-z0-9-]*$/u.test(input.key)
     || !text(input.branch) || !input.branch.includes(`/${input.key}-`) || !text(input.readyDigest))
-    return block("Supply the existing local ID, canonical key, chosen issue branch and exact Ready digest.");
+    return block("Supply the existing tracker ID, canonical key, chosen issue branch and exact Ready digest.");
   const {id,key,branch,readyDigest}=input;
   const root=await realpath(project).catch(()=>undefined);
   if (root===undefined) return block("The project checkout is unavailable.");

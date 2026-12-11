@@ -1,3 +1,4 @@
+import { supportsNativeTracker } from "./story-readiness.js";
 import { readFile, readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { bootstrapTooling, fail, flatMap, nodeProjectIO, ok, operate, parseJson, parseRequest, parseSettings, resumeTooling, TOOLING_STEPS, type Request, type Result, type ToolingIO, type ToolingReport } from "@agent-plugins/project";
@@ -101,7 +102,7 @@ const respond = async (project: string, plan: AcceptedPlan, apply: boolean, requ
   const report = summarizeSteps([...setup.project.steps, ...setup.hosts.flatMap(({ tooling }) => tooling.steps)]);
   const backups = await backupPaths(project);
   const settings = flatMap(await nodeProjectIO(project).readSettings(), parseSettings);
-  const local = settings.ok && settings.value.tracker.adapter === "local";
+  const nativeTracker = settings.ok && supportsNativeTracker(settings.value.tracker.adapter);
   const complete = TOOLING_STEPS.every((step) => plan.steps.includes(step));
   const handoffs = apply ? pendingTasks(report) : [];
   const tasks = apply && complete && plan.workflows.includes("continuity") && plan.workflows.includes("knowledge")
@@ -118,7 +119,7 @@ const respond = async (project: string, plan: AcceptedPlan, apply: boolean, requ
     && await reconciliationEvidenceAvailable(project, plan.python);
   const common = { mode: apply ? "apply" : "plan", host: plan.hosts[0], workflows: plan.workflows, tooling: classified(report), request,
     project: classified(setup.project), backups, hosts: setup.hosts.map((run) => ({ ...run, tooling: classified(run.tooling), status: run.tooling.status === "action-required" || fullHost(run) ? run.tooling.status : "not-verified" })),
-    pluginChecks: pluginChecks(plan,setup,local), handoffs, optionalHandoff, pendingTasks: handoff.ok ? handoff.value : null, events: setup.events,
+    pluginChecks: pluginChecks(plan,setup,nativeTracker), handoffs, optionalHandoff, pendingTasks: handoff.ok ? handoff.value : null, events: setup.events,
     hostCliPaths: [...hostClis].flatMap(([host, cli]) => cli.kind === "available" && cli.source === "private" ? [{ host, path: cli.program }] : []),
     status: report.status === "action-required" || complete ? report.status : "not-verified",
     next: !handoff.ok ? handoff.error.recovery : handoffs.includes("knowledge-discovery") ? recoveryFor("knowledge-content", "knowledge-discovery-needed").onFailure.instruction

@@ -73,6 +73,7 @@ export type ReadyGuard = {
   readonly parent: string;
   readonly descriptionRevision: string;
   readonly branch?: string;
+  readonly expectedScope?: string;
 };
 export const READY_CHECKPOINT_KIND = "upf-ready-checkpoint";
 export const START_CHECKPOINT_KIND = "upf-start-checkpoint";
@@ -90,6 +91,7 @@ export type CheckpointTransition = {
   readonly from:State;
   readonly to:"ready"|"done";
   readonly checkpoint:Artifact;
+  readonly expectedScope?:string;
   readonly evidence:readonly Artifact[];
   readonly activeKind?:string;
   readonly activeRevision?:string;

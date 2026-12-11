@@ -1,3 +1,4 @@
+export { azureScopeKey } from "./azure-evidence.js";
 export { validAzureOrganization, validAzureProject, validAzureItem } from "./azure-scope.js";
 export * from "./model.js";
 export * from "./settings.js";

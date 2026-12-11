@@ -178,6 +178,8 @@ def registration(content, requested):
     servers = current.get('mcp_servers', {})
     name = requested['name']
     target = {key: requested[key] for key in ('command', 'args')}
+    if requested.get('envNames'):
+        target['env_vars'] = requested['envNames']
     if name in servers:
         if any(servers[name].get(key) != value for key, value in target.items()):
             raise ValueError('conflicting Discovery adapter registration')
