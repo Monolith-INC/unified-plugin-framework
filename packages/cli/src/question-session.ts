@@ -8,7 +8,11 @@ import { DESIGN_DRAFT_HANDOFF, nextDiscovery, type DiscoveryState } from "@agent
 import { isDiscoveryEntry, type DiscoveryEntry } from "./discovery-entry-state.js";
 
 type Recovery = { readonly kind: "recovery"; readonly state: DiscoveryState | undefined; readonly instruction: string };
-type SessionRecord = { readonly state: DiscoveryState; readonly design?: SavedDesign; readonly entry?: DiscoveryEntry };
+export type PublicationRef = {
+  readonly session: string; readonly revision: string; readonly approval: string;
+  readonly proposal: string; readonly digest: string; readonly stories?: readonly string[]; readonly selectedStory?: string;
+};
+type SessionRecord = { readonly state: DiscoveryState; readonly design?: SavedDesign; readonly entry?: DiscoveryEntry; readonly publication?: PublicationRef };
 export type OpenSession = { readonly path: string; readonly version: number; readonly record: SessionRecord };
 type SavedDesign = { readonly designPath: string; readonly revision: string; readonly material: string };
 type DecodeState = (value: unknown) => value is DiscoveryState;
@@ -34,6 +38,11 @@ const sessionDirectory = (project: string, session: string): string =>
 
 const decodeDesign = (value: unknown): value is SavedDesign => object(value)
   && typeof value.designPath === "string" && typeof value.material === "string" && typeof value.revision === "string";
+const decodePublication = (value: unknown): value is PublicationRef => object(value)
+  && typeof value.session === "string" && typeof value.revision === "string" && typeof value.approval === "string"
+  && typeof value.proposal === "string" && typeof value.digest === "string"
+  && (value.stories === undefined || Array.isArray(value.stories) && value.stories.every((id) => typeof id === "string"))
+  && (value.selectedStory === undefined || typeof value.selectedStory === "string" && Array.isArray(value.stories) && value.stories.includes(value.selectedStory));
 const readSession = (path: string, decode: DecodeState): OpenSession | undefined => {
   const head = readdirSync(path).filter((name) => /^\d{12}\.json$/.test(name))
     .reduce((latest, file) => file > latest ? file : latest, "");
@@ -42,10 +51,12 @@ const readSession = (path: string, decode: DecodeState): OpenSession | undefined
   if (!lstatSync(file).isFile()) throw new Error("Discovery record must be a regular file.");
   const record: unknown = JSON.parse(readFileSync(file, "utf8"));
   if (!object(record) || !decode(record.state) || record.design !== undefined && !decodeDesign(record.design)
-      || record.entry !== undefined && !isDiscoveryEntry(record.entry))
+      || record.entry !== undefined && !isDiscoveryEntry(record.entry)
+      || record.publication !== undefined && !decodePublication(record.publication))
     throw new Error("Discovery record is unreadable.");
   return { path, version: Number(head.slice(0, 12)), record: { state: record.state, ...(record.design === undefined ? {} : { design: record.design }),
-    ...(record.entry === undefined ? {} : { entry: record.entry }) } };
+    ...(record.entry === undefined ? {} : { entry: record.entry }),
+    ...(record.publication === undefined ? {} : { publication: record.publication }) } };
 };
 
 /** Read an existing session without creating a directory or writing a new checkpoint. */
@@ -209,4 +220,5 @@ export const verifyDesign = (project: string, record: SessionRecord): boolean =>
       && isDeepStrictEqual(record.design, savedDesign(project, record.design.designPath));
 export const reviewRecord = (state: DiscoveryState, previous: SessionRecord, design = previous.design): SessionRecord =>
   ({ state, ...(design !== undefined && stateOf(state).revision === design.revision ? { design } : {}),
-    ...(previous.entry === undefined ? {} : { entry: previous.entry }) });
+    ...(previous.entry === undefined ? {} : { entry: previous.entry }),
+    ...(previous.publication === undefined ? {} : { publication: previous.publication }) });

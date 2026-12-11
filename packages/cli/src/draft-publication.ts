@@ -3,7 +3,8 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import { sha256 } from "@agent-plugins/compiler";
 import { collect, fail, flatMap, isArtifact, nodeProjectIO, object, ok, parseSettings, text,
   type Artifact, type Kind, type ProjectIO, type Request, type Result, type WorkItem } from "@agent-plugins/project";
-import { draftTreeRequest } from "./question-command.js";
+import { readSavedDiscovery } from "./question-session.js";
+import { discoveryState, draftTreeRequest } from "./question-command.js";
 import { command, selectEnvironment } from "./tooling-process.js";
 import { readConfinedText, safePath } from "./tooling-files.js";
 
@@ -148,6 +149,9 @@ export const draftPublication = async (project: string, raw: unknown, accepted?:
   if (!prepared.ok) return prepared;
   const plan = prepared.value;
   const approvalDigest = planDigest(plan);
+  const prior = readSavedDiscovery(root, plan.approval.session, discoveryState)?.record.publication;
+  if (prior?.stories !== undefined && prior.revision === plan.revision && prior.approval === plan.approval.instance && prior.digest !== approvalDigest)
+    return conflict("This design already has verified publication. Reconcile the existing items instead of publishing a changed batch.");
   if (accepted !== undefined && accepted !== approvalDigest) return invalid("Publication approval does not match this exact proposal and destination.");
   const native = await verifyNative(root,plan);
   if (!native.ok) return native;

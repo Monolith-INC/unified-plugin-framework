@@ -95,7 +95,7 @@ const checkedBindings = (bindings: readonly BindingFacts[]): Result<readonly Bin
 };
 
 interface SkillProjection {
-  readonly render: (markdown: string) => string;
+  readonly render: (markdown: string) => string | null;
 }
 const projections = (ref: PluginSkillRef): SkillProjection | undefined => {
   switch (ref.plugin) {
@@ -161,11 +161,12 @@ interface SkillRendering {
 }
 const markdownOverride = (source: string, target: string): ReadonlyMap<string, string> | undefined =>
   target === source ? undefined : new Map([["SKILL.md", target]]);
-const skillRendering = async (source: string, spec: MaterializedSkillSpec): Promise<SkillRendering> => {
+const skillRendering = async (source: string, spec: MaterializedSkillSpec): Promise<SkillRendering | null> => {
   const read = await readText(join(source, "SKILL.md"));
   if (!read.ok || read.value === null) return { previous: undefined, current: undefined, migration: null };
   const before = spec.sourceSkill === spec.targetName ? read.value : rewriteSkillFrontmatterName(read.value, spec.targetName);
-  const after = spec.projection?.render(before) ?? before;
+  const after = spec.projection === undefined ? before : spec.projection.render(before);
+  if (after === null) return null;
   return { previous: markdownOverride(read.value, before), current: markdownOverride(read.value, after),
     migration: before === after ? null : { before, after } };
 };
@@ -211,6 +212,7 @@ export const driftedSkills = async (project: string, input: BootstrapInput, disc
   const checked = await Promise.all(specs.map(async (spec) => {
     const sourceDir = join(pluginTarget(project, spec.plugin), "source/skills", spec.sourceSkill);
     const overrides = await skillRendering(sourceDir, spec);
+    if (overrides === null) return { name: spec.targetName, paths: [], status: "missing" as const };
     const drift = skillDrift(discovered, spec.targetName, spec.plugin, true, sourceDir, overrides.current);
     if (drift === undefined || drift.paths.length !== 1) return drift;
     const previous = await canUpgradeSkill(project, sourceDir, dirname(drift.paths[0] ?? ""), spec, overrides, input.python);
@@ -409,6 +411,7 @@ export const materializeSkill = async (project: string, folder: string, spec: Ma
   const ownerPrefix = skillOwner(spec);
   const expected = `${ownerPrefix}${pinnedVersion(spec.plugin)}`;
   const overrides = await skillRendering(source, spec);
+  if (overrides === null) return setupFailure(`The pinned ${spec.plugin}/${spec.sourceSkill} cannot be adapted to the UPF draft contract.`);
   const sourceDigest = readContentTree(source, overrides.current);
   if (!sourceDigest.ok) return setupFailure(`Staged source for ${spec.plugin}/${spec.sourceSkill} is unreadable.`);
   const marker = await readText(join(target, ".upf-source"));

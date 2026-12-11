@@ -283,7 +283,7 @@ test('canvas approval separates its prompt from its revision-bound material', as
   assert.equal(approved.handoff.revision, receipt.revision);
   assert.equal(approved.handoff.content, '# Due dates');
   assert.match(approved.handoff.instruction, /project-local generate-work-item skill/);
-  assert.match(approved.handoff.instruction, /Present the toolkit's returned drafts for review/);
+  assert.match(approved.handoff.instruction, /Enrich the returned drafts with track-enrich and run track-validate before asking for publication approval/);
   assert.deepEqual(approved.handoff.nextAction, { plugin: 'agile-backlog-toolkit', skill: 'generate-work-item' });
   assert.deepEqual(approved.handoff.approval, { session, instance: approval.choice.instance });
 

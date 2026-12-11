@@ -102,3 +102,13 @@ export const closeoutLocalDelivery = async(project:string,raw:unknown,approved?:
     ? ok({kind:"local-delivery-closed",approvalDigest,id:record.id,landedSha:record.landedSha})
     : denied("Could not read back the closed Story and matching delivery receipt.");
 };
+
+/** Read-only recovery for the exact delivery receipt, with the same checks as closeout. */
+export const verifyClosedLocalDelivery = async (root: string, id: string, receipt: Artifact): Promise<boolean> => {
+  const decoded = parseJson(receipt.content);
+  if (!decoded.ok || !object(decoded.value) || decoded.value.id !== id) return false;
+  const record = await inspect(nodeProjectIO(root), root, decoded.value);
+  if (!record.ok || record.value.state !== "done") return false;
+  const expected = evidence(record.value);
+  return receipt.kind === expected.kind && receipt.revision === expected.revision && receipt.content === expected.content;
+};

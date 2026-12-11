@@ -8,7 +8,7 @@ const requirements = [
 ] as const;
 
 /** Project the pinned generator into the project skill directory; never edit the staged dependency. */
-export const projectBacklogDraftSkill = (markdown: string): string =>
+export const projectBacklogDraftSkill = (markdown: string): string | null =>
   requirements.every(([from]) => markdown.includes(from))
     ? requirements.reduce((content, [from, to]) => content.replace(from, to), markdown)
       .replace("# Generate Work Item", [
@@ -20,4 +20,4 @@ export const projectBacklogDraftSkill = (markdown: string): string =>
       .replaceAll("../../", ".upf-tools/plugins/agile-backlog-toolkit/source/")
       .replaceAll("../generate-plain-language-documentation/", ".upf-tools/plugins/agile-backlog-toolkit/source/skills/generate-plain-language-documentation/")
       .replace("with `bin/agile-backlog-toolkit config --show`", "with `.upf-tools/plugins/agile-backlog-toolkit/source/bin/agile-backlog-toolkit config --show`")
-    : markdown;
+    : null;

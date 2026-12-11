@@ -4,7 +4,7 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { object, text } from '@agent-plugins/project';
 import type { DiscoveryDelivery, DiscoveryState } from '@agent-plugins/workflows';
 import { isDeepStrictEqual } from 'node:util';
-import { readLocalApproval, readSavedDiscovery } from './question-session.js';
+import { readLocalApproval, readSavedDiscovery, saveDiscovery, type PublicationRef } from './question-session.js';
 import { discoveryState } from './question-command.js';
 import { safePath } from './tooling-files.js';
 import { nodePreviewRuntime, runContinuity } from './reconciliation-runtime.js';
@@ -91,43 +91,62 @@ const proposalPath = (project: string, file: string): string | undefined => {
   const child = relative(project, resolve(project, file));
   return child !== '' && child !== '..' && !child.startsWith(`..${sep}`) && !isAbsolute(child) ? child : undefined;
 };
-/** Save a pointer only after native validation or a confirmed publication read-back. */
-export const checkpointDraftDelivery = async (project: string, chat: string, input: unknown,
+export const verifiedPublicationRef = (project: string, session: string): PublicationRef | undefined => {
+  const saved = readSavedDiscovery(project, session, discoveryState)?.record;
+  if (saved?.publication === undefined) return undefined;
+  const design = readLocalApproval(project, saved);
+  return design?.revision === saved.publication.revision && design.approval.instance === saved.publication.approval
+    && design.approval.session === saved.publication.session ? saved.publication : undefined;
+};
+
+const publicationStage = (ref: PublicationRef) => ref.stories === undefined
+  ? { ...ref, node: 'drafts-validated', next: 'publication-approval' }
+  : { ...ref, published: true, node: 'published', next: 'story-readiness' };
+
+/** Keep the verified proposal/ID link on the same approved design so an older journal seed cannot repeat publication. */
+export const checkpointDraftDelivery = async (project: string, chat: string | undefined, input: unknown,
     file: string, result: Readonly<Record<string, unknown>>): Promise<boolean> => {
   if (!object(input) || !identity(input.session) || !text(input.instance) || !text(input.revision)
       || !text(result.approvalDigest)) return false;
   const verified = readSavedDiscovery(project, input.session, discoveryState);
   const approval = verified === undefined ? undefined : readLocalApproval(project, verified.record);
   const path = proposalPath(project, file);
-  if (verified === undefined || approval?.revision !== input.revision || approval.approval.instance !== input.instance || path === undefined || !await safePath(project, resolve(project, path))) return false;
-  const journal = await openJournal(project, chat);
+  if (verified === undefined || approval?.revision !== input.revision || approval.approval.instance !== input.instance
+      || path === undefined || !await safePath(project, resolve(project, path))) return false;
   const common = { session: input.session, revision: input.revision, approval: input.instance, proposal: path, digest: result.approvalDigest };
-  if (journal === null) return false;
-  switch (result.kind) {
-    case 'publication-preview': {
-      const current = stageOf(journal);
-      if (current?.published === true && current.session === input.session && current.digest === result.approvalDigest) return true;
-      return saveStage(project, chat, journal, { ...common, node: 'drafts-validated', next: 'publication-approval' }, verified.version);
-    }
-    case 'publication-read-back': return !Array.isArray(result.items) ? false : saveStage(project, chat, journal,
-      { ...common, published: true, node: 'published', next: 'story-readiness',
-        stories: result.items.filter((item) => object(item) && item.kind === 'user_story' && identity(item.id)).map(({ id }) => id) },
-      verified.version);
-    default: return false;
-  }
+  const previous = verified.record.publication;
+  const sameApproval = previous?.approval === common.approval && previous.revision === common.revision;
+  const ref = sameApproval && previous.stories !== undefined ? previous
+    : result.kind === 'publication-read-back' && Array.isArray(result.items)
+    ? { ...common, stories: result.items.filter((item) => object(item) && item.kind === 'user_story' && identity(item.id)).map(({ id }) => id) }
+    : result.kind !== 'publication-preview' ? null : common;
+  if (ref === null || saveDiscovery(verified, { ...verified.record, publication: ref }, discoveryState) !== undefined) return false;
+  if (chat === undefined) return true;
+  const journal = await openJournal(project, chat);
+  return journal !== null && saveStage(project, chat, journal, publicationStage(ref), verified.version);
 };
 
 export const workflowFromContinuity = async (project: string, chat: string) => stageOf(await openJournal(project, chat));
 
 /** Record a stage derived by `next` only while the same published checkpoint is current. */
 export const checkpointPublishedStage = async (project: string, chat: string,
-    previous: Readonly<Record<string, unknown>>, workflow: Readonly<Record<string, unknown>>): Promise<boolean> => {
+    previous: PublicationRef, workflow: Readonly<Record<string, unknown>>): Promise<boolean> => {
   if (!identity(previous.session) || !text(workflow.step)) return false;
   const journal = await openJournal(project, chat);
-  if (journal === null || !isDeepStrictEqual(stageOf(journal), previous)) return false;
+  if (journal === null) return false;
   const verified = readSavedDiscovery(project, previous.session, discoveryState);
   const approval = verified === undefined ? undefined : readLocalApproval(project, verified.record);
   if (verified === undefined || approval?.revision !== previous.revision || approval?.approval.instance !== previous.approval) return false;
-  return saveStage(project, chat, journal, { ...previous, node: workflow.step, next: workflow.next ?? null,
+  if (!isDeepStrictEqual(verified.record.publication, previous)) return false;
+  return saveStage(project, chat, journal, { ...publicationStage(previous), node: workflow.step, next: workflow.next ?? null,
     ...(text(workflow.evidence) ? { evidence: workflow.evidence } : { evidence: null }) }, verified.version);
+};
+
+/** Bind a selection to the same already-published set, never to a new tracker record. */
+export const choosePublishedStory = (project: string, previous: PublicationRef, id: string): PublicationRef | undefined => {
+  if (!previous.stories?.includes(id)) return undefined;
+  const saved = readSavedDiscovery(project, previous.session, discoveryState);
+  if (saved === undefined || !isDeepStrictEqual(saved.record.publication, previous)) return undefined;
+  const publication = { ...previous, selectedStory: id };
+  return saveDiscovery(saved, { ...saved.record, publication }, discoveryState) === undefined ? publication : undefined;
 };

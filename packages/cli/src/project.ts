@@ -117,9 +117,9 @@ const runAction = (args: readonly string[], io: CliIo): Promise<number> => {
       if (!raw.ok) return respond(io, raw);
       const result = await draftPublication(root, raw.value, argument(args, "--approve-digest"));
       const chat = discoveryChat(object(raw.value) ? raw.value.chat : undefined) ?? discoveryChat(process.env["CODEX_THREAD_ID"]);
-      if (chat === undefined || !result.ok || !object(result.value) || (result.value.kind !== "publication-preview" && result.value.kind !== "publication-read-back")) return respond(io, result);
+      if (!result.ok || !object(result.value) || (result.value.kind !== "publication-preview" && result.value.kind !== "publication-read-back")) return respond(io, result);
       const saved = await checkpointDraftDelivery(root, chat, raw.value, argument(args, "--input") ?? "", result.value);
-      return respond(io, ok({ ...result.value, continuity: saved ? "saved" : "not-saved" }));
+      return respond(io, chat === undefined && saved ? result : ok({ ...result.value, continuity: saved ? "saved" : "not-saved" }));
     });
     case "story-readiness": return readInput(root, argument(args, "--input")).then(async (raw) =>
       respond(io, raw.ok ? await verifyStoryReadiness(root, raw.value, argument(args, "--approve-digest")) : raw));

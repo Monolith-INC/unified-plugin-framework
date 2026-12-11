@@ -18,7 +18,7 @@ const tool = {
   inputSchema: {
     type: 'object', required: ['project'], properties: {
       project: { type: 'string' }, operation: { enum: ['entry', 'next', 'design'] }, ref: { type: 'string' }, title: { type: 'string' }, mode: { type: 'string' },
-      session: { type: 'string' }, chat: { type: 'string' }, state: { type: 'object' }, event: { type: 'object' }, path: { type: 'string' }, language: { type: 'string' },
+      session: { type: 'string' }, chat: { type: 'string' }, story: { type: 'string' }, state: { type: 'object' }, event: { type: 'object' }, path: { type: 'string' }, language: { type: 'string' },
       approvedRevision: { type: 'string' }, fallback: { type: 'string' }, response: { type: 'object' },
     },
   },
@@ -196,7 +196,7 @@ export const serveCodexDiscovery = async (runtime: DiscoveryRuntime, project: st
         if (!supportsUi(server.getClientCapabilities()) || !text(args.session) || !text(args.instance) || !strings(args.keys)
           || args.custom !== undefined && !text(args.custom)) return invalid();
         return envelope(await forwarded({ project, chat: args.chat, session: args.session, response: { channel: 'canvas', instance: args.instance,
-          keys: args.keys, ...(args.custom === undefined ? {} : { custom: args.custom }) } }), true);
+          keys: args.keys, ...(args.custom === undefined ? {} : { custom: args.custom }) } }), true, text(args.chat) ? args.chat : undefined);
       }
       default: return invalid();
     }

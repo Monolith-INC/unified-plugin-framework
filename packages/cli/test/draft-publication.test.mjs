@@ -107,7 +107,19 @@ print(json.dumps({'ok':True,'revision':'a'*64,'session':session}))
     assert.equal(drafting.handoff.nextAction.skill,'generate-work-item');
     assert.equal(drafting.continuity.status,'saved');
     assert.equal(next({chat:'fresh'}).handoff.revision,proposal.revision);
-    writeFileSync(join(root,'proposal.json'),JSON.stringify({...proposal,chat:'fresh'}));
+    const storyTitle='Show current task totals in the header';
+    const secondTitle='Explain how task totals update';
+    const stories=[{ref:'draft:story',kind:'story',title:storyTitle,parent:null},
+      {ref:'draft:second-story',kind:'story',title:secondTitle,parent:null}];
+    const proposalFiles={...proposal.files};
+    for (const [i,story] of stories.entries()) {
+      const draft=`docs/story-${i}.md`,spec=`docs/story-${i}-spec.md`;
+      writeFileSync(join(root,draft),`---\nwork_item_type: User Story\n---\n\n# ${story.title}\n`);
+      writeFileSync(join(root,spec),`Spec for ${proposal.revision}`);
+      proposalFiles[story.ref]={draft,spec};
+    }
+    const batch={...proposal,items:[...proposal.items,...stories],files:proposalFiles};
+    writeFileSync(join(root,'proposal.json'),JSON.stringify({...batch,chat:'fresh'}));
     const preview=publish().value;
     assert.equal(preview.continuity,'saved');
     const resumed=next({chat:'third',event:{kind:'resume'}});
@@ -122,4 +134,22 @@ print(json.dumps({'ok':True,'revision':'a'*64,'session':session}))
     assert.equal(stale.kind,'recovery');
     assert.equal(stale.handoff,undefined);
     assert.equal(existsSync(store),false);
+    writeFileSync(join(root,'docs/feature.md'),bodies.feature);
+    const publication=publish(preview.approvalDigest).value;
+    const ids=publication.items.filter((item)=>item.kind==='user_story').map((item)=>item.id);
+    assert.equal(ids.length,2);
+    // A new chat can inherit an older native journal snapshot even though the same design has advanced.
+    writeFileSync(join(root,'test-journal.json'),JSON.stringify(saved));
+    const choices=next({chat:'fourth'});
+    assert.equal(choices.workflow.next,'select-published-story');
+    assert.deepEqual(choices.workflow.options,ids);
+    assert.equal(next({chat:'fourth',story:'different-id'}).kind,'recovery');
+    const selected=next({chat:'fourth',story:ids[0]});
+    assert.equal(selected.workflow.next,'story-readiness');
+    assert.equal(selected.workflow.id,ids[0]);
+    assert.equal(next({chat:'fifth'}).workflow.id,ids[0]);
+    const bytes=readFileSync(store,'utf8');
+    writeFileSync(join(root,'docs/feature.md'),bodies.feature+'Changed after publication.');
+    assert.equal(publish().ok,false);
+    assert.equal(readFileSync(store,'utf8'),bytes);
   });
