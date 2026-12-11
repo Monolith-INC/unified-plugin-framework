@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Use the installed knowledge launcher and surface verified remaining bootstrap tasks at startup and before project requests while verified setup remains pending. Live first-request completion on Claude Code is not yet qualified. Installer results distinguish installed files, saved configuration, and live verification.
 - Offer Azure Boards as a read-only tracker. Setup verifies an existing item in the selected project; native Start, tracker writes and closeout are not available with Azure Boards in this batch. See the verification record for unqualified live paths.
 
+### Workflow fixes
+
+- Resume the approved Discovery revision into native Agile drafting, and use the existing Agent Continuity journal to recover the last verified step. Publication and implementation still require separate approval.
+- Allow standalone Features and User Stories. Tasks still require a correctly typed parent.
+- Open the Codex Discovery card only for an actual pending choice. Use project theme, components and breakpoints before creating visual mockups.
+
 ### UPF-5 checkpointed delivery
 
 - Resume the exact approved Discovery revision, check an unpublished Epic → Feature → Story → Task hierarchy, and use native drafting with a verified local parent.

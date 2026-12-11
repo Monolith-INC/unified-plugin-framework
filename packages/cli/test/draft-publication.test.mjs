@@ -24,6 +24,11 @@ const makeFixture = (t) => {
   const waiting=step({kind:'ask',capabilities:{native:null,canvas:null,reply:true}});
   const approved=step({kind:'answer',revision:design.revision,response:{channel:'text',instance:waiting.state.pending.instance,value:'I approve this design'}});
   assert.ok(approved.handoff);
+  const resumed = step({kind:'resume'});
+  assert.equal(resumed.kind, 'ready');
+  assert.equal(resumed.state.occurrence, approved.state.occurrence);
+  assert.deepEqual(resumed.handoff, approved.handoff);
+  assert.deepEqual(resumed.handoff.nextAction, {plugin:'agile-backlog-toolkit',skill:'generate-work-item'});
   const native=join(root,'.upf-tools/plugins/agile-backlog-toolkit/source/bin');
   mkdirSync(native,{recursive:true});
   // Only the command boundary is stubbed here; real toolkit behavior is qualified in the designated fixture.
@@ -75,3 +80,46 @@ test('native validation cannot be skipped to get an approval preview',{skip:proc
   assert.match(publish().error.message,/Native draft validation failed/);
   assert.equal(existsSync(store),false);
 });
+
+test('a fresh chat recovers the exact approved design, then the validated draft preview without tracker writes',
+  {skip:process.platform==='win32'}, (t)=>{
+    const {root,proposal,bodies,publish,store}=makeFixture(t);
+    writeFileSync(join(root,'.unified-plugin-framework.json'),JSON.stringify({
+      schemaVersion:1,language:'en',artifactsPath:'docs',tracker:{adapter:'local',values:{}},continuity:{journalRoot:'sessions'},
+    }));
+    const scripts=join(root,'.upf-tools/plugins/agent-continuity/source/skills/session-continue/scripts');
+    mkdirSync(scripts,{recursive:true});
+    // Exercise the real CLI contract; the packaged fixture runs the actual pinned journal.
+    writeFileSync(join(scripts,'session.py'),`import json,sys
+from pathlib import Path
+request=json.load(sys.stdin)
+receipt=Path('test-journal.json')
+session=json.loads(receipt.read_text()) if receipt.exists() else {'progress':{'orientation':['keep'],'decisions':[],'evidence':[],'unfinished':[]},'events':[]}
+if request['operation']=='checkpoint':
+    assert request['expectedRevision']=='a'*64
+    session['progress']=request['event']['progress']
+    session['events'].append(request['event'])
+    receipt.write_text(json.dumps(session))
+print(json.dumps({'ok':True,'revision':'a'*64,'session':session}))
+`);
+    const next=(input)=>JSON.parse(execFileSync(process.execPath,[cli,'question','next',JSON.stringify(input)],{cwd:root,encoding:'utf8'}));
+    const drafting=next({session:proposal.session,chat:'first',event:{kind:'resume'}});
+    assert.equal(drafting.handoff.nextAction.skill,'generate-work-item');
+    assert.equal(drafting.continuity.status,'saved');
+    assert.equal(next({chat:'fresh'}).handoff.revision,proposal.revision);
+    writeFileSync(join(root,'proposal.json'),JSON.stringify({...proposal,chat:'fresh'}));
+    const preview=publish().value;
+    assert.equal(preview.continuity,'saved');
+    const resumed=next({chat:'third',event:{kind:'resume'}});
+    assert.equal(resumed.workflow.next,'publication-approval');
+    assert.equal(resumed.workflow.preview.approvalDigest,preview.approvalDigest);
+    assert.equal(resumed.handoff,undefined);
+    const saved=JSON.parse(readFileSync(join(root,'test-journal.json'),'utf8'));
+    assert.equal(saved.events.length,2);
+    assert.equal(saved.progress.orientation[0],'keep');
+    writeFileSync(join(root,'docs/feature.md'),bodies.feature+'Changed after preview.');
+    const stale=next({chat:'third'});
+    assert.equal(stale.kind,'recovery');
+    assert.equal(stale.handoff,undefined);
+    assert.equal(existsSync(store),false);
+  });

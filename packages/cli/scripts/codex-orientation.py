@@ -55,6 +55,14 @@ def orientation(payload: dict, project: Path, playbook: Path) -> dict:
     markdown = playbook.read_text(encoding="utf-8")
     section = markdown.split("## SessionStart orientation\n", 1)[1].split("\nRecord the lifecycle", 1)[0].strip()
     context = (setup + "\n\n" if setup else "") + section
+    chat = payload.get("session_id")
+    if isinstance(chat, str) and 0 < len(chat) <= 128 and all(
+        c.isascii() and (c.isalnum() or c in "-_") for c in chat
+    ):
+        context += ("\n\nFor this chat, pass the current host chat ID in `chat` on UPF Discovery requests: "
+                    + chat + ". On a relevant request to continue, call `next` with `chat` to recover the saved "
+                    "Discovery checkpoint; pass the returned Discovery session on later calls.")
+
     return {"hookSpecificOutput": {
         "hookEventName": "SessionStart",
         "additionalContext": "## Using Unified Plugin Framework\n\n" + context,

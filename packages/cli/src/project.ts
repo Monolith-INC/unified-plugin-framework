@@ -1,11 +1,12 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { fail, flatMap, nodeProjectIO, ok, operate, parseJson, parseRequest, setup, type ProjectIO, type Request, type Result } from "@agent-plugins/project";
+import { fail, flatMap, nodeProjectIO, object, ok, operate, parseJson, parseRequest, setup, type ProjectIO, type Request, type Result } from "@agent-plugins/project";
 import type { CliIo } from "./index.js";
 import { serveLocalTrackerReads } from "./local-tracker-reader.js";
 import { startNativeStory } from "./native-start.js";
 import { closeoutLocalDelivery } from "./delivery-closeout.js";
 import { recoverStoryStart, verifyStoryReadiness } from "./story-readiness.js";
+import { checkpointDraftDelivery, discoveryChat } from "./discovery-continuity.js";
 import { draftPublication } from "./draft-publication.js";
 import { draftTreeRequest } from "./question-command.js";
 import { runTooling } from "./tooling-command.js";
@@ -112,8 +113,14 @@ const runAction = (args: readonly string[], io: CliIo): Promise<number> => {
       return respond(io,fail("invalid-request","The draft proposal or approval could not be checked.",
         "Reconcile the exact approved design and local parent references.",result));
     });
-    case "draft-publication": return readInput(root, argument(args, "--input")).then(async (raw) =>
-      respond(io, raw.ok ? await draftPublication(root, raw.value, argument(args, "--approve-digest")) : raw));
+    case "draft-publication": return readInput(root, argument(args, "--input")).then(async (raw) => {
+      if (!raw.ok) return respond(io, raw);
+      const result = await draftPublication(root, raw.value, argument(args, "--approve-digest"));
+      const chat = discoveryChat(object(raw.value) ? raw.value.chat : undefined) ?? discoveryChat(process.env["CODEX_THREAD_ID"]);
+      if (chat === undefined || !result.ok || !object(result.value) || (result.value.kind !== "publication-preview" && result.value.kind !== "publication-read-back")) return respond(io, result);
+      const saved = await checkpointDraftDelivery(root, chat, raw.value, argument(args, "--input") ?? "", result.value);
+      return respond(io, ok({ ...result.value, continuity: saved ? "saved" : "not-saved" }));
+    });
     case "story-readiness": return readInput(root, argument(args, "--input")).then(async (raw) =>
       respond(io, raw.ok ? await verifyStoryReadiness(root, raw.value, argument(args, "--approve-digest")) : raw));
     case "native-start": return readInput(root, argument(args, "--input")).then(async (raw) =>

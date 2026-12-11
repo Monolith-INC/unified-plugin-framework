@@ -3,6 +3,7 @@ import { choiceBlueprint, type ChoiceCanvasPort } from '@agent-plugins/workflows
 export const choiceMime = 'text/html;profile=mcp-app';
 export const choiceUri = `ui://upf/${choiceBlueprint.id}/v${choiceBlueprint.version}.html`;
 export const entryTool = 'upf_discovery_entry';
+export const showChoiceTool = 'upf_show_discovery_choice';
 export const submitTool = 'upf_submit_discovery_choice';
 
 /** MCP Apps loads the static resource and sends the authoritative view as structured data. */
@@ -50,12 +51,8 @@ export const choiceHtml = `<!doctype html>
     const { choice, state, entry } = payload || {};
     if (!choice || !state) {
       view.replaceChildren();
-      switch (payload?.kind) {
-        case 'selected': say('Discovery choices saved. Continue in chat.'); break;
-        case 'linked-design': say('An approved design is linked to this item. Continue in chat.'); break;
-        case 'resume-work': say('Resume work from the project tracker in chat.'); break;
-        default: say('Continue with Discovery in chat.');
-      }
+      status.hidden = true;
+      send('ui/notifications/size-changed', { height: 1 });
       return;
     }
     const title = node('h1', choice.title);
@@ -101,8 +98,9 @@ export const choiceHtml = `<!doctype html>
     };
     const finish = async data => {
       if (data.answerRecorded) {
-        view.replaceChildren(node('h1', 'Discovery choices saved'));
-        say('Continue in the chat.');
+        view.replaceChildren();
+        say('Choice saved.');
+        send('ui/notifications/size-changed', { height: document.documentElement.scrollHeight });
         await call('ui/message', { role: 'user', content: [{ type: 'text', text: 'Continue Discovery with my saved choices.' }] }).catch(() => {});
         return;
       }
@@ -130,7 +128,7 @@ export const choiceHtml = `<!doctype html>
       skip.disabled = true;
       try {
         const result = await call('tools/call', { name: '${submitTool}', arguments: {
-          session: state.session, instance: choice.instance, keys: inputs.filter(input => input.dataset.customOption !== 'true').map(input => input.value),
+          session: state.session, instance: choice.instance, ...(choice.chat ? { chat: choice.chat } : {}), keys: inputs.filter(input => input.dataset.customOption !== 'true').map(input => input.value),
           ...(hasCustom(inputs) ? { custom: custom.value } : {}),
         } });
         if (result.isError) throw new Error('The host reported a failed submission');

@@ -42,6 +42,12 @@ const runtimePath = async (checkout: string): Promise<string | null> => {
   const path = join(checkout, script);
   return await safePath(checkout, path) ? await realpath(path).catch(() => null) : null;
 };
+/** Invoke the existing project-local Agent Continuity runtime through its guarded transport. */
+export const runContinuity = async (checkout: string, config: RuntimeSettings, python: string, input: unknown): Promise<unknown> => {
+  const path = await runtimePath(checkout);
+  return path === null || !await safePath(checkout, join(checkout, config.journalRoot)) ? null
+    : processJson(python, ['-E', '-s', '-X', 'utf8', '-B', path, '--project', checkout, '--root', config.journalRoot], checkout, input);
+};
 const revision = async (checkout: string, config: RuntimeSettings, chat: string, python: string): Promise<string | null> => {
   const path = await runtimePath(checkout);
   if (path === null || !await safePath(checkout, join(checkout, config.journalRoot))) return null;

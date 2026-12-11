@@ -16,6 +16,7 @@ import { command, scaled, sequence } from "./tooling-process.js";
 import { HOSTS, type DiscoveredSkill, type HostContext, type HostEnvironment } from "./host-table.js";
 import type { HostName } from "./host-names.js";
 import { rewriteSkillFrontmatterName } from "./host-specs.js";
+import { projectBacklogDraftSkill } from "./tooling-backlog-projection.js";
 import { KNOWLEDGE_PLUGIN, projectKnowledgeSkill } from "./tooling-knowledge-command.js";
 import { resolveSourceBundle } from "./bundle-source.js";
 import { directory, readConfinedText, readText, safePath, setupFailure, withSetupStage, writeText } from "./tooling-files.js";
@@ -96,7 +97,13 @@ const checkedBindings = (bindings: readonly BindingFacts[]): Result<readonly Bin
 interface SkillProjection {
   readonly render: (markdown: string) => string;
 }
-const knowledgeProjection: SkillProjection = { render: projectKnowledgeSkill };
+const projections = (ref: PluginSkillRef): SkillProjection | undefined => {
+  switch (ref.plugin) {
+    case KNOWLEDGE_PLUGIN: return { render: projectKnowledgeSkill };
+    case "agile-backlog-toolkit": return ref.skill === "generate-work-item" ? { render: projectBacklogDraftSkill } : undefined;
+    default: return undefined;
+  }
+};
 
 export interface MaterializedSkillSpec {
   readonly plugin: string;
@@ -115,12 +122,12 @@ const dependencyRefs = (adapter: BindingFacts["adapter"]): readonly PluginSkillR
 /** Unique dependency skills to materialize for the selected workflow bindings, with collision-free target names. */
 export const dependencyMaterializations = (bindings: readonly BindingFacts[]): readonly MaterializedSkillSpec[] => {
   const specs = bindings.flatMap(({ adapter }) =>
-    dependencyRefs(adapter).map((ref): MaterializedSkillSpec => ({
-      plugin: ref.plugin,
-      sourceSkill: ref.skill,
-      targetName: projectSkillName(ref, FRAMEWORK_CONTRACT_OPERATIONS),
-      ...(ref.plugin === KNOWLEDGE_PLUGIN ? { projection: knowledgeProjection } : {}),
-    })),
+    dependencyRefs(adapter).map((ref): MaterializedSkillSpec => {
+      const projection = projections(ref);
+      return { plugin: ref.plugin, sourceSkill: ref.skill,
+        targetName: projectSkillName(ref, FRAMEWORK_CONTRACT_OPERATIONS),
+        ...(projection === undefined ? {} : { projection }) };
+    }),
   );
   return [...new Map(specs.map((spec) => [spec.targetName, spec])).values()];
 };

@@ -24,3 +24,10 @@ test('provider IDs, ambiguous parents, wrong types and cycles cannot qualify', (
   assert.equal(resolveDraftTree([epic,{...story,parent:epic.ref}]).reason, 'wrong-draft-parent');
   assert.equal(resolveDraftTree([{...epic,parent:feature.ref},feature]).reason, 'wrong-draft-parent');
 });
+
+test('only a Task requires a parent in the draft tree', () => {
+  assert.equal(resolveDraftTree([{...story,parent:null}]).ok,true);
+  assert.equal(resolveDraftTree([{...feature,parent:null}]).ok,true);
+  assert.deepEqual(resolveDraftTree([{...task,parent:null}]), {ok:false,reason:'missing-draft-parent',ref:task.ref});
+  assert.equal(resolveDraftTree([task,{...story,parent:null}]).ok,true);
+});

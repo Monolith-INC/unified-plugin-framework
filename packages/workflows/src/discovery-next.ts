@@ -244,6 +244,8 @@ export const nextDiscovery = (state: DiscoveryState | undefined, event?: Discove
     return result.kind === 'invalid-state' ? { kind: 'recovery', state, instruction: 'Restore a valid discovery step.' }
       : event?.kind === 'resume' ? nextDiscovery(state.previous) : unchanged(state, result.node, event === undefined ? 'paused' : 'invalid-event');
   }
+  // An already-active session is resumed by reading its current step, not by advancing it.
+  if (event?.kind === 'resume') return nextDiscovery(state);
   const result = resolveDiscoveryStep(state.node);
   if (result.kind === 'invalid-state') return { kind: 'recovery', state, instruction: 'Restore a valid discovery step.' };
   if (!state.session || !Number.isSafeInteger(state.occurrence) || state.occurrence < 0) return { kind: 'recovery', state, instruction: 'Restore the session and step occurrence.' };

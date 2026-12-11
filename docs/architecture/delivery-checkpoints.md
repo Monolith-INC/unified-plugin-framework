@@ -35,6 +35,24 @@ separate rules in the hook.
 
 Record the lifecycle and checkpoint identifiers, status (`passed`, `waiting`, `blocked`, or `fixture-assisted`), exact inputs, verified outcome, evidence reference, and next permitted action. Include the source revision and approval instance when relevant, and the canonical provider ID after publication. Keep immutable records or references to them, not new copies of native state. Never store authentication data or reusable grants. On resume, read back uncertain effects before retrying; a late or stale approval cannot advance a changed review target. A fixture-assisted checkpoint is not a passing release-path result.
 
+## Returning to a saved step
+
+On a related request in a fresh Codex chat, pass that host's chat ID to UPF
+`next`; it asks the installed Agent Continuity runtime for the last checkpoint
+and rechecks the referenced source. An unpaused Discovery session accepts a
+resume as a read, including at approved design. A formally paused session
+resumes at its saved node. The existing reducer still needs a legal event to
+advance; Continuity cannot approve work. Completed hardening reviews are
+checkpoint evidence for their exact design revision, not a second storyboard.
+
+After design approval, return to Agile drafting, enrichment and validation.
+Only Tasks require parents. Existing links must still match the expected
+type. Native validation, approved publication and later Story checkpoints
+are read back through the configured project adapter. A changed draft or an
+unverifiable ticket stops at that step. Do not ask to choose another tracker
+or invoke outside technical refinement in place of the next UPF step. Native
+tracker capabilities and existing approval boundaries still apply.
+
 ## Checkpoints and evidence
 
 | Checkpoint | What the main session must verify before advancing |

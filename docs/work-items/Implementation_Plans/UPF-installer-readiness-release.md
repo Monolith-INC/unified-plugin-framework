@@ -115,3 +115,20 @@ Keep the current commits on this branch. Recheck the exact candidate with Claude
 ## UPF-7 selected implementation inventory
 
 Work inside the existing release branch. Use the existing deterministic materialized skill projection to adapt pinned MAKS command examples, not a modified upstream copy. Upgrade only a known byte-equivalent preceding projection. The inventory for this slice is `tooling-knowledge-command.ts`, `tooling-maks.ts`, `host-table.ts`, `tooling-host.ts`, `tooling-runtime.ts`, and `tooling-node.ts` under `packages/cli/src/`, with focused regression tests in `packages/cli/test/tooling-knowledge-command.test.mjs`. Acceptance evidence remains in the release verification document.
+
+
+## Workflow corrections from the Aplicatudo replay
+
+Keep these fixes on the same branch and qualification package. On the installed
+candidate, the recorded design was approved at occurrence 24, plain `next`
+returned the Agile handoff, and explicit `resume` returned `invalid-event`. The
+existing journal recorded the chat but did not have the Discovery stage. An
+unmodified generator then asked for a parent and the session left the UPF path.
+
+| Requirement | Change | Release check |
+| --- | --- | --- |
+| Resume the approved design and keep the next action explicit | Treat unpaused resume as a read; use the same recorded stage to surface the native handoff. Call Continuity at verified step changes. | Stop after hardening and design approval. Recover each in a new chat with the same revision and allowed next action, without repeating work. |
+| Draft with the same tracker and intended hierarchy | Send the same design to native Agile drafting, enrichment and verification. Only Tasks require parents. | Draft standalone Feature and Story, reject orphan Task and wrong parent types, and show exact publication preview without writes. |
+| Continue the same Story | Read back published IDs, Ready evidence, then implementation/review/delivery evidence through existing operations. | Start only once with its approval; resume the same item without duplicate publication or Start. Missing evidence blocks at the current stage. |
+| Keep Discovery readable | Attach a card only for the pending interactive decision, without placeholder or saved-summary cards. | Run a read, an actual choice and a stale/replayed reply; only the actual pending choice opens a card. |
+| Use project context for layout | Read the theme and reusable components before rendering a mockup. | Use the project's tokens and breakpoints or clearly mark the result as a sketch. Richer visual tools are a future release. |
