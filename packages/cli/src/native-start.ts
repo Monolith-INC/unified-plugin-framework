@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { sha256 } from "@agent-plugins/compiler";
-import { fail, flatMap, isArtifact, nodeProjectIO, object, ok, parseJson, parseSettings, text, type Result } from "@agent-plugins/project";
+import { AZURE_DESKTOP_SIGN_IN, fail, flatMap, isArtifact, nodeProjectIO, object, ok, parseJson, parseSettings, text, type Result } from "@agent-plugins/project";
 import { nativeCodexInvocation } from "./tooling-native-codex.js";
 import { applyScopedStoryStart, recheckStoryReadyForStart, recoverStoryStart, verifyStartBranch } from "./story-readiness.js";
 import { readConfinedText, withSetupStage, writeText } from "./tooling-files.js";
@@ -11,9 +11,11 @@ import { readConfinedText, withSetupStage, writeText } from "./tooling-files.js"
 const block = (message:string):Result<never>=>fail("invalid-request",message,
   "Reconcile the native gateway’s ticket, named artifacts and approved branch. Keep the original Story; do not replay an unknown transition.");
 const nativeFailure=(payload:unknown):Result<never>=>{
+  if (object(payload)&&payload.code==="azure-desktop-sign-in")
+    return fail("azure-desktop-sign-in","Azure sign-in did not complete. Verify the same Story before trying Start again.",AZURE_DESKTOP_SIGN_IN);
   if (object(payload)&&payload.code==="authentication-needed")
     return fail("authentication-needed","The tracker rejected the credential for this native operation.",
-      "Set the connector credential in the local environment; Azure Ready and Start require Work Items Read & write.");
+      "Verify access through the project’s configured tracker. Azure uses the existing browser sign-in and requires work-item edit permission. Check the same Story before retrying.");
   if (object(payload)&&payload.code==="state-conflict")
     return fail("state-conflict","The tracker rejected the approved revision or state change.","Read the same item, check process mappings and preview again.");
   return block("The stock native gateway or orchestrator did not confirm the requested action.");

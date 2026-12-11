@@ -43,6 +43,9 @@ test('the hook reads canonical guidance on startup and resume, not compaction, f
   for (const skill of ['project-bootstrap','generate-work-item','enrich-work-item','start-ticket','implement-verify','review-story-postflight','closeout'])
     assert.ok(start.additionalContext.includes(skill),skill);
   assert.match(start.additionalContext,/not the hook/);
+  assert.equal(start.additionalContext,(await readFile(new URL('../../../skills/using-upf/SKILL.md',import.meta.url),'utf8')).trim());
+  assert.match(start.additionalContext,/Fresh work with a reference/);
+  assert.match(start.additionalContext,/before choosing another workflow/);
   assert.deepEqual(invoke('SessionStart','resume').hookSpecificOutput,start);
   for (const source of ['compact','fork','clear','unknown']) assert.deepEqual(invoke('SessionStart',source),{});
   assert.deepEqual(invoke('PreToolUse','startup'),{});

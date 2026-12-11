@@ -1,3 +1,4 @@
+import { readAzureDiscoverySubject } from '../dist/azure.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { azureReadUrl, azureWorkItem } from '../dist/azure.js';
@@ -85,4 +86,29 @@ test('project readiness and runtime use the existing Azure item without any trac
   assert.equal((await probeProjectRead(project)()).error.code,'azure-item-required');
   assert.equal((await operate(nodeProjectIO(project),{operation:'transition_work_item',ref:'17',state:'done'})()).error.code,'unsupported-operation');
   assert.deepEqual(await readdir(project),[config]);
+});
+
+test('Discovery preserves a scoped Azure Idea without relaxing typed operations', async () => {
+  const idea = { ...raw, fields: { ...raw.fields, 'System.WorkItemType':'Idea', 'System.State':'New' } };
+  const read = () => async () => ok(idea);
+  const subject = await readAzureDiscoverySubject(settings,'IDEA #17',ref=>async()=>{
+    assert.equal(ref,'17');
+    return ok(idea);
+  })();
+  assert.equal(subject.ok,true);
+  assert.equal(subject.value.id,'17');
+  assert.equal(subject.value.provider,'azure_devops');
+  assert.equal(subject.value.sourceKind,'Idea');
+  assert.equal(subject.value.sourceState,'New');
+  assert.equal(subject.value.state,'backlog');
+  assert.equal(subject.value.deliveryKind,null);
+  assert.match(subject.value.deliveryLimit,/draft publication and delivery closeout are not supported/);
+  assert.equal((await azureWorkItem(settings,{operation:'get_work_item',ref:'17'},read)()).error.code,'unmapped-kind');
+  const typedAlias=await azureWorkItem(settings,{operation:'get_work_item',ref:'IDEA 17'},read)();
+  assert.equal(typedAlias.error.code,'invalid-request');
+  const wrong=await readAzureDiscoverySubject(settings,'18',read)();
+  assert.equal(wrong.error.code,'invalid-reply');
+  const other=await readAzureDiscoverySubject(settings,'17',()=>async()=>ok({ ...idea,
+    fields:{ ...idea.fields,'System.TeamProject':'Other project' } }))();
+  assert.equal(other.error.code,'outside-project');
 });

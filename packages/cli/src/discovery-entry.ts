@@ -1,20 +1,20 @@
 import { randomUUID } from 'node:crypto';
 import { sha256 } from '@agent-plugins/compiler';
-import { fail, isArtifact, isState, nodeProjectIO, object, operate, text, type Artifact, type ProjectIO, type WorkItem } from '@agent-plugins/project';
+import { fail, isArtifact, nodeProjectIO, object, operate, readDiscoverySubject, text, withAzureBrowserSession, type Artifact, type ProjectIO } from '@agent-plugins/project';
 import { entryChoice, extrasQuestion, isDiscoveryOperation, modeQuestion, nextDiscovery, normalizeQuestionAnswer,
   type DiscoveryOperation, type DiscoveryState, type QuestionCapabilities, type QuestionResponse } from '@agent-plugins/workflows';
 import { discoveryState, questionResponse } from './question-command.js';
 import { DESIGN_RECOVERY, localDesignRecords, openDiscovery, previewHandoff, saveDiscovery, type LocalDesignApproval, type OpenSession } from './question-session.js';
-import type { DiscoveryEntry } from './discovery-entry-state.js';
+import type { DiscoveryEntry, EntrySource } from './discovery-entry-state.js';
 
 export const textEntry: QuestionCapabilities = { native: null, canvas: null, reply: true };
 export const canvasEntry: QuestionCapabilities = { ...textEntry, canvas: { single: true, several: true, custom: true, consent: false } };
-const recover = (instruction: string) => ({ kind: 'recovery' as const, instruction });
+const recover = (instruction: string, reason?: string) => ({ kind: 'recovery' as const, instruction, ...(reason === undefined ? {} : { reason }) });
 const receipt = (artifact: Artifact): boolean => artifact.kind === 'approved-design' && artifact.revision === `sha256:${sha256(artifact.content)}`;
 const readProject = (project: ProjectIO, operation: 'get_work_item' | 'list_artifacts', ref: string, cursor?: string) =>
   operate(project, { operation, ref, ...(cursor === undefined ? {} : { cursor }) })();
 const lookupError = (reply: Awaited<ReturnType<typeof readProject>>) => reply.ok
-  ? recover('Finish project-operations setup and retry this work item in the current project.') : recover(reply.error.recovery);
+  ? recover('Finish project-operations setup and retry this work item in the current project.') : recover(reply.error.recovery, reply.error.code);
 const linkedApprovals = async (project: ProjectIO, ref: string, found: readonly Artifact[] = [], seen: readonly string[] = []):
   Promise<readonly Artifact[] | ReturnType<typeof recover>> => {
   const reply = await readProject(project, 'list_artifacts', ref, seen.at(-1));
@@ -47,7 +47,7 @@ const resolveApproval = (candidates: readonly (Artifact | LocalDesignApproval)[]
 };
 
 const entryInstance = (session: string, ordinal: number): string => JSON.stringify([session, 'entry', ordinal]);
-const scope = (entry: DiscoveryEntry) => ({ ref: entry.ref, title: entry.title, language: entry.language, ordinal: entry.ordinal });
+const scope = (entry: DiscoveryEntry) => ({ ref: entry.ref, title: entry.title, language: entry.language, ordinal: entry.ordinal, ...(entry.source === undefined ? {} : { source: entry.source }) });
 const viewEntry = (state: DiscoveryState, entry: DiscoveryEntry) => entry.step === 'selected'
   ? { kind: 'selected' as const, state, entry } : { kind: 'entry-choice' as const, state, entry };
 const save = (opened: OpenSession, entry: DiscoveryEntry, state = opened.record.state) => {
@@ -60,26 +60,29 @@ const extras = (opened: OpenSession, base: ReturnType<typeof scope>, mode: Disco
   const decision = state.phase === 'paused' || question === null ? null : entryChoice(question, entryInstance(state.session, base.ordinal), capabilities);
   return decision === null ? recover('The Discovery extras decision could not be prepared.') : save(opened, { ...base, step: 'extras', mode, decision });
 };
-const openMode = (opened: OpenSession, item: Pick<WorkItem, 'id' | 'title'>, language: string, mode: DiscoveryOperation | undefined, capabilities: QuestionCapabilities) => {
-  const base = { ref: item.id, title: item.title, language, ordinal: 0 };
+const openMode = (opened: OpenSession, item: { readonly id: string; readonly title: string; readonly source?: EntrySource }, language: string, mode: DiscoveryOperation | undefined, capabilities: QuestionCapabilities) => {
+  const base = { ref: item.id, title: item.title, language, ordinal: 0, ...(item.source === undefined ? {} : { source: item.source }) };
   const state = opened.record.state;
   if (mode !== undefined) return extras(opened, base, mode, capabilities);
   const decision = state.phase === 'paused' ? null : entryChoice(modeQuestion(item.id, item.title, language), entryInstance(state.session, 0), capabilities);
   return decision === null ? recover('The Discovery approach decision could not be prepared.') : save(opened, { ...base, step: 'mode', decision });
 };
-const openNew = (root: string, item: Pick<WorkItem, 'id' | 'title'>, language: string, mode: DiscoveryOperation | undefined, capabilities: QuestionCapabilities) => {
+const openNew = (root: string, item: { readonly id: string; readonly title: string; readonly source?: EntrySource }, language: string, mode: DiscoveryOperation | undefined, capabilities: QuestionCapabilities) => {
   const session = randomUUID();
   const opened = openDiscovery(root, discoveryState, session, { session, occurrence: 0, phase: 'active', node: 'context' });
   return 'kind' in opened ? opened : openMode(opened, item, language, mode, capabilities);
 };
-const workItem = (value: unknown): value is WorkItem => object(value) && text(value.id) && text(value.title) && isState(value.state);
-export const startEntry = async (root: string, ref: string, mode: DiscoveryOperation | undefined, capabilities: QuestionCapabilities, approvedRevision?: string) => {
+export const startEntry = (root: string, ref: string, mode: DiscoveryOperation | undefined, capabilities: QuestionCapabilities, approvedRevision?: string) =>
+  withAzureBrowserSession(async () => {
   const project = nodeProjectIO(root);
-  const reply = await readProject(project, 'get_work_item', ref);
-  if (!reply.ok || reply.value.status !== 'completed') return lookupError(reply);
-  const item = reply.value.value;
-  if (!workItem(item)) return recover('The current tracker did not return a usable work item.');
-  if (item.state !== 'backlog') return { kind: 'resume-work', ref: item.id, state: item.state } as const;
+  const reply = await readDiscoverySubject(project, ref)();
+  if (!reply.ok) return recover(reply.error.recovery, reply.error.code);
+  const item = reply.value.subject;
+  const source = { provider: item.provider, kind: item.sourceKind, state: item.sourceState, description: item.description, requestedRef: ref,
+    ...(item.deliveryLimit === undefined ? {} : { deliveryLimit: item.deliveryLimit }) };
+  if (item.deliveryKind === null && item.state !== 'backlog')
+    return recover('This source is not in intake. Confirm its current stage before starting or resuming work on the same item.', 'unsupported-delivery-subject');
+  if (item.state !== 'backlog') return { kind: 'resume-work', ref: item.id, state: item.state, source } as const;
   const local = localDesignRecords(root, item.id, discoveryState);
   const pending = local.filter((record) => record.kind !== 'approved');
   const [review] = pending;
@@ -97,9 +100,9 @@ export const startEntry = async (root: string, ref: string, mode: DiscoveryOpera
   if ('kind' in candidates) return candidates;
   const design = resolveApproval(candidates, approvedRevision);
   if (design?.kind === 'recovery') return design;
-  if (design?.kind === 'approved') return { kind: 'linked-design', ref: item.id, design: design.artifact, ...previewHandoff(design.artifact) } as const;
-  return openNew(root, item, reply.value.language, mode, capabilities);
-};
+  if (design?.kind === 'approved') return { kind: 'linked-design', ref: item.id, source, design: design.artifact, ...previewHandoff(design.artifact) } as const;
+  return openNew(root, { id: item.id, title: item.title, source }, reply.value.language, mode, capabilities);
+});
 const capabilitiesOf = (entry: Exclude<DiscoveryEntry, { readonly step: 'selected' }>) =>
   entry.decision.kind === 'canvas' ? canvasEntry : textEntry;
 type OpenEntry = Exclude<DiscoveryEntry, { readonly step: 'selected' }>;
@@ -165,7 +168,7 @@ export const entryRequest = (root: string, input: unknown, capabilities = textEn
   if (text(input.ref) && input.session === undefined && (input.mode === undefined || isDiscoveryOperation(input.mode))
     && (input.approvedRevision === undefined || text(input.approvedRevision)))
     return startEntry(root, input.ref, input.mode, capabilities, input.approvedRevision);
-  if (input.ref === undefined && input.session === undefined && text(input.title) && isDiscoveryOperation(input.mode)) {
+  if (input.ref === undefined && input.session === undefined && text(input.title) && (input.mode === undefined || isDiscoveryOperation(input.mode))) {
     const { title, mode, language } = input;
     return projectLanguage(root, text(language) ? language : 'en').then((selected) =>
       openNew(root, { id: 'idea', title }, selected, mode, capabilities));

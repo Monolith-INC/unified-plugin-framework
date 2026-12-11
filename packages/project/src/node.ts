@@ -1,4 +1,4 @@
-import { azureWorkItem } from "./azure.js";
+import { azureWorkItem, readAzureDiscoverySubject } from "./azure.js";
 import { azureMcpEffects, withAzureBrowserSession } from "./azure-mcp.js";
 import { createHash, randomUUID } from "node:crypto";
 import { open, readFile, rename, unlink, mkdir, lstat } from "node:fs/promises";
@@ -264,5 +264,6 @@ export const nodeProjectIO = (project: string): ProjectIO => {
     })),
     local: (request) => localRequest(repo, request),
     remote: remoteRequest,
+    discoverySubject: (selected,ref) => () => withAzureBrowserSession(readAzureDiscoverySubject(selected,ref,azureMcpEffects(selected).read)),
   };
 };

@@ -460,3 +460,16 @@ test('the adapter returns an internal explanation when a native host cannot pres
   assert.equal(waiting.choice, undefined);
   assert.deepEqual(waiting.state.pending.numbered.map(({ label }) => label), ['Edge cases', 'Assumptions', 'Other (type your own answer)']);
 });
+
+test('a draft title without a delivery type starts fresh and cannot resume another reference', (t) => {
+  const { root } = fixture(t);
+  const draft = question(root,'route',{ operation:'entry', title:'A rough idea to explore' });
+  assert.equal(draft.kind,'entry-choice');
+  assert.equal(draft.entry.title,'A rough idea to explore');
+  const mismatch = question(root,'route',{ operation:'next', session:draft.state.session, ref:'different-item' });
+  assert.equal(mismatch.kind,'recovery');
+  assert.equal(mismatch.reason,'discovery-reference-mismatch');
+  const empty = question(root,'route',{ operation:'next', chat:'fresh-unrelated-chat', ref:'different-item' });
+  assert.equal(empty.reason,'no-discovery-checkpoint');
+  assert.match(empty.instruction,/use entry with the actual ref/);
+});

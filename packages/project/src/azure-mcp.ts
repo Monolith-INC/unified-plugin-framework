@@ -60,7 +60,7 @@ const providerFailure=(reply:unknown,write:boolean):Result<never>=>{
   const value=data.ok?data.value:"";
   if (/\b(?:401|403)\b|authentication|sign.?in|oauth|access denied|not authorized/iu.test(value))
     return write
-      ? azureFailure("authentication-needed","Azure DevOps MCP could not sign in or does not have permission to edit this item.")
+      ? azureFailure("authentication-needed","Azure DevOps MCP could not sign in or does not have permission to edit this item. Verify browser sign-in and edit access before resuming the same Story.")
       : failAzureDesktopSignIn("Azure DevOps MCP could not sign in or does not have access to this item.");
   if (/\b404\b|TF401232|does not exist|not found/iu.test(value)) return azureFailure("not-found","Azure DevOps MCP could not find the requested work item or attachment.");
   if (write&&/\b(?:400|409|412|422)\b|revision|rule validation/iu.test(value))

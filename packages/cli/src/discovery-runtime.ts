@@ -178,13 +178,28 @@ const resolveRecordedDelivery = (root: string, result: DiscoveryDelivery, chat?:
   return chat === undefined && marker === undefined ? result : verify(marker);
 };
 
+const mismatchedReference = (root: string, request: DiscoveryMessage, session: unknown) => {
+  if (!text(request.ref)) return false;
+  const entry = text(session) ? readSavedDiscovery(root, session, discoveryState)?.record.entry : undefined;
+  return entry?.ref !== request.ref && entry?.source?.requestedRef !== request.ref;
+};
+const referenceMismatch = () => deliver({
+  ...discoveryRecovery(undefined, 'The saved Discovery checkpoint is not for this reference. Use fresh entry with the requested ref.'),
+  reason: 'discovery-reference-mismatch',
+});
+
 const continueRecorded = (root: string, message: DiscoveryMessage, capabilities: QuestionCapabilities, chat?: string) => {
   const read = message.event === undefined || object(message.event) && message.event.kind === 'resume';
   const next = (request: DiscoveryMessage) => resolveRecordedDelivery(root, deliver(recordedRequest(root, request, capabilities)), chat, request.story, read);
-  if (text(message.session) || message.state !== undefined || chat === undefined) return next(message);
+  if (text(message.session) || message.state !== undefined || chat === undefined)
+    return mismatchedReference(root, message, message.session) ? referenceMismatch() : next(message);
   if (!read) return deliver(discoveryRecovery(undefined, 'Choose a saved Discovery session before submitting an event.'));
   return workflowFromContinuity(root, chat).then((saved) => {
-    if (!text(saved?.session)) return deliver(discoveryRecovery(undefined, 'No Discovery checkpoint was recovered. Supply the saved session or start Discovery.'));
+    if (!text(saved?.session)) return deliver({
+      ...discoveryRecovery(undefined, 'No Discovery checkpoint was recovered. For fresh work, use entry with the actual ref or idea title.'),
+      reason: 'no-discovery-checkpoint',
+    });
+    if (mismatchedReference(root, message, saved.session)) return referenceMismatch();
     const entry = readSavedDiscovery(root, saved.session, discoveryState)?.record.entry;
     return entry !== undefined && entry.step !== 'selected'
       ? Promise.resolve(entryRequest(root, { session: saved.session }, capabilities)).then((value) => resolveRecordedDelivery(root, deliver(value), chat))

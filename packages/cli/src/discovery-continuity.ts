@@ -83,7 +83,9 @@ export const checkpointDiscovery = async (project: string, chat: string, deliver
   if ((later?.next === 'publication-approval' || later?.published === true) && later.session === stage.session && later.revision === stage.revision
       && later.approval === stage.approval && stage.node === 'complete') return { ...delivery,
     message: { ...delivery.message, continuity: { status: 'saved', step: later.node, next: later.next } } };
-  return await saveStage(project, chat, journal, stage, authoritative.version)
+  const reference = authoritative.record.entry?.ref;
+  const checkpoint = reference === undefined ? stage : { ...stage, ref: reference };
+  return await saveStage(project, chat, journal, checkpoint, authoritative.version)
     ? { ...delivery, message: { ...delivery.message, continuity: { status: 'saved', step: stage.node, next: stage.next } } }
     : { ...delivery, message: { ...delivery.message, continuity: { status: 'not-saved',
       recovery: 'Retry next for the same saved Discovery session after restoring Agent Continuity.' } } };

@@ -1,4 +1,4 @@
-import { fail, flatMap, isWrite, ok, type Request, type Result, type Task, type TrackerReply } from "./model.js";
+import { fail, flatMap, isWrite, object, isKind, isState, ok, text, type DiscoverySubject, type Request, type Result, type Task, type TrackerReply } from "./model.js";
 import { configure, parseSettings, setupPrompt, type Settings, type TrackerSettings } from "./settings.js";
 
 /** Effects supplied once at the application edge. */
@@ -7,6 +7,7 @@ export interface ProjectIO {
   readonly saveSettings: (settings: Settings, previous: unknown) => Task<null>;
   readonly local: (request: Request) => Task<TrackerReply>;
   readonly remote: (settings: TrackerSettings, request: Request) => Task<TrackerReply>;
+  readonly discoverySubject?: (settings: TrackerSettings, ref: string) => Task<DiscoverySubject>;
 }
 
 export type ProjectReply =
@@ -20,6 +21,22 @@ export const route = (io: ProjectIO, settings: Settings, request: Request): Task
     case "linear": return io.remote(settings.tracker, request);
   }
 };
+const toDiscoverySubject = (provider:TrackerSettings["adapter"], value:TrackerReply):Result<DiscoverySubject> =>
+  object(value)&&text(value.id)&&text(value.title)&&typeof value.description==="string"&&isKind(value.kind)&&isState(value.state)
+    ? ok({provider,id:value.id,title:value.title,description:value.description,sourceKind:value.kind,sourceState:value.state,
+      deliveryKind:value.kind,state:value.state})
+    : fail("invalid-reply","The project tracker did not return a readable subject.","Retry the same reference through the selected tracker.");
+const selectedDiscoveryRead = (io:ProjectIO,settings:Settings,ref:string):Task<DiscoverySubject> =>
+  settings.tracker.adapter==="azure_devops"&&io.discoverySubject!==undefined ? io.discoverySubject(settings.tracker,ref)
+    : ()=>route(io,settings,{operation:"get_work_item",ref})().then(read=>flatMap(read,value=>toDiscoverySubject(settings.tracker.adapter,value)));
+/** Intake uses the configured adapter without granting any delivery operation. */
+export const readDiscoverySubject = (io:ProjectIO,ref:string):Task<{readonly language:string;readonly subject:DiscoverySubject}> =>
+  async()=>{
+    const settings=flatMap(await io.readSettings(),parseSettings);
+    if (!settings.ok) return settings;
+    return flatMap(await selectedDiscoveryRead(io,settings.value,ref)(),subject=>ok({language:settings.value.language,subject}));
+  };
+
 const execute = (io: ProjectIO, settings: Settings, request: Request): Task<ProjectReply> => {
   if (settings.tracker.adapter==="azure_devops" && isWrite(request))
     return async()=>fail("unsupported-operation","Azure writes require the native, approved checkpoint command.",
