@@ -1,4 +1,4 @@
-# Agent Plugins Toolkit Architecture
+# Unified Plugin Framework architecture
 
 The toolkit is a pnpm workspace with explicit package boundaries:
 
@@ -7,7 +7,7 @@ The toolkit is a pnpm workspace with explicit package boundaries:
 - `packages/adapter-claude` — Claude Code payload rendering, validation, install planning, schema evidence, and the payload build script
 - `packages/adapter-cursor` — Cursor payload rendering, validation, install planning, schema evidence, and the payload build script
 - `packages/adapter-codex` — Codex payload rendering, validation, install planning, schema evidence, and the payload build script
-- `packages/project` — project settings, typed requests, local and Linear tracker routing, and injected runtime capabilities
+- `packages/project` — project settings, typed requests, routing for local work items, Linear and Azure Boards, and injected runtime capabilities
 - `packages/installer` — lock, stage, journal, commit, verify, cleanup, rollback, and installed-record handling for target directories
 - `packages/cli` — command-line entrypoints (`agent-plugin validate|inspect|install|create|add skill|adapter-check`)
 - `packages/workflows` — the workflow adapter interface, readiness check, workflow contracts and the frozen adapters that fulfil them with onboarded plugins ([ADR-001](adr/ADR-001-workflow-adapter-interface.md))
@@ -54,4 +54,4 @@ Vendor payload provenance is stored in the toolkit `bundle.json` envelope inside
 
 The installer receives a verified bundle and an adapter. It never compiles portable source, fetches remote artifacts, executes plugin content, or bypasses the shared transaction engine. Downloading is the CLI's job and lives in one edge module (`packages/cli/src/release-download.ts`): it fetches `SHA256SUMS` and the asset, and hands over a bundle only after the asset digest, every file digest and the payload digest check out. Those checks prove integrity; each asset's build provenance attestation proves it came from this repository's release workflow.
 
-The [Unified Plugin Framework architecture reference](https://github.com/Monolith-INC/unified-plugin-framework/tree/main/docs/architecture) covers current source, approved decisions and the implementation roadmap in the GitHub repository.
+Complete framework setup also stages pinned dependencies, installs project-local skills and wires host-specific hooks. See [Tooling bootstrap](workflows/tooling-bootstrap.md) for file ownership and readiness checks. The [architecture reference](architecture/README.md) records decisions, package boundaries and the implementation roadmap.
