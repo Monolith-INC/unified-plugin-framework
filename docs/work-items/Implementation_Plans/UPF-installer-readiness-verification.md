@@ -168,3 +168,19 @@ Source `9ad8684`; local fixture package `0.12.1-upf7.local`, archive SHA-256 `26
 - **V7.3 partial:** Focused tests verified upgrade of the unchanged previous skill projection and preservation of a local edit; a packaged reinstall preserved both skill copies and hook-file fingerprints. The full source suite, TypeScript, strict host payload and architecture checks passed. A live standalone-host upgrade remains unqualified.
 
 The fixture returned to clean `develop`; the temporary test branch was deleted after archiving evidence. No branch was pushed and no release was tagged.
+
+## Integrated candidate qualification
+
+**Candidate:** source `2b596fa`, local archive `0.13.0-qualification.2`, SHA-256 `61a92f6136e27e9728351e85ca553e9dcc6ee6a0534b67163db82bc53728fa8d`. The earlier local `0.13.0-qualification.local` fixture is separate evidence, not the published artifact.
+
+| Check | Observed result | Verdict |
+| --- | --- | --- |
+| Source build, typecheck, full tests, strict host payloads, architecture | Passed on the exact runtime candidate; CLI suite 333 passed, 8 platform-dependent skips | Pass |
+| Fresh interactive packaged wizard | Previous fixture candidate selected both installed hosts; final preview offered the shared AI_Codex layout without separate folder questions, defaulted the Continuity journal, and asked separately for headless discovery consent. Both hosts passed installation checks. | Pass on earlier integrated candidate |
+| Upgrade and preserved settings | Exact candidate upgraded prior fixture, reached setup-ready on both hosts; recorded fingerprints for the knowledge unit, project locator and project settings matched. Ready prompt emitted no setup guidance. | Pass |
+| First real Codex request with pending knowledge | On the earlier integrated candidate, the startup renderer identified the verified task. Codex reached project-bootstrap, curated sourced units, and finished the required handoff during the ordinary request. The bounded model run timed out before its final answer. The exact candidate’s prompt-time receipt handling passed focused tests; the same live request was not replayed against its exact bits. | Partial |
+| Plugin and host readiness | Installed and configured checks are shown separately. A real Claude model turn, full native Review access, and exhaustive per-plugin live checks remain unqualified. | Blocked/incomplete |
+| Azure Boards | Provider selection, scope, same ID, and rejected writes were tested through synthetic reads. The machine has no Azure PAT in the connector environment and no approved non-production item was supplied. | Live probe blocked |
+| Thermos review | The native Thermos plugin loaded; Claude rejected the signed-in subscription before the review could run. A local correctness and maintainability pass fixed provider-settings carryover, added a real knowledge catalog read, reported unsupported bindings, and added prompt-time fallback for verified handoffs. This is not a completed Thermos review. | Blocked |
+
+The fixture returned to clean `develop`. No push, merge, or release tag: the requested review and live checks must pass before delivery.
