@@ -183,6 +183,9 @@ const inspectDiscovery = async (project: string, input: BootstrapInput, environm
     return missing("Re-materialize framework skills so active copies match the verified release bundle.");
   }
   const drifted = await driftedSkills(project, input, result.value);
+  if (drifted.length > 0 && drifted.every(entry => entry.upgradeable)) {
+    return missing("Refresh the unchanged preceding knowledge skill projection to use the verified UPF launcher.");
+  }
   return !stagedBindings(project, input).ok || drifted.length > 0
     ? fail("active-skill-drift",
         drifted.length > 0

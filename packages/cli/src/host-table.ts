@@ -8,6 +8,7 @@ import { hasValidSkillFrontmatter, HOST_SPECS, HOST_SPECS_FILE, hostSpecMatches,
 import { skillNames } from "./plugin-reader.js";
 import { directory, readConfinedText, readText, safePath, writeText } from "./tooling-files.js";
 import type { HostCli } from "./tooling-host-cli.js";
+import { projectKnowledgeSkill } from "./tooling-knowledge-command.js";
 
 export interface DiscoveredSkill {
   readonly name: string;
@@ -51,6 +52,8 @@ export interface HostTooling {
   readonly manifest: string;
   /** Project folder the host reads project-local skills from. */
   readonly bareSkills: string;
+  readonly knowledgeHooks: readonly string[];
+  readonly renderKnowledgeSkill: (markdown: string) => string;
   /** Pinned host specification contract recorded in `.agent-plugins/host-specs.json`. */
   readonly spec: HostSpecContract;
   readonly catalog: (context: HostContext, plugins: readonly HostPlugin[]) => Promise<Result<string>>;
@@ -242,6 +245,8 @@ const CODEX = Object.freeze<HostTooling>({
   frameworkDir: "plugins",
   manifest: ".codex-plugin/plugin.json",
   bareSkills: HOST_SPECS.codex.skillsDir,
+  knowledgeHooks: [".codex", "hooks.json"],
+  renderKnowledgeSkill: projectKnowledgeSkill,
   spec: HOST_SPECS.codex,
   catalog: (_context, _plugins) => Promise.resolve(ok(HOST_SPECS_FILE)),
   register: (context) => registerSpec(context, "codex").then((saved) => saved.ok && context.codexQuestions === true ? ensureCodexConfig(context).then((cfg) => cfg.ok ? saved : cfg) : saved),
@@ -261,6 +266,8 @@ const CLAUDE = Object.freeze<HostTooling>({
   frameworkDir: "hosts/claude",
   manifest: ".claude-plugin/plugin.json",
   bareSkills: HOST_SPECS.claude.skillsDir,
+  knowledgeHooks: [".claude", "settings.local.json"],
+  renderKnowledgeSkill: projectKnowledgeSkill,
   spec: HOST_SPECS.claude,
   catalog: (_context, _plugins) => Promise.resolve(ok(HOST_SPECS_FILE)),
   register: (context) => registerSpec(context, "claude"),

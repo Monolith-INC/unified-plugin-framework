@@ -17,7 +17,7 @@ import { HOSTS, projectSkillFolder, type DiscoveredSkill, type HostContext, type
 import type { HostName } from "./host-names.js";
 import { rewriteSkillFrontmatterName } from "./host-specs.js";
 import { resolveSourceBundle } from "./bundle-source.js";
-import { directory, readText, safePath, setupFailure, withSetupStage, writeText } from "./tooling-files.js";
+import { directory, readConfinedText, readText, safePath, setupFailure, withSetupStage, writeText } from "./tooling-files.js";
 
 export const FRAMEWORK_ROOT = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
 export const toolsRoot = (project: string): string => join(project, ".upf-tools");
@@ -124,6 +124,7 @@ export const expectedDependencySkills = (bindings: readonly BindingFacts[]): rea
 export interface DriftedSkill {
   readonly name: string;
   readonly paths: readonly string[];
+  readonly upgradeable?: boolean;
 }
 
 /** Prefer repo-scoped skills when a host also lists global copies. */
@@ -138,16 +139,25 @@ export const selectActiveMatches = (
   return repo.length > 0 ? repo : matches;
 };
 
-const expectedSourceOverrides = async (
-  sourceDir: string,
-  sourceSkill: string,
-  targetName: string,
-): Promise<ReadonlyMap<string, string> | undefined> => {
-  if (sourceSkill === targetName) return undefined;
-  const read = await readText(join(sourceDir, "SKILL.md"));
-  return read.ok && read.value !== null
-    ? new Map([["SKILL.md", rewriteSkillFrontmatterName(read.value, targetName)]])
-    : undefined;
+const KNOWLEDGE_PLUGIN = "monolithic-agent-knowledge-store";
+const skillOverrides = async (source: string, spec: MaterializedSkillSpec, host: HostName) => {
+  const read = await readText(join(source, "SKILL.md"));
+  if (!read.ok || read.value === null) return { previous: undefined, current: undefined };
+  const named = spec.sourceSkill === spec.targetName ? read.value : rewriteSkillFrontmatterName(read.value, spec.targetName);
+  const adapted = spec.plugin === KNOWLEDGE_PLUGIN ? HOSTS[host].renderKnowledgeSkill(named) : named;
+  return {
+    previous: named === read.value ? undefined : new Map([["SKILL.md", named]]),
+    current: adapted === read.value ? undefined : new Map([["SKILL.md", adapted]]),
+  };
+};
+const priorSkillMatches = async (source: string, target: string, spec: MaterializedSkillSpec,
+  overrides: Awaited<ReturnType<typeof skillOverrides>>, python: string, project: string): Promise<boolean> => {
+  if (spec.plugin !== KNOWLEDGE_PLUGIN || overrides.current?.get("SKILL.md") === overrides.previous?.get("SKILL.md")) return false;
+  const marker = await readConfinedText(project, join(target, ".upf-source"), python);
+  if (!marker.ok || marker.value !== `${spec.plugin}/${spec.sourceSkill}@${pinnedVersion(spec.plugin)}`) return false;
+  const preceding = readContentTree(source, overrides.previous);
+  const active = readContentTree(target);
+  return preceding.ok && active.ok && preceding.value === active.value;
 };
 
 export const skillDrift = (
@@ -174,10 +184,13 @@ export const driftedSkills = async (project: string, input: BootstrapInput, disc
   const bindings = stagedBindings(project, input);
   if (!bindings.ok) return [];
   const specs = dependencyMaterializations(bindings.value);
-  const checked = await Promise.all(specs.map(async ({ plugin, sourceSkill, targetName }) => {
-    const sourceDir = join(pluginTarget(project, plugin), "source/skills", sourceSkill);
-    const overrides = await expectedSourceOverrides(sourceDir, sourceSkill, targetName);
-    return skillDrift(discovered, targetName, plugin, true, sourceDir, overrides);
+  const checked = await Promise.all(specs.map(async (spec) => {
+    const sourceDir = join(pluginTarget(project, spec.plugin), "source/skills", spec.sourceSkill);
+    const overrides = await skillOverrides(sourceDir, spec, input.host);
+    const drift = skillDrift(discovered, spec.targetName, spec.plugin, true, sourceDir, overrides.current);
+    if (drift === undefined || drift.paths.length !== 1) return drift;
+    const previous = await priorSkillMatches(sourceDir, dirname(drift.paths[0] ?? ""), spec, overrides, input.python, project);
+    return previous ? { ...drift, upgradeable: true } : drift;
   }));
   return checked.filter((entry): entry is DriftedSkill => entry !== undefined);
 };
@@ -362,10 +375,10 @@ const materializeDependencies = async (project: string, input: BootstrapInput, n
   const fallback = bindings.ok ? bindings : pluginBindings(project, input);
   const specs = fallback.ok ? dependencyMaterializations(fallback.value).filter(({ plugin }) => names.includes(plugin)) : [];
   const folder = await projectSkillFolder(project, HOSTS[input.host].bareSkills);
-  return folder.ok ? sequence(specs, (spec) => materializeSkill(project, folder.value, spec), "Dependency skills materialized.") : folder;
+  return folder.ok ? sequence(specs, (spec) => materializeSkill(project, folder.value, spec, input.host, input.python), "Dependency skills materialized.") : folder;
 };
 
-const materializeSkill = async (project: string, folder: string, spec: MaterializedSkillSpec): Promise<Result<string>> => {
+export const materializeSkill = async (project: string, folder: string, spec: MaterializedSkillSpec, host: HostName, python: string): Promise<Result<string>> => {
   const source = join(pluginTarget(project, spec.plugin), "source/skills", spec.sourceSkill);
   const target = join(project, folder, spec.targetName);
   if (!await safePath(project, target)) {
@@ -373,15 +386,22 @@ const materializeSkill = async (project: string, folder: string, spec: Materiali
   }
   const ownerPrefix = `${spec.plugin}/${spec.sourceSkill}@`;
   const expected = `${ownerPrefix}${pinnedVersion(spec.plugin)}`;
-  const overrides = await expectedSourceOverrides(source, spec.sourceSkill, spec.targetName);
-  const sourceDigest = readContentTree(source, overrides);
+  const overrides = await skillOverrides(source, spec, host);
+  const sourceDigest = readContentTree(source, overrides.current);
   if (!sourceDigest.ok) return setupFailure(`Staged source for ${spec.plugin}/${spec.sourceSkill} is unreadable.`);
   const marker = await readText(join(target, ".upf-source"));
   if (!marker.ok) return marker;
   if (marker.value === expected) {
     const activeDigest = readContentTree(target);
-    return activeDigest.ok && activeDigest.value === sourceDigest.value
-      ? ok(target)
+    if (activeDigest.ok && activeDigest.value === sourceDigest.value) return ok(target);
+    const rendered = overrides.current?.get("SKILL.md");
+    const targetFile = join(target, "SKILL.md");
+    const old = await readConfinedText(project, targetFile, python);
+    const sourceMarkdown = await readText(join(source, "SKILL.md"));
+    const known = overrides.previous?.get("SKILL.md") ?? (sourceMarkdown.ok ? sourceMarkdown.value : null);
+    return rendered !== undefined && old.ok && old.value !== null && old.value === known
+      && await priorSkillMatches(source, target, spec, overrides, python, project)
+      ? writeText(project, targetFile, rendered, old.value, python, true).then(saved => saved.ok ? ok(target) : saved)
       : fail("modified-file", `Active skill ${spec.targetName} differs from its pinned source.`, "Preserve the edited copy and reconcile it explicitly.");
   }
   if (marker.value !== null && !marker.value.startsWith(ownerPrefix)) {
@@ -402,8 +422,8 @@ const materializeSkill = async (project: string, folder: string, spec: Materiali
     const entries = await readdir(target);
     if (entries.length > 0) return fail("unmanaged-file", `Existing skill directory ${spec.targetName} is not empty.`, "Preserve existing files and reconcile ownership before rerunning.");
     await cp(source, target, { recursive: true, errorOnExist: false, force: false });
-    if (overrides?.has("SKILL.md")) {
-      await writeFile(join(target, "SKILL.md"), overrides.get("SKILL.md") ?? "", "utf8");
+    if (overrides.current?.has("SKILL.md")) {
+      await writeFile(join(target, "SKILL.md"), overrides.current.get("SKILL.md") ?? "", "utf8");
     }
     await writeFile(join(target, ".upf-source"), expected, "utf8");
     return ok(target);
