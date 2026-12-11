@@ -1,19 +1,19 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { azureFailure, type AzureEffects, type AzurePatch } from "./azure-evidence.js";
+import { azureFailure, failAzureDesktopSignIn, type AzureEffects, type AzurePatch } from "./azure-evidence.js";
 import { validAzureItem, validAzureOrganization, validAzureProject } from "./azure-scope.js";
 import { flatMap, object, ok, parseJson, type JsonObject, type Result, type Task } from "./model.js";
 import type { TrackerSettings } from "./settings.js";
 
-const browserNames=["DISPLAY","WAYLAND_DISPLAY","XDG_RUNTIME_DIR","XDG_CURRENT_DESKTOP","DBUS_SESSION_BUS_ADDRESS","XAUTHORITY"];
+const browserNames=["DISPLAY","WAYLAND_DISPLAY","XDG_RUNTIME_DIR","XDG_CURRENT_DESKTOP","XDG_CONFIG_HOME","XDG_CONFIG_DIRS","XDG_DATA_HOME","XDG_DATA_DIRS","DBUS_SESSION_BUS_ADDRESS","XAUTHORITY"];
 /** Forward desktop routing, not credentials or an auth callback. The Microsoft MCP owns the browser flow. */
 export const azureBrowserEnvironment=(source:NodeJS.ProcessEnv):Record<string,string>=>({
   ...getDefaultEnvironment(),
   ...Object.fromEntries(browserNames.flatMap(key=>typeof source[key]==="string"?[[key,source[key]]]:[])),
 });
 const sessions=new AsyncLocalStorage<Map<string,Promise<Result<Client>>>>();
-const connectorFailure=()=>azureFailure("connection-unavailable","Azure DevOps MCP could not be reached. Use its normal browser sign-in and retry.");
+const connectorFailure=()=>failAzureDesktopSignIn("Azure DevOps MCP could not complete the connection.");
 export const withAzureBrowserSession=async<A>(run:()=>Promise<A>):Promise<A>=>{
   if (sessions.getStore()!==undefined) return run();
   const scoped=new Map<string,Promise<Result<Client>>>();
@@ -59,7 +59,9 @@ const providerFailure=(reply:unknown,write:boolean):Result<never>=>{
   const data=textPart(reply);
   const value=data.ok?data.value:"";
   if (/\b(?:401|403)\b|authentication|sign.?in|oauth|access denied|not authorized/iu.test(value))
-    return azureFailure("authentication-needed","Azure DevOps MCP could not sign in or does not have access. Use its browser sign-in and confirm access in Azure.");
+    return write
+      ? azureFailure("authentication-needed","Azure DevOps MCP could not sign in or does not have permission to edit this item.")
+      : failAzureDesktopSignIn("Azure DevOps MCP could not sign in or does not have access to this item.");
   if (/\b404\b|TF401232|does not exist|not found/iu.test(value)) return azureFailure("not-found","Azure DevOps MCP could not find the requested work item or attachment.");
   if (write&&/\b(?:400|409|412|422)\b|revision|rule validation/iu.test(value))
     return azureFailure("state-conflict","Azure Boards rejected the revision, state mapping or project process rule.");
