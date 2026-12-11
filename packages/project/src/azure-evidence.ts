@@ -100,7 +100,7 @@ export const azureReadyInCurrentState = async (settings:TrackerSettings,ref:stri
     const current=rows.filter(row=>(revisionOf(row)??0)<=rev).sort((a,b)=>(revisionOf(a)??0)-(revisionOf(b)??0));
     const last=current.at(-1);
     if (revisionOf(last)!==rev || state(last)!==state(raw)) return azureFailure("state-conflict","Azure item and audit history are not at the same revision.");
-    const entered=current.findLastIndex((row,index)=>typeof state(row)==="string"&&state(row)!==state(current[index-1]));
+    const entered=current.reduce((lastState,row,index)=>typeof state(row)==="string"&&state(row)!==state(current[index-1])?index:lastState,-1);
     return ok(current.some((row,index)=>index>=entered&&history(row)!==history(current[index-1])&&updatedArtifact(row).some(artifact=>{
       const check=parseJson(artifact.content);
       return artifact.kind===READY_CHECKPOINT_KIND&&check.ok&&object(check.value)&&check.value.id===ref;
