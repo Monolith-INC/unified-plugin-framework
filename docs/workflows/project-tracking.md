@@ -20,6 +20,19 @@ All entry points share one protocol. Read project settings and the relevant know
 
 On resume, read saved refs and existing children/artifacts first. Resolve uncertain writes by search and read-back before retrying. A failed connection uses the adapter's recovery and retains the draft. Missing project setup invokes `project-bootstrap` through the existing operation boundary. Missing template information or unresolved validation decisions produce a draft with a concrete next question, not another setup process.
 
+## Publish an approved draft
+
+Preview the exact draft hierarchy, destination and specification revisions with
+`project draft-publication --input <proposal.json>`. Apply only after the user
+approves that preview’s digest. Follow the configured adapter’s handoff, if it
+returns one; do not choose a different connector or create a substitute item.
+Record returned IDs as soon as they are confirmed. If a create is uncertain,
+reconcile it through the same adapter before retrying. Complete only after the
+same adapter verifies the IDs, relationships and required artifacts.
+
+Publication does not authorize Ready or Start. Use the separate approvals in
+the [delivery checkpoints](../architecture/delivery-checkpoints.md#checkpoints-and-evidence).
+
 ## Current adapter and reuse boundary
 
 `backlogTrackingAdapter` uses Agile Backlog Toolkit **0.12.1**, published commit `e7ae82c31771a0ccda22c21858eee066168de1f2`. Its `content-view` composition assembles reviewed public excerpts into the tracking skills. The approved-design entry delegates drafting to the pinned toolkit’s original `generate-work-item` skill. The existing-item planning operations use the reviewed excerpts. Original dependency files are unchanged.

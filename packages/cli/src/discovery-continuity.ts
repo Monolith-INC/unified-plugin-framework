@@ -1,3 +1,4 @@
+import { publicationTrackerScope } from "./question-session.js";
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -104,7 +105,7 @@ export const verifiedPublicationRef = (project: string, session: string): Public
 };
 
 const publicationStage = (ref: PublicationRef) => ref.stories === undefined
-  ? { ...ref, node: 'drafts-validated', next: ref.azureScope !== undefined ? 'publication-receipt' : 'publication-approval' }
+  ? { ...ref, node: 'drafts-validated', next: publicationTrackerScope(ref) !== undefined ? 'publication-receipt' : 'publication-approval' }
   : { ...ref, published: true, node: 'published', next: 'story-readiness' };
 
 const publicationBase = async (project: string, input: unknown, file: string, digest: string) => {
@@ -129,17 +130,17 @@ export const matchesPublicationInput = async (project: string, file: string, inp
 };
 
 export const savePendingPublication = async (project: string, input: unknown, file: string, digest: string,
-    proof: PublicationProof, azureScope?: string): Promise<boolean> => {
+    proof: PublicationProof, trackerScope?: string): Promise<boolean> => {
   if (!await matchesPublicationInput(project, file, input)) return false;
   const source = await publicationBase(project, input, file, digest);
   if (source === null) return false;
   const { verified, ref } = source;
   const last = verified.record.publication;
   if (last?.approval === ref.approval && (last.stories !== undefined || last.pending === true)) {
-    if (last.digest !== digest || azureScope !== undefined) return false;
+    if (last.digest !== digest || trackerScope !== undefined) return false;
     return storePublicationRef(verified, { ...last, proposal: ref.proposal, ...(last.pending === true ? { proof } : {}) });
   }
-  return storePublicationRef(verified, { ...ref, pending: true, ...(azureScope === undefined ? {} : { azureScope }), proof });
+  return storePublicationRef(verified, { ...ref, pending: true, ...(trackerScope === undefined ? {} : { trackerScope }), proof });
 };
 
 export const finishedPublication = (ref: PublicationRef, items: readonly unknown[]): PublicationRef => {
@@ -165,7 +166,8 @@ export const checkpointDraftDelivery = async (project: string, chat: string | un
   if (matching?.pending === true && result.kind === 'publication-preview')
     return { recorded: matching.digest === ref.digest, continuity: 'not-saved' };
   if (result.kind === 'publication-read-back' && (matching?.pending !== true || matching.digest !== ref.digest)) return failure;
-  const saved = result.kind === 'publication-read-back' && Array.isArray(result.items) ? finishedPublication({ ...ref, ...(matching?.azureScope === undefined ? {} : {azureScope: matching.azureScope}) }, result.items) : ref;
+  const trackerScope=matching===undefined?undefined:publicationTrackerScope(matching);
+  const saved = result.kind === 'publication-read-back' && Array.isArray(result.items) ? finishedPublication({ ...ref, ...(trackerScope === undefined ? {} : {trackerScope}) }, result.items) : ref;
   if (!storePublicationRef(verified, saved)) return failure;
   if (chat === undefined) return { recorded: true, continuity: 'not-saved' };
   const journal = await openJournal(project, chat);

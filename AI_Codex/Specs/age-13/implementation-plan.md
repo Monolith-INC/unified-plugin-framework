@@ -36,7 +36,7 @@ target: 2026-09-25
 
 ## Milestones
 
-The Linear milestone is [M4 — Vendor Payload Compiler & Transactional Installer](https://linear.app/agentical-monolithics/project/agent-plugins-toolkit-491f93eacad2), targeted for 2026-09-25. Implementation is organized as seven calendar checkpoints; the installation architecture remains one path regardless of implementation sequencing.
+The Linear milestone is M4 — Vendor Payload Compiler & Transactional Installer, targeted for 2026-09-25. Implementation is organized as seven calendar checkpoints; the installation architecture remains one path regardless of implementation sequencing.
 
 | Checkpoint | Dates | Exit condition | Linear tickets |
 | --- | --- | --- | --- |

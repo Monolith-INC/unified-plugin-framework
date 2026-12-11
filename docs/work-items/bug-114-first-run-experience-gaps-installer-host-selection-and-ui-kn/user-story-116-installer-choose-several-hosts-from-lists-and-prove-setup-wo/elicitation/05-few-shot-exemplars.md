@@ -40,7 +40,7 @@ Planning documents folder [docs/work-items]:
 ## 4. Summary before applying
 
 ```
-Install UPF 0.3.0 into /home/me/daybook
+Install UPF 0.3.0 into ~/daybook
 Hosts: Codex, Claude Code
 Workflows: code-review, discovery, implementation
 Tracker: local

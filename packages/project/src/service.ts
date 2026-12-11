@@ -1,4 +1,6 @@
-import { canonicalAzureDiscoveryRef } from "./azure-scope.js";
+import { deliveryDenied, type DeliveryGit, type DeliveryInput, type DeliveryLanding } from "./delivery.js";
+import { verifyLocalDelivery } from "./local.js";
+import { knownTrackerAdapter, trackerCapabilities } from "./tracker-adapters.js";
 import { fail, flatMap, isWrite, object, isKind, isState, ok, text, type DiscoverySubject, type Request, type Result, type Task, type TrackerReply } from "./model.js";
 import { configure, parseSettings, setupPrompt, type Settings, type TrackerSettings } from "./settings.js";
 
@@ -8,6 +10,7 @@ export interface ProjectIO {
   readonly saveSettings: (settings: Settings, previous: unknown) => Task<null>;
   readonly local: (request: Request) => Task<TrackerReply>;
   readonly remote: (settings: TrackerSettings, request: Request) => Task<TrackerReply>;
+  readonly remoteDelivery?: (settings:TrackerSettings,input:DeliveryInput,git:DeliveryGit)=>Promise<Result<DeliveryLanding>>;
   readonly discoverySubject?: (settings: TrackerSettings, ref: string) => Task<DiscoverySubject>;
 }
 
@@ -15,26 +18,21 @@ export type ProjectReply =
   | { readonly status: "setup-needed"; readonly setup: ReturnType<typeof setupPrompt>; readonly request: Request | null }
   | { readonly status: "completed"; readonly language: string; readonly artifactsPath: string; readonly value: Settings | TrackerReply };
 
-export const route = (io: ProjectIO, settings: Settings, request: Request): Task<TrackerReply> => {
-  switch (settings.tracker.adapter) {
-    case "local": return io.local(request);
-    case "azure_devops":
-    case "linear": return io.remote(settings.tracker, request);
-  }
-};
+export const route = (io: ProjectIO, settings: Settings, request: Request): Task<TrackerReply> =>
+  trackerCapabilities(settings.tracker.adapter).storage==="local" ? io.local(request) : io.remote(settings.tracker,request);
 const toDiscoverySubject = (provider:TrackerSettings["adapter"], value:TrackerReply):Result<DiscoverySubject> =>
   object(value)&&text(value.id)&&text(value.title)&&typeof value.description==="string"&&isKind(value.kind)&&isState(value.state)
     ? ok({provider,id:value.id,title:value.title,description:value.description,sourceKind:value.kind,sourceState:value.state,
       deliveryKind:value.kind,state:value.state})
     : fail("invalid-reply","The project tracker did not return a readable subject.","Retry the same reference through the selected tracker.");
 const selectedDiscoveryRead = (io:ProjectIO,settings:Settings,ref:string):Task<DiscoverySubject> =>
-  settings.tracker.adapter==="azure_devops"&&io.discoverySubject!==undefined ? io.discoverySubject(settings.tracker,ref)
+  trackerCapabilities(settings.tracker.adapter).discovery!==undefined&&io.discoverySubject!==undefined ? io.discoverySubject(settings.tracker,ref)
     : ()=>route(io,settings,{operation:"get_work_item",ref})().then(read=>flatMap(read,value=>toDiscoverySubject(settings.tracker.adapter,value)));
 /** Compare only within the existing saved source; never resolve a new item to resume. */
 export const matchesDiscoveryReference = (
   requested: string, saved: { readonly ref: string; readonly source?: { readonly provider: string; readonly requestedRef?: string } },
 ): boolean => requested===saved.ref || requested===saved.source?.requestedRef
-  || (saved.source?.provider==="azure_devops" && canonicalAzureDiscoveryRef(requested)===saved.ref);
+  || (saved.source?.provider!==undefined && knownTrackerAdapter(saved.source.provider) && trackerCapabilities(saved.source.provider).canonicalRef?.(requested)===saved.ref);
 
 /** Intake uses the configured adapter without granting any delivery operation. */
 export const readDiscoverySubject = (io:ProjectIO,ref:string):Task<{readonly language:string;readonly subject:DiscoverySubject}> =>
@@ -45,9 +43,9 @@ export const readDiscoverySubject = (io:ProjectIO,ref:string):Task<{readonly lan
   };
 
 const execute = (io: ProjectIO, settings: Settings, request: Request): Task<ProjectReply> => {
-  if (settings.tracker.adapter==="azure_devops" && isWrite(request))
-    return async()=>fail("unsupported-operation","Azure writes require the native, approved checkpoint command.",
-      "Use story-readiness or native-start for the same Azure work item.");
+  if (trackerCapabilities(settings.tracker.adapter).nativeWritesOnly===true && isWrite(request))
+    return async()=>fail("unsupported-operation","Writes through this adapter require the native, approved checkpoint command.",
+      "Use story-readiness or native-start for the same work item.");
   return ()=>route(io,settings,request)().then(result=>flatMap(result,value=>ok(completed(settings,value))));
 };
 const completed = (settings: Settings, value: Settings | TrackerReply): ProjectReply => ({ status: "completed", language: settings.language, artifactsPath: settings.artifactsPath, value });
@@ -86,3 +84,11 @@ export const setup = (io: ProjectIO, answers: unknown, request: Request | null =
     case true: return saveAndResume(io, settings.value, read.ok ? read.value : null, request)();
   }
 });
+
+/** Verify the delivery through the selected adapter without granting a tracker write. */
+export const routeDelivery = (io:ProjectIO,settings:Settings,input:DeliveryInput,git:DeliveryGit):Promise<Result<DeliveryLanding>> => {
+  const capability=trackerCapabilities(settings.tracker.adapter);
+  if (capability.storage==="local") return verifyLocalDelivery(input,git);
+  if (capability.verifyDelivery!==undefined&&io.remoteDelivery!==undefined) return io.remoteDelivery(settings.tracker,input,git);
+  return Promise.resolve(deliveryDenied("The configured tracker cannot verify this delivery."));
+};

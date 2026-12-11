@@ -77,4 +77,4 @@ Reuse the shared question contract and existing knowledge mechanism. The approve
 
 ## Context
 
-<issue id="a5bebf2e-bef7-404d-b982-04fc30488f25" label="AGE-154" href="https://linear.app/agentical-monolithics/issue/AGE-154/guide-interactive-workflows-with-clear-questions-and-next-steps" /> and <issue id="91de3281-d4f8-44be-90d5-cf8c6746ddad" label="AGE-156" href="https://linear.app/agentical-monolithics/issue/AGE-156/use-native-questions-and-a-safe-fallback" /> delivered the stateless question contract. The live review showed the native control and manually supplied its selected key to the CLI. That did not verify automatic host-to-continuation integration.
+AGE-154 and AGE-156 delivered the stateless question contract. The live review showed the native control and manually supplied its selected key to the CLI. That did not verify automatic host-to-continuation integration.

@@ -1,6 +1,6 @@
 # Architecture fitness — decision and delivery requirements
 
-[Linear requirements record](https://linear.app/agentical-monolithics/document/architecture-fitness-decision-and-delivery-requirements-5fbcdf432409)
+Linear requirements record
 
 | Field | Value |
 | -- | -- |

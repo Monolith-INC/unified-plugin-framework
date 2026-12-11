@@ -1,6 +1,6 @@
 # AGE-271: UPF workflow redesign delivery plan
 
-**Status:** Historical design plan · [Linear AGE-271](https://linear.app/agentical-monolithics/issue/AGE-271)
+**Status:** Historical design plan · Linear AGE-271
 
 The [UPF-5 plan](Implementation_Plans/UPF-5-checkpointed-delivery.md) consolidates the accepted continuation from bootstrap through closeout into one ticket. Use it for current delivery sequencing; retain this document for the first-slice design and history.
 
@@ -176,7 +176,7 @@ the actual skill source opened, and the story identity in the evidence.
 
 1. Open the original UPF checkout at `~/projects/unified-plugin-framework`.
    Read `AGENTS.md`, the design linked above, and the
-   [AGE-271 intent and requirements brief](https://linear.app/agentical-monolithics/document/age-271-upf-product-intention-and-drift-review-8033f155243a).
+   AGE-271 intent and requirements brief.
    Start from synced `main` once this docs PR is merged. Check the active ticket
    and any existing implementation story before creating a branch or issue.
    Do not create another clone or worktree. If the docs delivery still holds

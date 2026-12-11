@@ -2,7 +2,7 @@
 
 Date: 2026-11-17
 
-Ticket: [AGE-102](https://linear.app/agentical-monolithics/issue/AGE-102/implementation-workflow-approved-work-to-verified-review-handoff)
+Ticket: AGE-102
 
 Status: Implementation approved in chat. One branch, `feature/AGE-102-implementation-workflow`, cut from main at `032eb4156ed574cd042afd925dbc2cfd332b0e1f`.
 

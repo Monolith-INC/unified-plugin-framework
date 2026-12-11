@@ -2,7 +2,7 @@
 
 Date: 2026-11-17
 
-Implementation: [AGE-100](https://linear.app/agentical-monolithics/issue/AGE-100/project-bootstrap-and-tracker-adapters)
+Implementation: AGE-100
 Status: Implementation approved; in progress on AGE-100, before AGE-98.
 
 ## User experience
@@ -61,7 +61,7 @@ The connector and protocol interfaces were checked against the [official Linear 
 
 Before AGE-100, Unified Plugin Framework registered code review and Discovery, with generated readiness instructions covering plugin availability and project knowledge. It had no project bootstrap command or tracker operation adapter. The separate `project-knowledge` plugin continues to own knowledge/document location setup.
 
-Monolithic Dev Harness provides a useful reference at commit `bc08703ec55033f97bf8ac929de117b17423f2a5` in `/home/monolith/projects/monolithic-dev-harness`:
+Monolithic Dev Harness provides a useful reference at commit `bc08703ec55033f97bf8ac929de117b17423f2a5` in `~/projects/monolithic-dev-harness`:
 
 - `docs/01-architecture/decisions/ADR-0009-trackers-are-adapters.md`: project selection separated from tracker definitions.
 - `plugins/monolithic-dev-harness/scripts/integrations/contracts.py`: immutable `TrackerOps` contract with explicit results.

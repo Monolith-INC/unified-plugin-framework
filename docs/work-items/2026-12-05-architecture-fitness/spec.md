@@ -1,11 +1,11 @@
 # Architecture fitness — technical specification
 
-[Linear specification](https://linear.app/agentical-monolithics/document/architecture-fitness-technical-specification-50d8954b2db4)
+Linear specification
 
 | Field | Value |
 | -- | -- |
 | Status | Draft for implementation review |
-| Decision and requirements | [Delivery requirements](<https://linear.app/agentical-monolithics/document/architecture-fitness-decision-and-delivery-requirements-5fbcdf432409>) · [ADR-004](<https://github.com/Monolith-INC/unified-plugin-framework/blob/main/docs/adr/ADR-004-architecture-fitness.md>) |
+| Decision and requirements | Delivery requirements (historical tracker reference) · [ADR-004](<https://github.com/Monolith-INC/unified-plugin-framework/blob/main/docs/adr/ADR-004-architecture-fitness.md>) |
 | Verification strategy | [Architecture verification](<https://github.com/Monolith-INC/unified-plugin-framework/blob/main/docs/architecture/verification-strategy.md>) |
 
 ## Context and scope

@@ -43,15 +43,15 @@ bash <(curl -fsSL https://github.com/Monolith-INC/unified-plugin-framework/relea
 
 The launcher downloads and verifies the release installer. The wizard defaults to the current project, reuses saved settings, and lets you choose Codex, Claude Code, or both and select your workflows. Only hosts found on PATH start checked. Move with **↑/↓**, toggle a row with **Space**, select all rows with **All**, or toggle all with **a**. Press **Enter** to confirm a nonempty selection. Limited terminals show numbered choices. The final confirmation starts on **Cancel**, and **Ctrl+C** or **Ctrl+D** cancels a picker.
 
-Complete setup supports Codex and Claude Code on Linux and requires Bash, curl, Node.js 22+ and Python 3.12+. Set `UPF_VERSION=<version>` to pin a release. If Python is missing, the launcher asks before downloading a checksum-verified `uv` and a pinned private Python. The wizard shows proposed changes, possible backups, and consent choices before applying setup. Headless knowledge discovery requires separate consent. A selected SCM tool may require GitHub CLI.
+Complete setup supports Codex and Claude Code on Linux and requires Bash, curl, Node.js 22+ and Python 3.12+. Set `UPF_VERSION=<version>` to pin a release. If Python is missing, the launcher asks before downloading a checksum-verified `uv` and a pinned private Python. The wizard shows proposed changes, possible backups, and consent choices before applying setup. Headless knowledge discovery requires separate consent. Project-local skill installation works without a host CLI. Install the selected host to use those skills in a live session. Optional headless discovery and selected SCM operations have their own executable requirements. See [project files and host checks](workflows/tooling-bootstrap.md#what-setup-owns).
 
-On Linux with the repository-local tracker, selecting tracking and implementation prepares the same pinned workflow runtime on both hosts. Claude setup registers the named project MCP servers in `.mcp.json` without enabling all project servers or modifying user-level settings. Open a fresh session and review those servers using Claude Code’s own approval flow. Keep machine-specific generated configuration out of shared commits. A project may share skills through the direct `.claude/skills` → `../.agents/skills` link; the installer preserves this link and writes only to its checked in-project target. Other linked skill directories are refused. Remote trackers and repositories with Git remotes may still require explicit Review provider setup.
+On Linux, selecting tracking and implementation can use the pinned native workflow runtime when the configured adapter verifies the needed capabilities. Claude setup registers the named project MCP servers in `.mcp.json` without enabling all project servers or modifying user-level settings. Open a fresh session and review those servers using Claude Code’s own approval flow. Keep machine-specific generated configuration out of shared commits. A project may share skills through the direct `.claude/skills` → `../.agents/skills` link; the installer preserves this link and writes only to its checked in-project target. Other linked skill directories are refused. Remote trackers and repositories with Git remotes may still require explicit Review provider setup.
 
-For Linear, set the credential environment required by the existing adapter (normally `LINEAR_API_KEY`); never enter the token into setup answers. New team/project selections use names or URLs resolved by the connector. Unavailable authentication or ambiguous scope is reported explicitly. A local tracker can be verified by a read-only search even when empty; setup never creates test work items.
+Follow the configured adapter’s credential and scope instructions; never enter secrets into setup answers. Missing access and ambiguous scope are reported explicitly. Setup never creates test work items.
 
-The complete archive contains the CLI and production Node dependencies, canonical framework sources and lock, and all six unchanged pinned upstream repositories (including `monolithic-agent-knowledge-store`) with supporting files and licenses. Installed releases stage bundled plugins locally; missing or changed bundled content fails rather than downloading plugin repositories.
+The complete archive contains the CLI and production Node dependencies, the framework source and lock, and all seven pinned plugin sources with supporting files and licenses. These include the knowledge store and the review walkthrough companion, which core review can leave inactive. Installed releases stage bundled plugins locally; missing or changed bundled content fails rather than downloading plugin repositories.
 
-After confirmation, the installer places the verified distribution under `.upf-tools/distributions/<version>` and saves the accepted plan at `.upf-tools/setup-plan.json`. The report shows shared results once and verification for each selected host. It includes a local log and recovery instructions when available. Rerunning setup reuses completed steps. If the saved plan cannot be read, the installer asks the questions again and, after confirmation, keeps the old file beside the new one as `setup-plan.json.broken-<time>`.
+After confirmation, the installer places the verified distribution under `.upf-tools/distributions/<version>` and saves the accepted plan at `.upf-tools/setup-plan.json`. The report shows shared results once and distinguishes installed files, configuration and live-session evidence for each host. During setup, progress messages show the active step and elapsed time. For automation with `--input`, read the JSON result on stdout and progress messages on stderr. The result includes a local log and recovery instructions when available. Rerunning setup reuses completed steps. If the saved plan cannot be read, the installer asks the questions again and, after confirmation, keeps the old file beside the new one as `setup-plan.json.broken-<time>`.
 
 | Exit code | Meaning |
 | --- | --- |
@@ -91,7 +91,7 @@ For a local artifact:
 node install.mjs --version <version> --source ./unified-plugin-framework-<version>.tar.gz --checksums ./SHA256SUMS --project <existing-project> --input <accepted-plan.json>
 ```
 
-`--dest` is an alias for `--project`; `--python` selects the extraction executable. The `install.mjs` file is published next to the complete archive. Local files can also be supplied in interactive mode by omitting `--input`. Without a terminal, omission of `--input` fails with an explanation rather than guessing or accepting defaults silently.
+`--dest` is an alias for `--project`; `--python` selects the extraction executable. The `install.mjs` file is published next to the complete archive. Local files can also be supplied in interactive mode by omitting `--input`. Without a terminal or `--input`, the installer returns a `needs-input` result with continuation arguments before downloading or writing to the project.
 
 ### Building and checking the complete distribution
 
@@ -103,7 +103,7 @@ UPF_RELEASE_VERSION=<version> pnpm release:distribution
 UPF_RELEASE_VERSION=<version> node packages/cli/scripts/check-distribution.mjs
 ```
 
-The build fetches and verifies all pinned sources before packaging and deploys the existing CLI using pnpm's production deployment. Publication includes the complete archive and installer in `SHA256SUMS` and build attestations. CI tests relocation outside the checkout, CLI execution, both host payloads, all six dependency staging operations with fetching denied, re-entry, and refusal of source/staged drift. This is artifact evidence; live Codex activation and a real-project workflow trial remain distinct checks.
+The build fetches and verifies all pinned sources before packaging and deploys the existing CLI using pnpm's production deployment. Publication includes the complete archive and installer in `SHA256SUMS` and build attestations. CI tests relocation outside the checkout, CLI execution, both setup host payloads, dependency staging with fetching denied, re-entry, and refusal of source/staged drift. This is artifact evidence; live Codex activation and a real-project workflow trial remain distinct checks.
 
 ## Installation
 
@@ -230,10 +230,13 @@ The installer accepts an upgrade or reinstall only when the bundle validates aga
 
 The fresh interactive setup proposes one `AI_Codex/` ledger for UPF-managed documents, `AI_Codex/Project_Knowledge` for indexed knowledge and `AI_Codex/Agent_Sessions` for a new Continuity journal. The preview shows the resolved paths; previously accepted locations take precedence. Reinstall does not move existing notes, journals or tracker records. Explicit `--input` plans still accept custom paths.
 
-Azure DevOps Boards uses Microsoft's Azure DevOps MCP with browser sign-in. Confirm the organization, project name and an existing numeric work-item ID. The installer only reads that item; use the default browser if Microsoft prompts you. UPF does not ask for, forward, or store a PAT. A recognized project MCP declaration can suggest Azure, but does not authorize a connection or establish its scope. Ready and Start for existing Stories still require separate approvals and Azure edit permission. Draft publication, closeout, and Azure PR review are separate capabilities.
+The configured tracker adapter owns authentication, scope and any required
+state mappings. Installer verification is read-only; it does not authorize
+publication, state transitions or review. If verification fails, follow the
+adapter’s recovery and retry against the same configured scope. Never copy
+credentials or another project’s settings into setup files or chat.
 
-If a sandbox or remote machine cannot reach your desktop, use your host’s approved local execution to retry the read, or run setup from a normal terminal on that desktop. Let the OS open its default browser. UPF does not change the browser, elevate permissions, or import sign-in data from the browser. To retry just the read, save `{"operation":"get_work_item","ref":"<existing numeric ID>"}` in a JSON file, replace the placeholder, and run `.upf-tools/bin/agent-plugin project request --input /path/to/read.json` from the project root on the local desktop. This checks the same tracker and item without rerunning setup or changing the work item.
-
-The setup check uses the same kind and state mappings as ordinary ticket reads. If the project uses a different Azure process, set the applicable keys in `tracker.values` in `.unified-plugin-framework.json`, for example `"kind.user_story": "Product Backlog Item"` or `"state.done": "Resolved"`. Match the actual Azure labels and keep each mapped label distinct. Rerun setup with the same scope and an existing item; an unmapped item is not verified.
-
-Setup receipts distinguish installed files, checked configuration and live verification. In particular, a configured Review provider is not evidence that an authorized work-item or PR read succeeded. The project’s startup hook lists verified pending handoffs when available. If the host does not load the hook, use **Bootstrap UPF** / the installed `project-bootstrap` skill; only already-authorized tasks are resumed automatically.
+Setup receipts distinguish installed files, checked configuration and live
+verification. A configured review binding is not proof of a live read.
+Use the installed `project-bootstrap` skill to resume verified pending setup
+handoffs without redoing completed steps.

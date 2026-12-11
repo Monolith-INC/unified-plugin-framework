@@ -10,7 +10,7 @@ One source branch: `feature/UPF-6-claude-code-parity`. One integrated candidate,
 
 **Order on the same branch: UPF-7 → UPF-9 → UPF-8 → UPF-11 → UPF-10, alongside the existing UPF-6 changes.** Give the first session a working knowledge command, resolve ledger defaults, resume bootstrap, prove each plugin, then add Azure Boards. Use focused commits as checkpoints; qualify the whole batch on one exact release candidate. UPF-6 is not a separate delivery gate before this work.
 
-**Evidence behind the order.** In the original Aplicatudo checkout, the staged `query.py` matched the bundled copy; skill and hook guidance pointed elsewhere. A local launcher symlink restored the query, but is not a product fix. The v0.12.0 Desktop transcript showed accepted Review settings and no pending handoffs despite timed-out live work-item and PR reads. The separate UPF-6 candidate preserved the tracked Claude skills alias and verified the underlying Start path; live Claude model-driven delivery remained unverified. None of these results proves Azure Boards support.
+**Evidence behind the order.** In the original project checkout, the staged `query.py` matched the bundled copy; skill and hook guidance pointed elsewhere. A local launcher symlink restored the query, but is not a product fix. The v0.12.0 Desktop transcript showed accepted Review settings and no pending handoffs despite timed-out live work-item and PR reads. The separate UPF-6 candidate preserved the tracked Claude skills alias and verified the underlying Start path; live Claude model-driven delivery remained unverified. None of these results proves Azure Boards support.
 
 # UPF-6 · Preserve and requalify Claude parity
 
@@ -117,7 +117,7 @@ Keep the current commits on this branch. Recheck the exact candidate with Claude
 Work inside the existing release branch. Use the existing deterministic materialized skill projection to adapt pinned MAKS command examples, not a modified upstream copy. Upgrade only a known byte-equivalent preceding projection. The inventory for this slice is `tooling-knowledge-command.ts`, `tooling-maks.ts`, `host-table.ts`, `tooling-host.ts`, `tooling-runtime.ts`, and `tooling-node.ts` under `packages/cli/src/`, with focused regression tests in `packages/cli/test/tooling-knowledge-command.test.mjs`. Acceptance evidence remains in the release verification document.
 
 
-## Workflow corrections from the Aplicatudo replay
+## Workflow corrections from the fixture replay
 
 Keep these fixes on the same branch and qualification package. On the installed
 candidate, the recorded design was approved at occurrence 24, plain `next`

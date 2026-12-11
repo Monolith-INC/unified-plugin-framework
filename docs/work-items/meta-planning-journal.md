@@ -26,7 +26,7 @@ Working record for ideas developed during delivery. AGE-196 is the first case. P
 
 ## 2026-11-26 — AGE-196 incident: routine tracker faults became user work
 
-**Source transcript.** [Codex session transcript — Fold AGE-113 into AGE-155](</home/bhave/Documents/10_Projects/Unified Plugin Framework/agent_session_transcripts/2026-11-26-codex-fold-age-113-into-age-155-session-transcript.md>). The selected excerpts below focus on the AGE-196 publication incident.
+**Source transcript.** Codex session transcript — Fold AGE-113 into AGE-155 (maintainer-local source). The selected excerpts below focus on the AGE-196 publication incident.
 
 **Impact.** The nine drafts were ready, but implementation was delayed first by a missing label unrelated to the batch and then by competing gateway owners. The user had to add the label, come back to confirm it, approve publication, and was then asked to reload the workspace. Stop reminders led to more menus about the infrastructure instead of advancing the work. The last read confirmed zero child tasks. The drafts and approval were retained. Gateway recovery and publication were still pending when this incident was recorded.
 

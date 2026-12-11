@@ -15,7 +15,7 @@ See the [system context](diagrams/system-context.puml), [components](diagrams/co
 | core | Portable Agent Plugins v1.0.0 manifest/skill/MCP inspection, diagnostics and path containment; some explicit filesystem boundaries | `packages/core/src/index.ts` |
 | compiler | Canonical model, stable serialization, hashes, vendor adapter registry, bundle verification and install plan validation | `packages/compiler/src/index.ts` |
 | workflows | Immutable workflow adapters, readiness, lock bindings, skill assembly, Discovery state transitions | `packages/workflows/src/adapter.ts`, `packages/workflows/src/index.ts` |
-| project | Typed project requests, settings, local/Linear routing and injected effects | `packages/project/src/service.ts`, `packages/project/src/model.ts` |
+| project | Typed project requests, settings, adapter routing and injected effects | `packages/project/src/service.ts`, `packages/project/src/model.ts` |
 | installer | Lock/staging/journal/commit/verify/rollback of a verified vendor bundle | `packages/installer/src/index.ts` |
 | adapter-claude | Claude payloads and host tooling | `packages/adapter-claude/src/index.ts` |
 | adapter-codex | Codex payloads, Discovery presentation and host question handling | `packages/adapter-codex/src/index.ts`, `packages/adapter-codex/src/discovery-host.ts`, `packages/adapter-codex/src/question-host.ts` |
@@ -80,7 +80,7 @@ No mandatory database server exists. The principal local formats are:
 | `.upf-tools/discovery-sessions/<sha256(session)>/<12-digit version>.json` | Immutable Discovery session records | `packages/cli/src/question-session.ts` |
 | `project-knowledge.json`, default `Project_Knowledge/` | Knowledge locator/store, as described by the integrated dependency; legacy locator read compatibility | `docs/knowledge/README.md` |
 
-Settings preserve unrelated keys. For Linear, resolved team/project UUIDs and HTTPS connector settings are validated; credentials are referenced by environment variable name, not stored in the configuration. The local work-item parent validation checks missing parents and cycles; publication logic recognizes existing artifacts. Do not edit the storage manually to circumvent adapter invariants.
+Settings preserve unrelated keys. The configured adapter validates its own scope and connection settings. Shared settings do not store credentials. The local work-item parent validation checks missing parents and cycles; publication logic recognizes existing artifacts. Do not edit the storage manually to circumvent adapter invariants.
 
 The existing `SessionRecord` contains `state: DiscoveryState` plus optional `design` (`designPath`, `revision`, `material`) and optional `entry`. `DiscoveryState` has active, waiting and paused variants; a waiting state carries the prepared question. `openDiscovery` validates the latest numbered file. `saveDiscovery` compares the recorded version and uses an exclusive temporary file followed by hard-link publication; a competing writer cannot publish the same next version. New directories/files request modes 0700/0600 on creation; this is not a guarantee of equivalent ACLs on every platform or of pre-existing permissions. Current corrupt-head behavior returns recovery rather than silently accepting older records. This is not a transaction with external host/tracker effects.
 

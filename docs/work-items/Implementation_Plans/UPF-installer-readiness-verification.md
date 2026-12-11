@@ -8,7 +8,7 @@
 
 For each row record candidate commit, archive SHA-256 and install entry point, host/version, tracker and scope (use safe identifiers), starting setup state, observed results, evidence location and verdict. Use **Pass**, **Fail**, **Blocked**, or **Not run**. A mock, package check, or static config validation does not qualify live host/provider behavior. Where the check says both hosts, record separate results; do not aggregate a Claude failure into a Codex pass.
 
-Run only in the designated fixture checkout on an issue-numbered test branch from clean `develop`. Separate fresh, existing and upgrade cases. Capture state and file fingerprints before and after recovery. Preserve evidence outside the fixture before returning to `develop`; delete a test branch only when safe. Never run the synthetic scenarios against the active Aplicatudo checkout.
+Run only in the designated fixture checkout on an issue-numbered test branch from clean `develop`. Separate fresh, existing and upgrade cases. Capture state and file fingerprints before and after recovery. Preserve evidence outside the fixture before returning to `develop`; delete a test branch only when safe. Never run the synthetic scenarios against the active project checkout.
 
 ## Story UPF-6 · Claude Code parity
 

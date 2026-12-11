@@ -3,8 +3,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { azureFailure, failAzureDesktopSignIn, type AzureEffects, type AzurePatch } from "./azure-evidence.js";
 import { validAzureItem, validAzureOrganization, validAzureProject } from "./azure-scope.js";
-import { flatMap, object, ok, parseJson, type JsonObject, type Result, type Task } from "./model.js";
-import type { TrackerSettings } from "./settings.js";
+import { flatMap, object, ok, parseJson, type JsonObject, type Result, type Task } from "../../model.js";
+import type { TrackerSettings } from "../../settings.js";
 
 const browserNames=["DISPLAY","WAYLAND_DISPLAY","XDG_RUNTIME_DIR","XDG_CURRENT_DESKTOP","XDG_CONFIG_HOME","XDG_CONFIG_DIRS","XDG_DATA_HOME","XDG_DATA_DIRS","DBUS_SESSION_BUS_ADDRESS","XAUTHORITY"];
 /** Forward desktop routing, not credentials or an auth callback. The Microsoft MCP owns the browser flow. */
@@ -27,7 +27,7 @@ export const withAzureBrowserSession=async<A>(run:()=>Promise<A>):Promise<A>=>{
 
 const connect=async(org:string):Promise<Result<Client>>=>{
   const client=new Client({name:"upf-azure-boards",version:"1"});
-  const transport=new StdioClientTransport({command:"npx",args:["-y","@azure-devops/mcp@2.11.0",org,"--authentication","interactive","--domains","work-items"],
+  const transport=new StdioClientTransport({command:"npx",args:["-y","@azure-devops/mcp@2.11.0",org,"--authentication","interactive","--domains","work-items","repositories"],
     env:azureBrowserEnvironment(process.env),stderr:"pipe"}); // fp-allow: no-ambient-effect -- owned process/browser boundary
   try {
     await client.connect(transport, {timeout:60_000});
@@ -103,7 +103,8 @@ const spec=(reply:unknown):Result<string>=>{
 };
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu;
 export type AzureInvoke = (tool:AzureTool,write:boolean)=>Task<unknown>;
-export const azureMcpEffects=(settings:TrackerSettings,execute?:AzureInvoke):AzureEffects=>{
+type AzureMcpEffects = AzureEffects & {readonly readPullRequest:(repository:string,id:string)=>Task<unknown>};
+export const azureMcpEffects=(settings:TrackerSettings,execute?:AzureInvoke):AzureMcpEffects=>{
   const {organization:org,project}=settings.values;
   const invalid=()=>azureFailure("invalid-request","Azure Boards needs an accepted organization, project and exact target.");
   const call=(name:string,args:JsonObject,write=false):Task<unknown>=>validAzureOrganization(org)&&validAzureProject(project)
@@ -111,6 +112,9 @@ export const azureMcpEffects=(settings:TrackerSettings,execute?:AzureInvoke):Azu
     : async()=>invalid();
   const json=(task:Task<unknown>)=>()=>task().then(result=>flatMap(flatMap(result,textPart),parseJson));
   return {
+    readPullRequest:(repository,id)=>validAzureItem(id)&&/^[\p{L}\p{N}][\p{L}\p{N} ._-]*$/u.test(repository)
+      ? json(call("repo_pull_request",{action:"get",repositoryId:repository,pullRequestId:Number(id),includeWorkItemRefs:true}))
+      : async()=>invalid(),
     read:ref=>validAzureItem(ref)?json(call("wit_work_item",{action:"get",id:Number(ref),expand:"Relations"})):async()=>invalid(),
     revisions:(ref,skip)=>validAzureItem(ref)?json(call("wit_work_item",{action:"list_revisions",workItemId:Number(ref),top:200,skip})):async()=>invalid(),
     attachment:id=>uuid.test(id)?()=>call("wit_work_item_attachment",{attachmentId:id})().then(value=>flatMap(value,spec)):async()=>invalid(),

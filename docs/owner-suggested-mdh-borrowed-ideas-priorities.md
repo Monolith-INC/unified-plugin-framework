@@ -1,4 +1,4 @@
-from /home/monolith/projects/unified-plugin-framework/docs/host-interaction-tools.md
+from ~/projects/unified-plugin-framework/docs/host-interaction-tools.md
 
 1. Codex Project Configuration:
 ex:
@@ -8,7 +8,7 @@ ex:
 default_mode_request_user_input = true
 ```
 
-from /home/monolith/projects/unified-plugin-framework/docs/monolithic-dev-harness-patterns.md
+from ~/projects/unified-plugin-framework/docs/monolithic-dev-harness-patterns.md
 
 2. Ask-the-user question
 3. Storyboard

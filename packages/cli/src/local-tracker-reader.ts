@@ -1,3 +1,4 @@
+import { trackerCapabilities } from "@agent-plugins/project";
 import { readFile, readdir, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -53,12 +54,12 @@ const trackerAliases = async(io:ProjectIO,requested:string):Promise<readonly str
 };
 
 const nativeItem=(row:WorkItem)=>({...row,key:row.id,parentId:row.parent||null});
-const azureDispatch=async(io:ProjectIO,settings:Settings,request:Request,kind:unknown)=>{
+const scopedDispatch=async(io:ProjectIO,settings:Settings,request:Request,kind:unknown)=>{
   const result=await route(io,settings,request)();
   if (!result.ok) return reply({...result.error,code:result.error.code==="not-found"?"work_item_not_found":result.error.code},true);
   const value=result.value;
   if ("id" in value) return reply(nativeItem(value));
-  if (!("items" in value)||value.hasMore) return reply({code:"invalid_reply",message:"The Azure read was incomplete."},true);
+  if (!("items" in value)||value.hasMore) return reply({code:"invalid_reply",message:"The adapter read was incomplete."},true);
   return request.operation==="list_children"
     ? reply(value.items.filter((row):row is WorkItem=>"id" in row).map(row=>nativeItem(row)))
     : reply(value.items.filter((row):row is Artifact=>"revision" in row).filter(row=>kind==null||kind===row.kind));
@@ -81,11 +82,11 @@ const dispatch = async (project: string, name: string, args: Readonly<Record<str
   const ref = args.ref;
   const operation = starting ? "get_work_item" : name;
   if (operation !== "get_work_item" && operation !== "list_children" && operation !== "list_artifacts") return reply({ code: "unsupported_capability" }, true);
-  if (configured.value.tracker.adapter==="azure_devops") {
+  if (trackerCapabilities(configured.value.tracker.adapter).nativeStart==="scoped") {
     if (!starting && operation==="get_work_item" && ref==="upf-bootstrap-readiness-probe")
-      return reply({code:"work_item_not_found",message:"Synthetic binding probe. No Azure request was sent."},true);
-    if (!starting) return azureDispatch(io,configured.value,{operation,ref},args.kind);
-    return reply({code:"approval_required",message:"Use the approved native-start command for the same Azure item."},true);
+      return reply({code:"work_item_not_found",message:"Synthetic binding probe. No provider request was sent."},true);
+    if (!starting) return scopedDispatch(io,configured.value,{operation,ref},args.kind);
+    return reply({code:"approval_required",message:"Use the approved native-start command for the same tracker item."},true);
   }
   const keys = await ticketKeys(project, configured.value.artifactsPath);
   const byId = await io.local({ operation, ref })();

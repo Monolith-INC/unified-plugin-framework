@@ -2,7 +2,7 @@
 
 Date: 2026-11-17
 
-Ticket: [AGE-97](https://linear.app/agentical-monolithics/issue/AGE-97/continuity-workflow-adapter-agent-continuity)
+Ticket: AGE-97
 
 Status: Implementation approved in chat, including the upstream Agent Continuity work. Framework branch: `feature/AGE-97-continuity-adapter`, cut from main at `25a2579`.
 
@@ -27,7 +27,7 @@ The inspected `main` is two commits ahead of this tag; its changed files concern
 
 Published sources: [skill inventory](https://github.com/Monolith-INC/agent-continuity/tree/v0.12.3/skills), [orientation hook](https://github.com/Monolith-INC/agent-continuity/blob/v0.12.3/hooks/scripts/bootstrap.sh), [hook registration](https://github.com/Monolith-INC/agent-continuity/blob/v0.12.3/hooks/hooks.json), [vault archetype](https://github.com/Monolith-INC/agent-continuity/blob/v0.12.3/archetypes/software-project.json).
 
-The user also supplied `/home/monolith/projects/codex-workflows-plugin` as a reference. Its current checkout (`75c22f0`) restores delivery state from tracker artifacts and pull requests. Historical `scripts/policy/session_gate.py`, added in `2cca013` and removed in `adac58c`, demonstrates open-session detection, linked Markdown journals and an eight-hour age check. Reuse those concepts, while avoiding its write-blocking gate, branch-as-checkout identity and timestamp fallback to modification time or the current clock. Existing Markdown journals remain evidence to reference; this work does not silently migrate or overwrite them.
+The user also supplied `~/projects/codex-workflows-plugin` as a reference. Its current checkout (`75c22f0`) restores delivery state from tracker artifacts and pull requests. Historical `scripts/policy/session_gate.py`, added in `2cca013` and removed in `adac58c`, demonstrates open-session detection, linked Markdown journals and an eight-hour age check. Reuse those concepts, while avoiding its write-blocking gate, branch-as-checkout identity and timestamp fallback to modification time or the current clock. Existing Markdown journals remain evidence to reference; this work does not silently migrate or overwrite them.
 
 Its bootstrap also preserves project integration settings while replacing managed runtime files, and distinguishes saved configuration from capability verification. The framework already owns these behaviors through AGE-100/101; Continuity joins that existing setup flow rather than adding another installer or interview.
 

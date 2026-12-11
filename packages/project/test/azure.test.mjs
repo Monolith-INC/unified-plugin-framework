@@ -1,9 +1,9 @@
 import { matchesDiscoveryReference } from '../dist/service.js';
-import { readAzureDiscoverySubject } from '../dist/azure.js';
+import { readAzureDiscoverySubject } from '../dist/adapters/azure/azure.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { azureReadUrl, azureWorkItem } from '../dist/azure.js';
-import { azureMcpEffects,azureBrowserEnvironment } from '../dist/azure-mcp.js';
+import { azureReadUrl, azureWorkItem } from '../dist/adapters/azure/azure.js';
+import { azureMcpEffects,azureBrowserEnvironment } from '../dist/adapters/azure/azure-mcp.js';
 import { ok } from '../dist/model.js';
 import { configure } from '../dist/settings.js';
 const settings={adapter:'azure_devops',values:{organization:'contoso',project:'Research Lab'}};
@@ -115,11 +115,11 @@ test('Discovery preserves a scoped Azure Idea without relaxing typed operations'
 });
 
 test('Discovery resume compares only the saved reference and provider', () => {
-  const entry={ref:'4007',source:{provider:'azure_devops',requestedRef:'IDEA 4007'}};
-  for (const ref of ['4007','IDEA 4007','Idea #4007','#4007','  idea 4007  '])
+  const entry={ref:'42017',source:{provider:'azure_devops',requestedRef:'IDEA 42017'}};
+  for (const ref of ['42017','IDEA 42017','Idea #42017','#42017','  idea 42017  '])
     assert.equal(matchesDiscoveryReference(ref,entry),true,ref);
-  for (const ref of ['IDEA 4008','404','../4007','/4007','https://example.test/4007','IDEA 04007','ABC-4007'])
+  for (const ref of ['IDEA 4008','404','../42017','/42017','https://example.test/42017','IDEA 04007','ABC-42017'])
     assert.equal(matchesDiscoveryReference(ref,entry),false,ref);
-  assert.equal(matchesDiscoveryReference('Idea #4007',{ref:'4007'}),false);
-  assert.equal(matchesDiscoveryReference('Idea #4007',{...entry,source:{...entry.source,provider:'linear'}}),false);
+  assert.equal(matchesDiscoveryReference('Idea #42017',{ref:'42017'}),false);
+  assert.equal(matchesDiscoveryReference('Idea #42017',{...entry,source:{...entry.source,provider:'linear'}}),false);
 });

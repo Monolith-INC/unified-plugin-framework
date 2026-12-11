@@ -166,43 +166,43 @@ Promote UPF's manifest, skills, and lockfile to standard v1.0.0 locations at `.`
 
 ### Component 3: Workflows — Allowlist Staging, Extension Lock Path, Root Release Sources (`packages/workflows`)
 
-#### [MODIFY] [lock.ts](file:///home/monolith/projects/unified-plugin-framework/packages/workflows/src/lock.ts)
+#### [MODIFY] [lock.ts](../../packages/workflows/src/lock.ts)
 ```ts
 export const LOCK_FILE = "io.github.monolith-inc.upf/onboarded.lock.json";
 export const LEGACY_LOCK_FILE = "onboarded.lock.json";
 ```
 Add a pure path-selection helper so readers prefer `LOCK_FILE` and gracefully read `LEGACY_LOCK_FILE` only when inspecting legacy test fixtures, while writers always target `LOCK_FILE`.
 
-#### [MODIFY] [assemble.ts](file:///home/monolith/projects/unified-plugin-framework/packages/workflows/src/assemble.ts)
+#### [MODIFY] [assemble.ts](../../packages/workflows/src/assemble.ts)
 Replace `cpSync(sourceRoot, stagingRoot, { recursive: true })` with an explicit allowlist copy:
 - Always copy allowlisted root files if present: `plugin.json`, `mcp.json`, `LICENSE`, `NOTICE`.
 - Copy `skills/` if present, then overwrite each rendered `SKILL.md` in `stagingRoot`.
 - Copy declared reverse-domain extension directories matching keys in `plugin.json#extensions` (e.g., `io.github.monolith-inc.upf/`), verifying symlink containment.
 - Never copy `packages/`, `fixtures/`, `docs/`, `runtimes/`, `scripts/`, `node_modules/`, `.git/`, or dotfiles.
 
-#### [MODIFY] [release.ts](file:///home/monolith/projects/unified-plugin-framework/packages/workflows/src/release.ts)
+#### [MODIFY] [release.ts](../../packages/workflows/src/release.ts)
 - Remove `"hello-world"` from `SHIPPED_PLUGINS` (`["unified-plugin-framework", "project-knowledge"]` in Phase 1; `["unified-plugin-framework"]` in Phase 2).
 - Replace `pluginsRoot: string` in `ReleaseLayout` with `sources: readonly ShippedSource[]` (plus helper `repositoryShippedSources(repoRoot)` mapping `unified-plugin-framework` → `repoRoot` and, during Phase 1, `project-knowledge` → `join(repoRoot, "plugins/project-knowledge")`).
 - Ensure `withAssembledSource` uses a safe leaf directory name (`pluginDirectoryName(manifest.name)` or `"plugin"`) inside scratch when `sourceRoot` is `.`.
 
-#### [MODIFY] [render.ts](file:///home/monolith/projects/unified-plugin-framework/packages/workflows/src/render.ts)
+#### [MODIFY] [render.ts](../../packages/workflows/src/render.ts)
 Update the generated skill header comment from `plugins/unified-plugin-framework` to `skills/`.
 
 ---
 
 ### Component 4: CLI, Adapters, Installer & Release Scripts (`packages/cli`, `packages/adapter-*`, `scripts/`)
 
-#### [NEW] `packages/cli/scripts/setup-write.py` & [MODIFY] [tooling-files.ts](file:///home/monolith/projects/unified-plugin-framework/packages/cli/src/tooling-files.ts)
+#### [NEW] `packages/cli/scripts/setup-write.py` & [MODIFY] [tooling-files.ts](../../packages/cli/src/tooling-files.ts)
 Copy `runtimes/project-knowledge/src/upf_knowledge/setup_write.py` to `packages/cli/scripts/setup-write.py` and point `WRITER` in `tooling-files.ts` at `new URL("../scripts/setup-write.py", import.meta.url)`.
 
-#### [MODIFY] [tooling-host.ts](file:///home/monolith/projects/unified-plugin-framework/packages/cli/src/tooling-host.ts) & [tooling-runtime.ts](file:///home/monolith/projects/unified-plugin-framework/packages/cli/src/tooling-runtime.ts)
+#### [MODIFY] [tooling-host.ts](../../packages/cli/src/tooling-host.ts) & [tooling-runtime.ts](../../packages/cli/src/tooling-runtime.ts)
 - Set `FRAMEWORK_PLUGIN = FRAMEWORK_ROOT`.
 - Add `frameworkPluginRoot(name)` returning `FRAMEWORK_ROOT` for `"unified-plugin-framework"` (and `join(FRAMEWORK_ROOT, "plugins", name)` for `"project-knowledge"` until Phase 2).
 
-#### [MODIFY] [upgrade-check.ts](file:///home/monolith/projects/unified-plugin-framework/packages/cli/src/upgrade-check.ts)
+#### [MODIFY] [upgrade-check.ts](../../packages/cli/src/upgrade-check.ts)
 Create `dirname(path)` (`mkdirSync(dirname(path), { recursive: true })`) before writing `join(framework, LOCK_FILE)`.
 
-#### [MODIFY] [packages/adapter-*/scripts/payload.mjs](file:///home/monolith/projects/unified-plugin-framework/packages/adapter-claude/scripts/payload.mjs), [release-assets.mjs](file:///home/monolith/projects/unified-plugin-framework/packages/cli/scripts/release-assets.mjs), [release-distribution.mjs](file:///home/monolith/projects/unified-plugin-framework/packages/cli/scripts/release-distribution.mjs), [scripts/install-release.mjs](file:///home/monolith/projects/unified-plugin-framework/scripts/install-release.mjs)
+#### [MODIFY] [packages/adapter-*/scripts/payload.mjs](../../packages/adapter-claude/scripts/payload.mjs), [release-assets.mjs](../../packages/cli/scripts/release-assets.mjs), [release-distribution.mjs](../../packages/cli/scripts/release-distribution.mjs), [scripts/install-release.mjs](../../scripts/install-release.mjs)
 - Point all payload and release asset builders at `repositoryShippedSources(repository)`.
 - In `release-distribution.mjs`, set `framework = repository` and copy an explicit allowlist (`plugin.json`, `skills`, `io.github.monolith-inc.upf`, `packages/cli/scripts/setup-write.py`, plus `plugins/project-knowledge` and `runtimes/project-knowledge` in Phase 1 only).
 - In `scripts/install-release.mjs`, update `SOURCE_MARKERS` to `['plugin.json', 'io.github.monolith-inc.upf/onboarded.lock.json', 'packages/cli/package.json']`.

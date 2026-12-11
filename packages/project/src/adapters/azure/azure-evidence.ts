@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { validAzureItem } from "./azure-scope.js";
 import { collect, fail, flatMap, isArtifact, object, ok, page, parseJson, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND,
-  DELIVERY_CHECKPOINT_KIND, type Artifact, type JsonObject, type Result, type Task } from "./model.js";
-import type { TrackerSettings } from "./settings.js";
+  DELIVERY_CHECKPOINT_KIND, type Artifact, type JsonObject, type Result, type Task } from "../../model.js";
+import type { TrackerSettings } from "../../settings.js";
 
 export const azureFailure = (code:string,message:string) => fail(code,message,
   "Keep the original Azure item. Recheck its scope, permissions and evidence before retrying.");

@@ -4,7 +4,7 @@ The paths a user can take through Unified Plugin Framework: the workflows in the
 
 ## Project setup and tracker adapters
 
-Shipped in [AGE-100](https://linear.app/agentical-monolithics/issue/AGE-100/project-bootstrap-and-tracker-adapters).
+Shipped in AGE-100.
 
 When a skill needs a project operation, it uses the configured adapter. If setup is missing, bootstrap asks for the tracker, its project settings, the project's language and necessary document/knowledge locations, then resumes the original request. Later calls use the adapter directly. Skills do not repeat setup checks or choose a tracker.
 
@@ -45,7 +45,7 @@ flowchart TD
 | Workflow | Plugin behind it | Status |
 | --- | --- | --- |
 | Continuity | Agent Continuity | Implemented: [continuity workflow](workflows/continuity.md) |
-| Discovery | Superpowers and BMad Method | Shipped: [AGE-93](https://linear.app/agentical-monolithics/issue/AGE-93/discovery-workflow-adapter-superpowers-and-bmad-method) |
+| Discovery | Superpowers and BMad Method | Shipped: AGE-93 |
 | Project tracking | Agile Backlog Toolkit | Implemented: [project tracking workflow](workflows/project-tracking.md) |
 | Implementation | Superpowers | Implemented: [implementation workflow](workflows/implementation.md) |
 | Code review | Monolithic Code Review Toolkit | Shipped: [code review workflow](workflows/code-review.md) |
@@ -80,7 +80,7 @@ flowchart TD
 
 - **Ask the user once:** for what only the user can do, such as installing a plugin, or installing the pinned version when the installed one differs from the lock.
 - **Run a setup skill:** for what the framework can fix itself, such as creating the project knowledge store or pointing a plugin's own store at it.
-- **Repair agent (`repair-workflow`):** for severe problems no listed recovery fixes, or when an automatic recovery fails. It runs read-only diagnostics, explains the problem in one short message, proposes a concrete fix with confirmation (or gives exact manual next steps if unfixable), and resumes the original work ([AGE-94](https://linear.app/agentical-monolithics/issue/AGE-94/repair-agent-for-severe-workflow-failures)).
+- **Repair agent (`repair-workflow`):** for severe problems no listed recovery fixes, or when an automatic recovery fails. It runs read-only diagnostics, explains the problem in one short message, proposes a concrete fix with confirmation (or gives exact manual next steps if unfixable), and resumes the original work (AGE-94).
 
 From a checkout, `agent-plugin adapter-check <workflow>` runs the same checks and prints each recovery.
 

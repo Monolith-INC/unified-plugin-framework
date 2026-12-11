@@ -1,6 +1,6 @@
 # AGE-257 verification — Architecture fitness on protected main
 
-[FR-006](adr.md#fr-006) · [AC-FR-006-1](spec.md#ac-fr-006-1) · [AGE-259](https://linear.app/agentical-monolithics/issue/AGE-259)
+[FR-006](adr.md#fr-006) · [AC-FR-006-1](spec.md#ac-fr-006-1) · AGE-259
 
 ## Required check
 

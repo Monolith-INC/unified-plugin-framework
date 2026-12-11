@@ -1,7 +1,7 @@
 import { realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { sha256 } from "@agent-plugins/compiler";
-import { azureScopeKey, fail, flatMap, route, isArtifact, nodeProjectIO, object, ok, parseJson, parseSettings, text, isTicketKey, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, type ReadyGuard, type Artifact,
+import { trackerCapabilities, fail, flatMap, route, isArtifact, nodeProjectIO, object, ok, parseJson, parseSettings, text, isTicketKey, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, type ReadyGuard, type Artifact,
   type ProjectIO, type Request, type Result, type Settings } from "@agent-plugins/project";
 import { command } from "./tooling-process.js";
 import { safePath } from "./tooling-files.js";
@@ -38,10 +38,10 @@ const contained = (project:string,path:string):boolean => {
 const select = (artifacts: readonly unknown[], kind: Need, expected: string): readonly Artifact[] =>
   artifacts.filter((candidate): candidate is Artifact => isArtifact(candidate) && candidate.kind===kind
     && candidate.revision===expected && hash(candidate.content)===expected);
-export const supportsNativeTracker=(adapter:Settings["tracker"]["adapter"]):boolean=>adapter==="local"||adapter==="azure_devops";
+export const supportsNativeTracker=(adapter:Settings["tracker"]["adapter"]):boolean=>trackerCapabilities(adapter).nativeStart!==undefined;
 const nativeSettings=async(io:ProjectIO):Promise<Result<Settings>>=>flatMap(flatMap(await io.readSettings(),parseSettings),settings=>
   supportsNativeTracker(settings.tracker.adapter) ? ok(settings) : rejected("This tracker does not support durable Ready and Start checkpoints."));
-const scopeOf=(settings:Settings):string|undefined=>settings.tracker.adapter==="azure_devops"?azureScopeKey(settings.tracker):undefined;
+const scopeOf=(settings:Settings):string|undefined=>trackerCapabilities(settings.tracker.adapter).checkpointScope?.(settings.tracker);
 const persist=(io:ProjectIO,settings:Settings,request:Request)=>route(io,settings,request)();
 
 const proposal = async (io: ProjectIO, project:string, settings:Settings, raw:unknown, recovering=false): Promise<Result<{ readonly snapshot:Snapshot;readonly state:"backlog"|"ready"|"in_progress";readonly activeRevision?:string }>> => {
@@ -79,8 +79,9 @@ const proposal = async (io: ProjectIO, project:string, settings:Settings, raw:un
     return rejected("List each stable requirement ID followed by a colon, and map all those IDs to the verified Tasks.");
   const active=available.filter((entry):entry is Artifact=>isArtifact(entry)&&entry.kind===READY_CHECKPOINT_KIND).at(-1);
   const scope=scopeOf(settings);
-  const canonicalKey=scope===undefined?key:id;
-  if (scope!==undefined&&key!==undefined&&key!==id) return rejected("Use the exact Azure work-item ID as its canonical branch key.");
+  const keyCheck=trackerCapabilities(settings.tracker.adapter).canonicalStartKey?.(id,key)??ok(key);
+  if (!keyCheck.ok) return keyCheck;
+  const canonicalKey=keyCheck.value;
   const readyCycle=item.state==="in_progress"&&recovering&&scope!==undefined&&typeof raw.readyCycle==="number"
     ? raw.readyCycle : item.readyCycle;
   return ok({snapshot:{destination:scope===undefined?project:JSON.stringify([project,scope]),id,...(canonicalKey===undefined?{}:{key:canonicalKey}),title:item.title,descriptionDigest:hash(item.description),

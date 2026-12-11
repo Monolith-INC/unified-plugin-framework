@@ -19,6 +19,20 @@ The rules below formalize the approved architecture constraints. The M1 architec
 | INV-011 | Generated docs match authoritative facts | FIT-007: in-memory deterministic regeneration versus committed bytes |
 | INV-012 | Advertised capability claims have evidence | FIT-010: schema/coverage checks plus release qualification |
 
+## Adapter and evidence review
+
+- Shared commands, skills, and documentation describe capabilities and typed
+  results. The selected adapter owns provider identity, authentication,
+  settings, transport and proof rules. A provider-specific session or
+  configuration key in shared orchestration is a review finding, even when
+  the connector itself lives behind a port.
+- Commit synthetic inputs and reproducible assertions, not consuming-project
+  names, connector configurations, live IDs, private tracker links, logs, or
+  machine-specific paths. Keep private trial evidence outside the repository.
+  Check the PR body and historical references as well as changed source files.
+- A sanitized branch tip does not erase older commits or published artifacts.
+  Verify and handle historical exposure separately. The workspace fitness check catches named provider bindings in shared tracker commands. Broader coupling and evidence privacy still require review.
+
 ## Running the architecture fitness check
 
 Run `pnpm install --frozen-lockfile` and `pnpm architecture:verify` from the source checkout. The command builds the workspace and runs the static checks and existing type, contract, and law tests. After building, run `node scripts/architecture/check.mjs --json` for machine-readable diagnostics. The GitHub **Architecture fitness** check runs the same command for pull requests, main, and the release workflow. It is required on protected main. See the [hosted verification evidence](../work-items/2026-12-05-architecture-fitness/protection-evidence.md).

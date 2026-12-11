@@ -246,7 +246,7 @@ test("release documentation describes release-asset installs and exercises the s
   }
 
   for (const issue of ["AGE-13", "AGE-14", "AGE-15", "AGE-16", "AGE-17", "AGE-18", "AGE-19", "AGE-20", "AGE-21", "AGE-22", "AGE-23"]) {
-    assert.match(documentation, new RegExp(`linear\\.app/agentical-monolithics/issue/${issue}`, "u"));
+    assert.match(documentation, new RegExp(`\\b${issue}\\b`, "u"));
   }
-  assert.match(documentation, /milestone-2087dd3f-72b8-433c-a2dc-144591aa64be/u);
+  assert.doesNotMatch(documentation, /https?:\/\/linear\.app\/[^/\s]+\/(?:issue|milestone)\//u);
 });

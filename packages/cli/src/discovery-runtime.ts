@@ -1,9 +1,10 @@
+import { publicationTrackerScope } from "./question-session.js";
 import { sha256 } from '@agent-plugins/compiler';
 import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { isAbsolute, resolve, relative, sep } from 'node:path';
 import { dispatchCodexClientMessage, dispatchCodexDiscovery, serveCodexDiscovery } from '@agent-plugins/adapter-codex';
-import { azureScopeKey, flatMap, isArtifact, parseSettings, matchesDiscoveryReference, nodeProjectIO, object, operate, parseJson, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, text } from '@agent-plugins/project';
+import { trackerCapabilities, flatMap, isArtifact, parseSettings, matchesDiscoveryReference, nodeProjectIO, object, operate, parseJson, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, text } from '@agent-plugins/project';
 import type { DiscoveryDelivery, DiscoveryMessage, DiscoveryRuntime, QuestionCapabilities, QuestionRecoveryLookup } from '@agent-plugins/workflows';
 import { checkpointDiscovery, checkpointPublishedStage, choosePublishedStory, discoveryChat, saveRecoveredPublication, verifiedPublicationRef, workflowFromContinuity } from './discovery-continuity.js';
 import { verifyClosedDelivery } from './delivery-closeout.js';
@@ -66,9 +67,9 @@ const resumePublished = async (root: string, original: DiscoveryDelivery, marker
   const runtime = nodeProjectIO(root);
   const raw = await runtime.readSettings();
   const settings = flatMap(raw,parseSettings);
-  if (!settings.ok || (marker.azureScope === undefined
-    ? settings.value.tracker.adapter !== 'local'
-    : settings.value.tracker.adapter !== 'azure_devops' || azureScopeKey(settings.value.tracker) !== marker.azureScope))
+  if (!settings.ok || (publicationTrackerScope(marker) === undefined
+    ? trackerCapabilities(settings.value.tracker.adapter).directPublication !== true
+    : trackerCapabilities(settings.value.tracker.adapter).checkpointScope?.(settings.value.tracker) !== publicationTrackerScope(marker)))
     return recovery('Restore the original publication tracker before reading or continuing these saved IDs.');
   const io = {...runtime,readSettings:async()=>raw};
   if (ids.length === 0) {
@@ -149,9 +150,9 @@ const resumeValidatedDraft = async (root: string, original: DiscoveryDelivery, m
   const within = child !== '' && child !== '..' && !child.startsWith(`..${sep}`) && !isAbsolute(child);
   const file = within && await safePath(root, path) ? await readFile(path, 'utf8').catch(() => null) : null;
   const decoded = file === null ? null : parseJson(file);
-  if (marker.pending === true && marker.azureScope !== undefined) return { ...original, message: { kind: 'ready', state: original.state,
+  if (marker.pending === true && publicationTrackerScope(marker) !== undefined) return { ...original, message: { kind: 'ready', state: original.state,
     workflow: { step: 'publication-pending', next: 'publication-receipt', proposal: child, approvalDigest: marker.digest,
-      instruction: 'Find and verify the Azure IDs from the existing publication attempt. Submit a receipt for the same draft refs. Never replay an uncertain create.' } } };
+      instruction: 'Find and verify the tracker IDs from the existing publication attempt. Submit a receipt for the same draft refs. Never replay an uncertain create.' } } };
   if (marker.pending === true || missingScope) {
     const confirmed = await recoverDraftPublication(root, decoded?.ok ? decoded.value : null, marker.digest, marker.proof);
     const reconciled = confirmed?.ok ? saveRecoveredPublication(root, marker, confirmed.value) : undefined;

@@ -1,7 +1,6 @@
 # AGE-209 live provider trial
 
 - Candidate commit: `5ee21a9a41c2e160bdc325f268ed68eb04298af5`.
-- Disposable workspaces: `/home/bhave/Projects/age-209-live.iNU7at/`.
 - Both workspaces received the candidate Codex skill through the source installer. The installed skill matched the committed source byte for byte. Both used the same fictional Daybook brief.
 
 ## AC-FR-001-2 — BMAD fallback exercised
@@ -22,4 +21,4 @@ The BMAD result is evidence for AC-FR-001-2. A live Product Design run is no lon
 
 ## BMAD-only candidate replay
 
-After the experimental routing was removed, the revised Codex skill was source-installed into a new disposable project at `/home/bhave/Projects/age-209-bmad-only.v3CUaU/project`. The installed skill matched the revised source. The pinned resolver still returned BMAD's Design Directions Renderer in the creative-tool registry. The revised handoff recorded the three HTML files from the original live renderer run in the same order and imported Option 2 without a provider-selection command. Source, saved option, and import again matched SHA-256 `e5b08443df8770d51cff7297aaaf59003dd2652bb7e0d67d368fd36f757b9775`. The evidence folder contains the revised installation, resolver, record, select and hash outputs.
+After the experimental routing was removed, the revised Codex skill was source-installed into a new disposable test project. The installed skill matched the revised source. The pinned resolver still returned BMAD's Design Directions Renderer in the creative-tool registry. The revised handoff recorded the three HTML files from the original live renderer run in the same order and imported Option 2 without a provider-selection command. Source, saved option, and import again matched SHA-256 `e5b08443df8770d51cff7297aaaf59003dd2652bb7e0d67d368fd36f757b9775`. The evidence folder contains the revised installation, resolver, record, select and hash outputs.

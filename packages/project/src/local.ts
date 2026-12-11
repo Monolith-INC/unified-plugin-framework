@@ -1,3 +1,4 @@
+import { ancestry, deliveryDenied, fixtureLanding, fixtureRef, type DeliveryGit, type DeliveryInput, type DeliveryLanding } from "./delivery.js";
 import { fail, flatMap, isArtifact, isKind, isState, object, ok, page, publication, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, readyCheckpointKey, type ReadyGuard, type CheckpointTransition, type Artifact, type Request, type Result, type TrackerReply, type WorkItem } from "./model.js";
 
 type CreateReceipt = { readonly key: string; readonly digest: string };
@@ -141,4 +142,11 @@ export const applyLocal = (items: readonly LocalItem[], request: Request, freshI
     case "commit_checkpoint": return withItem(items,request.ref,(item)=>commitCheckpoint(items,item,request,descriptionRevision));
     case "publish_artifact": return withItem(items, request.ref, (item) => publish(items, item, request.artifact));
   }
+};
+
+export const verifyLocalDelivery = async(input:DeliveryInput,git:DeliveryGit):Promise<Result<DeliveryLanding>> => {
+  if (!fixtureRef(input.destination)||input.pullRequest!==undefined)
+    return deliveryDenied("Local closeout requires the approved local fixture delivery ref.");
+  if (!await ancestry(git,input)) return deliveryDenied("The delivered revision does not contain the reviewed source and approved base.");
+  return fixtureLanding(git,input);
 };

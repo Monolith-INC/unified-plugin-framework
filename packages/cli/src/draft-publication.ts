@@ -2,9 +2,9 @@ import { isDeepStrictEqual } from "node:util";
 import { realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { sha256 } from "@agent-plugins/compiler";
-import { azureScopeKey, validAzureItem, collect, fail, flatMap, isArtifact, keyedCreationDigest, matchesLocalCreation, nodeProjectIO, object, ok, parseJson, parseSettings, readLocalCreates, text,
-  type Artifact, type Kind, type ProjectIO, type Request, type Result, type TrackerSettings, type WorkItem } from "@agent-plugins/project";
-import { readSavedDiscovery, type PublicationProof } from "./question-session.js";
+import { trackerCapabilities, route, collect, fail, flatMap, isArtifact, keyedCreationDigest, matchesLocalCreation, nodeProjectIO, object, ok, parseJson, parseSettings, readLocalCreates, text,
+  type Artifact, type Kind, type ProjectIO, type PublicationDestination, type Request, type Result, type Settings, type WorkItem } from "@agent-plugins/project";
+import { readSavedDiscovery, type PublicationProof, publicationTrackerScope } from "./question-session.js";
 import { discoveryState, draftTreeRequest } from "./question-command.js";
 import { command, selectEnvironment } from "./tooling-process.js";
 import { readConfinedText, safePath } from "./tooling-files.js";
@@ -21,14 +21,12 @@ type PlannedItem = {
   readonly artifact: Artifact;
   readonly files: Source;
 };
-type Destination = { readonly adapter: "local"; readonly project: string } | {
-  readonly adapter: "azure_devops"; readonly project: string; readonly organization: string; readonly scope: string;
-};
 type Plan = {
-  readonly destination: Destination;
+  readonly destination: PublicationDestination;
   readonly approval: { readonly session: string; readonly instance: string };
   readonly revision: string;
   readonly items: readonly PlannedItem[];
+  readonly instruction?:string;
 };
 type Bound = { readonly ref: string; readonly id: string; readonly kind: Kind; readonly parent: string };
 const invalid = (message: string): Result<never> => fail("invalid-request", message,
@@ -79,10 +77,8 @@ const prepare = async (io: ProjectIO, project: string, raw: unknown): Promise<Re
   const settings = flatMap(rawSettings, parseSettings);
   if (!settings.ok) return settings;
   const tracker = settings.value.tracker;
-  const destination: Destination | undefined = tracker.adapter === "local" ? { adapter: "local", project }
-    : tracker.adapter === "azure_devops" && text(tracker.values.organization) && text(tracker.values.project)
-      ? { adapter: "azure_devops", organization: tracker.values.organization, project: tracker.values.project, scope: azureScopeKey(tracker) }
-      : undefined;
+  const capability=trackerCapabilities(tracker.adapter);
+  const destination = capability.destination?.(tracker,project);
   if (destination === undefined) return fail("unsupported-operation", "This tracker has no configured draft publication route.",
     "Retain the checked drafts and use the configured tracker; do not create a Local copy.");
   const artifacts = resolve(project, settings.value.artifactsPath);
@@ -92,10 +88,10 @@ const prepare = async (io: ProjectIO, project: string, raw: unknown): Promise<Re
   if (Object.keys(files).length !== nodes.length) return invalid("Each checked draft needs exactly one draft/spec file pair.");
   const items = collect(await Promise.all(nodes.map((node) => readNode(project, artifacts, revision, node, files[node.ref]))));
   return flatMap(items, (items) => new Set(items.flatMap(({files}) => [resolve(project,files.draft),resolve(project,files.spec)])).size === items.length * 2
-    ? ok({ destination, approval, revision, items })
+    ? ok({ destination, approval, revision, items, ...(capability.publicationInstruction===undefined?{}:{instruction:capability.publicationInstruction}) })
     : invalid("A draft or spec file was reused across multiple proposal items."));
 };
-const planDigest = (plan: Plan): string => digest(JSON.stringify(plan));
+const planDigest = ({instruction:_instruction,...plan}: Plan): string => digest(JSON.stringify(plan));
 // The verified destination is local. Keep these reads and writes bound to it even if settings change mid-call.
 const operateExact = (io: ProjectIO, request: Request): Promise<Result<unknown>> => io.local(request)();
 
@@ -112,15 +108,6 @@ const verifyNative = async (project: string, plan: Plan): Promise<Result<true>> 
   return checked;
 };
 const rawDescription = (actual:string,expected:string):boolean=>actual===expected;
-/** Azure stores Markdown with some characters escaped. Allow only a corresponding
- * literal, not decoded markup or an entity that would change the approved draft. */
-const azureDescription = (actual:string,expected:string):boolean => [...expected].reduce((offset,char)=>{
-  if (offset < 0) return offset;
-  if (actual.startsWith(char,offset)) return offset+char.length;
-  const point=char.codePointAt(0);
-  const escaped=char==="<"?"&lt;":char===">"?"&gt;":point!==undefined&&point>127?`&#${point};`:undefined;
-  return escaped!==undefined&&actual.startsWith(escaped,offset)?offset+escaped.length:-1;
-},0)===actual.length;
 const identity = (item: unknown, plan: PlannedItem, parent: string, description=rawDescription): item is WorkItem => object(item) && text(item.id)
   && item.kind === plan.kind && item.parent === parent && item.title === plan.title && typeof item.description==="string"
   && description(item.description,plan.body);
@@ -167,7 +154,7 @@ const applyPlan = (io: ProjectIO, project: string, raw: unknown, plan: Plan, acc
 
 /** Dry run by default; effects use the existing scoped project adapter and durable create keys. */
 export const draftPublication = async (project: string, raw: unknown, accepted?: string,
-    beforeApply?: (digest: string, proof: PublicationProof, azureScope?: string) => Promise<boolean>, liveInput?: () => Promise<boolean>): Promise<Result<unknown>> => {
+    beforeApply?: (digest: string, proof: PublicationProof, trackerScope?: string) => Promise<boolean>, liveInput?: () => Promise<boolean>): Promise<Result<unknown>> => {
   const root = await realpath(project).catch(() => undefined);
   if (root === undefined) return invalid("The publication project is unavailable.");
   const io = nodeProjectIO(root);
@@ -185,12 +172,12 @@ export const draftPublication = async (project: string, raw: unknown, accepted?:
   if (!verified.ok || planDigest(verified.value) !== approvalDigest) return conflict("The proposal changed during native verification.");
   if (accepted === undefined) return ok({kind:"publication-preview",approvalDigest,destination:plan.destination,revision:plan.revision,
     items:plan.items.map(({body,artifact,...node})=>({...node,draftRevision:digest(body),specRevision:artifact.revision}))});
-  if (beforeApply === undefined || liveInput === undefined || !await beforeApply(accepted, publicationProof(plan), plan.destination.adapter === "azure_devops" ? plan.destination.scope : undefined))
+  if (beforeApply === undefined || liveInput === undefined || !await beforeApply(accepted, publicationProof(plan), plan.destination.scope))
     return conflict("The exact publication recovery reference could not be saved. No tracker writes were made.");
-  if (plan.destination.adapter === "azure_devops") return ok({
+  if (plan.destination.scope !== undefined) return ok({
     kind: "publication-native-handoff", approvalDigest, destination: plan.destination, items: plan.items.map(({body,artifact,...node}) =>
       ({...node, draftRevision: digest(body), specRevision: artifact.revision, attachmentName: "draft-spec.md", publicationRef: creationKey(plan,node)})),
-    instruction: "Use the project’s existing Azure Boards connector and the approved draft files. Create only these items, parents first. Use the real parent ID for children. Write the exact draft as the Markdown description and attach the exact specification as draft-spec.md. Record each returned Azure ID immediately. Attach upf-publication.json with exactly the publicationRef from this item and its returned id (both strings). If an outcome is uncertain, locate the existing item before proceeding; never replay a create. Verify the resulting IDs with project publication-receipt.",
+    instruction: verified.value.instruction,
   });
   return flatMap(await applyPlan(io,root,raw,plan,accepted,liveInput),(items)=>ok({kind:"publication-read-back",approvalDigest,items}));
 };
@@ -200,22 +187,15 @@ const publicationProof = (plan: Plan): PublicationProof => plan.items.map((node)
   body: digest(node.body), spec: { title: node.artifact.title, revision: node.artifact.revision },
 }));
 
-const checkNativeItem = async (io: ProjectIO, tracker: TrackerSettings, node: PlannedItem, id: string, parent: string, publicationRef:string, recorded:boolean): Promise<Result<Bound>> => {
-  const found = await io.remote(tracker, {operation:"get_work_item",ref:id})();
+const checkNativeItem = async (io:ProjectIO,settings:Settings,node:PlannedItem,id:string,parent:string,publicationRef:string,recorded:boolean):Promise<Result<Bound>>=>{
+  const verify=trackerCapabilities(settings.tracker.adapter).publicationReceipt;
+  if (verify===undefined) return conflict("The configured adapter cannot verify a publication receipt.");
+  const found=await route(io,settings,{operation:"get_work_item",ref:id})();
   if (!found.ok) return found;
-  if (!identity(found.value,node,parent,azureDescription) || found.value.id !== id || (!recorded && found.value.state !== "backlog"))
-    return conflict("Azure did not return the exact approved unpublished-to-Backlog item and verified parent.");
-  const checked = await io.remote(tracker,{operation:"list_artifacts",ref:id})();
-  const linked = (candidate:unknown):boolean => {
-    if (!isArtifact(candidate) || candidate.kind!=="upf-publication") return false;
-    const value=parseJson(candidate.content);
-    return value.ok&&object(value.value)&&value.value.publicationRef===publicationRef&&value.value.id===id;
-  };
-  return flatMap(checked, (value) => object(value) && value.hasMore === false && Array.isArray(value.items)
-    && value.items.filter(linked).length===1
-    && value.items.filter((artifact: unknown) => isArtifact(artifact) && artifact.kind === "draft-spec"
-      && artifact.revision === node.artifact.revision && artifact.content === node.artifact.content).length === 1
-    ? ok({ref:node.ref,id,kind:node.kind,parent}) : conflict("Azure did not return the exact draft spec and approval-linked publication receipt."));
+  const checked=await route(io,settings,{operation:"list_artifacts",ref:id})();
+  if (!checked.ok) return checked;
+  return flatMap(verify(found.value,checked.value,{id,kind:node.kind,title:node.title,body:node.body,artifact:node.artifact,parent,publicationRef,recorded}),
+    ()=>ok({ref:node.ref,id,kind:node.kind,parent}));
 };
 
 /** Verify IDs returned by the existing project connector; this command never creates a work item. */
@@ -226,33 +206,35 @@ export const verifyNativePublication = async (root: string, raw: unknown, receip
   const plan = prepared.value;
   const approvalDigest = planDigest(plan);
   const saved = readSavedDiscovery(root, plan.approval.session, discoveryState)?.record.publication;
-  if (plan.destination.adapter !== "azure_devops" || saved === undefined || saved.azureScope !== plan.destination.scope || saved.digest !== approvalDigest
+  if (plan.destination.scope === undefined || saved === undefined || publicationTrackerScope(saved) !== plan.destination.scope || saved.digest !== approvalDigest
     || !object(receipt) || !object(receipt.items) || receipt.approvalDigest !== approvalDigest)
-    return conflict("The native receipt does not match the recorded Azure publication approval.");
+    return conflict("The native receipt does not match the recorded publication approval.");
   const ids = receipt.items;
   const recorded = saved.published !== undefined;
   if (recorded ? !isDeepStrictEqual(saved.published,ids) : saved.pending !== true)
-    return conflict("This proposal is already bound to different Azure IDs or lacks an active approval.");
+    return conflict("This proposal is already bound to different tracker IDs or lacks an active approval.");
+  const settings=flatMap(await io.readSettings(),parseSettings);
+  if (!settings.ok) return settings;
+  const capability=trackerCapabilities(settings.value.tracker.adapter);
+  const validId=capability.publicationId;
+  if (capability.destination?.(settings.value.tracker,root)?.scope!==plan.destination.scope || validId===undefined)
+    return conflict("The configured publication destination changed after approval.");
   if (Object.keys(ids).length !== plan.items.length || new Set(Object.values(ids)).size !== plan.items.length
-    || plan.items.some(({ref}) => !validAzureItem(ids[ref])))
-    return invalid("Supply exactly one distinct canonical Azure ID for each approved draft reference.");
-  const settings = flatMap(await io.readSettings(),parseSettings);
-  if (!settings.ok || settings.value.tracker.adapter !== "azure_devops" || azureScopeKey(settings.value.tracker) !== plan.destination.scope)
-    return conflict("The configured Azure destination changed after approval.");
-  const tracker = settings.value.tracker;
+    || plan.items.some(({ref})=>!validId(ids[ref])))
+    return invalid("Supply exactly one distinct canonical tracker ID for each approved draft reference.");
   const verified = await plan.items.reduce<Promise<Result<readonly Bound[]>>>((prior,node) => prior.then(async (result) => {
     if (!result.ok) return result;
     const id = ids[node.ref];
     const parent = node.parent === null ? "" : result.value.find((item) => item.ref === node.parent)?.id;
-    if (!validAzureItem(id) || parent === undefined) return invalid("A verified Azure ID or parent is missing.");
-    const next = await checkNativeItem(io,tracker,node,id,parent,creationKey(plan,node),recorded);
+    if (!validId(id) || parent === undefined) return invalid("A verified tracker ID or parent is missing.");
+    const next = await checkNativeItem(io,settings.value,node,id,parent,creationKey(plan,node),recorded);
     return next.ok ? ok([...result.value,next.value]) : next;
   }),Promise.resolve(ok([])));
   if (!verified.ok) return verified;
   const confirmed = await prepare(io,root,raw);
   return confirmed.ok && planDigest(confirmed.value) === approvalDigest
     ? ok({kind:"publication-read-back",approvalDigest,items:verified.value})
-    : conflict("The approved proposal or Azure destination changed while reading back the receipt.");
+    : conflict("The approved proposal or tracker destination changed while reading back the receipt.");
 };
 
 /** Reconcile an interrupted approved publication from the frozen metadata and existing tracker records. */
@@ -260,7 +242,7 @@ export const recoverDraftPublication = async (root: string, raw: unknown, expect
     captured?: PublicationProof): Promise<Result<readonly Bound[]>> => {
   const io = nodeProjectIO(root);
   const settings = flatMap(await io.readSettings(), parseSettings);
-  if (!settings.ok || settings.value.tracker.adapter !== "local") return conflict("Recover publication on the originally approved local tracker.");
+  if (!settings.ok || trackerCapabilities(settings.value.tracker.adapter).directPublication !== true) return conflict("Recover publication on the originally approved local tracker.");
   const proof = captured ?? await prepare(io, root, raw).then((prepared) =>
     prepared.ok && planDigest(prepared.value) === expected ? publicationProof(prepared.value) : undefined);
   if (proof === undefined) return conflict("The original publication proposal changed.");

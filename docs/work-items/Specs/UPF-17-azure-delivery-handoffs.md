@@ -2,7 +2,7 @@
 
 Tracker ID: `02383f5f-a5b5-458f-8f39-a0ef8225c8aa`.
 
-In the public v0.14.4 Aplicatudo fixture, the draft validated but publication
+In the v0.14.4 test fixture, the draft validated but publication
 preview rejected Azure before contacting it. An independent closeout preview
 also rejected Azure. The shipped Codex Workflows installer only bound reads;
 the project's Microsoft MCP already supplies Azure create, attachment and
@@ -21,7 +21,7 @@ state operations. A green installer did not validate these workflow paths.
   estimate or explicit uncertainty. A long operation emits periodic status;
   failures, timeouts, retry and user-action states remain distinguishable.
   Machine-readable output must not change.
-- **R5:** Run the normal installed path in the existing Aplicatudo fixture on
+- **R5:** Run the normal installed path in the existing test fixture on
   a clearly labeled synthetic proposal, including an interrupted handoff.
   Record failures and verify the same Story through closeout before release.
   Do not claim parity from installs, readiness previews, mocks or a direct
