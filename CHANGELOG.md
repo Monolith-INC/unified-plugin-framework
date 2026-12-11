@@ -13,10 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Installer readiness
 
+- Report the active setup step, elapsed time and periodic status updates. Repeated host steps show a rough estimate based on a completed run; other steps report that an estimate is unavailable. Retry, sign-in and user-action messages stay separate from the JSON result.
+
 - Install Claude Code’s project skills and workflow wiring without replacing a direct, safe `.claude/skills` alias. Preserve unrelated hooks and host permissions on reinstall.
 - Default new projects to one `AI_Codex/` ledger. Keep existing valid paths and make headless knowledge discovery a separate opt-in.
 - Use the installed knowledge launcher and surface verified remaining bootstrap tasks at startup and before project requests while verified setup remains pending. Live first-request completion on Claude Code is not yet qualified. Installer results distinguish installed files, saved configuration, and live verification.
-- Offer Azure Boards as a tracker. Setup and previews use scoped reads. The same Ready and native Start checkpoints can advance an existing Azure Story after separate approvals, without creating a local copy. Azure draft publication, arbitrary tracker writes, and closeout remain unsupported.
+- Offer Azure Boards as a tracker. Setup and previews use scoped reads. The same Ready and native Start checkpoints can advance an existing Azure Story after separate approvals, without creating a local copy. Without an explicit Ready state mapping, UPF records approval on the current Backlog state instead of writing an Azure state the project may not have. Approved Azure draft publication can hand off to the project's existing connector and verify the returned IDs and exact specs. Closeout checks the applied review and actual Git delivery before closing the same Azure Story. Arbitrary tracker writes remain unsupported.
 
 ### Workflow fixes
 

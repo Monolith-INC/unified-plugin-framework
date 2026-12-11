@@ -42,6 +42,7 @@ export interface WorkItem {
   readonly state: State;
   readonly parent: string;
   readonly url: string;
+  readonly readyCycle?: number;
 }
 
 /** Read-only Discovery intake; a provider's source kind need not be a delivery kind. */
@@ -90,6 +91,7 @@ export type ReadyGuard = {
 };
 export const READY_CHECKPOINT_KIND = "upf-ready-checkpoint";
 export const START_CHECKPOINT_KIND = "upf-start-checkpoint";
+export const DELIVERY_CHECKPOINT_KIND = "upf-delivery-checkpoint";
 export const isTicketKey = (value:unknown):value is string => typeof value==="string" && /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/u.test(value);
 export const readyCheckpointKey = (artifact:Artifact|undefined):string|undefined => {
   if (artifact?.kind!==READY_CHECKPOINT_KIND) return undefined;
@@ -156,7 +158,7 @@ const requestValid = (value: JsonObject): boolean => {
     case "transition_work_item": return text(value.ref) && isState(value.state)
       && (value.expectedState === undefined || isState(value.expectedState))
       && (value.expectedReady === undefined || value.expectedState === "ready" && value.state === "in_progress" && readyGuard(value.expectedReady));
-    case "publish_artifact": return text(value.ref) && isArtifact(value.artifact) && ![READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND].includes(value.artifact.kind);
+    case "publish_artifact": return text(value.ref) && isArtifact(value.artifact) && ![READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, DELIVERY_CHECKPOINT_KIND].includes(value.artifact.kind);
     default: return false;
   }
 };

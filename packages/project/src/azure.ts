@@ -1,7 +1,7 @@
-import { azureArtifacts, azureChildIds, azureFailure, azureMarker, azureParent, azureScopeKey, digestAzureText,
+import { azureArtifacts, azureChildIds, azureFailure, azureMarker, azureParent, azureReadyInCurrentState, azureScopeKey, digestAzureText,
   type AzureEffects } from "./azure-evidence.js";
 import { canonicalAzureDiscoveryRef, validAzureItem, validAzureOrganization, validAzureProject } from "./azure-scope.js";
-import { collect, fail, flatMap, isKind, isState, object, ok, page, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, text,
+import { collect, fail, flatMap, isKind, isState, object, ok, page, DELIVERY_CHECKPOINT_KIND, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, text,
   type Artifact, type CheckpointTransition, type DiscoverySubject, type JsonObject, type Request, type Result, type State, type Task, type TrackerReply, type WorkItem } from "./model.js";
 import type { TrackerSettings } from "./settings.js";
 
@@ -57,6 +57,14 @@ const readScoped = async(settings:TrackerSettings,ref:string,port:ReadPort)=>{
 const readItem = async(settings:TrackerSettings,ref:string,port:ReadPort):Promise<Result<AzureItem>> =>
   flatMap(await readScoped(settings,ref,port),({raw,fields})=>
     flatMap(mappedItem(settings,ref,raw,fields),item=>ok({raw,item})));
+const logicalReady = (settings:TrackerSettings):boolean=>settings.values["state.ready"]===undefined;
+const readLogicalItem = async(settings:TrackerSettings,ref:string,port:ReadPort|AzureEffects):Promise<Result<AzureItem>> => {
+  const result=await readItem(settings,ref,typeof port==="function"?port:port.read);
+  if (!result.ok || typeof port==="function" || !logicalReady(settings)
+    || result.value.item.kind!=="user_story" || result.value.item.state!=="backlog") return result;
+  const {raw,item}=result.value;
+  return flatMap(await azureReadyInCurrentState(settings,ref,raw,port),({ready,cycle})=>ok({raw,item:{...item,state:ready?"ready":item.state,...(cycle===undefined?{}:{readyCycle:cycle})}}));
+};
 const discoverySubject = (settings:TrackerSettings,ref:string,fields:JsonObject):Result<DiscoverySubject>=>{
   const sourceKind=fields["System.WorkItemType"];
   const sourceState=fields["System.State"];
@@ -68,7 +76,7 @@ const discoverySubject = (settings:TrackerSettings,ref:string,fields:JsonObject)
   return isState(state) ? ok({id:ref,title,provider:"azure_devops",sourceKind,sourceState,state,
     description:typeof fields["System.Description"]==="string"?fields["System.Description"]:"",
     deliveryKind:isKind(kind)?kind:null,
-    deliveryLimit:"This tracker can verify Ready and Start for an existing Story; draft publication and delivery closeout are not supported."})
+    deliveryLimit:"Keep the same Azure ID through Ready, Start and delivery. Publishing and closeout require their own approval, supported project bindings and verified evidence."})
     : fail("unmapped-state","The Azure Boards state has no unique project mapping.","Check the state mapping and retry the same source item.");
 };
 export const readAzureDiscoverySubject = (settings:TrackerSettings,ref:string,port:ReadPort):Task<DiscoverySubject> =>
@@ -88,7 +96,7 @@ const same = (a:Artifact,b:Artifact)=>a.kind===b.kind&&a.title===b.title&&a.revi
 type Write=Extract<Request,{operation:"transition_work_item"}>|CheckpointTransition;
 type Guarded = {
   readonly from:State;readonly to:State;readonly marker:Artifact;readonly evidence:readonly Artifact[];
-  readonly revision?:string;readonly children:readonly string[];readonly title:string;readonly parent:string;readonly descriptionRevision:string;
+  readonly activeKind:string;readonly revision?:string;readonly children?:readonly string[];readonly title:string;readonly parent:string;readonly descriptionRevision:string;
 };
 const validBranch = (branch:unknown):branch is string=>typeof branch==="string"
   && /^(?:feature|user-story|bugfix|hotfix|refactor|chore|task|spike)\/[a-zA-Z0-9]+(?:-[a-zA-Z0-9]+)+$/u.test(branch);
@@ -98,17 +106,25 @@ const writePlan = (settings:TrackerSettings,request:Write):Guarded|undefined=>{
     && request.expectedScope===scope && request.activeKind===READY_CHECKPOINT_KIND && request.checkpoint.kind===READY_CHECKPOINT_KIND
     && request.evidence.length>0 && request.childIds!==undefined && request.childIds.length>0 && request.title!==undefined
     && request.parent!==undefined && request.descriptionRevision!==undefined)
-    return {from:request.from,to:"ready",marker:request.checkpoint,evidence:request.evidence,children:request.childIds,
+    return {from:request.from,to:"ready",activeKind:READY_CHECKPOINT_KIND,marker:request.checkpoint,evidence:request.evidence,children:request.childIds,
       title:request.title,parent:request.parent,descriptionRevision:request.descriptionRevision,
       ...(request.activeRevision===undefined?{}:{revision:request.activeRevision})};
   if (request.operation==="transition_work_item" && request.state==="in_progress" && request.expectedState==="ready"
     && request.expectedReady?.expectedScope===scope && validBranch(request.expectedReady.branch)) {
     const guard=request.expectedReady;
-    return {from:"ready",to:"in_progress",evidence:[...guard.artifacts,guard.receipt],revision:guard.receipt.revision,children:guard.taskIds,
+    return {from:"ready",to:"in_progress",activeKind:READY_CHECKPOINT_KIND,evidence:[...guard.artifacts,guard.receipt],revision:guard.receipt.revision,children:guard.taskIds,
       title:guard.title,parent:guard.parent,descriptionRevision:guard.descriptionRevision,
       marker:{kind:START_CHECKPOINT_KIND,title:"UPF implementation start evidence",revision:guard.receipt.revision,
         content:JSON.stringify({id:request.ref,branch:guard.branch,readyRevision:guard.receipt.revision})}};
   }
+  if (request.operation==="commit_checkpoint" && request.from==="in_progress" && request.to==="done"
+    && request.expectedScope===scope && request.activeKind==="requirements-review" && text(request.activeRevision)
+    && request.checkpoint.kind===DELIVERY_CHECKPOINT_KIND && request.evidence.length===2
+    && request.evidence.some(({kind,revision})=>kind==="requirements-review"&&revision===request.activeRevision)
+    && request.evidence.some(({kind})=>kind==="implementation-verification") && request.title!==undefined
+    && request.parent!==undefined && request.descriptionRevision!==undefined)
+    return {from:"in_progress",to:"done",activeKind:request.activeKind,revision:request.activeRevision,marker:request.checkpoint,
+      evidence:request.evidence,title:request.title,parent:request.parent,descriptionRevision:request.descriptionRevision};
   return undefined;
 };
 const patchState = async(settings:TrackerSettings,target:AzureItem,plan:Guarded,effects:AzureEffects):Promise<Result<WorkItem>>=>{
@@ -116,39 +132,43 @@ const patchState = async(settings:TrackerSettings,target:AzureItem,plan:Guarded,
   const rev=raw.rev;
   if (typeof rev!=="number"||!Number.isSafeInteger(rev)||rev<1)
     return failed("invalid-reply","Azure did not supply a work-item revision for the guarded update.");
+  const state=object(raw.fields)?raw.fields["System.State"]:undefined;
+  const nextState=plan.to==="ready"&&logicalReady(settings)&&state===azureState(settings,"backlog")?state:azureState(settings,plan.to);
   const patched=await effects.patch(item.id,[
     {op:"test",path:"/rev",value:rev},
-    {op:"add",path:"/fields/System.State",value:azureState(settings,plan.to)},
+    ...(state===nextState?[]:[{op:"add" as const,path:"/fields/System.State",value:nextState}]),
     {op:"add",path:"/fields/System.History",value:azureMarker(plan.marker)},
   ])();
   if (!patched.ok) return patched;
   return flatMap(rawItem(settings,item.id,patched.value),({raw:updated,fields})=>
-    flatMap(mappedItem(settings,item.id,updated,fields),next=>next.state===plan.to && updated.rev===rev+1
-      ? ok(next) : failed("invalid-reply","Azure did not confirm the exact next work-item revision and state.")));
+    flatMap(mappedItem(settings,item.id,updated,fields),next=>fields["System.State"]===nextState && updated.rev===rev+1
+      ? ok({...next,state:plan.to}) : failed("invalid-reply","Azure did not confirm the exact next work-item revision and state.")));
 };
+const matchesChildTasks = (parent:string,expected:readonly string[],actual:readonly WorkItem[]):boolean =>
+  actual.length===expected.length && new Set(actual.map(({id})=>id)).size===actual.length
+    && actual.every(({id,kind,parent:actualParent})=>kind==="task"&&actualParent===parent&&expected.includes(id));
 const guardedWrite = async(settings:TrackerSettings,target:AzureItem,plan:Guarded,effects:AzureEffects):Promise<Result<WorkItem>>=>{
   const item=target.item;
   const conflict=()=>failed("state-conflict","The exact Azure Story, active checkpoint or its prerequisites changed.");
   if (item.kind!=="user_story"||item.state!==plan.from||item.title!==plan.title||item.parent!==plan.parent
     || digestAzureText(item.description)!==plan.descriptionRevision) return conflict();
-  const [children,artifacts]=await Promise.all([readChildren(settings,target,effects),azureArtifacts(settings,target.item.id,target.raw,effects,true)]);
+  const [children,artifacts]=await Promise.all([plan.children===undefined ? ok(page<WorkItem>([])) : readChildren(settings,target,effects),
+    azureArtifacts(settings,target.item.id,target.raw,effects,true)]);
   if (!children.ok) return children;
   if (!artifacts.ok) return artifacts;
-  const active=artifacts.value.items.filter(({kind})=>kind===READY_CHECKPOINT_KIND).at(-1);
-  const tasks=children.value.items;
-  if (active?.revision!==plan.revision || tasks.length!==plan.children.length || new Set(tasks.map(({id})=>id)).size!==tasks.length
-    || tasks.some(({id,kind,parent})=>kind!=="task"||parent!==item.id||!plan.children.includes(id))
+  const active=artifacts.value.items.filter(({kind})=>kind===plan.activeKind).at(-1);
+  if (active?.revision!==plan.revision || (plan.children!==undefined && !matchesChildTasks(item.id,plan.children,children.value.items))
     || plan.evidence.some((expected)=>artifacts.value.items.filter((actual)=>same(actual,expected)).length!==1)) return conflict();
   if (plan.from===plan.to && active!==undefined && same(active,plan.marker)) return ok(item);
   if (artifacts.value.items.some((entry)=>entry.kind===plan.marker.kind&&entry.revision===plan.marker.revision)) return conflict();
   return patchState(settings,target,plan,effects);
 };
-const unsupported=(request:Request)=>fail("unsupported-operation",`Azure Boards ${request.operation} is not supported outside the approved Ready and Start workflow.`,
+const unsupported=(request:Request)=>fail("unsupported-operation",`Azure Boards ${request.operation} is not supported outside the approved Ready, Start and delivery closeout workflow.`,
   "Keep using the same Azure Boards item; do not create a Local copy.");
 
 export const azureWorkItem = (settings:TrackerSettings,request:Request,port:ReadPort|AzureEffects):Task<TrackerReply>=>async()=>{
   const read=typeof port==="function"?port:port.read;
-  if (request.operation==="get_work_item") return flatMap(await readItem(settings,request.ref,read),({item})=>ok(item));
+  if (request.operation==="get_work_item") return flatMap(await readLogicalItem(settings,request.ref,port),({item})=>ok(item));
   if (typeof port==="function") return unsupported(request);
   switch (request.operation) {
     case "list_children": {
@@ -164,7 +184,7 @@ export const azureWorkItem = (settings:TrackerSettings,request:Request,port:Read
     case "transition_work_item": {
       const plan=writePlan(settings,request);
       if (plan===undefined) return unsupported(request);
-      const result=await readItem(settings,request.ref,read);
+      const result=await readLogicalItem(settings,request.ref,port);
       return result.ok?guardedWrite(settings,result.value,plan,port):result;
     }
     default:return unsupported(request);

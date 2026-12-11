@@ -46,8 +46,11 @@ test('bootstrap without discovery consent reports the knowledge hand-off with ex
   const argv=[cli,'project','bootstrap','--input',input,'--project',project];
   const dry=spawnSync(process.execPath,argv,options);
   assert.equal(dry.status,0,dry.stderr);
+  assert.equal(dry.stderr, '');
   const apply=spawnSync(process.execPath,[...argv,'--apply'],options);
   assert.equal(apply.status,2,apply.stderr);
+  assert.match(apply.stderr, /\[project\] knowledge-content — action needed/);
+  assert.match(apply.stderr, /\[setup\] Finalize setup and write report — finished with follow-up/);
   const {value}=JSON.parse(apply.stdout);
   assert.equal(value.tooling.steps[0].failure.code,'knowledge-discovery-needed');
   assert.match(value.next,/Use the project-bootstrap skill to finish setup/);

@@ -103,7 +103,7 @@ test('Discovery preserves a scoped Azure Idea without relaxing typed operations'
   assert.equal(subject.value.sourceState,'New');
   assert.equal(subject.value.state,'backlog');
   assert.equal(subject.value.deliveryKind,null);
-  assert.match(subject.value.deliveryLimit,/draft publication and delivery closeout are not supported/);
+  assert.match(subject.value.deliveryLimit,/Publishing and closeout require their own approval/);
   assert.equal((await azureWorkItem(settings,{operation:'get_work_item',ref:'17'},read)()).error.code,'unmapped-kind');
   const typedAlias=await azureWorkItem(settings,{operation:'get_work_item',ref:'IDEA 17'},read)();
   assert.equal(typedAlias.error.code,'invalid-request');

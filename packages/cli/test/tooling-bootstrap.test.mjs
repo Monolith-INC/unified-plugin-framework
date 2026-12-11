@@ -21,7 +21,8 @@ const record = (seen, inspect, configure) => (host) => ({
 test("shared steps run once, selected host steps run per host, and setup is deferred", async () => {
   const seen = [];
   const progress = [];
-  const task = bootstrapHosts(record(seen), true, plan(["settings", "cli", "tracker", ...HOST_STEPS]), (host, step) => progress.push([host, step]));
+  const task = bootstrapHosts(record(seen), true, plan(["settings", "cli", "tracker", ...HOST_STEPS]),
+    { run: (host, step, stepTask) => { progress.push([host, step]); return stepTask(); }, retry: () => undefined });
   assert.deepEqual(seen, []);
   const { value } = await task();
   assert.deepEqual(value.project.steps.map(({ step }) => step), ["settings", "cli", "tracker"]);

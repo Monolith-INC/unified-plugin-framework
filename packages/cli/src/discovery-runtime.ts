@@ -3,10 +3,10 @@ import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { isAbsolute, resolve, relative, sep } from 'node:path';
 import { dispatchCodexClientMessage, dispatchCodexDiscovery, serveCodexDiscovery } from '@agent-plugins/adapter-codex';
-import { isArtifact, matchesDiscoveryReference, nodeProjectIO, object, operate, parseJson, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, text } from '@agent-plugins/project';
+import { azureScopeKey, flatMap, isArtifact, parseSettings, matchesDiscoveryReference, nodeProjectIO, object, operate, parseJson, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, text } from '@agent-plugins/project';
 import type { DiscoveryDelivery, DiscoveryMessage, DiscoveryRuntime, QuestionCapabilities, QuestionRecoveryLookup } from '@agent-plugins/workflows';
 import { checkpointDiscovery, checkpointPublishedStage, choosePublishedStory, discoveryChat, saveRecoveredPublication, verifiedPublicationRef, workflowFromContinuity } from './discovery-continuity.js';
-import { verifyClosedLocalDelivery } from './delivery-closeout.js';
+import { verifyClosedDelivery } from './delivery-closeout.js';
 import { draftPublication, recoverDraftPublication } from './draft-publication.js';
 import { safePath } from './tooling-files.js';
 import { command } from './tooling-process.js';
@@ -63,7 +63,14 @@ const savedEvidence = (artifacts: NonNullable<Awaited<ReturnType<typeof delivery
 const resumePublished = async (root: string, original: DiscoveryDelivery, marker: PublicationRef) => {
   const recovery = (instruction: string): DiscoveryDelivery => ({ ...original, message: { kind: 'recovery', state: original.state, instruction } });
   const ids = marker.stories ?? [];
-  const io = nodeProjectIO(root);
+  const runtime = nodeProjectIO(root);
+  const raw = await runtime.readSettings();
+  const settings = flatMap(raw,parseSettings);
+  if (!settings.ok || (marker.azureScope === undefined
+    ? settings.value.tracker.adapter !== 'local'
+    : settings.value.tracker.adapter !== 'azure_devops' || azureScopeKey(settings.value.tracker) !== marker.azureScope))
+    return recovery('Restore the original publication tracker before reading or continuing these saved IDs.');
+  const io = {...runtime,readSettings:async()=>raw};
   if (ids.length === 0) {
     const verified = await Promise.all((marker.scope ?? []).map(async ({ id, kind }) => {
       const item = await operate(io, { operation: 'get_work_item', ref: id })();
@@ -122,7 +129,7 @@ const resumePublished = async (root: string, original: DiscoveryDelivery, marker
     case 'done': {
       const artifacts = await deliveryArtifacts(io, ref);
       const evidence = artifacts?.filter((artifact) => artifact.kind === 'upf-delivery-checkpoint').at(-1);
-      return evidence === undefined || !await verifyClosedLocalDelivery(root, ref, evidence)
+      return evidence === undefined || !await verifyClosedDelivery(root, ref, evidence)
         ? recovery('The tracker reports Done but delivery could not be verified. Do not repeat delivery.')
         : { ...original, message: { ...base, workflow: { step: 'done', id: ref, evidence: evidence.revision } } };
     }
@@ -142,6 +149,9 @@ const resumeValidatedDraft = async (root: string, original: DiscoveryDelivery, m
   const within = child !== '' && child !== '..' && !child.startsWith(`..${sep}`) && !isAbsolute(child);
   const file = within && await safePath(root, path) ? await readFile(path, 'utf8').catch(() => null) : null;
   const decoded = file === null ? null : parseJson(file);
+  if (marker.pending === true && marker.azureScope !== undefined) return { ...original, message: { kind: 'ready', state: original.state,
+    workflow: { step: 'publication-pending', next: 'publication-receipt', proposal: child, approvalDigest: marker.digest,
+      instruction: 'Find and verify the Azure IDs from the existing publication attempt. Submit a receipt for the same draft refs. Never replay an uncertain create.' } } };
   if (marker.pending === true || missingScope) {
     const confirmed = await recoverDraftPublication(root, decoded?.ok ? decoded.value : null, marker.digest, marker.proof);
     const reconciled = confirmed?.ok ? saveRecoveredPublication(root, marker, confirmed.value) : undefined;

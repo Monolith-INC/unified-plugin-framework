@@ -93,9 +93,9 @@ const pythonExecutable=(preferred,io)=>{
  return selected ?? null;
 };
 // Python's data extraction filter validates member paths and link targets before writes.
-const extract=(python,archive,scratch,version,io)=>{
+const extract=async(python,archive,scratch,version,io)=>{
  const destination=join(scratch,'extract');
- io.execFileSync(python,['-c',`import pathlib,sys,tarfile
+ const arguments_=['-c',`import pathlib,sys,tarfile
 archive,destination,version=sys.argv[1:]
 with tarfile.open(archive) as source:
  members=source.getmembers()
@@ -105,7 +105,17 @@ with tarfile.open(archive) as source:
  base=(pathlib.Path(destination)/expected).resolve()
  assert all(not m.issym() or (pathlib.Path(destination)/m.name).parent.joinpath(m.linkname).resolve().is_relative_to(base) for m in members), 'link escapes distribution'
  source.extractall(destination,filter='data')
-`,archive,destination,version],{stdio:'inherit',timeout:120_000});
+`,archive,destination,version];
+ await new Promise((resolve,reject)=>{
+  const child=io.spawn(python,arguments_,{stdio:'inherit'});
+  const deadline=setTimeout(()=>{child.kill('SIGKILL');reject(new Error('Verified distribution unpacking exceeded 2 minutes.'));},120_000);
+  child.once('error',error=>{clearTimeout(deadline);reject(error);});
+  child.once('close',(status,signal)=>{
+   clearTimeout(deadline);
+   if(status===0&&signal===null)resolve();
+   else reject(new Error('Could not unpack the verified distribution. Check the Python and archive errors above.'));
+  });
+ });
  return join(destination,`unified-plugin-framework-${version}`);
 };
 const publish=async(source,target)=>{
@@ -218,10 +228,27 @@ const stageArchive=async(args,scratch,io)=>{
  const target=join(project,'.upf-tools/distributions',args.version);
  return !validTarget(project,target) ? stopEarly('The project directory is missing or has linked installation paths.',`Choose an existing project directory with no linked installation paths, ${RERUN}`) : prepareArchive(args,scratch,project,io);
 };
+const launcherProgress=async(io,label,task)=>{
+ const started=performance.now();
+ const update=status=>io.writeStderr(`[setup] ${label} — ${status} · elapsed ${Math.max(0,Math.floor((performance.now()-started)/1000))}s
+`);
+ update('running');
+ const heartbeat=setInterval(()=>update('still running'),5_000);
+ try {
+  const result=await task();
+  update('complete');
+  return result;
+ } catch(error) {
+  update('stopped; see the error below');
+  throw error;
+ } finally {
+  clearInterval(heartbeat);
+ }
+};
 const prepareArchive=async(args,scratch,project,io)=>{
- const archive=await verifiedArchive(args,scratch,io);
+ const archive=await launcherProgress(io,'Verify distribution checksum',()=>verifiedArchive(args,scratch,io));
  const python=args.extractionPython ?? pythonExecutable(args.python,io);
- const extracted=extract(python,archive,scratch,args.version,io);
+ const extracted=await launcherProgress(io,'Unpack verified distribution (2m timeout, not an ETA)',()=>extract(python,archive,scratch,args.version,io));
  const manifest=JSON.parse(await readFile(join(extracted,'distribution.json'),'utf8'));
  return manifest.format!=='upf-distribution/1' || manifest.version!==args.version ? stopEarly('Distribution identity does not match the selected release.','Download the installer again, then run it.')
   : chooseInstallation({...args,extractionPython:python},extracted,project,io);
@@ -238,7 +265,7 @@ const chooseInstallation=async(args,extracted,project,io)=>{
  const acceptedProject=selection.value.project;
  if(!validTarget(acceptedProject,join(acceptedProject,'.upf-tools/distributions',args.version))) return stopEarly('The chosen project directory is missing or has linked installation paths.',`Choose an existing project directory with no linked installation paths, ${RERUN}`);
  const log=await beginRunLog(extracted,acceptedProject,args.version,io);
- const lock=await acquireProjectLock(acceptedProject,io);
+ const lock=await launcherProgress(io,"Wait for the project installer lock (2m timeout, not an ETA)",()=>acquireProjectLock(acceptedProject,io));
  try {
   const python=args.privateRuntime===null ? selection.value.plan.python : await persistPrivatePython(acceptedProject,args.privateRuntime,io,log);
   const accepted={...selection.value,plan:{...selection.value.plan,python}};
@@ -400,6 +427,7 @@ const bootstrap=async(root,project,input,args,io,finishInstall,log,lock)=>{
  const commandArgs=[join(root,'packages/cli/dist/installer-bootstrap-child.js'),reportPath,
   'project','bootstrap','--project',project,'--input',input,'--apply',...(log===null?[]:['--log',log])];
  try {
+  io.writeStderr(`[setup] Start setup worker — running · elapsed 0s · timeout ${BOOTSTRAP_TIMEOUT/60_000}m (not an ETA)\n`);
   const result=await runChild(process.execPath,commandArgs,project,io,lock);
   return result.kind==='completed'
    ? bootstrapReport(await readBootstrapReport(reportPath),root,project,result.status,args,io,finishInstall,log)

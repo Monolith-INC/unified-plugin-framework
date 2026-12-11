@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { validAzureItem } from "./azure-scope.js";
 import { collect, fail, flatMap, isArtifact, object, ok, page, parseJson, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND,
-  type Artifact, type JsonObject, type Result, type Task } from "./model.js";
+  DELIVERY_CHECKPOINT_KIND, type Artifact, type JsonObject, type Result, type Task } from "./model.js";
 import type { TrackerSettings } from "./settings.js";
 
 export const azureFailure = (code:string,message:string) => fail(code,message,
@@ -22,7 +22,7 @@ export const azureScopeKey = (settings:TrackerSettings):string => JSON.stringify
   Object.entries(settings.values).filter(([key])=>key.startsWith("kind.")||key.startsWith("state.")).sort(([a],[b])=>a.localeCompare(b)),
 ]);
 
-const named = Object.freeze({"requirements.md":"requirements","implementation-plan.md":"implementation-plan","tech-spec.md":"tech-spec"} as const);
+const named = Object.freeze({"draft-spec.md":"draft-spec","upf-publication.json":"upf-publication","requirements.md":"requirements","implementation-plan.md":"implementation-plan","tech-spec.md":"tech-spec","implementation-verification.json":"implementation-verification","requirements-review.json":"requirements-review"} as const);
 const rels = (raw:JsonObject):readonly JsonObject[] => Array.isArray(raw.relations) ? raw.relations.filter(object) : [];
 const urlOf = (value:unknown):URL|undefined => typeof value==="string" ? URL.parse(value) ?? undefined : undefined;
 const suffix = (settings:TrackerSettings,rel:JsonObject,path:RegExp):string|undefined =>{
@@ -66,7 +66,7 @@ const updatedArtifact = (value:unknown):readonly Artifact[] => {
   const match=/^(?:<(div|p)>)?UPF-CHECKPOINT-1:([A-Za-z0-9_-]+)(?:<\/\1>)?$/u.exec(candidate);
   if (match?.[2]===undefined) return [];
   const artifact=parseJson(Buffer.from(match[2],"base64url").toString("utf8"));
-  return artifact.ok&&isArtifact(artifact.value)&&[READY_CHECKPOINT_KIND,START_CHECKPOINT_KIND].includes(artifact.value.kind)
+  return artifact.ok&&isArtifact(artifact.value)&&[READY_CHECKPOINT_KIND,START_CHECKPOINT_KIND,DELIVERY_CHECKPOINT_KIND].includes(artifact.value.kind)
     ? [artifact.value] : [];
 };
 const revisionOf = (value:unknown):number|undefined => object(value)&&typeof value.rev==="number"&&Number.isSafeInteger(value.rev) ? value.rev : undefined;
@@ -85,14 +85,31 @@ const readRevisions=async(settings:TrackerSettings,ref:string,effects:AzureEffec
 };
 const state=(row:JsonObject|undefined):unknown=>object(row?.fields)?row.fields["System.State"]:undefined;
 const history=(row:JsonObject|undefined):unknown=>object(row?.fields)?row.fields["System.History"]:undefined;
-const currentMarkers = (rows:readonly JsonObject[],rev:number,includeHistoricalStarts:boolean):readonly Artifact[]=>{
+const currentMarkers = (rows:readonly JsonObject[],rev:number,includeHistoricalTransitions:boolean):readonly Artifact[]=>{
   const ordered=[...rows].sort((a,b)=>(revisionOf(a)??0)-(revisionOf(b)??0)).filter(row=>(revisionOf(row)??0)<=rev);
   const changed=ordered.filter((row,index)=>typeof state(row)==="string"&&state(row)!==state(ordered[index-1]));
   const lastStateChange=changed.at(-1);
   return ordered.flatMap((row,index)=>history(row)===history(ordered[index-1])?[]
-    :updatedArtifact(row).filter(artifact=>includeHistoricalStarts||artifact.kind!==START_CHECKPOINT_KIND||row===lastStateChange));
+    :updatedArtifact(row).filter(artifact=>includeHistoricalTransitions||artifact.kind===READY_CHECKPOINT_KIND||row===lastStateChange));
 };
-export const azureArtifacts = async (settings:TrackerSettings,ref:string,raw:JsonObject,effects:AzureEffects,includeHistoricalStarts=false) => {
+/** A board without a dedicated Ready state can use an approved marker in its current Backlog state. */
+export const azureReadyInCurrentState = async (settings:TrackerSettings,ref:string,raw:JsonObject,effects:AzureEffects):Promise<Result<{ readonly ready:boolean;readonly cycle?:number }>> => {
+  const rev=revisionOf(raw);
+  if (rev===undefined || rev<1) return azureFailure("invalid-reply","Azure did not supply an auditable item revision.");
+  return flatMap(await readRevisions(settings,ref,effects),rows=>{
+    const current=rows.filter(row=>(revisionOf(row)??0)<=rev).sort((a,b)=>(revisionOf(a)??0)-(revisionOf(b)??0));
+    const last=current.at(-1);
+    if (revisionOf(last)!==rev || state(last)!==state(raw)) return azureFailure("state-conflict","Azure item and audit history are not at the same revision.");
+    const entered=current.reduce((lastState,row,index)=>typeof state(row)==="string"&&state(row)!==state(current[index-1])?index:lastState,-1);
+    const cycle=entered>0?revisionOf(current[entered]):undefined;
+    const ready=current.some((row,index)=>index>=entered&&history(row)!==history(current[index-1])&&updatedArtifact(row).some(artifact=>{
+      const check=parseJson(artifact.content);
+      return artifact.kind===READY_CHECKPOINT_KIND&&check.ok&&object(check.value)&&check.value.id===ref;
+    }));
+    return ok({ready,...(cycle===undefined?{}:{cycle})});
+  });
+};
+export const azureArtifacts = async (settings:TrackerSettings,ref:string,raw:JsonObject,effects:AzureEffects,includeHistoricalTransitions=false) => {
   const rev=revisionOf(raw);
   const links=attachmentLinks(raw);
   if (rev===undefined||rev<1) return azureFailure("invalid-reply","Azure did not supply an auditable item revision.");
@@ -102,5 +119,5 @@ export const azureArtifacts = async (settings:TrackerSettings,ref:string,raw:Jso
     Promise.all(links.map((link)=>readAttachment(settings,link,effects))).then(collect)]);
   if (!history.ok) return history;
   if (!files.ok) return files;
-  return ok(page([...files.value,...currentMarkers(history.value,rev,includeHistoricalStarts)]));
+  return ok(page([...files.value,...currentMarkers(history.value,rev,includeHistoricalTransitions)]));
 };

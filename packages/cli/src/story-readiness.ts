@@ -17,6 +17,7 @@ type Snapshot = {
   readonly title:string;
   readonly descriptionDigest:string;
   readonly parent:string;
+  readonly readyCycle?:number;
   readonly artifacts:readonly Artifact[];
   readonly files:readonly File[];
   readonly coverage:readonly Link[];
@@ -80,14 +81,16 @@ const proposal = async (io: ProjectIO, project:string, settings:Settings, raw:un
   const scope=scopeOf(settings);
   const canonicalKey=scope===undefined?key:id;
   if (scope!==undefined&&key!==undefined&&key!==id) return rejected("Use the exact Azure work-item ID as its canonical branch key.");
+  const readyCycle=item.state==="in_progress"&&recovering&&scope!==undefined&&typeof raw.readyCycle==="number"
+    ? raw.readyCycle : item.readyCycle;
   return ok({snapshot:{destination:scope===undefined?project:JSON.stringify([project,scope]),id,...(canonicalKey===undefined?{}:{key:canonicalKey}),title:item.title,descriptionDigest:hash(item.description),
-    parent:item.parent,artifacts:verified,files,coverage},state:item.state,
+    parent:item.parent,...(readyCycle===undefined?{}:{readyCycle}),artifacts:verified,files,coverage},state:item.state,
     ...(active===undefined?{}:{activeRevision:active.revision})});
 };
 
 const readyArtifact = (snapshot:Snapshot, accepted:string): Artifact => ({
   kind:READY_CHECKPOINT_KIND,title:"UPF Story Ready evidence",revision:accepted,
-  content:JSON.stringify({id:snapshot.id,...(snapshot.key===undefined?{}:{key:snapshot.key}),files:snapshot.files,coverage:snapshot.coverage,
+  content:JSON.stringify({id:snapshot.id,...(snapshot.key===undefined?{}:{key:snapshot.key}),...(snapshot.readyCycle===undefined?{}:{readyCycle:snapshot.readyCycle}),files:snapshot.files,coverage:snapshot.coverage,
     artifacts:snapshot.artifacts.map(({kind,revision})=>({kind,revision}))}),
 });
 

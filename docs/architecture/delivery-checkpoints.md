@@ -54,6 +54,13 @@ tracker capabilities and existing approval boundaries still apply.
 Every required setup, identity, requirement or approval failure has a stop or recovery path. Preserve the last verified checkpoint; do not silently swap the tracker, create a replacement ticket, repeat a successful effect, or mark Done to clear a slot. If review or delivery is not supported in the current environment, leave that checkpoint blocked. When the owner asks to stop and retain a fixture, leave the work and unclosed state in place.
 
 
+On Azure Boards, a project can explicitly map a distinct Ready state. Without
+that mapping, Ready is a UPF checkpoint on the same Backlog item; UPF does not
+write a provider state such as Approved. If the item leaves Backlog and later
+returns to it, a prior checkpoint does not make the new Backlog state Ready.
+The approved Start still requires the exact Story, current Ready evidence and
+valid implementation branch.
+
 ## Verified local closeout
 
 For a project with an explicitly agreed local delivery ref, record the
@@ -81,8 +88,48 @@ review does not leave an orphan checkpoint. A stopped publication reports
 already confirmed refs and real IDs, the ref where it stopped, and whether
 that ref needs reconciliation before retrying.
 
+## Verified Azure closeout
+
+Attach the JSON evidence to the **same** Azure Story using the existing Azure
+connector. Name the files `implementation-verification.json` and
+`requirements-review.json`. Their JSON and SHA-256 digests use the Story ID,
+exact reviewed Git revision, verification result, and review decision described
+above. Use UTF-8 content. Competing attachments of either name stop verification;
+keep one current artifact of each kind. Check attachment read-back before
+continuing.
+
+Run `project closeout-delivery --input <delivery.json>` with the fields described
+above and the exact numeric Azure Story ID as a JSON string (for example,
+`"id": "1042"`). An Azure `origin` must match the
+tracker's organization and project; use the approved `refs/heads/main`,
+`refs/heads/master`, or `refs/heads/develop` destination. The read-only preview
+verifies that the current origin branch contains the landed commit and that the
+landed commit contains the reviewed revision. Squash and rebase delivery need
+independent provider proof and aren't inferred from ancestry or a PR title.
+A fixture may instead use the explicitly approved `refs/upf-fixture-delivery/`
+route and matching reflog event above; this never pushes to origin.
+
+Only apply with the preview's accepted `--approve-digest`. The Azure adapter
+uses the existing connector to update the exact current item revision, writing
+its mapped Done state and delivery receipt together. Then it independently
+reads back the same ID, state, and exact receipt. An inconclusive reply is not a
+successful delivery or authorization to write again: check the Story and its
+receipt first. `closeout-local-delivery` remains local-only for compatibility.
+
 The Linux/Codex bootstrap can configure read-only native review against the
 same tracker for a local project without Git remotes. Its review setup declares
 PR operations and direct parent fetch unsupported; it does not create a second
 tracker or grant a write operation. Projects with remotes and projects with an
 existing review configuration retain their explicit review setup.
+
+The native Azure creation handoff includes a publication reference for each
+draft. Link a provider attachment named `upf-publication.json` containing
+`publicationRef` and the returned `id` (strings), in addition to the exact
+`draft-spec.md`. Read-back pins the resulting draft-to-ID map; a later receipt
+cannot replace an already accepted map. Stop and reconcile uncertain creates.
+
+Azure local fixture closeout must be enabled for the exact ref via
+`tracker.values["delivery.fixtureRef"]` in the fixture's local settings. It
+does not apply to production remote branches. Azure closeout also compares the
+reviewed and landed trees; an ancestor relationship alone cannot prove a
+reverted change shipped. A different merged tree needs separate provider proof.

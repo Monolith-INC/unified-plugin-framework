@@ -19,7 +19,9 @@ const fixture=(t)=>{
   git('commit','-qm','Fixture base','--allow-empty');
   const base=git('rev-parse','HEAD');
   git('switch','-qc','user-story/0005-closeout');
-  git('commit','-qm','Reviewed fixture work','--allow-empty');
+  writeFileSync(join(root,'proof.txt'),'Exact reviewed fixture content\n');
+  git('add','proof.txt');
+  git('commit','-qm','Reviewed fixture work');
   const reviewedSha=git('rev-parse','HEAD');
   const destination='refs/upf-fixture-delivery/0005-closeout';
   const id='existing-story';
@@ -78,4 +80,172 @@ test('a superseding rejected review blocks closeout even if the old review and r
   writeFileSync(store,stale);
   assert.equal(run(input,preview.approvalDigest).ok,false);
   assert.equal(readFileSync(store,'utf8'),stale);
+});
+
+const azureFixture=(t)=>{
+  const root=mkdtempSync(join(tmpdir(),'upf-azure-closeout-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const git=(...args)=>execFileSync('git',['-c','user.name=UPF tests','-c','user.email=tests@example.test',...args],
+    {cwd:root,encoding:'utf8'}).trim();
+  const gitCommand=execFileSync('which',['git'],{encoding:'utf8'}).trim();
+  git('init','-q','-b','develop');
+  git('commit','-qm','Fixture base','--allow-empty');
+  const baseSha=git('rev-parse','HEAD');
+  git('switch','-qc','user-story/1042-closeout');
+  writeFileSync(join(root,'proof.txt'),'Exact reviewed fixture content\n');
+  git('add','proof.txt');
+  git('commit','-qm','Reviewed fixture work');
+  const reviewedSha=git('rev-parse','HEAD');
+  const id='1042';
+  const verify=artifact('implementation-verification',{id,revision:reviewedSha,result:'passed'});
+  const review=artifact('requirements-review',{id,revision:reviewedSha,verification:verify.revision,decision:'accepted'});
+  const destination='refs/upf-fixture-delivery/1042-closeout';
+  const input={id,destination,baseSha,reviewedSha,landedSha:reviewedSha,review:review.revision,verification:verify.revision};
+  const settings=join(root,'.unified-plugin-framework.json');
+  const config={schemaVersion:1,language:'en',artifactsPath:'docs',tracker:{adapter:'azure_devops',
+    values:{organization:'fixture-org',project:'Fixture Project','delivery.fixtureRef':destination}}};
+  writeFileSync(settings,JSON.stringify(config));
+  const store=join(root,'azure.json');
+  const prefix='https://dev.azure.com/fixture-org/_apis/wit/attachments/';
+  const verificationId='e9b83897-6d24-461a-8b2f-6deb9ab50433';
+  const reviewId='6452d83a-e092-422b-a013-e7789ad3d538';
+  const provider={item:{id:Number(id),rev:8,fields:{
+    'System.TeamProject':'Fixture Project','System.WorkItemType':'User Story','System.Title':'Synthetic Story','System.State':'Active',
+    'System.Description':'Approved story scope',
+  }, relations:[{rel:'AttachedFile',url:prefix+verificationId,attributes:{name:'implementation-verification.json'}},
+    {rel:'AttachedFile',url:prefix+reviewId,attributes:{name:'requirements-review.json'}}]},
+  history:[{id:Number(id),rev:8,fields:{'System.State':'Active'}}],
+  files:{[verificationId]:verify.content,[reviewId]:review.content},writes:[]};
+  const put=(value)=>writeFileSync(store,JSON.stringify(value));
+  const get=()=>JSON.parse(readFileSync(store,'utf8'));
+  put(provider);
+  const bin=join(root,'bin'); mkdirSync(bin);
+  writeFileSync(join(bin,'npx'),`#!${process.execPath}
+const assert=require('node:assert/strict'), fs=require('node:fs'), readline=require('node:readline');
+const path=${JSON.stringify(store)};
+assert.deepEqual(process.argv.slice(2),['-y','@azure-devops/mcp@2.11.0','fixture-org','--authentication','interactive','--domains','work-items']);
+function json(value){return {content:[{type:'text',text:JSON.stringify(value)}]};}
+function tool({name,arguments:a}) {
+  const saved=JSON.parse(fs.readFileSync(path,'utf8'));
+  assert.equal(a.project,'Fixture Project');
+  if (name==='wit_work_item_attachment') {
+    assert.equal(typeof saved.files[a.attachmentId],'string');
+    return {content:[{type:'resource',resource:{uri:'fixture://attachment',mimeType:'application/json',blob:Buffer.from(saved.files[a.attachmentId]).toString('base64')}}]};
+  }
+  if (a.action==='list_revisions') {assert.equal(a.workItemId,saved.item.id);return json(saved.history);}
+  assert.equal(a.id,saved.item.id);
+  if (a.action==='get') return json(saved.item);
+  assert.equal(name,'wit_work_item_write');assert.equal(a.action,'update');
+  const [guard,state,history]=a.updates;
+  assert.deepEqual(guard,{op:'test',path:'/rev',value:saved.item.rev});
+  assert.deepEqual(state,{op:'add',path:'/fields/System.State',value:'Closed'});
+  assert.equal(history.path,'/fields/System.History');
+  saved.writes.push(a);
+  if (saved.rejectPatch) {
+    fs.writeFileSync(path,JSON.stringify(saved));
+    return {isError:true,content:[{type:'text',text:'412 stale revision'}]};
+  }
+  saved.item.rev+=1;
+  saved.item.fields['System.State']=state.value;
+  saved.history.push({id:saved.item.id,rev:saved.item.rev,fields:{'System.State':state.value,'System.History':history.value}});
+  fs.writeFileSync(path,JSON.stringify(saved));
+  return json(saved.item);
+}
+readline.createInterface({input:process.stdin}).on('line',line=>{
+  const request=JSON.parse(line);if (request.id===undefined) return;
+  const result=request.method==='initialize'
+    ? {protocolVersion:request.params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:'fake',version:'1'}}
+    : tool(request.params);
+  console.log(JSON.stringify({jsonrpc:'2.0',id:request.id,result}));
+});
+`,{mode:0o700});
+  const lsRemote=join(root,'remote-head');
+  writeFileSync(join(bin,'git'),`#!/bin/sh
+if [ "$1" = ls-remote ]; then
+  test "$2" = --exit-code && test "$3" = 'git@ssh.dev.azure.com:v3/fixture-org/Fixture%20Project/FixtureRepo' && test "$4" = refs/heads/develop || exit 88
+  printf '%s\\trefs/heads/develop\\n' "$(cat '${lsRemote}')"
+else
+  exec '${gitCommand}' "$@"
+fi
+`,{mode:0o700});
+  const run=(value=input,approval,command='closeout-delivery')=>{
+    const file=join(root,'closeout.json');
+    writeFileSync(file,JSON.stringify(value));
+    const call=spawnSync(process.execPath,[cli,'project',command,'--input',file,
+      ...(approval===undefined?[]:['--approve-digest',approval])],{cwd:root,encoding:'utf8',env:{...process.env,PATH:bin+':'+process.env.PATH}});
+    assert.ok(call.stdout,call.stderr);
+    const result=JSON.parse(call.stdout);
+    assert.equal(call.status,result.ok?0:1);
+    return result;
+  };
+  const landFixture=()=>{
+    git('update-ref','--create-reflog',destination,baseSha);
+    git('update-ref','-m','upf-delivery:'+input.review,destination,reviewedSha,baseSha);
+  };
+  return {run,input,git,put,get,provider,landFixture,reviewId,lsRemote,settings,config};
+};
+
+test('Azure closeout needs exact landed evidence and approval, then closes and recovers the same Story', {skip:process.platform==='win32'}, (t)=>{
+  const {run,input,get,landFixture}=azureFixture(t);
+  assert.match(run().error.message,/approved local delivery ref/);
+  assert.equal(run(input,undefined,'closeout-local-delivery').ok,false);
+  assert.equal(get().writes.length,0);
+  landFixture();
+  const preview=run().value;
+  assert.equal(preview.kind,'azure-delivery-preview');
+  assert.equal(preview.id,input.id);
+  assert.equal(run(input,'wrong').ok,false);
+  assert.equal(get().writes.length,0);
+  const result=run(input,preview.approvalDigest);
+  assert.equal(result.value.kind,'azure-delivery-closed');
+  assert.equal(result.value.id,input.id);
+  assert.equal(get().item.fields['System.State'],'Closed');
+  assert.equal(get().writes.length,1);
+  assert.deepEqual(run(input,preview.approvalDigest),result);
+  assert.equal(get().writes.length,1);
+});
+
+test('Azure closeout refuses stale review and cross-project origin; a provider conflict is not replayed', {skip:process.platform==='win32'}, (t)=>{
+  const {run,input,get,put,provider,git,reviewId,landFixture}=azureFixture(t);
+  landFixture();
+  const {approvalDigest}=run().value;
+  put({...provider,files:{...provider.files,[reviewId]:provider.files[reviewId]+' '}});
+  assert.equal(run(input,approvalDigest).ok,false);
+  assert.equal(get().writes.length,0);
+  git('remote','add','origin','git@ssh.dev.azure.com:v3/fixture-org/AnotherProject/FixtureRepo');
+  put(provider);
+  assert.match(run({...input,destination:'refs/heads/develop'}).error.message,/does not match the configured Azure Boards/);
+  put({...provider,rejectPatch:true});
+  assert.equal(run(input,approvalDigest).error.code,'state-conflict');
+  assert.equal(get().item.fields['System.State'],'Active');
+  assert.equal(get().writes.length,1);
+});
+
+test('Azure origin delivery reads the scoped remote branch and verifies it contains the reviewed commit',
+  {skip:process.platform==='win32'},(t)=>{
+    const {run,input,get,git,lsRemote}=azureFixture(t);
+    git('remote','add','origin','git@ssh.dev.azure.com:v3/fixture-org/Fixture%20Project/FixtureRepo');
+    const delivery={...input,destination:'refs/heads/develop'};
+    writeFileSync(lsRemote,input.baseSha);
+    assert.match(run(delivery).error.message,/does not contain the claimed landed/);
+    writeFileSync(lsRemote,input.landedSha);
+    const preview=run(delivery).value;
+    assert.equal(preview.kind,'azure-delivery-preview');
+    assert.equal(preview.destination,'refs/heads/develop');
+    assert.deepEqual(JSON.parse(preview.repository),['fixture-org','Fixture Project','FixtureRepo']);
+    assert.equal(get().writes.length,0);
+  });
+
+test('Azure fixture closeout rejects an undeclared fixture or a landed tree that drops the reviewed change', {skip:process.platform==='win32'}, (t)=>{
+  const {run,input,git,get,landFixture,settings,config}=azureFixture(t);
+  landFixture();
+  const {['delivery.fixtureRef']:_unused,...values}=config.tracker.values;
+  writeFileSync(settings,JSON.stringify({...config,tracker:{...config.tracker,values}}));
+  assert.match(run().error.message,/configured local delivery ref/);
+  writeFileSync(settings,JSON.stringify(config));
+  git('revert','--no-edit',input.reviewedSha);
+  const landedSha=git('rev-parse','HEAD');
+  git('update-ref','--create-reflog','-m','upf-delivery:'+input.review,input.destination,landedSha);
+  assert.match(run({...input,landedSha}).error.message,/differs from the reviewed tree/);
+  assert.equal(get().writes.length,0);
 });
