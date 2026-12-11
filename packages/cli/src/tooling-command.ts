@@ -1,6 +1,6 @@
 import { readFile, readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { bootstrapTooling, fail, flatMap, nodeProjectIO, ok, operate, parseJson, parseRequest, resumeTooling, TOOLING_STEPS, type Request, type Result, type ToolingIO, type ToolingReport } from "@agent-plugins/project";
+import { bootstrapTooling, fail, flatMap, nodeProjectIO, ok, operate, parseJson, parseRequest, parseSettings, resumeTooling, TOOLING_STEPS, type Request, type Result, type ToolingIO, type ToolingReport } from "@agent-plugins/project";
 import type { CliIo } from "./index.js";
 import { forHost, parseBootstrap, type AcceptedPlan } from "./tooling-input.js";
 import { nodeToolingIO } from "./tooling-node.js";
@@ -11,6 +11,8 @@ import { bootstrapHosts, HOST_STEPS, pendingTasks, summarizeSteps, type HostRun,
 import type { HostName } from "./host-names.js";
 import { writeInstallLog } from "./install-log.js";
 import { handoffStateRoot, manageHandoffs, reconciliationEvidenceAvailable, recordHandoffs } from "./tooling-handoffs.js";
+import { pluginNames } from "./tooling-host.js";
+import { needsNativeCodex } from "./tooling-native-codex.js";
 import { prepareHostCli, type HostCli } from "./tooling-host-cli.js";
 
 const USAGE = "agent-plugin project bootstrap --input <accepted-plan.json> [--apply] [--resume <request.json>] [--project <directory>] [--log <path>]";
@@ -91,10 +93,31 @@ const backupPaths = (project: string): Promise<readonly string[]> => readdir(joi
     .map((entry) => join(project, ".upf-tools", "bin", entry.name))].sort())
   .catch(() => []);
 const fullHost = (run: HostRun) => HOST_STEPS.every((step) => run.tooling.steps.some((entry) => entry.step === step));
+const pluginChecks = (plan: AcceptedPlan, setup: HostSetup, local: boolean) => setup.hosts.map(run => {
+  const input=forHost(plan,run.host);
+  const names=[...pluginNames(input), ...(needsNativeCodex(input) && local ? ["codex-workflows-plugin"] : [])];
+  const steps=[...setup.project.steps,...run.tooling.steps];
+  const pass=(step:string) => steps.some(check=>check.step===step && check.status==="ready");
+  const required: Readonly<Record<string,readonly string[]>>={
+    "agent-continuity":["knowledge-server"],
+    "agile-backlog-toolkit":["dependencies","tracker"],
+    "monolithic-agent-knowledge-store":["knowledge-runtime","knowledge-settings","knowledge-content","knowledge-server"],
+    "monolithic-code-review-toolkit":["review"],
+    "codex-workflows-plugin":["knowledge-server","tracker"],
+  };
+  return {host:run.host,plugins:names.map(plugin=>({
+    plugin,
+    installed:pass("dependencies") && (plugin!=="codex-workflows-plugin" || pass("knowledge-server")) ? "verified" : "not-verified",
+    configured:pass("dependencies") && pass("host-discovery") && (required[plugin]??[]).every(pass) ? "verified" : "not-verified",
+    live:"not-verified",
+  }))};
+});
 const respond = async (project: string, plan: AcceptedPlan, apply: boolean, request: Request | null, io: CliIo,
   setup: HostSetup, hostClis: ReadonlyMap<HostName, HostCli>, logPath?: string): Promise<number> => {
   const report = summarizeSteps([...setup.project.steps, ...setup.hosts.flatMap(({ tooling }) => tooling.steps)]);
   const backups = await backupPaths(project);
+  const settings = flatMap(await nodeProjectIO(project).readSettings(), parseSettings);
+  const local = settings.ok && settings.value.tracker.adapter === "local";
   const complete = TOOLING_STEPS.every((step) => plan.steps.includes(step));
   const handoffs = apply ? pendingTasks(report) : [];
   const tasks = apply && complete && plan.workflows.includes("continuity") && plan.workflows.includes("knowledge")
@@ -111,19 +134,19 @@ const respond = async (project: string, plan: AcceptedPlan, apply: boolean, requ
   if (!handoff.ok) io.err(`${handoff.error.message} ${handoff.error.recovery}\n`);
   const common = { mode: apply ? "apply" : "plan", host: plan.hosts[0], workflows: plan.workflows, tooling: classified(report), request,
     project: classified(setup.project), backups, hosts: setup.hosts.map((run) => ({ ...run, tooling: classified(run.tooling), status: run.tooling.status === "action-required" || fullHost(run) ? run.tooling.status : "not-verified" })),
-    handoffs, optionalHandoff, pendingTasks: handoff.ok ? handoff.value : null, events: setup.events,
+    pluginChecks: pluginChecks(plan,setup,local), handoffs, optionalHandoff, pendingTasks: handoff.ok ? handoff.value : null, events: setup.events,
     hostCliPaths: [...hostClis].flatMap(([host, cli]) => cli.kind === "available" && cli.source === "private" ? [{ host, path: cli.program }] : []),
     status: report.status === "action-required" || complete ? report.status : "not-verified",
     next: !handoff.ok ? handoff.error.recovery : handoffs.includes("knowledge-discovery") ? recoveryFor("knowledge-content", "knowledge-discovery-needed").onFailure.instruction
       : report.status === "action-required" ? "Complete the reported recoveries and rerun this accepted plan. Successful capabilities are reused."
-        : complete ? "Selected tooling is verified. Continue the original work." : "The selected steps passed. Other setup capabilities were not verified." };
+        : complete ? "Installation and configuration checks passed. Verify host and remote capabilities in a live session before relying on them." : "The selected steps passed. Other setup capabilities were not verified." };
   const resumed = apply && request !== null && report.status === "ready" && report.steps.length > 0
     ? await resumeTooling(report, operate(nodeProjectIO(project), request))() : null;
   const result = resumed === null ? ok(common) : resumed.ok ? ok({ ...common, ...resumed.value }) : resumed;
   const stored = apply || logPath !== undefined ? await writeInstallLog(project, [
     ...setup.events.map((event) => ({ type: "recovery", ...event })),
     ...[...hostClis].map(([host, cli]) => ({ type: "host-cli", host, ...cli })),
-    { type: "bootstrap", mode: common.mode, status: common.status, project: common.project, hosts: common.hosts, handoffs: common.handoffs },
+    { type: "bootstrap", mode: common.mode, status: common.status, project: common.project, hosts: common.hosts, pluginChecks: common.pluginChecks, handoffs: common.handoffs },
     ...(result.ok ? [] : [{ type: "resume-failure", failure: result.error }]),
   ], logPath) : null;
   const response = result.ok ? ok({ ...result.value, ...(stored === null ? {} : { log: stored }) })
