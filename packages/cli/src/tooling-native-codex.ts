@@ -39,9 +39,9 @@ const configuration = (project:string)=>({
 });
 const gatewayArgs = (project:string):readonly string[] =>
   ["-I",gateway(project),runner(project,"integrations/run_gateway.py"),project,configPath(project)];
-const servers = (project:string,python:string,azure:boolean):readonly ProjectServer[] => [
+const servers = (project:string,python:string):readonly ProjectServer[] => [
   {name:"agentic-orchestrator",command:python,args:["-I",runner(project,"orchestrator/run_mcp_server.py")]},
-  {name:"workflow-integrations",command:python,args:gatewayArgs(project),...(azure?{envNames:["AZURE_DEVOPS_PAT"]}:{})},
+  {name:"workflow-integrations",command:python,args:gatewayArgs(project)},
 ];
 
 const resolvePython = async(project:string,python:string):Promise<Result<string>>=>{
@@ -158,7 +158,7 @@ const adopt = async(project:string,selected:string,register: RegisterProjectServ
   if (!interpreter.ok || !interpreter.value) return interpreter;
   const connected=await binding(project,python,apply);
   if (!connected.ok || !connected.value) return connected;
-  const wired=await register(project,python,servers(project,python,active.value==="azure_devops"),apply);
+  const wired=await register(project,python,servers(project,python),apply);
   if (!wired.ok || !wired.value) return wired;
   const probe=await command(python,[...gatewayArgs(project),"--probe"],project,15_000);
   return probe.ok && probe.value.trim()==="UPF scoped read verified" ? ok(true)

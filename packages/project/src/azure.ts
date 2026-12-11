@@ -1,5 +1,5 @@
 import { azureArtifacts, azureChildIds, azureFailure, azureMarker, azureParent, azureScopeKey, digestAzureText,
-  type AzureEffects, type AzurePatch } from "./azure-evidence.js";
+  type AzureEffects } from "./azure-evidence.js";
 import { validAzureItem, validAzureOrganization, validAzureProject } from "./azure-scope.js";
 import { collect, fail, flatMap, isKind, isState, object, ok, page, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, text,
   type Artifact, type CheckpointTransition, type JsonObject, type Request, type Result, type State, type Task, type TrackerReply, type WorkItem } from "./model.js";
@@ -43,14 +43,14 @@ const mappedItem = (settings:TrackerSettings,ref:string,raw:JsonObject,fields:Js
     parent,url:`https://dev.azure.com/${encodeURIComponent(settings.values.organization??"")}/${encodeURIComponent(settings.values.project??"")}/_workitems/edit/${ref}`}))
     : failed("invalid-reply","Azure Boards did not return a readable title.");
 };
-type AzureItem={readonly raw:JsonObject;readonly item:WorkItem;readonly url:URL};
-type ReadPort=(url:URL)=>Task<unknown>;
+type AzureItem={readonly raw:JsonObject;readonly item:WorkItem};
+type ReadPort=(ref:string)=>Task<unknown>;
 const readItem = async(settings:TrackerSettings,ref:string,port:ReadPort):Promise<Result<AzureItem>>=>{
   const url=azureReadUrl(settings,ref);
   if (!url.ok) return url;
-  const result=await port(url.value)();
+  const result=await port(ref)();
   return flatMap(flatMap(result,value=>rawItem(settings,ref,value)),({raw,fields})=>
-    flatMap(mappedItem(settings,ref,raw,fields),item=>ok({raw,item,url:url.value})));
+    flatMap(mappedItem(settings,ref,raw,fields),item=>ok({raw,item})));
 };
 const readChildren = async(settings:TrackerSettings,target:AzureItem,effects:AzureEffects)=>{
   const children=azureChildIds(settings,target.raw);
@@ -88,13 +88,11 @@ const writePlan = (settings:TrackerSettings,request:Write):Guarded|undefined=>{
   return undefined;
 };
 const patchState = async(settings:TrackerSettings,target:AzureItem,plan:Guarded,effects:AzureEffects):Promise<Result<WorkItem>>=>{
-  const {raw,item,url}=target;
+  const {raw,item}=target;
   const rev=raw.rev;
   if (typeof rev!=="number"||!Number.isSafeInteger(rev)||rev<1)
     return failed("invalid-reply","Azure did not supply a work-item revision for the guarded update.");
-  const update=new URL(url);
-  update.search="?api-version=7.1";
-  const patched=await effects.patch(update,[
+  const patched=await effects.patch(item.id,[
     {op:"test",path:"/rev",value:rev},
     {op:"add",path:"/fields/System.State",value:azureState(settings,plan.to)},
     {op:"add",path:"/fields/System.History",value:azureMarker(plan.marker)},
@@ -109,7 +107,7 @@ const guardedWrite = async(settings:TrackerSettings,target:AzureItem,plan:Guarde
   const conflict=()=>failed("state-conflict","The exact Azure Story, active checkpoint or its prerequisites changed.");
   if (item.kind!=="user_story"||item.state!==plan.from||item.title!==plan.title||item.parent!==plan.parent
     || digestAzureText(item.description)!==plan.descriptionRevision) return conflict();
-  const [children,artifacts]=await Promise.all([readChildren(settings,target,effects),azureArtifacts(settings,target.url,target.raw,effects,true)]);
+  const [children,artifacts]=await Promise.all([readChildren(settings,target,effects),azureArtifacts(settings,target.item.id,target.raw,effects,true)]);
   if (!children.ok) return children;
   if (!artifacts.ok) return artifacts;
   const active=artifacts.value.items.filter(({kind})=>kind===READY_CHECKPOINT_KIND).at(-1);
@@ -134,7 +132,7 @@ export const azureWorkItem = (settings:TrackerSettings,request:Request,port:Read
       const result=await readItem(settings,request.ref,read);
       if (!result.ok) return result;
       return request.operation==="list_children" ? readChildren(settings,result.value,port)
-        : azureArtifacts(settings,result.value.url,result.value.raw,port);
+        : azureArtifacts(settings,result.value.item.id,result.value.raw,port);
     }
     case "commit_checkpoint":
     case "transition_work_item": {
@@ -146,58 +144,3 @@ export const azureWorkItem = (settings:TrackerSettings,request:Request,port:Read
     default:return unsupported(request);
   }
 };
-const httpFailure = (status:number,write:boolean) => {
-  if (status===401||status===403) return failed("authentication-needed",write
-    ? "Azure Boards rejected the write credential or scope. Work Items Read & write is required for Ready and Start."
-    : "Azure Boards rejected the read credential or scope.");
-  if (status===404) return failed("not-found","Azure Boards did not find the requested resource in the configured project.");
-  if (write && [400,409,412,422].includes(status)) return failed("state-conflict","Azure rejected the revision, state mapping, or project process rule.");
-  return failed("tracker-error",write?"Azure Boards did not confirm the update. Check the history before considering another attempt.":"Azure Boards did not complete the read.");
-};
-const requestAzure = (token:string,request:typeof fetch,url:URL,changes?:AzurePatch):Task<Response>=>async()=>{
-  if (!token) return failed("authentication-needed","Set AZURE_DEVOPS_PAT with read access in the connector environment.");
-  if (url.origin!=="https://dev.azure.com" || url.username || url.password)
-    return failed("invalid-request","The Azure Boards URL is outside the permitted provider.");
-  const auth={Accept:changes===undefined?"*/*":"application/json",Authorization:`Basic ${Buffer.from(`:${token}`).toString("base64")}`};
-  try {
-    const response=await request(url,{redirect:"error",signal:AbortSignal.timeout(10000),
-      ...(changes===undefined ? {method:"GET",headers:auth} : {method:"PATCH",headers:{...auth,"Content-Type":"application/json-patch+json"},body:JSON.stringify(changes)})});
-    return response.ok ? ok(response) : httpFailure(response.status,changes!==undefined);
-  } catch {
-    return failed("connection-unavailable",changes===undefined?"The Azure Boards read timed out or could not reach the provider."
-      :"Azure did not confirm the update. Check the item history before another attempt.");
-  }
-};
-const json = async(result:Result<Response>):Promise<Result<unknown>>=>{
-  if (!result.ok) return result;
-  if (!result.value.headers.get("content-type")?.includes("application/json")) return failed("invalid-reply","Azure Boards returned a non-JSON reply.");
-  return result.value.json().then(ok).catch(()=>failed("invalid-reply","Azure Boards returned malformed JSON."));
-};
-const maxSpecBytes=256*1024;
-const spec = async(result:Result<Response>):Promise<Result<string>>=>{
-  if (!result.ok) return result;
-  const contentType=result.value.headers.get("content-type")?.split(";")[0]?.trim();
-  if (contentType!==undefined && !["application/octet-stream","text/plain","text/markdown"].includes(contentType))
-    return failed("invalid-reply","Azure did not return a supported Markdown attachment response.");
-  const stream=result.value.body;
-  if (stream===null) return failed("invalid-reply","Azure returned no attachment body.");
-  const reader=stream.getReader();
-  const decode=new TextDecoder("utf-8",{fatal:true});
-  const read=async(size:number,previous:string):Promise<Result<string>>=>{
-    const row=await reader.read();
-    if (row.done) return ok(previous+decode.decode());
-    const next=size+row.value.byteLength;
-    if (next>maxSpecBytes) {
-      await reader.cancel();
-      return failed("invalid-reply","An Azure specification attachment exceeded the size limit.");
-    }
-    return read(next,previous+decode.decode(row.value,{stream:true}));
-  };
-  return read(0,"").catch(()=>failed("invalid-reply","Azure did not return a readable UTF-8 specification.")).finally(()=>reader.releaseLock());
-};
-export const azureHttps = (token:string,request:typeof fetch=fetch):AzureEffects=>({
-  read:url=>()=>requestAzure(token,request,url)().then(json),
-  attachment:url=>()=>requestAzure(token,request,url)().then(spec),
-  patch:(url,changes)=>()=>requestAzure(token,request,url,changes)().then(json),
-});
-export const azureHttpsRead = (token:string,request:typeof fetch=fetch):ReadPort=>azureHttps(token,request).read;

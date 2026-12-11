@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { fail, flatMap, nodeProjectIO, object, ok, operate, parseJson, parseRequest, setup, type ProjectIO, type Request, type Result } from "@agent-plugins/project";
+import { withAzureBrowserSession, fail, flatMap, nodeProjectIO, object, ok, operate, parseJson, parseRequest, setup, type ProjectIO, type Request, type Result } from "@agent-plugins/project";
 import type { CliIo } from "./index.js";
 import { serveLocalTrackerReads } from "./local-tracker-reader.js";
 import { startNativeStory } from "./native-start.js";
@@ -68,7 +68,7 @@ const validArgs = (args: readonly string[]): boolean => args.slice(1).length % 2
 export const runProject = (args: readonly string[], io: CliIo): Promise<number> => args[0] === "bootstrap" ? runTooling(args.slice(1), io)
   : args[0] === "skill-source" ? runSkillSource(args.slice(1), io)
   : args[0] === "handoffs" ? runHandoff(args.slice(1), io)
-  : validArgs(args) ? runAction(args, io) : Promise.resolve(respond(io, fail("usage", USAGE, "Correct the option names and provide one value for each option.")));
+  : validArgs(args) ? withAzureBrowserSession(()=>runAction(args,io)) : Promise.resolve(respond(io, fail("usage", USAGE, "Correct the option names and provide one value for each option.")));
 
 const runSkillSource = async (args: readonly string[], io: CliIo): Promise<number> => {
   const [host, selected] = args;

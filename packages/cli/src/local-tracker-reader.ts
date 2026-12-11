@@ -3,8 +3,8 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { azureScopeKey, fail, nodeProjectIO, route, object, parseSettings, text, READY_CHECKPOINT_KIND, readyCheckpointKey, type ProjectIO, type Request, type Settings, type Artifact, type WorkItem } from "@agent-plugins/project";
-import { recheckStoryReadyForStart, supportsNativeTracker, verifyStartBranch } from "./story-readiness.js";
+import { fail, nodeProjectIO, route, object, parseSettings, text, READY_CHECKPOINT_KIND, readyCheckpointKey, type ProjectIO, type Request, type Settings, type Artifact, type WorkItem } from "@agent-plugins/project";
+import { applyScopedStoryStart, supportsNativeTracker } from "./story-readiness.js";
 import { parseSkillFrontmatter } from "./host-specs.js";
 
 const tools = ["get_work_item", "list_children", "list_artifacts"] as const;
@@ -53,18 +53,6 @@ const trackerAliases = async(io:ProjectIO,requested:string):Promise<readonly str
 };
 
 const nativeItem=(row:WorkItem)=>({...row,key:row.id,parentId:row.parent||null});
-const scopedStart=async(
-  io:ProjectIO,settings:Settings,project:string,id:string,digest:string,branchName:string,
-)=>{
-  const ready=await recheckStoryReadyForStart(project,id,digest);
-  if (!ready.ok) return {...ready,error:{...ready.error,code:"readiness_not_verified"}};
-  const scope=settings.tracker.adapter==="azure_devops"?azureScopeKey(settings.tracker):undefined;
-  if (ready.value.expectedScope!==scope) return fail("settings-changed","The approved tracker scope changed.","Preview and approve the same item again.");
-  const branch=await verifyStartBranch(project,branchName);
-  if (!branch.ok) return {...branch,error:{...branch.error,code:"branch_not_verified"}};
-  return route(io,settings,{operation:"transition_work_item",ref:id,state:"in_progress",expectedState:"ready",
-    expectedReady:{...ready.value,branch:branchName}})();
-};
 const azureDispatch=async(io:ProjectIO,settings:Settings,request:Request,kind:unknown)=>{
   const result=await route(io,settings,request)();
   if (!result.ok) return reply({...result.error,code:result.error.code==="not-found"?"work_item_not_found":result.error.code},true);
@@ -97,10 +85,7 @@ const dispatch = async (project: string, name: string, args: Readonly<Record<str
     if (!starting && operation==="get_work_item" && ref==="upf-bootstrap-readiness-probe")
       return reply({code:"work_item_not_found",message:"Synthetic binding probe. No Azure request was sent."},true);
     if (!starting) return azureDispatch(io,configured.value,{operation,ref},args.kind);
-    if (ref!==approvedId) return reply({code:"approval_required",message:"Only the approved Azure ID can be started."},true);
-    const started=await scopedStart(io,configured.value,project,approvedId,readyDigest,expectedBranch);
-    return started.ok && "id" in started.value ? reply(nativeItem(started.value))
-      : reply(started.ok?{code:"provider_error",message:"Expected the started Azure Story."}:started.error,true);
+    return reply({code:"approval_required",message:"Use the approved native-start command for the same Azure item."},true);
   }
   const keys = await ticketKeys(project, configured.value.artifactsPath);
   const byId = await io.local({ operation, ref })();
@@ -124,7 +109,7 @@ const dispatch = async (project: string, name: string, args: Readonly<Record<str
     if (!("id" in result.value) || result.value.id !== approvedId) {
       return reply({ code: "approval_required", message: "Only the approved ticket can be started." }, true);
     }
-    const started=await scopedStart(io,configured.value,project,approvedId,readyDigest,expectedBranch);
+    const started=await applyScopedStoryStart(io,configured.value,project,approvedId,readyDigest,expectedBranch);
     return started.ok && "id" in started.value
       ? reply(await item(started.value))
       : reply(started.ok ? { code: "provider_error", message: "Expected the started ticket." } : started.error, true);

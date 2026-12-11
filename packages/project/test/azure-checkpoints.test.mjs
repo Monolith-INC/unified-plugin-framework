@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { azureHttps, azureWorkItem } from '../dist/azure.js';
+import { azureWorkItem } from '../dist/azure.js';
+import { azureMcpEffects } from '../dist/azure-mcp.js';
+import { ok,fail } from '../dist/model.js';
 import { azureMarker, azureScopeKey, digestAzureText } from '../dist/azure-evidence.js';
 import { READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND } from '../dist/model.js';
 
@@ -24,29 +26,27 @@ const start={operation:'transition_work_item',ref:storyId,state:'in_progress',ex
   expectedScope:azureScopeKey(settings),receipt,artifacts:[artifact],taskIds:[taskId],
   title:'Original Story',parent:'',descriptionRevision:digestAzureText(''),branch:'user-story/10012-native-start',
 }};
-const event=(rev,marker,state)=>({id:rev,rev,workItemId:Number(storyId),fields:{
-  ...(marker===undefined?{}:{'System.History':{newValue:'<div>'+azureMarker(marker)+'</div>'}}),
-  ...(state===undefined?{}:{'System.State':{newValue:state}}),
+const event=(rev,marker,state)=>({id:Number(storyId),rev,fields:{
+  ...(marker===undefined?{}:{'System.History':'<div>'+azureMarker(marker)+'</div>'}),
+  ...(state===undefined?{}:{'System.State':state}),
 }});
+const json=value=>ok({content:[{type:'text',text:JSON.stringify(value)}]});
 const fake=(t,{item=story('Committed'),history=[event(6,receipt,'Committed')],child=task,patchStatus=200,attachment=requirements}={})=>{
   const calls=[];
-  const effects=azureHttps('synthetic',async(url,init)=>{
-    const path=decodeURIComponent(url.pathname);
-    assert.match(path, /^\/fixture-org\/Fixture Team\/_apis\/wit\//u);
-    assert.equal(init.redirect,'error');
-    assert.equal(init.headers.Authorization,'Basic '+Buffer.from(':synthetic').toString('base64'));
-    calls.push({path,method:init.method,init});
-    if(init.method==='PATCH') return patchStatus===200
-      ? Response.json({...item,rev:7,fields:{...item.fields,'System.State':'Doing'}})
-      : new Response('private Azure error',{status:patchStatus});
-    if(path.endsWith('/updates')) return Response.json({value:history});
-    if(path.includes('/attachments/')) return new Response(attachment,{headers:{'Content-Type':'application/octet-stream'}});
-    if(path.endsWith('/'+storyId)) return Response.json(item);
-    assert.ok(path.endsWith('/'+taskId));
-    return Response.json(child);
+  const effects=azureMcpEffects(settings,(tool,write)=>async()=>{
+    const {name,arguments:args}=tool;
+    assert.equal(args.project,'Fixture Team');
+    calls.push({name,args,write});
+    if (write) return patchStatus===200 ? json({...item,rev:7,fields:{...item.fields,'System.State':'Doing'}})
+      : fail(patchStatus===403?'authentication-needed':'state-conflict','Denied','Recheck');
+    if (args.action==='list_revisions') return json(history);
+    if (name==='wit_work_item_attachment') return ok({content:[{type:'resource',resource:{blob:Buffer.from(attachment).toString('base64')}}]});
+    if (args.id===Number(storyId)) return json(item);
+    assert.equal(args.id,Number(taskId));
+    return json(child);
   });
   const invoke=request=>azureWorkItem(settings,request,effects)();
-  return {invoke,calls,patches:()=>calls.filter(({method})=>method==='PATCH')};
+  return {invoke,calls,patches:()=>calls.filter(({write})=>write)};
 };
 test('the approved Azure Start writes only mapped state and a durable audit marker, guarded by current revision',async(t)=>{
   const {invoke,patches}=fake(t);
@@ -55,10 +55,11 @@ test('the approved Azure Start writes only mapped state and a durable audit mark
   assert.equal(response.value.id,storyId);
   assert.equal(response.value.state,'in_progress');
   assert.equal(patches().length,1);
-  const [{path,init}]=patches();
-  assert.ok(path.endsWith('/workitems/'+storyId));
-  assert.equal(init.headers['Content-Type'],'application/json-patch+json');
-  const changes=JSON.parse(init.body);
+  const [{name,args}]=patches();
+  assert.equal(name,'wit_work_item_write');
+  assert.equal(args.action,'update');
+  assert.equal(args.id,Number(storyId));
+  const changes=args.updates;
   assert.deepEqual(changes.slice(0,2),[
     {op:'test',path:'/rev',value:6},
     {op:'add',path:'/fields/System.State',value:'Doing'},

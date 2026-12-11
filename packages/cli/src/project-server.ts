@@ -1,6 +1,6 @@
 import type { Result } from "@agent-plugins/project";
 
 /** Stdio server entry; adapters own registration and leave approval to the host. */
-export type ProjectServer = { readonly name: string; readonly command: string; readonly args: readonly string[]; readonly envNames?: readonly string[] };
+export type ProjectServer = { readonly name: string; readonly command: string; readonly args: readonly string[] };
 export type RegisterProjectServers = (project: string, python: string, servers: readonly ProjectServer[],
   apply: boolean) => Promise<Result<boolean>>;

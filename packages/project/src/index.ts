@@ -1,3 +1,4 @@
+export { azureBrowserEnvironment, withAzureBrowserSession } from "./azure-mcp.js";
 export { azureScopeKey } from "./azure-evidence.js";
 export { validAzureOrganization, validAzureProject, validAzureItem } from "./azure-scope.js";
 export * from "./model.js";

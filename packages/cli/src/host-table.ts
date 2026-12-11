@@ -178,11 +178,18 @@ def registration(content, requested):
     servers = current.get('mcp_servers', {})
     name = requested['name']
     target = {key: requested[key] for key in ('command', 'args')}
-    if requested.get('envNames'):
-        target['env_vars'] = requested['envNames']
     if name in servers:
         if any(servers[name].get(key) != value for key, value in target.items()):
             raise ValueError('conflicting Discovery adapter registration')
+        # Remove only the exact installer-owned environment line from the v0.14.0 gateway.
+        # Check the entire parsed TOML to preserve unrelated server configuration.
+        if name == 'workflow-integrations' and servers[name].get('env_vars') == ['AZURE_DEVOPS_PAT']:
+            clean = {key: value for key, value in servers[name].items() if key != 'env_vars'}
+            expected = {**current, 'mcp_servers': {**servers, name: clean}}
+            rows = content.splitlines(keepends=True)
+            candidates = (''.join(rows[:i] + rows[i+1:]) for i, row in enumerate(rows)
+                          if row.strip() == 'env_vars = ["AZURE_DEVOPS_PAT"]')
+            return next((candidate for candidate in candidates if stable(tomllib.loads(candidate)) == stable(expected)), content)
         return content
     expected = {**current, 'mcp_servers': {**servers, name: target}}
     section = newline.join((f'[mcp_servers.{name}]', *(key + ' = ' + json.dumps(value, ensure_ascii=False) for key, value in target.items())))

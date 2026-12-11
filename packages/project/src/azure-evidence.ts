@@ -8,9 +8,10 @@ export const azureFailure = (code:string,message:string) => fail(code,message,
   "Keep the original Azure item. Recheck its scope, permissions and evidence before retrying.");
 export type AzurePatch = readonly {readonly op:"test"|"add"; readonly path:string; readonly value:unknown}[];
 export type AzureEffects = {
-  readonly read:(url:URL)=>Task<unknown>;
-  readonly attachment:(url:URL)=>Task<string>;
-  readonly patch:(url:URL,changes:AzurePatch)=>Task<unknown>;
+  readonly read:(ref:string)=>Task<unknown>;
+  readonly revisions:(ref:string,skip:number)=>Task<unknown>;
+  readonly attachment:(id:string)=>Task<string>;
+  readonly patch:(ref:string,changes:AzurePatch)=>Task<unknown>;
 };
 export const digestAzureText = (value:string):string => `sha256:${createHash("sha256").update(value).digest("hex")}`;
 export const azureScopeKey = (settings:TrackerSettings):string => JSON.stringify([
@@ -44,16 +45,10 @@ const attachmentLinks = (raw:JsonObject):readonly {readonly rel:JsonObject;reado
     const kind=typeof title==="string" ? Object.entries(named).find(([name])=>name===title.toLowerCase())?.[1] : undefined;
     return rel.rel==="AttachedFile" && typeof title==="string" && kind!==undefined ? [{rel,kind,title}] : [];
   });
-const attachmentUrl = (item:URL,id:string):URL => {
-  const url=new URL(item);
-  url.pathname=item.pathname.replace(/\/workitems\/[^/]+$/u,`/attachments/${id}`);
-  url.search="?api-version=7.1";
-  return url;
-};
-const readAttachment = async (settings:TrackerSettings,item:URL,link:ReturnType<typeof attachmentLinks>[number],effects:AzureEffects):Promise<Result<Artifact>> => {
+const readAttachment = async (settings:TrackerSettings,link:ReturnType<typeof attachmentLinks>[number],effects:AzureEffects):Promise<Result<Artifact>> => {
   const id=suffix(settings,link.rel,/\/_apis\/wit\/attachments\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/iu);
   return id===undefined ? azureFailure("invalid-reply","A named Azure attachment is outside the accepted organization or has an invalid ID.")
-    : flatMap(await effects.attachment(attachmentUrl(item,id))(),content=>content.trim().length>0
+    : flatMap(await effects.attachment(id)(),content=>content.trim().length>0
       ? ok({title:link.title,kind:link.kind,content,revision:digestAzureText(content)})
       : azureFailure("invalid-reply","A named Azure attachment is empty."));
 };
@@ -63,7 +58,7 @@ export const azureMarker = (artifact:Artifact):string =>
   prefix+Buffer.from(JSON.stringify(artifact),"utf8").toString("base64url");
 const updatedArtifact = (value:unknown):readonly Artifact[] => {
   const field=object(value)&&object(value.fields) ? value.fields["System.History"] : undefined;
-  const candidate=object(field)&&typeof field.newValue==="string" ? field.newValue.trim() : "";
+  const candidate=typeof field==="string"?field.trim():"";
   // Azure may wrap history text in its own HTML paragraph or div.
   const match=/^(?:<(div|p)>)?UPF-CHECKPOINT-1:([A-Za-z0-9_-]+)(?:<\/\1>)?$/u.exec(candidate);
   if (match?.[2]===undefined) return [];
@@ -71,44 +66,37 @@ const updatedArtifact = (value:unknown):readonly Artifact[] => {
   return artifact.ok&&isArtifact(artifact.value)&&[READY_CHECKPOINT_KIND,START_CHECKPOINT_KIND].includes(artifact.value.kind)
     ? [artifact.value] : [];
 };
-const updatesUrl = (item:URL,skip:number):URL=>{
-  const url=new URL(item);
-  url.pathname+="/updates";
-  url.search="?api-version=7.1";
-  url.searchParams.set("$top","200");
-  url.searchParams.set("$skip",String(skip));
-  return url;
-};
 const revisionOf = (value:unknown):number|undefined => object(value)&&typeof value.rev==="number"&&Number.isSafeInteger(value.rev) ? value.rev : undefined;
-const readUpdates = async (item:URL,effects:AzureEffects,previous:readonly JsonObject[]=[]):Promise<Result<readonly JsonObject[]>>=>{
-  const result=await effects.read(updatesUrl(item,previous.length))();
+const readRevisions=async(settings:TrackerSettings,ref:string,effects:AzureEffects,previous:readonly JsonObject[]=[]):Promise<Result<readonly JsonObject[]>>=>{
+  const result=await effects.revisions(ref,previous.length)();
   if (!result.ok) return result;
-  const rows=object(result.value)&&Array.isArray(result.value.value) ? result.value.value : undefined;
-  const itemId=item.pathname.split("/").at(-1);
-  if (rows===undefined || rows.some((row)=>!object(row)||String(row.workItemId)!==itemId||typeof row.id!=="number"||revisionOf(row)===undefined))
-    return azureFailure("invalid-reply","Azure returned an unreadable work-item audit history.");
+  const rows=result.value;
+  if (!Array.isArray(rows)||rows.some(row=>!object(row)||String(row.id)!==ref||!object(row.fields)
+    || (typeof row.fields["System.TeamProject"]==="string"&&row.fields["System.TeamProject"].toLowerCase()!==settings.values.project?.toLowerCase())
+    || revisionOf(row)===undefined))
+    return azureFailure("invalid-reply","Azure returned a revision outside the verified work item or project.");
   const combined=[...previous,...rows] as readonly JsonObject[];
-  if (new Set(combined.map((row)=>row.id)).size!==combined.length || combined.length>10_000)
-    return azureFailure("invalid-reply","Azure work-item audit history was duplicated or exceeded the supported limit.");
-  return rows.length<200 ? ok(combined) : readUpdates(item,effects,combined);
+  if (new Set(combined.map(revisionOf)).size!==combined.length || combined.length>10_000)
+    return azureFailure("invalid-reply","Azure audit history duplicated a revision or exceeded the supported limit.");
+  return rows.length<200 ? ok(combined) : readRevisions(settings,ref,effects,combined);
 };
-const changedState = (row:JsonObject):boolean=>{
-  const change=object(row.fields)?row.fields["System.State"]:undefined;
-  return object(change)&&typeof change.newValue==="string"&&change.oldValue!==change.newValue;
-};
+const state=(row:JsonObject|undefined):unknown=>object(row?.fields)?row.fields["System.State"]:undefined;
+const history=(row:JsonObject|undefined):unknown=>object(row?.fields)?row.fields["System.History"]:undefined;
 const currentMarkers = (rows:readonly JsonObject[],rev:number,includeHistoricalStarts:boolean):readonly Artifact[]=>{
   const ordered=[...rows].sort((a,b)=>(revisionOf(a)??0)-(revisionOf(b)??0)).filter(row=>(revisionOf(row)??0)<=rev);
-  const lastStateChange=ordered.filter(changedState).at(-1);
-  return ordered.flatMap(row=>updatedArtifact(row).filter(artifact=>includeHistoricalStarts||artifact.kind!==START_CHECKPOINT_KIND||row===lastStateChange));
+  const changed=ordered.filter((row,index)=>typeof state(row)==="string"&&state(row)!==state(ordered[index-1]));
+  const lastStateChange=changed.at(-1);
+  return ordered.flatMap((row,index)=>history(row)===history(ordered[index-1])?[]
+    :updatedArtifact(row).filter(artifact=>includeHistoricalStarts||artifact.kind!==START_CHECKPOINT_KIND||row===lastStateChange));
 };
-export const azureArtifacts = async (settings:TrackerSettings,item:URL,raw:JsonObject,effects:AzureEffects,includeHistoricalStarts=false) => {
+export const azureArtifacts = async (settings:TrackerSettings,ref:string,raw:JsonObject,effects:AzureEffects,includeHistoricalStarts=false) => {
   const rev=revisionOf(raw);
   const links=attachmentLinks(raw);
   if (rev===undefined||rev<1) return azureFailure("invalid-reply","Azure did not supply an auditable item revision.");
   if (new Set(links.map(({kind})=>kind)).size!==links.length)
     return azureFailure("ambiguous-artifact","The Azure Story has duplicate named specification attachments.");
-  const [history,files]=await Promise.all([readUpdates(item,effects),
-    Promise.all(links.map((link)=>readAttachment(settings,item,link,effects))).then(collect)]);
+  const [history,files]=await Promise.all([readRevisions(settings,ref,effects),
+    Promise.all(links.map((link)=>readAttachment(settings,link,effects))).then(collect)]);
   if (!history.ok) return history;
   if (!files.ok) return files;
   return ok(page([...files.value,...currentMarkers(history.value,rev,includeHistoricalStarts)]));
