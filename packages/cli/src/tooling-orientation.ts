@@ -6,7 +6,7 @@ import type { BootstrapInput } from "./tooling-input.js";
 import { directory, readConfinedText, readToml, safePath, setupFailure, writeText } from "./tooling-files.js";
 
 const script = fileURLToPath(new URL("../scripts/codex-orientation.py", import.meta.url));
-export const needsOrientation = (input:BootstrapInput):boolean => input.host==="codex"
+export const needsOrientation = (input:BootstrapInput):boolean => (input.host==="codex" || input.host==="claude")
   && input.workflows.some((workflow)=>["discovery","project-tracking","implementation","code-review"].includes(workflow));
 
 const shell = (args:readonly string[]):string => process.platform==="win32"
@@ -42,17 +42,17 @@ export const checkCodexHookRegistry = async(project:string,python:string):Promis
       "Reconcile the project hook declarations in .codex/config.toml and .codex/hooks.json, preserving unrelated hooks and reviewing normal host trust.");
 };
 
-const inspect = async(project:string,python:string)=>{
-  const registry=await checkCodexHookRegistry(project,python);
+const inspect = async(project:string,python:string,host:BootstrapInput["host"])=>{
+  const registry=host==="codex" ? await checkCodexHookRegistry(project,python) : ok(true);
   if (!registry.ok) return registry;
-  const path=join(project,".codex","hooks.json");
-  if (!await safePath(project,path)) return setupFailure("The Codex orientation hook path is unsafe.");
+  const path=join(project,...(host==="claude" ? [".claude","settings.local.json"] : [".codex","hooks.json"]));
+  if (!await safePath(project,path)) return setupFailure("The Project orientation hook path is unsafe.");
   const read=await readConfinedText(project,path,python);
   if (!read.ok) return read;
   const existing=read.value===null ? ok({}) : parseJson(read.value);
-  if (!existing.ok || !object(existing.value)) return setupFailure("Codex hooks are not a readable JSON object.");
+  if (!existing.ok || !object(existing.value)) return setupFailure("Project hook settings are not a readable JSON object.");
   const hooks=existing.value.hooks ?? {};
-  if (!object(hooks) || hooks.SessionStart!==undefined && !Array.isArray(hooks.SessionStart)) return setupFailure("Codex SessionStart hooks must be an array.");
+  if (!object(hooks) || hooks.SessionStart!==undefined && !Array.isArray(hooks.SessionStart)) return setupFailure("Project SessionStart hooks must be an array.");
   const current=Array.isArray(hooks.SessionStart)?hooks.SessionStart:[];
   const next=group(invocation(project,python));
   const ownedCount=current.filter((entry)=>owned(entry,project)).length;
@@ -63,12 +63,12 @@ const inspect = async(project:string,python:string)=>{
   return ok({path,raw:read.value,config,ready:isDeepStrictEqual(config,existing.value)});
 };
 
-export const installedOrientation = async(project:string,python:string):Promise<boolean>=>{
-  const result=await inspect(project,python);
+export const installedOrientation = async(project:string,python:string,host:BootstrapInput["host"]="codex"):Promise<boolean>=>{
+  const result=await inspect(project,python,host);
   return result.ok&&result.value.ready;
 };
-export const wireOrientation = async(project:string,python:string):Promise<Result<string>>=>{
-  const result=await inspect(project,python);
+export const wireOrientation = async(project:string,python:string,host:BootstrapInput["host"]="codex"):Promise<Result<string>>=>{
+  const result=await inspect(project,python,host);
   if (!result.ok) return result;
   const {path,raw,config,ready}=result.value;
   if (ready) return ok(path);

@@ -119,3 +119,16 @@ test("local native review binds once after the Codex read server is ready", asyn
   assert.deepEqual(value.project.steps.map(({step})=>step),["settings","tracker","review"]);
   assert.equal(value.project.status,"ready");
 });
+
+test("Claude-only review waits for the shared native runtime", async () => {
+  const seen=[];
+  const selected={hosts:["claude"],steps:["settings","knowledge-server","review","tracker"],
+    workflows:["code-review","project-tracking","implementation"]};
+  const io=record(seen,(_host,step)=>step==="review" && !seen.some(([h,op,s])=>h==="claude"&&op==="inspect"&&s==="knowledge-server") ? missing : ready);
+  const {value}=await bootstrapHosts(io,true,selected)();
+  assert.deepEqual(seen,[
+    ["claude","inspect","settings"],["claude","inspect","tracker"],["claude","inspect","knowledge-server"],
+    ["claude","inspect","review"],
+  ]);
+  assert.equal(value.project.status,"ready");
+});

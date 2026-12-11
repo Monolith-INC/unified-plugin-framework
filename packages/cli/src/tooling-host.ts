@@ -13,7 +13,7 @@ import type { BootstrapInput } from "./tooling-input.js";
 import { gatherBinding, parseRootArgs, type PluginRootArg } from "./plugin-facts.js";
 import { NODE_PLUGIN_FACTS_IO, readContentTree } from "./plugin-reader.js";
 import { command, scaled, sequence } from "./tooling-process.js";
-import { HOSTS, type DiscoveredSkill, type HostContext, type HostEnvironment } from "./host-table.js";
+import { HOSTS, projectSkillFolder, type DiscoveredSkill, type HostContext, type HostEnvironment } from "./host-table.js";
 import type { HostName } from "./host-names.js";
 import { rewriteSkillFrontmatterName } from "./host-specs.js";
 import { resolveSourceBundle } from "./bundle-source.js";
@@ -347,7 +347,9 @@ const ensureBmadRuntime = async (
   if (!await safePath(project, join(project, "_bmad"))) {
     return fail("symlink-escape", "The _bmad runtime directory follows a linked path.", "Preserve the link and reconcile the project runtime location.");
   }
-  const bareDir = join(project, HOSTS[input.host].bareSkills);
+  const folder = await projectSkillFolder(project, HOSTS[input.host].bareSkills);
+  if (!folder.ok) return folder;
+  const bareDir = join(project, folder.value);
   const activeBmad = join(bareDir, "bmad");
   const activeExists = await readText(join(activeBmad, "scripts/setup.py")).then((read) => read.ok && read.value !== null);
   const skillDir = activeExists ? activeBmad : join(pluginTarget(project, BMAD_PLUGIN), "source/skills/bmad");
@@ -355,11 +357,12 @@ const ensureBmadRuntime = async (
   return command(input.python, [script, "--project-root", project, "--skill", skillDir, "--root", bareDir], project, scaled(60_000, environment.patience));
 };
 
-const materializeDependencies = (project: string, input: BootstrapInput, names: readonly string[]): Promise<Result<string>> => {
+const materializeDependencies = async (project: string, input: BootstrapInput, names: readonly string[]): Promise<Result<string>> => {
   const bindings = stagedBindings(project, input);
   const fallback = bindings.ok ? bindings : pluginBindings(project, input);
   const specs = fallback.ok ? dependencyMaterializations(fallback.value).filter(({ plugin }) => names.includes(plugin)) : [];
-  return sequence(specs, (spec) => materializeSkill(project, HOSTS[input.host].bareSkills, spec), "Dependency skills materialized.");
+  const folder = await projectSkillFolder(project, HOSTS[input.host].bareSkills);
+  return folder.ok ? sequence(specs, (spec) => materializeSkill(project, folder.value, spec), "Dependency skills materialized.") : folder;
 };
 
 const materializeSkill = async (project: string, folder: string, spec: MaterializedSkillSpec): Promise<Result<string>> => {

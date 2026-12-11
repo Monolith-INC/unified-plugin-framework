@@ -7,7 +7,7 @@ import { command, scaled, sequence } from "./tooling-process.js";
 import { backupOwnedText, directory, readText, safePath, setupFailure, writeText } from "./tooling-files.js";
 import { FRAMEWORK_PLUGINS, frameworkPluginRoot, pluginTarget, toolsRoot } from "./tooling-host.js";
 import type { HostName } from "./host-names.js";
-import { HOSTS } from "./host-table.js";
+import { HOSTS, projectSkillFolder } from "./host-table.js";
 import { resolveSourceBundle } from "./bundle-source.js";
 import { nativeCodexReady, needsNativeCodex } from "./tooling-native-codex.js";
 import { readOwnership, recordOwnership, type OwnershipLedger } from "./tooling-ownership.js";
@@ -41,7 +41,9 @@ const skillEntriesFromBundle = (project: string, host: HostName, name: string): 
 const installedPlugin = async (project: string, host: HostName, name: string): Promise<boolean> => {
   const bundle = skillEntriesFromBundle(project, host, name);
   if (!bundle.ok || bundle.value.skills.length === 0) return false;
-  const base = join(project, HOSTS[host].bareSkills);
+  const folder = await projectSkillFolder(project, HOSTS[host].bareSkills);
+  if (!folder.ok) return false;
+  const base = join(project, folder.value);
   const checks = await Promise.all(bundle.value.skills.map(async ({ skill, sha256: expected }) => {
     const file = join(base, skill, "SKILL.md");
     if (!await safePath(project, file)) return false;
@@ -54,7 +56,9 @@ const installedPlugin = async (project: string, host: HostName, name: string): P
 const installPlugin = async (project: string, host: HostName, name: string): Promise<Result<string>> => {
   const bundle = skillEntriesFromBundle(project, host, name);
   if (!bundle.ok) return bundle;
-  const base = join(project, HOSTS[host].bareSkills);
+  const folder = await projectSkillFolder(project, HOSTS[host].bareSkills);
+  if (!folder.ok) return folder;
+  const base = join(project, folder.value);
   const createdBase = await directory(project, base);
   if (!createdBase.ok) return createdBase;
   return sequence(bundle.value.skills, async ({ skill, content, sha256: expectedDigest }) => {
@@ -69,7 +73,7 @@ const installPlugin = async (project: string, host: HostName, name: string): Pro
     const [marker, existing] = await Promise.all([readText(markerFile), readText(skillFile)]);
     if (!marker.ok) return marker;
     if (!existing.ok) return existing;
-    if (marker.value === expectedMarker && existing.value !== null && sha256(Buffer.from(existing.value, "utf8")) === expectedDigest) {
+    if (marker.value?.startsWith(ownerPrefix) && existing.value !== null && sha256(Buffer.from(existing.value, "utf8")) === expectedDigest) {
       return ok(target);
     }
     if (marker.value !== null && !marker.value.startsWith(ownerPrefix)) {
@@ -317,7 +321,7 @@ const nativeReviewBindings = async(project:string,input:BootstrapInput):Promise<
   if (!configured.ok || configured.value.tracker.adapter!=="local") return undefined;
   const remotes=await command("git",["remote"],project,10_000);
   if (!remotes.ok || remotes.value.trim()!=="") return undefined;
-  const native=await nativeCodexReady(project,input.python);
+  const native=await nativeCodexReady(project,input.python,input.host);
   if (!native.ok || !native.value) return undefined;
   const binding=(tool:string,effect:string)=>({kind:"mcp_tool",server:"workflow-integrations",tool,access:"read",effect});
   return {version:2,scm:{provider:"local",capabilities:{},unsupported:Object.keys(scmEffects)},

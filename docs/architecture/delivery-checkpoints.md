@@ -1,6 +1,6 @@
 # UPF main-session delivery checkpoints
 
-**Status: accepted design; runtime implementation and end-to-end qualification pending.** Follow [ADR-009](../adr/ADR-009-checkpointed-native-delivery.md) and the [single UPF-5 implementation plan](../work-items/Implementation_Plans/UPF-5-checkpointed-delivery.md). This describes the target workflow, not what v0.11.0 already enforces.
+**Release status:** See the [implementation roadmap](implementation-roadmap.md#current-delivery-checkpointed-native-workflow) for what shipped and was verified. [ADR-009](../adr/ADR-009-checkpointed-native-delivery.md) defines the contract.
 
 ## How the main session advances
 

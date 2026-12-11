@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { readlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { codexDiscoveryRegistration } from "@agent-plugins/adapter-codex";
 import { fail, nodeProjectFiles, ok, type Result } from "@agent-plugins/project";
@@ -79,16 +80,27 @@ const specRegistered = async (context: HostContext, host: HostName): Promise<Res
   return raw.ok ? ok(hostSpecMatches(raw.value, host)) : raw;
 };
 
+/** Support the explicit same-checkout Claude → Codex skills alias without writing through links. */
+export const projectSkillFolder = async (project: string, skillsDir: string): Promise<Result<string>> => {
+  if (await safePath(project, join(project, skillsDir))) return ok(skillsDir);
+  const shared = HOST_SPECS.codex.skillsDir;
+  const alias = skillsDir === HOST_SPECS.claude.skillsDir
+    && await safePath(project, join(project, ".claude"))
+    && await readlink(join(project, skillsDir)).then((link) => link === "../.agents/skills", () => false)
+    && await safePath(project, join(project, shared));
+  return alias ? ok(shared)
+    : fail("symlink-escape", `The host skills directory (${skillsDir}) uses an unsupported symbolic link.`,
+      "Preserve the link. Use a real project skills directory or the direct .claude/skills → ../.agents/skills alias with an unlinked target.");
+};
+
 /**
  * Deterministic, zero-CLI skill discovery directly from the host's project-local skills directory (`.agents/skills` or
  * `.claude/skills`). Verifies symlink containment and Agent Skills YAML frontmatter without launching any host CLI.
  */
 const discoverLocalSkills = async (context: HostContext, skillsDir: string): Promise<Result<readonly DiscoveredSkill[]>> => {
-  const root = join(context.project, skillsDir);
-  if (!await safePath(context.project, root)) {
-    return fail("symlink-escape", `The host skills directory (${skillsDir}) escapes the project or follows a symbolic link.`,
-      "Preserve the linked path and choose an unlinked location inside the project.");
-  }
+  const folder = await projectSkillFolder(context.project, skillsDir);
+  if (!folder.ok) return folder;
+  const root = join(context.project, folder.value);
   const names = skillNames(root);
   const checked = await Promise.all(names.map(async (name) => {
     const skillDir = join(root, name);
@@ -245,7 +257,7 @@ const CODEX = Object.freeze<HostTooling>({
 
 const CLAUDE = Object.freeze<HostTooling>({
   label: "Claude Code",
-  changes: "Claude Code project skills (.claude/skills), hooks (.claude/settings.local.json), and host spec receipt (.agent-plugins/host-specs.json)",
+  changes: "Claude Code project skills (.claude/skills), hooks (.claude/settings.local.json), selected project MCP servers (.mcp.json), and host spec receipt (.agent-plugins/host-specs.json)",
   frameworkDir: "hosts/claude",
   manifest: ".claude-plugin/plugin.json",
   bareSkills: HOST_SPECS.claude.skillsDir,

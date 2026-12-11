@@ -9,7 +9,7 @@ import { DISCOVERY_MARKER } from "./tooling-recovery.js";
 import { configureNativeCodex, nativeCodexReady, needsNativeCodex } from "./tooling-native-codex.js";
 import { checkCodexHookRegistry, installedOrientation, needsOrientation, wireOrientation } from "./tooling-orientation.js";
 import { configureBacklogArtifacts, inspectBacklogArtifacts } from "./tooling-backlog.js";
-import { continuityJournalReady, installedCodexContinuity, needsCodexContinuity, wireCodexContinuity } from "./tooling-continuity.js";
+import { continuityJournalReady, installedAutomaticContinuity, needsAutomaticContinuity, wireAutomaticContinuity } from "./tooling-continuity.js";
 import { bmadRuntimeReady, discoverHost, driftedSkills, FRAMEWORK_PLUGINS, frameworkSkills, frameworkSkillsMatch, expectedDependencySkills, hostRegistered, installHostPlugins, pendingSources, pluginBindings, pluginNames, pluginTarget, registerHost, resolvedInput, stageDependencies, stagedBindings, toolsRoot } from "./tooling-host.js";
 import { configureKnowledge, configureReview, hasStagedMaks, installKnowledge, installSkills, installedCli, installedMaks, installedMaksHooks, installedSkills, reviewBindingsValid, wireCli, wireMaks, wireMaksHooks } from "./tooling-runtime.js";
 
@@ -71,17 +71,17 @@ const configureStep = (project: string, input: BootstrapInput, resolved: Bootstr
     case "knowledge-content": return inputNeeded("knowledge-discovery-needed", "Project knowledge has not been populated.", "Run the installed discover-project-knowledge skill on the accepted root, preserving authored decisions and citing source evidence; then rerun bootstrap.");
     case "knowledge-server": return registerHost(project, input, environment).then(async (registered) => {
       if (!registered.ok) return registered;
-      const registry=needsOrientation(input)||needsCodexContinuity(input)
+      const registry=input.host==="codex" && (needsOrientation(input)||needsAutomaticContinuity(input))
         ? await checkCodexHookRegistry(project,input.python) : registered;
       if (!registry.ok) return registry;
       const knowledge = input.workflows.includes("knowledge") && await hasStagedMaks(project)
         ? await configureMaks(project, input) : registered;
       if (!knowledge.ok) return knowledge;
-      const continuity = needsCodexContinuity(input) ? await wireCodexContinuity(project, input.python) : knowledge;
+      const continuity = needsAutomaticContinuity(input) ? await wireAutomaticContinuity(project, input.python, input.host) : knowledge;
       if (!continuity.ok) return continuity;
-      const orientation=needsOrientation(input) ? await wireOrientation(project,input.python) : continuity;
+      const orientation=needsOrientation(input) ? await wireOrientation(project,input.python,input.host) : continuity;
       if (!orientation.ok || !needsNativeCodex(input)) return orientation;
-      const native=await configureNativeCodex(project,input.python);
+      const native=await configureNativeCodex(project,input.python,input.host);
       return native.ok && native.value ? orientation : native.ok ? setupFailure("The native Codex Workflows binding is not ready.") : native;
     });
     case "review": return configureReview(project, input);
@@ -132,7 +132,7 @@ const configureMaks = async (project: string, input: BootstrapInput): Promise<Re
 };
 
 const inspectServer = async (project: string, input: BootstrapInput, environment: HostEnvironment): Promise<Result<ToolingObservation>> => {
-  const registry=needsOrientation(input)||needsCodexContinuity(input) ? await checkCodexHookRegistry(project,input.python) : ok(true);
+  const registry=input.host==="codex" && (needsOrientation(input)||needsAutomaticContinuity(input)) ? await checkCodexHookRegistry(project,input.python) : ok(true);
   if (!registry.ok) return registry;
   const registered = await hostRegistered(project, input, environment);
   if (!registered.ok) return missing("Reconcile the host specification receipt (.agent-plugins/host-specs.json); preserve unrelated entries.");
@@ -142,19 +142,19 @@ const inspectServer = async (project: string, input: BootstrapInput, environment
     const [launcher, hooks] = await Promise.all([installedMaks(project, input.python), installedMaksHooks(project, input.host)]);
     if (!launcher || !hooks) return missing("Wire the .upf-tools/bin/maks launcher and project knowledge host hooks.");
   }
-  if (needsCodexContinuity(input) && !await installedCodexContinuity(project, input.python)) {
-    return missing("Install the project-scoped Codex Continuity hooks, then review them through Codex’s normal hook trust flow.");
+  if (needsAutomaticContinuity(input) && !await installedAutomaticContinuity(project, input.python, input.host)) {
+    return missing("Install the project-scoped UPF Continuity hooks, then review them through the host’s normal hook trust flow.");
   }
-  if (needsOrientation(input) && !await installedOrientation(project,input.python)) {
-    return missing("Wire the guidance-only Codex SessionStart hook, then review it through normal host hook trust.");
+  if (needsOrientation(input) && !await installedOrientation(project,input.python,input.host)) {
+    return missing("Wire the guidance-only UPF SessionStart hook, then review it through normal host hook trust.");
   }
   if (needsNativeCodex(input)) {
-    const native=await nativeCodexReady(project,input.python);
+    const native=await nativeCodexReady(project,input.python,input.host);
     if (!native.ok) return native;
     if (!native.value) return missing("Install the pinned Codex Workflows runtime and verify its read-only UPF binding.");
   }
-  if (needsCodexContinuity(input) && !await continuityJournalReady(project, input.python)) {
-    return fail("continuity-setup-needed", "Codex Continuity hooks are installed, but the project journal is not ready.",
+  if (needsAutomaticContinuity(input) && !await continuityJournalReady(project, input.python)) {
+    return fail("continuity-setup-needed", "UPF Continuity hooks are installed, but the project journal is not ready.",
       "Use project-bootstrap to configure the project journal before verifying automatic Continuity.");
   }
   return ready("Standalone project knowledge uses stdlib Python scripts (no MCP server required), host hooks are wired, and host spec receipt is recorded.");

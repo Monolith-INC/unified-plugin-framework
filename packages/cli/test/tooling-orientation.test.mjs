@@ -16,7 +16,7 @@ test('the Codex orientation registration preserves groups and avoids duplication
   const existing={hooks:{SessionStart:[{matcher:'startup',hooks:[{type:'command',command:'existing-orient'}]}],
     Stop:[{hooks:[{type:'command',command:'existing-journal'}]}],PreToolUse:[{hooks:[{type:'command',command:'native-enforce'}]}]}};
   await writeFile(hooks,JSON.stringify(existing));
-  assert.equal(needsOrientation({host:'claude',workflows:['discovery']}),false);
+  assert.equal(needsOrientation({host:'claude',workflows:['discovery']}),true);
   assert.equal(needsOrientation({host:'codex',workflows:['discovery']}),true);
   assert.equal(await installedOrientation(project,'python3'),false);
   assert.equal((await wireOrientation(project,'python3')).ok,true);
@@ -65,4 +65,22 @@ test('TOML hooks block a competing JSON registry without writing either file', {
   assert.equal(result.error.code,'host-configuration-conflict');
   assert.equal(await readFile(hooks,'utf8'),existing);
   assert.equal(await readFile(config,'utf8'),toml);
+});
+
+test('Claude attaches the same playbook renderer without changing unrelated local settings', {skip:process.platform==='win32'},async(t)=>{
+  const project=await mkdtemp(join(tmpdir(),'upf-claude-orientation-'));
+  t.after(()=>rm(project,{recursive:true,force:true}));
+  await mkdir(join(project,'.claude'));
+  const settings=join(project,'.claude','settings.local.json');
+  const other={permissions:{deny:['Bash(example)']},hooks:{Stop:[{hooks:[{type:'command',command:'other'}]}]}};
+  await writeFile(settings,JSON.stringify(other));
+  assert.equal((await wireOrientation(project,'python3','claude')).ok,true);
+  const bytes=await readFile(settings,'utf8');
+  const parsed=JSON.parse(bytes);
+  assert.deepEqual(parsed.permissions,other.permissions);
+  assert.deepEqual(parsed.hooks.Stop,other.hooks.Stop);
+  assert.match(parsed.hooks.SessionStart[0].hooks[0].command,/codex-orientation\.py/);
+  assert.equal(await installedOrientation(project,'python3','claude'),true);
+  assert.equal((await wireOrientation(project,'python3','claude')).ok,true);
+  assert.equal(await readFile(settings,'utf8'),bytes);
 });

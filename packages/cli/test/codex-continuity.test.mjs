@@ -44,16 +44,17 @@ const fixture = async (t, { notes = [], progress = emptyProgress, hasRevision = 
     "    receipt.write_text(json.dumps(request))",
     "    print(json.dumps({'ok': True, 'session': {}}))",
   ].join("\n"));
-  const run = (event) => {
+  const run = (event, { host, fields, configDir } = {}) => {
     const input = { cwd: project, session_id: "chat", hook_event_name: event,
-      turn_id: "finished-turn", last_assistant_message: "Work finished" };
-    const result = spawnSync(python, ["-I", bridge, project], { input: JSON.stringify(input), encoding: "utf8" });
+      turn_id: "finished-turn", last_assistant_message: "Work finished", ...fields };
+    const result = spawnSync(python, ["-I", bridge, project, ...(host ? [host] : [])], { input: JSON.stringify(input), encoding: "utf8",
+      env: configDir ? { ...process.env, CLAUDE_CONFIG_DIR: configDir } : process.env });
     assert.ifError(result.error);
     assert.equal(result.status, 0, result.stderr);
     return JSON.parse(result.stdout);
   };
   const receipt = async () => JSON.parse(await readFile(receiptPath, "utf8"));
-  return { run, receipt };
+  return { run, receipt, project };
 };
 
 test("a completed turn carries the read revision and a retry leaves exactly one checkpoint", async (t) => {
@@ -105,4 +106,30 @@ test("session start reports partial recovery and keeps the readable context", as
 test("a normal fresh session emits no recovery warning", async (t) => {
   const { run } = await fixture(t);
   assert.deepEqual(run("SessionStart"), {});
+});
+
+test("Claude Stop uses the persisted assistant ID and does not copy transcript text", async (t) => {
+  const { run, receipt, project } = await fixture(t);
+  const configDir = join(project, "claude-test");
+  const sessions = join(configDir, "projects", "work");
+  const chat = "a14ac521-7545-4a37-93c2-0ff039111222";
+  const id = "a14ac521-7545-4a37-93c2-0ff039111223";
+  const path = join(sessions, chat + ".jsonl");
+  await mkdir(sessions, { recursive: true });
+  await writeFile(path, [
+    JSON.stringify({type:"assistant", sessionId:chat, uuid:id, message:{content:"Synthetic private marker"}}),
+    JSON.stringify({type:"assistant", sessionId:chat, uuid:chat, isSidechain:true}),
+    JSON.stringify({type:"summary"}),
+  ].join("\n"));
+  const fields = { session_id: chat, turn_id: undefined, transcript_path: path };
+  assert.deepEqual(run("Stop", { host:"claude", configDir, fields:{...fields, stop_hook_active:true} }), {});
+  assert.deepEqual(run("Stop", { host:"claude", configDir, fields:{...fields, transcript_path:join(project, chat+".jsonl")} }), {});
+  await assert.rejects(receipt, { code:"ENOENT" });
+  assert.deepEqual(run("Stop", { host:"claude", configDir, fields }), {});
+  const saved = await receipt();
+  assert.equal(saved.event.id, "claude:stop:" + id);
+  assert.equal(saved.expectedRevision, revision);
+  assert.ok(!JSON.stringify(saved).includes("Synthetic private marker"));
+  assert.deepEqual(run("Stop", { host:"claude", configDir, fields }), {});
+  assert.deepEqual(await receipt(), saved);
 });

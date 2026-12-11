@@ -6,9 +6,9 @@ import test from 'node:test';
 import { setupCodexServers } from '../dist/host-table.js';
 import { needsNativeCodex } from '../dist/tooling-native-codex.js';
 
-test('the native path is selected only for Linux Codex tracking plus implementation',()=>{
+test('the native path is selected for Linux Codex and Claude Code tracking plus implementation',()=>{
   assert.equal(needsNativeCodex({host:'codex',workflows:['project-tracking','implementation']}),process.platform==='linux');
-  assert.equal(needsNativeCodex({host:'claude',workflows:['project-tracking','implementation']}),false);
+  assert.equal(needsNativeCodex({host:'claude',workflows:['project-tracking','implementation']}),process.platform==='linux');
   assert.equal(needsNativeCodex({host:'codex',workflows:['project-tracking']}),false);
 });
 
@@ -30,3 +30,25 @@ test('native MCP entries are inspectable and never overwrite an existing binding
   assert.equal((await setupCodexServers(root,'python3.12',[{...plan[0],command:'different'}],true)).ok,false);
   assert.equal(await readFile(path,'utf8'),configured);
 });
+
+test('Claude project MCP setup adds only requested entries, without auto-approval or overwrite',
+  {skip:process.platform==='win32'},async(t)=>{
+    const {setupClaudeServers}=await import('../dist/tooling-claude-mcp.js');
+    const root=await mkdtemp(join(tmpdir(),'upf-claude-mcp-'));
+    t.after(()=>rm(root,{recursive:true,force:true}));
+    const path=join(root,'.mcp.json');
+    const unrelated={type:'stdio',command:'existing',args:[]};
+    const stock={mcpServers:{other:unrelated}};
+    await writeFile(path,JSON.stringify(stock));
+    const server={name:'workflow-integrations',command:'python3.12',args:['-I','native/run.py']};
+    assert.deepEqual(await setupClaudeServers(root,'python3.12',[server],false),{ok:true,value:false});
+    assert.deepEqual(JSON.parse(await readFile(path,'utf8')),stock);
+    assert.deepEqual(await setupClaudeServers(root,'python3.12',[server],true),{ok:true,value:true});
+    const bytes=await readFile(path,'utf8');
+    assert.deepEqual(JSON.parse(bytes),{mcpServers:{other:unrelated,
+      'workflow-integrations':{type:'stdio',command:server.command,args:server.args}}});
+    assert.deepEqual(await setupClaudeServers(root,'python3.12',[server],true),{ok:true,value:true});
+    assert.equal((await setupClaudeServers(root,'python3.12',[{...server,command:'different'}],true)).error.code,'host-configuration-conflict');
+    assert.equal(await readFile(path,'utf8'),bytes);
+    await assert.rejects(readFile(join(root,'.claude','settings.local.json')));
+  });

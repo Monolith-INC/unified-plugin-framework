@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { sha256 } from "@agent-plugins/compiler";
 import { fail, flatMap, KINDS, nodeProjectIO, object, ok, parseJson, parseSettings, STATES, type Result } from "@agent-plugins/project";
 import { setupCodexServers, type CodexServer } from "./host-table.js";
+import { setupClaudeServers } from "./tooling-claude-mcp.js";
 import { NATIVE_CODEX_RELEASE } from "./native-codex-pin.js";
 import { directory, readConfinedText, safePath, withSetupStage, writeText } from "./tooling-files.js";
 import type { BootstrapInput } from "./tooling-input.js";
@@ -25,7 +26,7 @@ const gated = (message:string):Result<never>=>fail("host-configuration-conflict"
 const unavailable = ():Result<never>=>fail("distribution-incomplete","The verified Codex Workflows release asset is unavailable.",
   "Use a full UPF distribution containing the pinned native release.");
 const pairs = (values: readonly string[])=>Object.fromEntries(values.map((value)=>[value,value]));
-export const needsNativeCodex = (input:BootstrapInput):boolean => input.host==="codex" && process.platform==="linux"
+export const needsNativeCodex = (input:BootstrapInput):boolean => (input.host==="codex" || input.host==="claude") && process.platform==="linux"
   && input.workflows.includes("project-tracking") && input.workflows.includes("implementation");
 
 const configuration = (project:string)=>({
@@ -140,7 +141,7 @@ const binding = async(project:string,python:string,apply:boolean):Promise<Result
   return parsed.ok && isDeepStrictEqual(parsed.value,expected) ? ok(true)
     : gated("The installed native tracker binding differs from the accepted UPF local, read-only binding.");
 };
-const adopt = async(project:string,selected:string,apply:boolean):Promise<Result<boolean>> => {
+const adopt = async(project:string,selected:string,host:BootstrapInput["host"],apply:boolean):Promise<Result<boolean>> => {
   const active=await enabled(project);
   if (!active.ok || !active.value) return active.ok ? ok(true) : active;
   const resolved=await resolvePython(project,selected);
@@ -157,7 +158,8 @@ const adopt = async(project:string,selected:string,apply:boolean):Promise<Result
   if (!interpreter.ok || !interpreter.value) return interpreter;
   const connected=await binding(project,python,apply);
   if (!connected.ok || !connected.value) return connected;
-  const wired=await setupCodexServers(project,python,servers(project,python),apply);
+  const register=host==="claude" ? setupClaudeServers : setupCodexServers;
+  const wired=await register(project,python,servers(project,python),apply);
   if (!wired.ok || !wired.value) return wired;
   const probe=await command(python,[...gatewayArgs(project),"--probe"],project,15_000);
   return probe.ok && probe.value.trim()==="UPF scoped read verified" ? ok(true)
@@ -165,5 +167,5 @@ const adopt = async(project:string,selected:string,apply:boolean):Promise<Result
       "Check the native gateway and UPF launcher, then retry the read-only verification.");
 };
 
-export const nativeCodexReady = (project:string,python:string):Promise<Result<boolean>> => adopt(project,python,false);
-export const configureNativeCodex = (project:string,python:string):Promise<Result<boolean>> => adopt(project,python,true);
+export const nativeCodexReady = (project:string,python:string,host:BootstrapInput["host"]):Promise<Result<boolean>> => adopt(project,python,host,false);
+export const configureNativeCodex = (project:string,python:string,host:BootstrapInput["host"]):Promise<Result<boolean>> => adopt(project,python,host,true);

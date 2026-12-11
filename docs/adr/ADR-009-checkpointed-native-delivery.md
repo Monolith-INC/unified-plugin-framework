@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Status | Accepted direction; implementation and qualification pending |
+| Status | Accepted and shipped in v0.12.0; see the [roadmap](../architecture/implementation-roadmap.md#current-delivery-checkpointed-native-workflow) for qualification scope |
 | Decision date | 2026-12-09 |
 | Delivery | [UPF-5 ticket](../work-items/Tickets/Ready/UPF-5-checkpointed-delivery.md) |
 | Related decisions | [ADR-001](ADR-001-workflow-adapter-interface.md), [ADR-003](ADR-003-contract-based-orchestration.md), [ADR-006](ADR-006-durable-workflow-continuation.md) |

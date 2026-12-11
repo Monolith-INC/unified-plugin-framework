@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Connect project-scoped Codex events to the pinned Agent Continuity CLI."""
+"""Connect project-scoped Codex and Claude Code events to the pinned Agent Continuity CLI."""
 
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -72,11 +73,10 @@ def startup_context(session: dict) -> dict:
     }
 
 
-def save_turn(root: str, request: dict, response: dict, turn: str) -> dict:
+def save_turn(root: str, request: dict, response: dict, event_id: str) -> dict:
     match response.get("revision"):
         case str() as revision if re.fullmatch(r"[a-f0-9]{64}", revision):
             session = response["session"]
-            event_id = f"codex:stop:{turn}"
             if any(record["event"]["id"] == event_id for record in session["events"]):
                 return {}
             return checkpoint(root, request, revision, event_id, session["progress"])
@@ -102,7 +102,34 @@ def checkpoint(root: str, request: dict, revision: str, event_id: str, progress:
             return {}
 
 
-def handle(payload: dict) -> dict:
+def claude_event_id(payload: dict, chat: str) -> str | None:
+    """Claude's Stop has no turn_id; use the latest persisted assistant record ID."""
+    supplied = payload.get("transcript_path")
+    if payload.get("stop_hook_active") or not isinstance(supplied, str):
+        return None
+    projects = (Path(os.getenv("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects").resolve()
+    path = Path(supplied).resolve()
+    if not path.is_relative_to(projects) or path.name != f"{chat}.jsonl" or not path.is_file():
+        return None
+    with path.open("rb") as stream:
+        size = stream.seek(0, os.SEEK_END)
+        stream.seek(max(0, size - 262144))
+        lines = stream.read(262144).splitlines()
+    for line in reversed(lines):
+        try:
+            entry = json.loads(line)
+        except (ValueError, UnicodeError):
+            continue
+        match entry:
+            case {"type": "assistant", "uuid": str() as identifier} if (
+                not entry.get("isSidechain") and entry.get("sessionId") == chat
+                and re.fullmatch(r"[a-fA-F0-9-]{36}", identifier)
+            ):
+                return f"claude:stop:{identifier}"
+    return None
+
+
+def handle(payload: dict, host: str) -> dict:
     event = payload.get("hook_event_name")
     chat = payload.get("session_id")
     cwd = payload.get("cwd")
@@ -116,11 +143,11 @@ def handle(payload: dict) -> dict:
         return {}
 
     turn = payload.get("turn_id")
-    if event == "Stop" and (
-        not isinstance(turn, str)
-        or not turn.strip()
-        or not payload.get("last_assistant_message")
-    ):
+    event_id = (
+        claude_event_id(payload, chat) if host == "claude" else
+        f"codex:stop:{turn}" if isinstance(turn, str) and turn.strip() else None
+    ) if event == "Stop" and payload.get("last_assistant_message") else None
+    if event == "Stop" and event_id is None:
         return {}
 
     settings = json.loads((PROJECT / ".unified-plugin-framework.json").read_text(encoding="utf-8"))
@@ -137,12 +164,12 @@ def handle(payload: dict) -> dict:
         case ("SessionStart", response):
             return startup_context(response["session"])
         case (_, response):
-            return save_turn(root, request, response, turn)
+            return save_turn(root, request, response, event_id)
 
 
 def main() -> None:
     try:
-        response = handle(json.load(sys.stdin))
+        response = handle(json.load(sys.stdin), sys.argv[2] if len(sys.argv) > 2 else "codex")
     except (OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.TimeoutExpired):
         response = {"systemMessage": GENERIC_FAILURE}
     print(json.dumps(response))
