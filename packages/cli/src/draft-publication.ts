@@ -108,7 +108,8 @@ const creationKey = (plan: Plan, node: PlannedItem): string => sha256(JSON.strin
 const keyedCreate = (plan: Plan, node: PlannedItem, parent: string): Extract<Request,{operation:"create_work_item"}> =>
   ({ operation:"create_work_item", kind:node.kind, title:node.title, description:node.body,
     ...(parent === "" ? {} : { parent }), requestKey:creationKey(plan,node) });
-const finishItem = async (io: ProjectIO, node: PlannedItem, parent: string, plan: Plan): Promise<Result<Bound>> => {
+const finishItem = async (io: ProjectIO, node: PlannedItem, parent: string, plan: Plan, approvedNow: () => Promise<boolean>): Promise<Result<Bound>> => {
+  if (!await approvedNow()) return conflict("The approved proposal changed before item creation.");
   const created = await operateExact(io, keyedCreate(plan, node, parent));
   if (!created.ok) return created;
   if (!identity(created.value,node,parent)) return conflict("The create response did not match the approved item or real parent.");
@@ -132,14 +133,14 @@ const partial = (failure:Result<unknown>,confirmed:readonly Bound[],failedRef:st
 const applyPlan = (io: ProjectIO, project: string, raw: unknown, plan: Plan, accepted: string, liveInput: () => Promise<boolean>): Promise<Result<readonly Bound[]>> =>
   plan.items.reduce<Promise<Result<readonly Bound[]>>>((pending,node) => pending.then(async (result) => {
     if (!result.ok) return result;
-    const verified = await prepare(io,project,raw);
-    if (!verified.ok || planDigest(verified.value) !== accepted)
-      return partial(conflict("The approved publication inputs changed before the next write."),result.value,node.ref,false);
     const parent = node.parent === null ? "" : result.value.find((entry)=>entry.ref === node.parent)?.id;
     if (parent === undefined)
       return partial(conflict("The parent does not yet have a verified real provider ID."),result.value,node.ref,false);
-    if (!await liveInput()) return partial(conflict("The approved proposal file changed before the tracker write."),result.value,node.ref,false);
-    const next=await finishItem(io,node,parent,plan);
+    const approvedNow = async () => {
+      const verified = await prepare(io,project,raw);
+      return verified.ok && planDigest(verified.value) === accepted && await liveInput();
+    };
+    const next=await finishItem(io,node,parent,plan,approvedNow);
     return next.ok ? ok([...result.value,next.value]) : partial(next,result.value,node.ref,true);
   }),Promise.resolve(ok([])));
 

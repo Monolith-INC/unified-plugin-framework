@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
+import { draftPublication } from '../dist/draft-publication.js';
 import { cli, discoveryTestProject } from './discovery-test-project.mjs';
 
 const makeFixture = (t) => {
@@ -99,6 +100,20 @@ exit 0
     assert.equal(stopped.ok,false);
     assert.match(stopped.error.message,/recovery reference could not be saved/);
     assert.equal(existsSync(store),false);
+  });
+
+test('publication rechecks the approved input before the spec write',
+  {skip:process.platform==='win32'},async(t)=>{
+    const {root,proposal,publish,store}=makeFixture(t);
+    const preview=publish().value;
+    let checks=0;
+    const result=await draftPublication(root,proposal,preview.approvalDigest,async()=>true,async()=>++checks===1);
+    assert.equal(result.ok,false);
+    assert.match(result.error.message,/changed before spec attachment/);
+    const [item,...unused]=JSON.parse(readFileSync(store,'utf8'));
+    assert.equal(unused.length,0);
+    assert.equal(item.kind,'epic');
+    assert.deepEqual(item.artifacts,[]);
   });
 
 test('a fresh chat recovers the exact approved design, then the validated draft preview without tracker writes',
