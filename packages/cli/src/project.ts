@@ -121,7 +121,7 @@ const runAction = (args: readonly string[], io: CliIo): Promise<number> => {
       const chat = discoveryChat(object(raw.value) ? raw.value.chat : undefined) ?? discoveryChat(process.env["CODEX_THREAD_ID"]);
       if (!result.ok || !object(result.value) || (result.value.kind !== "publication-preview" && result.value.kind !== "publication-read-back")) return respond(io, result);
       const saved = await checkpointDraftDelivery(root, chat, raw.value, file, result.value);
-      if (!saved.recorded) return respond(io, fail("publication-recovery-needed",
+      if (!saved.recorded) return respond(io, fail("create-request-conflict",
         "Reconcile the original publication attempt and existing tracker records before retrying.",
         "Use next for the same saved Discovery session; preserve the proposal and its approval digest.", result.value));
       return respond(io, chat === undefined ? result : ok({ ...result.value, continuity: saved.continuity }));

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { object, text } from '@agent-plugins/project';
+import { object, parseJson, text } from '@agent-plugins/project';
 import type { DiscoveryDelivery, DiscoveryState } from '@agent-plugins/workflows';
 import { isDeepStrictEqual } from 'node:util';
 import { readLocalApproval, readSavedDiscovery, saveDiscovery, type PublicationRef } from './question-session.js';
@@ -121,9 +121,14 @@ export const savePendingPublication = async (project: string, input: unknown, fi
   const source = await publicationBase(project, input, file, digest);
   if (source === null) return false;
   const { verified, ref } = source;
+  const bytes = await readFile(resolve(project, ref.proposal), 'utf8').catch(() => null);
+  const checked = bytes === null ? null : parseJson(bytes);
+  if (!checked?.ok || !isDeepStrictEqual(checked.value, input)) return false;
   const last = verified.record.publication;
-  if (last?.approval === ref.approval && (last.stories !== undefined || last.pending === true))
-    return last.digest === digest;
+  if (last?.approval === ref.approval && (last.stories !== undefined || last.pending === true)) {
+    if (last.digest !== digest) return false;
+    return last.proposal === ref.proposal || storePublicationRef(verified, { ...last, proposal: ref.proposal });
+  }
   return storePublicationRef(verified, { ...ref, pending: true });
 };
 

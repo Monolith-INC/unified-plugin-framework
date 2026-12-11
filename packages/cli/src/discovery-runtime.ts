@@ -14,7 +14,7 @@ import { recoverStoryStart, recheckStoryReadyForStart } from './story-readiness.
 import { continueEntry, entryRequest } from './discovery-entry.js';
 import { isDiscoveryEntry } from './discovery-entry-state.js';
 import { discoveryState, questionCapabilities, questionResponse, recordedRequest } from './question-command.js';
-import { DESIGN_RECOVERY, discoveryRecovery, openDiscovery, savedDesign, type PublicationRef } from './question-session.js';
+import { DESIGN_RECOVERY, discoveryRecovery, openDiscovery, readSavedDiscovery, savedDesign, type PublicationRef } from './question-session.js';
 
 const scoped = (root: string, project: unknown): boolean => {
   if (!text(project) || !isAbsolute(project)) return false;
@@ -135,13 +135,14 @@ const resumeValidatedDraft = async (root: string, original: DiscoveryDelivery, m
   if (!object(handoff) || !object(handoff.approval) || marker === undefined ||
       marker.session !== handoff.approval.session || marker.revision !== handoff.revision ||
       marker.approval !== handoff.approval.instance || !text(marker.proposal) || !text(marker.digest)) return original;
-  if (marker.stories !== undefined) return resumePublished(root, original, marker);
+  const missingScope = marker.stories?.length === 0 && marker.scope === undefined;
+  if (marker.stories !== undefined && !missingScope) return resumePublished(root, original, marker);
   const path = resolve(root, marker.proposal);
   const child = relative(root, path);
   const within = child !== '' && child !== '..' && !child.startsWith(`..${sep}`) && !isAbsolute(child);
   const file = within && await safePath(root, path) ? await readFile(path, 'utf8').catch(() => null) : null;
   const decoded = file === null ? null : parseJson(file);
-  if (marker.pending === true) {
+  if (marker.pending === true || missingScope) {
     const confirmed = decoded?.ok ? await recoverDraftPublication(root, decoded.value, marker.digest) : null;
     const reconciled = confirmed?.ok ? saveRecoveredPublication(root, marker, confirmed.value) : undefined;
     return reconciled === undefined ? { ...original, message: { kind: 'recovery', state: original.state,
@@ -182,11 +183,13 @@ const continueRecorded = (root: string, message: DiscoveryMessage, capabilities:
   const next = (request: DiscoveryMessage) => resolveRecordedDelivery(root, deliver(recordedRequest(root, request, capabilities)), chat, request.story, read);
   if (text(message.session) || message.state !== undefined || chat === undefined) return next(message);
   if (!read) return deliver(discoveryRecovery(undefined, 'Choose a saved Discovery session before submitting an event.'));
-  return workflowFromContinuity(root, chat).then((saved) => !text(saved?.session)
-    ? deliver(discoveryRecovery(undefined, 'No Discovery checkpoint was recovered. Supply the saved session or start Discovery.'))
-    : saved.entryStep !== undefined
-      ? Promise.resolve(entryRequest(root, { session: saved.session }, capabilities)).then((entry) => resolveRecordedDelivery(root, deliver(entry), chat))
-      : next({ session: saved.session, story: message.story, ...(message.event === undefined ? {} : { event: message.event }) }));
+  return workflowFromContinuity(root, chat).then((saved) => {
+    if (!text(saved?.session)) return deliver(discoveryRecovery(undefined, 'No Discovery checkpoint was recovered. Supply the saved session or start Discovery.'));
+    const entry = readSavedDiscovery(root, saved.session, discoveryState)?.record.entry;
+    return entry !== undefined && entry.step !== 'selected'
+      ? Promise.resolve(entryRequest(root, { session: saved.session }, capabilities)).then((value) => resolveRecordedDelivery(root, deliver(value), chat))
+      : next({ session: saved.session, story: message.story, ...(message.event === undefined ? {} : { event: message.event }) });
+  });
 };
 
 /** Connect a Discovery adapter to the project runtime. */

@@ -1,7 +1,7 @@
 import { realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { sha256 } from "@agent-plugins/compiler";
-import { collect, fail, flatMap, isArtifact, nodeProjectIO, object, ok, parseSettings, readLocalCreates, text,
+import { collect, fail, flatMap, isArtifact, keyedCreationDigest, matchesLocalCreation, nodeProjectIO, object, ok, parseSettings, readLocalCreates, text,
   type Artifact, type Kind, type ProjectIO, type Request, type Result, type WorkItem } from "@agent-plugins/project";
 import { readSavedDiscovery } from "./question-session.js";
 import { discoveryState, draftTreeRequest } from "./question-command.js";
@@ -105,10 +105,11 @@ const verifyNative = async (project: string, plan: Plan): Promise<Result<true>> 
 const identity = (item: unknown, plan: PlannedItem, parent: string): item is WorkItem => object(item) && text(item.id)
   && item.kind === plan.kind && item.parent === parent && item.title === plan.title && item.description === plan.body;
 const creationKey = (plan: Plan, node: PlannedItem): string => sha256(JSON.stringify([plan.destination,plan.approval.session,node.ref]));
+const keyedCreate = (plan: Plan, node: PlannedItem, parent: string): Extract<Request,{operation:"create_work_item"}> =>
+  ({ operation:"create_work_item", kind:node.kind, title:node.title, description:node.body,
+    ...(parent === "" ? {} : { parent }), requestKey:creationKey(plan,node) });
 const finishItem = async (io: ProjectIO, node: PlannedItem, parent: string, plan: Plan): Promise<Result<Bound>> => {
-  const requestKey = creationKey(plan, node);
-  const created = await operateExact(io, { operation:"create_work_item", kind:node.kind, title:node.title, description:node.body,
-    ...(parent === "" ? {} : { parent }), requestKey });
+  const created = await operateExact(io, keyedCreate(plan, node, parent));
   if (!created.ok) return created;
   if (!identity(created.value,node,parent)) return conflict("The create response did not match the approved item or real parent.");
   const id = created.value.id;
@@ -177,7 +178,10 @@ export const recoverDraftPublication = async (root: string, raw: unknown, digest
     const parent = node.parent === null ? "" : confirmed.find((entry) => entry.ref === node.parent)?.id;
     const matches = found.value.filter((entry) => entry.creation?.key === creationKey(plan, node));
     const [item] = matches;
-    return matches.length === 1 && item !== undefined && parent !== undefined && identity(item, node, parent)
+    const request = parent === undefined ? undefined : keyedCreate(plan, node, parent);
+    const digest = request === undefined ? undefined : keyedCreationDigest(request);
+    return matches.length === 1 && item !== undefined && parent !== undefined && request !== undefined
+      && digest !== undefined && matchesLocalCreation(item, request, digest)
       && item.artifacts.some((artifact) => artifact.kind === node.artifact.kind && artifact.revision === node.artifact.revision
         && artifact.title === node.artifact.title && artifact.content === node.artifact.content)
       ? ok([...confirmed, { ref: node.ref, id: item.id, kind: node.kind, parent }])

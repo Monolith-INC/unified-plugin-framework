@@ -85,6 +85,22 @@ test('native validation cannot be skipped to get an approval preview',{skip:proc
   assert.equal(existsSync(store),false);
 });
 
+test('approved publication stops if the proposal file changes while validating',
+  {skip:process.platform==='win32'},(t)=>{
+    const {root,publish,store}=makeFixture(t);
+    const preview=publish().value;
+    assert.equal(preview.kind,'publication-preview');
+    const launcher=join(root,'.upf-tools/plugins/agile-backlog-toolkit/source/bin/agile-backlog-toolkit');
+    writeFileSync(launcher,`#!/bin/sh
+printf '%s' '{"changed":true}' > proposal.json
+exit 0
+`);
+    const stopped=publish(preview.approvalDigest);
+    assert.equal(stopped.ok,false);
+    assert.match(stopped.error.message,/recovery reference could not be saved/);
+    assert.equal(existsSync(store),false);
+  });
+
 test('a fresh chat recovers the exact approved design, then the validated draft preview without tracker writes',
   {skip:process.platform==='win32'}, (t)=>{
     const {root,proposal,bodies,publish,store}=makeFixture(t);
@@ -151,8 +167,17 @@ print(json.dumps({'ok':True,'revision':'a'*64,'session':session}))
     assert.equal(pending.publication.pending,true);
     renameSync(join(recordPath,latest),join(root,'published-receipt-before-stop.json'));
     const trackerBeforeRecovery=readFileSync(store,'utf8');
+    const inconsistent=JSON.parse(trackerBeforeRecovery);
+    inconsistent[0].creation.digest='0'.repeat(64);
+    writeFileSync(store,JSON.stringify(inconsistent));
+    const beforeMismatch=readFileSync(store,'utf8');
+    const failedRecovery=next({session:proposal.session});
+    assert.equal(failedRecovery.kind,'recovery');
+    assert.equal(readFileSync(store,'utf8'),beforeMismatch);
+    writeFileSync(store,trackerBeforeRecovery);
     // A new chat can inherit an older native journal snapshot even though the same design has advanced.
-    writeFileSync(join(root,'test-journal.json'),JSON.stringify(saved));
+    const oldEntry={...saved,progress:{...saved.progress,orientation:['keep', 'UPF Discovery checkpoint: '+JSON.stringify({session:proposal.session,entryStep:'extras'})]}};
+    writeFileSync(join(root,'test-journal.json'),JSON.stringify(oldEntry));
     const choices=next({chat:'fourth'});
     assert.equal(choices.workflow.next,'select-published-story');
     assert.deepEqual(choices.workflow.options,ids);

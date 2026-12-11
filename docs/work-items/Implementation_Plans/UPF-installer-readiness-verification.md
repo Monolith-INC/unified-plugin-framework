@@ -272,3 +272,9 @@ after preserving the evidence. No real project or remote tracker was changed.
 - The packaged fixture exercised the installed runtime through the Start
   approval boundary; it did not perform a live Claude session, authenticate
   the native Azure installer, or deploy the synthetic Story.
+- The follow-up `0.13.0-qualification.10` package
+  (`0a3cd10374b6c76efa44bceade20ba8e1473ed61e132460dc36d0933ae81ab27`)
+  included native Codex Workflows. No tracker bytes changed during the Start
+  preview or after a wrong digest. Approval started the same Story in the
+  fixture branch; the next fresh chat verified the Start receipt and directed
+  the user to implementation without starting the Story a second time.
