@@ -7,7 +7,7 @@ import { directory, readConfinedText, readToml, safePath, setupFailure, writeTex
 
 const script = fileURLToPath(new URL("../scripts/codex-orientation.py", import.meta.url));
 export const needsOrientation = (input:BootstrapInput):boolean => (input.host==="codex" || input.host==="claude")
-  && input.workflows.some((workflow)=>["discovery","project-tracking","implementation","code-review"].includes(workflow));
+  && input.workflows.some((workflow)=>["discovery","project-tracking","implementation","code-review","knowledge","continuity"].includes(workflow));
 
 const shell = (args:readonly string[]):string => process.platform==="win32"
   ? "& "+args.map((arg)=>"'"+arg.replaceAll("'","''")+"'").join(" ")

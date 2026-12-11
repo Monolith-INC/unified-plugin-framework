@@ -50,7 +50,7 @@ test("Codex Continuity setup appends both hooks in place and preserves bytes on 
     assert.deepEqual(hooks.SessionStart.slice(0, 1), unrelated.hooks.SessionStart);
     assert.deepEqual(hooks.Stop.slice(0, 1), unrelated.hooks.Stop);
     assert.deepEqual(hooks.PreToolUse, unrelated.hooks.PreToolUse);
-    assert.equal(hooks.SessionStart.length, 2);
+    assert.equal(hooks.SessionStart.length, 3);
     assert.equal(hooks.Stop.length, 2);
     assert.equal(hooks.SessionStart[1].matcher, "startup|resume");
     assert.equal(hooks.Stop[1].matcher, "");
@@ -83,7 +83,7 @@ test("Codex setup issues the existing Continuity hand-off while the journal is m
     assert.equal(result.code, 2);
     assert.deepEqual(result.value.handoffs, ["continuity-setup"]);
     const { hooks } = JSON.parse(await readFile(path, "utf8"));
-    assert.equal(hooks.SessionStart.length, 2);
+    assert.equal(hooks.SessionStart.length, 3);
     assert.equal(hooks.Stop.length, 2);
   });
 
@@ -97,7 +97,7 @@ test("reinstalling with another Python path replaces the managed hooks in place"
     assert.equal((await apply(python)).value.tooling.status, "ready");
     const after = JSON.parse(await readFile(path, "utf8")).hooks;
     assert.deepEqual(after.PreToolUse, before.PreToolUse);
-    assert.equal(after.SessionStart.length, 2);
+    assert.equal(after.SessionStart.length, 3);
     assert.equal(after.Stop.length, 2);
     assert.deepEqual(after.SessionStart[0], before.SessionStart[0]);
     assert.deepEqual(after.Stop[0], before.Stop[0]);

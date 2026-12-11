@@ -135,3 +135,26 @@ test('availability reads configured sources without creating a journal', async (
   assert.equal(await check('reconciliation-offer', plan), false);
   await assert.rejects(readFile(join(project, 'sessions')));
 });
+
+test('startup advertises only verified pending required work and never claims it', {skip:process.platform==='win32'}, async()=>{
+  const {spawnSync}=await import('node:child_process');
+  const {fileURLToPath}=await import('node:url');
+  const {project,state,plan,pending}=await fixture();
+  const home=join(state,'xdg');
+  const receipts=join(home,'unified-plugin-framework','handoffs');
+  assert.equal((await recordHandoffs(project,receipts,plan,[task,'reconciliation-offer'])).ok,true);
+  const initial=await readFile(pending,'utf8');
+  const hook=fileURLToPath(new URL('../scripts/codex-orientation.py',import.meta.url));
+  const launch=()=>JSON.parse(spawnSync('python3',[hook,project],{encoding:'utf8',
+    env:{...process.env,XDG_STATE_HOME:home},
+    input:JSON.stringify({cwd:project,source:'startup',hook_event_name:'SessionStart'})}).stdout)
+    .hookSpecificOutput.additionalContext;
+  assert.match(launch(),/Verified setup still pending: populate the project knowledge store/);
+  assert.equal(await readFile(pending,'utf8'),initial);
+  const claimed=await manageHandoffs(project,receipts,claim,missing);
+  assert.equal(claimed.value.status,'claimed');
+  assert.equal((await manageHandoffs(project,receipts,{kind:'finish',task,token:claimed.value.token},ready)).value.status,'done');
+  assert.doesNotMatch(launch(),/Verified setup still pending/);
+  await writeFile(pending,initial+'\n');
+  assert.doesNotMatch(launch(),/populate the project knowledge store/);
+});
