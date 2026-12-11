@@ -6,7 +6,7 @@ import { serveLocalTrackerReads } from "./local-tracker-reader.js";
 import { startNativeStory } from "./native-start.js";
 import { closeoutLocalDelivery } from "./delivery-closeout.js";
 import { recoverStoryStart, verifyStoryReadiness } from "./story-readiness.js";
-import { checkpointDraftDelivery, discoveryChat, savePendingPublication } from "./discovery-continuity.js";
+import { checkpointDraftDelivery, discoveryChat, matchesPublicationInput, savePendingPublication } from "./discovery-continuity.js";
 import { draftPublication } from "./draft-publication.js";
 import { draftTreeRequest } from "./question-command.js";
 import { runTooling } from "./tooling-command.js";
@@ -117,7 +117,8 @@ const runAction = (args: readonly string[], io: CliIo): Promise<number> => {
       if (!raw.ok) return respond(io, raw);
       const file = argument(args, "--input") ?? "";
       const result = await draftPublication(root, raw.value, argument(args, "--approve-digest"),
-        (digest) => savePendingPublication(root, raw.value, file, digest));
+        (digest, proof) => savePendingPublication(root, raw.value, file, digest, proof),
+        () => matchesPublicationInput(root, file, raw.value));
       const chat = discoveryChat(object(raw.value) ? raw.value.chat : undefined) ?? discoveryChat(process.env["CODEX_THREAD_ID"]);
       if (!result.ok || !object(result.value) || (result.value.kind !== "publication-preview" && result.value.kind !== "publication-read-back")) return respond(io, result);
       const saved = await checkpointDraftDelivery(root, chat, raw.value, file, result.value);

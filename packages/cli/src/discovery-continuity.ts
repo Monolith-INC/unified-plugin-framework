@@ -4,7 +4,7 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { object, parseJson, text } from '@agent-plugins/project';
 import type { DiscoveryDelivery, DiscoveryState } from '@agent-plugins/workflows';
 import { isDeepStrictEqual } from 'node:util';
-import { readLocalApproval, readSavedDiscovery, saveDiscovery, type PublicationRef } from './question-session.js';
+import { readLocalApproval, readSavedDiscovery, saveDiscovery, type PublicationProof, type PublicationRef } from './question-session.js';
 import { discoveryState } from './question-command.js';
 import { safePath } from './tooling-files.js';
 import { nodePreviewRuntime, runContinuity } from './reconciliation-runtime.js';
@@ -117,23 +117,31 @@ const publicationBase = async (project: string, input: unknown, file: string, di
 const storePublicationRef = (opened: NonNullable<ReturnType<typeof readSavedDiscovery>>, publication: PublicationRef) =>
   saveDiscovery(opened, { ...opened.record, publication }, discoveryState) === undefined;
 
-export const savePendingPublication = async (project: string, input: unknown, file: string, digest: string): Promise<boolean> => {
+/** Bind each effect to the accepted, confined proposal file, not just the input parsed at command start. */
+export const matchesPublicationInput = async (project: string, file: string, input: unknown): Promise<boolean> => {
+  const path = proposalPath(project, file);
+  if (path === undefined || !await safePath(project, resolve(project, path))) return false;
+  const bytes = await readFile(resolve(project, path), 'utf8').catch(() => null);
+  const checked = bytes === null ? null : parseJson(bytes);
+  return checked?.ok === true && isDeepStrictEqual(checked.value, input);
+};
+
+export const savePendingPublication = async (project: string, input: unknown, file: string, digest: string,
+    proof: PublicationProof): Promise<boolean> => {
+  if (!await matchesPublicationInput(project, file, input)) return false;
   const source = await publicationBase(project, input, file, digest);
   if (source === null) return false;
   const { verified, ref } = source;
-  const bytes = await readFile(resolve(project, ref.proposal), 'utf8').catch(() => null);
-  const checked = bytes === null ? null : parseJson(bytes);
-  if (!checked?.ok || !isDeepStrictEqual(checked.value, input)) return false;
   const last = verified.record.publication;
   if (last?.approval === ref.approval && (last.stories !== undefined || last.pending === true)) {
     if (last.digest !== digest) return false;
-    return last.proposal === ref.proposal || storePublicationRef(verified, { ...last, proposal: ref.proposal });
+    return storePublicationRef(verified, { ...last, proposal: ref.proposal, ...(last.pending === true ? { proof } : {}) });
   }
-  return storePublicationRef(verified, { ...ref, pending: true });
+  return storePublicationRef(verified, { ...ref, pending: true, proof });
 };
 
 export const finishedPublication = (ref: PublicationRef, items: readonly unknown[]): PublicationRef => {
-  const { pending: _pending, ...base } = ref;
+  const { pending: _pending, proof: _proof, ...base } = ref;
   return { ...base, stories: items.flatMap((item) => object(item) && item.kind === 'user_story' && identity(item.id) ? [item.id] : []),
     scope: items.flatMap((item) => object(item) && (item.kind === 'feature' || item.kind === 'epic') && identity(item.id) ? [{ id: item.id, kind: item.kind }] : []) };
 };

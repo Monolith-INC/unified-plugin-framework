@@ -175,6 +175,8 @@ print(json.dumps({'ok':True,'revision':'a'*64,'session':session}))
     assert.equal(failedRecovery.kind,'recovery');
     assert.equal(readFileSync(store,'utf8'),beforeMismatch);
     writeFileSync(store,trackerBeforeRecovery);
+    // Recovery uses the frozen proof even when the editable proposal was moved after the first write.
+    renameSync(join(root,'proposal.json'),join(root,'moved-proposal.json'));
     // A new chat can inherit an older native journal snapshot even though the same design has advanced.
     const oldEntry={...saved,progress:{...saved.progress,orientation:['keep', 'UPF Discovery checkpoint: '+JSON.stringify({session:proposal.session,entryStep:'extras'})]}};
     writeFileSync(join(root,'test-journal.json'),JSON.stringify(oldEntry));
@@ -182,6 +184,7 @@ print(json.dumps({'ok':True,'revision':'a'*64,'session':session}))
     assert.equal(choices.workflow.next,'select-published-story');
     assert.deepEqual(choices.workflow.options,ids);
     assert.equal(readFileSync(store,'utf8'),trackerBeforeRecovery);
+    renameSync(join(root,'moved-proposal.json'),join(root,'proposal.json'));
     assert.equal(next({chat:'fourth',story:'different-id'}).kind,'recovery');
     const selected=next({chat:'fourth',story:ids[0]});
     assert.equal(selected.workflow.next,'story-readiness');

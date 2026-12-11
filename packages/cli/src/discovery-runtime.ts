@@ -143,7 +143,7 @@ const resumeValidatedDraft = async (root: string, original: DiscoveryDelivery, m
   const file = within && await safePath(root, path) ? await readFile(path, 'utf8').catch(() => null) : null;
   const decoded = file === null ? null : parseJson(file);
   if (marker.pending === true || missingScope) {
-    const confirmed = decoded?.ok ? await recoverDraftPublication(root, decoded.value, marker.digest) : null;
+    const confirmed = await recoverDraftPublication(root, decoded?.ok ? decoded.value : null, marker.digest, marker.proof);
     const reconciled = confirmed?.ok ? saveRecoveredPublication(root, marker, confirmed.value) : undefined;
     return reconciled === undefined ? { ...original, message: { kind: 'recovery', state: original.state,
       instruction: 'Publication was approved and may be incomplete. Reconcile the original proposal and exact digest; do not request new approval or write new items.' } }

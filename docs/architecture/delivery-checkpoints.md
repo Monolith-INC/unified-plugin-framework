@@ -47,10 +47,11 @@ checkpoint evidence for their exact design revision, not a second storyboard.
 The approved Discovery record links only the checked proposal and verified
 tracker IDs. If Continuity recovers an older copy, `next` follows that latest
 link in the same Discovery record and rechecks the tracker rather than asking
-to draft or publish again. UPF saves the original proposal and digest before
-the first approved tracker write. If publication is interrupted, it can recover
-the existing IDs by that proposal’s create keys and check their spec attachments
-without creating or updating any items.
+to draft or publish again. Before the first approved tracker write, UPF records the original proposal’s
+path, approval digest, item keys, and proof digests in the existing Discovery
+record. It checks the proposal again at each write. After an interruption,
+UPF can recover the existing IDs and check their specs without writing to the
+tracker, even if the editable proposal file has moved.
 
 After design approval, return to Agile drafting, enrichment and validation.
 Only Tasks require parents. Existing links must still match the expected
