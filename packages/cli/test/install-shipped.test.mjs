@@ -67,10 +67,12 @@ test("the framework plugin installs each host's assembled skills, naming the onb
       "track-from-design",
       "track-split",
       "track-validate",
+      "using-upf",
     ]);
     readdirSync(join(target, "skills")).map((skill) => {
       const text = readFileSync(join(target, "skills", skill, "SKILL.md"), "utf8");
-      assert.match(text, skill === "bmad-design-handoff" ? /agent-plugin design-handoff inspect/
+      assert.match(text, skill === "using-upf" ? /Fresh work with a reference/
+        : skill === "bmad-design-handoff" ? /agent-plugin design-handoff inspect/
         : skill.startsWith("discover-") ? /`brainstorming` throughout/
         : skill.startsWith("knowledge-") ? /`(?:setup-project-knowledge|discover-project-knowledge|query-project-knowledge|refresh-project-knowledge|ingest-docs|publish-docs)`/
           : skill.startsWith("project-") ? /agent-plugin project/

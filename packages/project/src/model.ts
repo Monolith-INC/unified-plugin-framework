@@ -44,6 +44,19 @@ export interface WorkItem {
   readonly url: string;
 }
 
+/** Read-only Discovery intake; a provider's source kind need not be a delivery kind. */
+export interface DiscoverySubject {
+  readonly id: string;
+  readonly title: string;
+  readonly description: string;
+  readonly provider: "local" | "linear" | "azure_devops";
+  readonly sourceKind: string;
+  readonly sourceState: string;
+  readonly state: State;
+  readonly deliveryKind: Kind | null;
+  readonly deliveryLimit?: string;
+}
+
 export interface Artifact {
   readonly kind: string;
   readonly title: string;

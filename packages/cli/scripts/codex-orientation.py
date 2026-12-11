@@ -52,9 +52,8 @@ def orientation(payload: dict, project: Path, playbook: Path) -> dict:
     setup = pending_setup(project, Path(__file__).resolve().parents[1] / "dist/index.js")
     if event == "UserPromptSubmit":
         return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": setup}} if setup else {}
-    markdown = playbook.read_text(encoding="utf-8")
-    section = markdown.split("## SessionStart orientation\n", 1)[1].split("\nRecord the lifecycle", 1)[0].strip()
-    context = (setup + "\n\n" if setup else "") + section
+    skill = playbook.read_text(encoding="utf-8").strip()
+    context = (setup + "\n\n" if setup else "") + skill
     chat = payload.get("session_id")
     if isinstance(chat, str) and 0 < len(chat) <= 128 and all(
         c.isascii() and (c.isalnum() or c in "-_") for c in chat
@@ -65,7 +64,7 @@ def orientation(payload: dict, project: Path, playbook: Path) -> dict:
 
     return {"hookSpecificOutput": {
         "hookEventName": "SessionStart",
-        "additionalContext": "## Using Unified Plugin Framework\n\n" + context,
+        "additionalContext": context,
     }}
 
 
@@ -73,7 +72,7 @@ def main() -> None:
     try:
         payload = json.loads(sys.stdin.read(65536))
         project = Path(sys.argv[1])
-        playbook = Path(__file__).resolve().parents[3] / "docs/architecture/delivery-checkpoints.md"
+        playbook = Path(__file__).resolve().parents[3] / "skills/using-upf/SKILL.md"
         result = orientation(payload, project, playbook) if isinstance(payload, dict) else {}
     except (ValueError, IndexError, OSError):
         result = {}

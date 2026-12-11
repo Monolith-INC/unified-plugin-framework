@@ -2,7 +2,7 @@ import { azureArtifacts, azureChildIds, azureFailure, azureMarker, azureParent, 
   type AzureEffects } from "./azure-evidence.js";
 import { validAzureItem, validAzureOrganization, validAzureProject } from "./azure-scope.js";
 import { collect, fail, flatMap, isKind, isState, object, ok, page, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, text,
-  type Artifact, type CheckpointTransition, type JsonObject, type Request, type Result, type State, type Task, type TrackerReply, type WorkItem } from "./model.js";
+  type Artifact, type CheckpointTransition, type DiscoverySubject, type JsonObject, type Request, type Result, type State, type Task, type TrackerReply, type WorkItem } from "./model.js";
 import type { TrackerSettings } from "./settings.js";
 
 const kinds = Object.freeze({epic:"Epic",feature:"Feature",user_story:"User Story",task:"Task",bug:"Bug"});
@@ -30,9 +30,13 @@ const rawItem = (settings: TrackerSettings, ref: string, value: unknown) => {
   return typeof name==="string" && name.toLowerCase()===settings.values.project?.toLowerCase()
     ? ok({raw:value,fields:value.fields}) : failed("outside-project", "The returned work item is outside the confirmed Azure Boards project.");
 };
+const azureKind = (settings: TrackerSettings, actual: unknown) =>
+  mapped(Object.entries(kinds).map(([key,label])=>[key,settings.values[`kind.${key}`]??label]),actual);
+const mappedState = (settings: TrackerSettings, actual: unknown) =>
+  mapped(Object.entries(states).map(([key])=>[key,azureState(settings,key as State)]),actual);
 const mappedItem = (settings:TrackerSettings,ref:string,raw:JsonObject,fields:JsonObject):Result<WorkItem> => {
-  const kind=mapped(Object.entries(kinds).map(([key,label])=>[key,settings.values[`kind.${key}`]??label]),fields["System.WorkItemType"]);
-  const state=mapped(Object.entries(states).map(([key])=>[key,azureState(settings,key as State)]),fields["System.State"]);
+  const kind=azureKind(settings,fields["System.WorkItemType"]);
+  const state=mappedState(settings,fields["System.State"]);
   if (!isKind(kind)) return fail("unmapped-kind","The Azure Boards work-item type has no unique project mapping.",
     "Set the matching kind.<key> label in tracker.values and retry the same item.");
   if (!isState(state)) return fail("unmapped-state","The Azure Boards state has no unique project mapping.",
@@ -45,13 +49,36 @@ const mappedItem = (settings:TrackerSettings,ref:string,raw:JsonObject,fields:Js
 };
 type AzureItem={readonly raw:JsonObject;readonly item:WorkItem};
 type ReadPort=(ref:string)=>Task<unknown>;
-const readItem = async(settings:TrackerSettings,ref:string,port:ReadPort):Promise<Result<AzureItem>>=>{
-  const url=azureReadUrl(settings,ref);
-  if (!url.ok) return url;
-  const result=await port(ref)();
-  return flatMap(flatMap(result,value=>rawItem(settings,ref,value)),({raw,fields})=>
-    flatMap(mappedItem(settings,ref,raw,fields),item=>ok({raw,item})));
+const readScoped = async(settings:TrackerSettings,ref:string,port:ReadPort)=>{
+  const scope=azureReadUrl(settings,ref);
+  if (!scope.ok) return scope;
+  return flatMap(await port(ref)(),value=>rawItem(settings,ref,value));
 };
+const readItem = async(settings:TrackerSettings,ref:string,port:ReadPort):Promise<Result<AzureItem>> =>
+  flatMap(await readScoped(settings,ref,port),({raw,fields})=>
+    flatMap(mappedItem(settings,ref,raw,fields),item=>ok({raw,item})));
+const discoverySubject = (settings:TrackerSettings,ref:string,fields:JsonObject):Result<DiscoverySubject>=>{
+  const sourceKind=fields["System.WorkItemType"];
+  const sourceState=fields["System.State"];
+  const title=fields["System.Title"];
+  const kind=azureKind(settings,sourceKind);
+  const state=mappedState(settings,sourceState);
+  if (!text(sourceKind)||!text(sourceState)||!text(title))
+    return failed("invalid-reply","Azure Boards did not return a readable title, source type and state.");
+  return isState(state) ? ok({id:ref,title,provider:"azure_devops",sourceKind,sourceState,state,
+    description:typeof fields["System.Description"]==="string"?fields["System.Description"]:"",
+    deliveryKind:isKind(kind)?kind:null,
+    deliveryLimit:"This tracker can verify Ready and Start for an existing Story; draft publication and delivery closeout are not supported."})
+    : fail("unmapped-state","The Azure Boards state has no unique project mapping.","Check the state mapping and retry the same source item.");
+};
+// Intake accepts a displayed reference, such as "IDEA 4007". Mutations still require the canonical ID.
+const discoveryAzureRef = (ref:string):string =>
+  /^(?:[\p{L}][\p{L} ._-]{0,39} +)?#?([1-9][0-9]{0,9})$/u.exec(ref.trim())?.[1] ?? ref;
+export const readAzureDiscoverySubject = (settings:TrackerSettings,ref:string,port:ReadPort):Task<DiscoverySubject> =>
+  async()=>{
+    const id=discoveryAzureRef(ref);
+    return flatMap(await readScoped(settings,id,port),({fields})=>discoverySubject(settings,id,fields));
+  };
 const readChildren = async(settings:TrackerSettings,target:AzureItem,effects:AzureEffects)=>{
   const children=azureChildIds(settings,target.raw);
   if (!children.ok) return children;
@@ -127,12 +154,14 @@ export const azureWorkItem = (settings:TrackerSettings,request:Request,port:Read
   if (request.operation==="get_work_item") return flatMap(await readItem(settings,request.ref,read),({item})=>ok(item));
   if (typeof port==="function") return unsupported(request);
   switch (request.operation) {
-    case "list_children":
-    case "list_artifacts": {
+    case "list_children": {
       const result=await readItem(settings,request.ref,read);
-      if (!result.ok) return result;
-      return request.operation==="list_children" ? readChildren(settings,result.value,port)
-        : azureArtifacts(settings,result.value.item.id,result.value.raw,port);
+      return result.ok ? readChildren(settings,result.value,port) : result;
+    }
+    case "list_artifacts": {
+      // Reading evidence needs the exact scoped source, not a delivery-kind translation.
+      const result=await readScoped(settings,request.ref,read);
+      return result.ok ? azureArtifacts(settings,request.ref,result.value.raw,port) : result;
     }
     case "commit_checkpoint":
     case "transition_work_item": {
