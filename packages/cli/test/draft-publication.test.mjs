@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { cli, discoveryTestProject } from './discovery-test-project.mjs';
@@ -48,11 +48,11 @@ const makeFixture = (t) => {
   save('proposal.json',proposal);
   const publish=(approvedDigest)=>JSON.parse(spawnSync(process.execPath,[cli,'project','draft-publication','--input','proposal.json',
     ...(approvedDigest===undefined?[]:['--approve-digest',approvedDigest])],{cwd:root,encoding:'utf8'}).stdout);
-  return {root,proposal,bodies,publish,store:join(root,'.unified-plugin-framework/items.json')};
+  return {root,proposal,bodies,publish,question,store:join(root,'.unified-plugin-framework/items.json')};
 };
 
 test('local publication pins approved inputs, resolves real parents, verifies specs and is replay-safe',{skip:process.platform==='win32'},(t)=>{
-  const {root,bodies,publish,store}=makeFixture(t);
+  const {root,bodies,publish,question,proposal,store}=makeFixture(t);
   const preview=publish().value;
   assert.equal(preview.kind,'publication-preview');
   assert.equal(existsSync(store),false);
@@ -72,6 +72,10 @@ test('local publication pins approved inputs, resolves real parents, verifies sp
   assert.ok(items.every((item)=>item.artifacts.length===1&&item.state==='backlog'));
   assert.deepEqual(publish(preview.approvalDigest),result);
   assert.equal(readFileSync(store,'utf8'),first);
+  const scope=question('next',{session:proposal.session});
+  assert.equal(scope.workflow.next,'track-decompose');
+  assert.deepEqual(scope.workflow.options,[{id:epic.id,kind:'epic'},{id:feature.id,kind:'feature'}]);
+  assert.equal(scope.handoff,undefined);
 });
 
 test('native validation cannot be skipped to get an approval preview',{skip:process.platform==='win32'},(t)=>{
@@ -138,11 +142,21 @@ print(json.dumps({'ok':True,'revision':'a'*64,'session':session}))
     const publication=publish(preview.approvalDigest).value;
     const ids=publication.items.filter((item)=>item.kind==='user_story').map((item)=>item.id);
     assert.equal(ids.length,2);
+    // Simulate a process stop after local tracker read-back but before the final Discovery receipt.
+    const sessions=join(root,'.upf-tools/discovery-sessions');
+    const recordPath=join(sessions,readdirSync(sessions)[0]);
+    const versions=readdirSync(recordPath).filter((file)=>/^\d{12}\.json$/.test(file)).sort();
+    const latest=versions.at(-1);
+    const pending=JSON.parse(readFileSync(join(recordPath,versions.at(-2)),'utf8'));
+    assert.equal(pending.publication.pending,true);
+    renameSync(join(recordPath,latest),join(root,'published-receipt-before-stop.json'));
+    const trackerBeforeRecovery=readFileSync(store,'utf8');
     // A new chat can inherit an older native journal snapshot even though the same design has advanced.
     writeFileSync(join(root,'test-journal.json'),JSON.stringify(saved));
     const choices=next({chat:'fourth'});
     assert.equal(choices.workflow.next,'select-published-story');
     assert.deepEqual(choices.workflow.options,ids);
+    assert.equal(readFileSync(store,'utf8'),trackerBeforeRecovery);
     assert.equal(next({chat:'fourth',story:'different-id'}).kind,'recovery');
     const selected=next({chat:'fourth',story:ids[0]});
     assert.equal(selected.workflow.next,'story-readiness');

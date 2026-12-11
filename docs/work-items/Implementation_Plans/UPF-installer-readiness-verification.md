@@ -246,3 +246,29 @@ Thermos then found a stale host-spec verifier call and a hook conflict reported 
 The two installed native reviewers reached READY in Codex, but the harness refused assignments because the checkout had no bound work session. Both Thermos rubrics then ran in independent read-only Codex sessions on the verified diff. Both withheld approval on two cases: a competing hook registry could be masked before host registration, and the installer receipt could discard a typed failure retiring a stale handoff.
 
 Codex registration now checks the registry before reading or writing the spec receipt or applying question settings. Installer confirmation shows the specific conflict. The handoff storage failure is returned as a structured failure, logged, and prevents automatic resume. Linux testing does not qualify either the Windows receipt path or a live host session.
+
+## Storyboard recovery evidence
+
+The checks below used the existing UPF fixture, a temporary branch from
+`develop`, and synthetic work items. The fixture returned to clean `develop`
+after preserving the evidence. No real project or remote tracker was changed.
+
+- The checksum-verified `0.13.0-qualification.9` archive
+  (`018453f2b39a23aaa95a8b06b565a8523cbc0e17865e3b1695c30f3f6c826060`)
+  passed Codex install checks. Knowledge and Review remained explicit setup
+  handoffs in this targeted run.
+- Native Agent Continuity restored the pending design review, exact approved
+  revision and Agile handoff in new chats. The installed native Agile validator
+  accepted a synthetic standalone Story (13 passed, zero failed, one expected
+  warning before a provider ID was present). A fresh chat recovered the exact
+  approval preview. After local publication and Ready verification, it returned
+  native `start-ticket` for the same ID with its separate approval requirement.
+  Those resume calls did not modify the tracker.
+- The source regression simulates interruption between tracker publication and
+  the final Discovery receipt, using an older journal snapshot. Recovery
+  verifies the original keyed records and specification attachments without
+  another tracker write. It reports exact IDs for closed publication, rejects
+  arbitrary Story IDs, and does not reopen publication for an edited draft.
+- The packaged fixture exercised the installed runtime through the Start
+  approval boundary; it did not perform a live Claude session, authenticate
+  the native Azure installer, or deploy the synthetic Story.

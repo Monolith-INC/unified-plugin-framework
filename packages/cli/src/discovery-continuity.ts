@@ -21,12 +21,14 @@ const interpreter = (project: string): Promise<string> => readFile(join(project,
 
 const progressState = (state: DiscoveryState) => state.phase === 'paused' ? state.previous : state;
 const pointer = ({ state, message }: DiscoveryDelivery) => {
-  if (state === undefined || (message.kind !== 'ready' && message.kind !== 'waiting' && message.kind !== 'paused' && message.kind !== 'needs-input' && message.kind !== 'needs-custom')) return null;
+  if (state === undefined || (message.kind !== 'entry-choice' && message.kind !== 'selected' && message.kind !== 'ready' && message.kind !== 'waiting' && message.kind !== 'paused' && message.kind !== 'needs-input' && message.kind !== 'needs-custom')) return null;
   const visit = progressState(state);
   const handoff = object(message.handoff) ? message.handoff : null;
   const hardening = visit.work?.results.filter(({ step, status, revision }) =>
     step.startsWith('bmad-review:') && status === 'completed' && revision === visit.revision).map(({ step }) => step).sort() ?? [];
+  const entry = message.kind === 'entry-choice' && object(message.entry) ? message.entry : undefined;
   return { session: visit.session, occurrence: visit.occurrence, node: visit.node, phase: state.phase,
+    ...(entry === undefined ? {} : { entryStep: entry.step, entryOrdinal: entry.ordinal }),
     revision: visit.revision, approval: visit.approvedInstance, hardening,
     next: handoff === null ? 'upf_discovery_entry' : 'generate-work-item' };
 };
@@ -103,27 +105,58 @@ const publicationStage = (ref: PublicationRef) => ref.stories === undefined
   ? { ...ref, node: 'drafts-validated', next: 'publication-approval' }
   : { ...ref, published: true, node: 'published', next: 'story-readiness' };
 
-/** Keep the verified proposal/ID link on the same approved design so an older journal seed cannot repeat publication. */
-export const checkpointDraftDelivery = async (project: string, chat: string | undefined, input: unknown,
-    file: string, result: Readonly<Record<string, unknown>>): Promise<boolean> => {
-  if (!object(input) || !identity(input.session) || !text(input.instance) || !text(input.revision)
-      || !text(result.approvalDigest)) return false;
+const publicationBase = async (project: string, input: unknown, file: string, digest: string) => {
+  if (!object(input) || !identity(input.session) || !text(input.instance) || !text(input.revision)) return null;
+  const path = proposalPath(project, file);
+  if (path === undefined || !await safePath(project, resolve(project, path))) return null;
   const verified = readSavedDiscovery(project, input.session, discoveryState);
   const approval = verified === undefined ? undefined : readLocalApproval(project, verified.record);
-  const path = proposalPath(project, file);
-  if (verified === undefined || approval?.revision !== input.revision || approval.approval.instance !== input.instance
-      || path === undefined || !await safePath(project, resolve(project, path))) return false;
-  const common = { session: input.session, revision: input.revision, approval: input.instance, proposal: path, digest: result.approvalDigest };
-  const previous = verified.record.publication;
-  const sameApproval = previous?.approval === common.approval && previous.revision === common.revision;
-  const ref = sameApproval && previous.stories !== undefined ? previous
-    : result.kind === 'publication-read-back' && Array.isArray(result.items)
-    ? { ...common, stories: result.items.filter((item) => object(item) && item.kind === 'user_story' && identity(item.id)).map(({ id }) => id) }
-    : result.kind !== 'publication-preview' ? null : common;
-  if (ref === null || saveDiscovery(verified, { ...verified.record, publication: ref }, discoveryState) !== undefined) return false;
-  if (chat === undefined) return true;
+  if (verified === undefined || approval?.revision !== input.revision || approval.approval.instance !== input.instance) return null;
+  return { verified, ref: { session: input.session, revision: input.revision, approval: input.instance, proposal: path, digest } };
+};
+const storePublicationRef = (opened: NonNullable<ReturnType<typeof readSavedDiscovery>>, publication: PublicationRef) =>
+  saveDiscovery(opened, { ...opened.record, publication }, discoveryState) === undefined;
+
+export const savePendingPublication = async (project: string, input: unknown, file: string, digest: string): Promise<boolean> => {
+  const source = await publicationBase(project, input, file, digest);
+  if (source === null) return false;
+  const { verified, ref } = source;
+  const last = verified.record.publication;
+  if (last?.approval === ref.approval && (last.stories !== undefined || last.pending === true))
+    return last.digest === digest;
+  return storePublicationRef(verified, { ...ref, pending: true });
+};
+
+export const finishedPublication = (ref: PublicationRef, items: readonly unknown[]): PublicationRef => {
+  const { pending: _pending, ...base } = ref;
+  return { ...base, stories: items.flatMap((item) => object(item) && item.kind === 'user_story' && identity(item.id) ? [item.id] : []),
+    scope: items.flatMap((item) => object(item) && (item.kind === 'feature' || item.kind === 'epic') && identity(item.id) ? [{ id: item.id, kind: item.kind }] : []) };
+};
+
+/** Preview, commit receipt and journal status are distinct; pending is recorded before the first write. */
+export const checkpointDraftDelivery = async (project: string, chat: string | undefined, input: unknown,
+    file: string, result: Readonly<Record<string, unknown>>): Promise<{ recorded: boolean; continuity: 'saved' | 'not-saved' }> => {
+  const failure = { recorded: false, continuity: 'not-saved' } as const;
+  const source = text(result.approvalDigest) ? await publicationBase(project, input, file, result.approvalDigest) : null;
+  if (source === null) return failure;
+  const { verified, ref } = source;
+  const last = verified.record.publication;
+  const matching = last?.approval === ref.approval ? last : undefined;
+  if (matching?.stories !== undefined || matching?.pending === true && result.kind === 'publication-preview')
+    return { recorded: matching.digest === ref.digest, continuity: 'not-saved' };
+  const saved = result.kind === 'publication-read-back' && Array.isArray(result.items) ? finishedPublication(ref, result.items) : ref;
+  if (!storePublicationRef(verified, saved)) return failure;
+  if (chat === undefined) return { recorded: true, continuity: 'not-saved' };
   const journal = await openJournal(project, chat);
-  return journal !== null && saveStage(project, chat, journal, publicationStage(ref), verified.version);
+  return { recorded: true,
+    continuity: journal !== null && await saveStage(project, chat, journal, publicationStage(saved), verified.version) ? 'saved' : 'not-saved' };
+};
+
+export const saveRecoveredPublication = (project: string, previous: PublicationRef, items: readonly unknown[]): PublicationRef | undefined => {
+  const saved = readSavedDiscovery(project, previous.session, discoveryState);
+  if (saved === undefined || !isDeepStrictEqual(saved.record.publication, previous)) return undefined;
+  const final = finishedPublication(previous, items);
+  return storePublicationRef(saved, final) ? final : undefined;
 };
 
 export const workflowFromContinuity = async (project: string, chat: string) => stageOf(await openJournal(project, chat));

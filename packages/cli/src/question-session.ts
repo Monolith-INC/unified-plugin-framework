@@ -10,7 +10,8 @@ import { isDiscoveryEntry, type DiscoveryEntry } from "./discovery-entry-state.j
 type Recovery = { readonly kind: "recovery"; readonly state: DiscoveryState | undefined; readonly instruction: string };
 export type PublicationRef = {
   readonly session: string; readonly revision: string; readonly approval: string;
-  readonly proposal: string; readonly digest: string; readonly stories?: readonly string[]; readonly selectedStory?: string;
+  readonly proposal: string; readonly digest: string; readonly stories?: readonly string[]; readonly selectedStory?: string; readonly pending?: true;
+  readonly scope?: readonly { readonly id: string; readonly kind: 'feature' | 'epic' }[];
 };
 type SessionRecord = { readonly state: DiscoveryState; readonly design?: SavedDesign; readonly entry?: DiscoveryEntry; readonly publication?: PublicationRef };
 export type OpenSession = { readonly path: string; readonly version: number; readonly record: SessionRecord };
@@ -42,6 +43,9 @@ const decodePublication = (value: unknown): value is PublicationRef => object(va
   && typeof value.session === "string" && typeof value.revision === "string" && typeof value.approval === "string"
   && typeof value.proposal === "string" && typeof value.digest === "string"
   && (value.stories === undefined || Array.isArray(value.stories) && value.stories.every((id) => typeof id === "string"))
+  && (value.pending === undefined || value.pending === true)
+  && (value.scope === undefined || Array.isArray(value.scope) && value.scope.every((item) => object(item)
+    && typeof item.id === 'string' && (item.kind === 'feature' || item.kind === 'epic')))
   && (value.selectedStory === undefined || typeof value.selectedStory === "string" && Array.isArray(value.stories) && value.stories.includes(value.selectedStory));
 const readSession = (path: string, decode: DecodeState): OpenSession | undefined => {
   const head = readdirSync(path).filter((name) => /^\d{12}\.json$/.test(name))

@@ -49,16 +49,17 @@ const mapDelivery = (result: ReturnType<DiscoveryRuntime['dispatch']>,
 
 const resumePresentation = (runtime: DiscoveryRuntime, message: DiscoveryMessage, host: QuestionCapabilities, delivery: DiscoveryDelivery) => {
   const { state, decision } = delivery;
-  if (message.event !== undefined || message.response !== undefined || message.fallback !== undefined
+  const read = message.event === undefined || object(message.event) && message.event.kind === 'resume';
+  if (!read || message.response !== undefined || message.fallback !== undefined
     || state === undefined || state.phase === 'paused' || decision === undefined
-    || (message.session === undefined && message.state === undefined)) return delivery;
+    || (message.session === undefined && message.state === undefined && message.chat === undefined)) return delivery;
   const session = state.session;
   if (message.operation === 'next' && decision.kind === 'needs-input' && delivery.message.kind === 'needs-input'
     && (host.reply || host.native !== null || host.canvas !== null))
-    return runtime.dispatch({ project: message.project, operation: 'next', session, event: { kind: 'connect' } }, host);
+    return runtime.dispatch({ project: message.project, operation: 'next', session, chat: message.chat, event: { kind: 'connect' } }, host);
   const unavailable = decision.kind === 'canvas' && host.canvas === null || decision.kind === 'native' && host.native === null;
   if (!unavailable) return delivery;
-  return mapDelivery(runtime.dispatch({ project: message.project, session, fallback: decision.instance, reply: host.reply }, host),
+  return mapDelivery(runtime.dispatch({ project: message.project, session, chat: message.chat, fallback: decision.instance, reply: host.reply }, host),
     (replacement) => replacement.decision === undefined ? replacement
       : { ...replacement, message: { ...replacement.message, reason: 'unavailable' } });
 };

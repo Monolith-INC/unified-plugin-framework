@@ -1,7 +1,7 @@
 import { realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { sha256 } from "@agent-plugins/compiler";
-import { collect, fail, flatMap, isArtifact, nodeProjectIO, object, ok, parseSettings, text,
+import { collect, fail, flatMap, isArtifact, nodeProjectIO, object, ok, parseSettings, readLocalCreates, text,
   type Artifact, type Kind, type ProjectIO, type Request, type Result, type WorkItem } from "@agent-plugins/project";
 import { readSavedDiscovery } from "./question-session.js";
 import { discoveryState, draftTreeRequest } from "./question-command.js";
@@ -104,8 +104,9 @@ const verifyNative = async (project: string, plan: Plan): Promise<Result<true>> 
 };
 const identity = (item: unknown, plan: PlannedItem, parent: string): item is WorkItem => object(item) && text(item.id)
   && item.kind === plan.kind && item.parent === parent && item.title === plan.title && item.description === plan.body;
+const creationKey = (plan: Plan, node: PlannedItem): string => sha256(JSON.stringify([plan.destination,plan.approval.session,node.ref]));
 const finishItem = async (io: ProjectIO, node: PlannedItem, parent: string, plan: Plan): Promise<Result<Bound>> => {
-  const requestKey = sha256(JSON.stringify([plan.destination,plan.approval.session,node.ref]));
+  const requestKey = creationKey(plan, node);
   const created = await operateExact(io, { operation:"create_work_item", kind:node.kind, title:node.title, description:node.body,
     ...(parent === "" ? {} : { parent }), requestKey });
   if (!created.ok) return created;
@@ -141,7 +142,8 @@ const applyPlan = (io: ProjectIO, project: string, raw: unknown, plan: Plan, acc
   }),Promise.resolve(ok([])));
 
 /** Dry run by default; effects use the existing scoped project adapter and durable create keys. */
-export const draftPublication = async (project: string, raw: unknown, accepted?: string): Promise<Result<unknown>> => {
+export const draftPublication = async (project: string, raw: unknown, accepted?: string,
+    beforeApply?: (digest: string) => Promise<boolean>): Promise<Result<unknown>> => {
   const root = await realpath(project).catch(() => undefined);
   if (root === undefined) return invalid("The publication project is unavailable.");
   const io = nodeProjectIO(root);
@@ -150,7 +152,7 @@ export const draftPublication = async (project: string, raw: unknown, accepted?:
   const plan = prepared.value;
   const approvalDigest = planDigest(plan);
   const prior = readSavedDiscovery(root, plan.approval.session, discoveryState)?.record.publication;
-  if (prior?.stories !== undefined && prior.revision === plan.revision && prior.approval === plan.approval.instance && prior.digest !== approvalDigest)
+  if ((prior?.stories !== undefined || prior?.pending === true) && prior.revision === plan.revision && prior.approval === plan.approval.instance && prior.digest !== approvalDigest)
     return conflict("This design already has verified publication. Reconcile the existing items instead of publishing a changed batch.");
   if (accepted !== undefined && accepted !== approvalDigest) return invalid("Publication approval does not match this exact proposal and destination.");
   const native = await verifyNative(root,plan);
@@ -159,5 +161,26 @@ export const draftPublication = async (project: string, raw: unknown, accepted?:
   if (!verified.ok || planDigest(verified.value) !== approvalDigest) return conflict("The proposal changed during native verification.");
   if (accepted === undefined) return ok({kind:"publication-preview",approvalDigest,destination:plan.destination,revision:plan.revision,
     items:plan.items.map(({body,artifact,...node})=>({...node,draftRevision:digest(body),specRevision:artifact.revision}))});
+  if (beforeApply === undefined || !await beforeApply(accepted))
+    return conflict("The exact publication recovery reference could not be saved. No tracker writes were made.");
   return flatMap(await applyPlan(io,root,raw,plan,accepted),(items)=>ok({kind:"publication-read-back",approvalDigest,items}));
+};
+
+/** Reconcile an interrupted approved publication only from verified existing tracker records. */
+export const recoverDraftPublication = async (root: string, raw: unknown, digest: string): Promise<Result<readonly Bound[]>> => {
+  const prepared = await prepare(nodeProjectIO(root), root, raw);
+  if (!prepared.ok || planDigest(prepared.value) !== digest) return conflict("The original publication proposal changed.");
+  const plan = prepared.value;
+  const found = await readLocalCreates(root, plan.items.map((node) => creationKey(plan, node)));
+  if (!found.ok) return found;
+  return plan.items.reduce<Result<readonly Bound[]>>((previous, node) => flatMap(previous, (confirmed) => {
+    const parent = node.parent === null ? "" : confirmed.find((entry) => entry.ref === node.parent)?.id;
+    const matches = found.value.filter((entry) => entry.creation?.key === creationKey(plan, node));
+    const [item] = matches;
+    return matches.length === 1 && item !== undefined && parent !== undefined && identity(item, node, parent)
+      && item.artifacts.some((artifact) => artifact.kind === node.artifact.kind && artifact.revision === node.artifact.revision
+        && artifact.title === node.artifact.title && artifact.content === node.artifact.content)
+      ? ok([...confirmed, { ref: node.ref, id: item.id, kind: node.kind, parent }])
+      : conflict("Publication has not been fully verified. Inspect existing items before retrying the same approved digest.");
+  }), ok([]));
 };

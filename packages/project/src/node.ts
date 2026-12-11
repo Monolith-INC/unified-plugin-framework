@@ -69,6 +69,16 @@ const localRequest = (repo: string, request: Request): Task<TrackerReply> => () 
     : localTransaction(path, request)();
 };
 
+/** Inspect existing local keyed creates without replaying the write. */
+export const readLocalCreates = async (project: string, keys: readonly string[]) => {
+  const directory = join(resolve(project), ".unified-plugin-framework");
+  const file = join(directory, "items.json");
+  if (!await noSymlink(directory).catch(() => false) || !await noSymlink(file).catch(() => false)) return diskFailure();
+  const raw = await readJson(file)();
+  return flatMap(raw, (value) => flatMap(parseLocal(value), (items) =>
+    ok(items.filter((item) => item.creation !== undefined && keys.includes(item.creation.key)))));
+};
+
 const connectorContent = (reply: unknown): Result<unknown> => {
   switch (true) {
     case !object(reply): return fail("invalid-reply", "The tracker connector returned an unreadable response.", "Check the connector and read the current work item before retrying writes.");

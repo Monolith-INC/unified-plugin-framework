@@ -6,7 +6,7 @@ import { serveLocalTrackerReads } from "./local-tracker-reader.js";
 import { startNativeStory } from "./native-start.js";
 import { closeoutLocalDelivery } from "./delivery-closeout.js";
 import { recoverStoryStart, verifyStoryReadiness } from "./story-readiness.js";
-import { checkpointDraftDelivery, discoveryChat } from "./discovery-continuity.js";
+import { checkpointDraftDelivery, discoveryChat, savePendingPublication } from "./discovery-continuity.js";
 import { draftPublication } from "./draft-publication.js";
 import { draftTreeRequest } from "./question-command.js";
 import { runTooling } from "./tooling-command.js";
@@ -115,11 +115,16 @@ const runAction = (args: readonly string[], io: CliIo): Promise<number> => {
     });
     case "draft-publication": return readInput(root, argument(args, "--input")).then(async (raw) => {
       if (!raw.ok) return respond(io, raw);
-      const result = await draftPublication(root, raw.value, argument(args, "--approve-digest"));
+      const file = argument(args, "--input") ?? "";
+      const result = await draftPublication(root, raw.value, argument(args, "--approve-digest"),
+        (digest) => savePendingPublication(root, raw.value, file, digest));
       const chat = discoveryChat(object(raw.value) ? raw.value.chat : undefined) ?? discoveryChat(process.env["CODEX_THREAD_ID"]);
       if (!result.ok || !object(result.value) || (result.value.kind !== "publication-preview" && result.value.kind !== "publication-read-back")) return respond(io, result);
-      const saved = await checkpointDraftDelivery(root, chat, raw.value, argument(args, "--input") ?? "", result.value);
-      return respond(io, chat === undefined && saved ? result : ok({ ...result.value, continuity: saved ? "saved" : "not-saved" }));
+      const saved = await checkpointDraftDelivery(root, chat, raw.value, file, result.value);
+      if (!saved.recorded) return respond(io, fail("publication-recovery-needed",
+        "Reconcile the original publication attempt and existing tracker records before retrying.",
+        "Use next for the same saved Discovery session; preserve the proposal and its approval digest.", result.value));
+      return respond(io, chat === undefined ? result : ok({ ...result.value, continuity: saved.continuity }));
     });
     case "story-readiness": return readInput(root, argument(args, "--input")).then(async (raw) =>
       respond(io, raw.ok ? await verifyStoryReadiness(root, raw.value, argument(args, "--approve-digest")) : raw));
