@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -130,7 +130,8 @@ test("Claude uses its adapter's local hook registry and keeps unrelated hook gro
     await mkdir(join(project, ".claude"));
     const permissions = { deny: ["Bash(example)"] };
     await writeFile(path, JSON.stringify({ ...unrelated, permissions }));
-    assert.equal((await wireAutomaticContinuity(project, "python3", "claude")).value, path);
+    assert.equal((await wireAutomaticContinuity(project, "python3", "claude")).value,
+      join(await realpath(project), ".claude", "settings.local.json"));
     const bytes = await readFile(path, "utf8");
     const config = JSON.parse(bytes);
     assert.deepEqual(config.permissions, permissions);
