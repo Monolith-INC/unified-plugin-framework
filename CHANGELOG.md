@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Azure browser sign-in
+
+- Use the pinned Microsoft Azure DevOps MCP for interactive sign-in, scoped reads, and approved Ready/Start updates. Remove the separate PAT requirement.
+
 ### Installer readiness
 
 - Install Claude Code’s project skills and workflow wiring without replacing a direct, safe `.claude/skills` alias. Preserve unrelated hooks and host permissions on reinstall.

@@ -192,3 +192,16 @@ export const recoverStoryStart = async (project:string,raw:unknown):Promise<Resu
       : rejected("In Progress is not sufficient: the matching durable start receipt is missing or ambiguous.");
   });
 };
+
+export const applyScopedStoryStart=async(
+  io:ProjectIO,settings:Settings,project:string,id:string,digest:string,branchName:string,
+)=>{
+  const ready=await recheckStoryReadyForStart(project,id,digest);
+  if (!ready.ok) return {...ready,error:{...ready.error,code:"readiness_not_verified"}};
+  const scope=scopeOf(settings);
+  if (ready.value.expectedScope!==scope) return fail("settings-changed","The approved tracker scope changed.","Preview and approve the same item again.");
+  const branch=await verifyStartBranch(project,branchName);
+  if (!branch.ok) return {...branch,error:{...branch.error,code:"branch_not_verified"}};
+  return route(io,settings,{operation:"transition_work_item",ref:id,state:"in_progress",expectedState:"ready",
+    expectedReady:{...ready.value,branch:branchName}})();
+};

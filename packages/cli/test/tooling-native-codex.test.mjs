@@ -52,3 +52,20 @@ test('Claude project MCP setup adds only requested entries, without auto-approva
     assert.equal(await readFile(path,'utf8'),bytes);
     await assert.rejects(readFile(join(root,'.claude','settings.local.json')));
   });
+
+test('Codex upgrade removes only the old installer-owned Azure credential passthrough',
+  {skip:process.platform==='win32'},async(t)=>{
+    const root=await mkdtemp(join(tmpdir(),'upf-native-auth-migrate-'));
+    t.after(()=>rm(root,{recursive:true,force:true}));
+    await mkdir(join(root,'.codex'));
+    const path=join(root,'.codex','config.toml');
+    const stock='[mcp_servers.other]\ncommand = "other"\nenv_vars = ["OTHER"]\n\n[mcp_servers.workflow-integrations]\ncommand = "python3"\nargs = ["gateway.py"]\nenv_vars = ["AZURE_DEVOPS_PAT"]\n';
+    await writeFile(path,stock);
+    const plan=[{name:'workflow-integrations',command:'python3',args:['gateway.py']}];
+    assert.deepEqual(await setupCodexServers(root,'python3.12',plan,true),{ok:true,value:true});
+    assert.equal(await readFile(path,'utf8'),stock.replace('env_vars = ["AZURE_DEVOPS_PAT"]\n',''));
+    const customized=stock.replace('["AZURE_DEVOPS_PAT"]','["AZURE_DEVOPS_PAT","KEEP"]');
+    await writeFile(path,customized);
+    assert.deepEqual(await setupCodexServers(root,'python3.12',plan,true),{ok:true,value:true});
+    assert.equal(await readFile(path,'utf8'),customized);
+  });

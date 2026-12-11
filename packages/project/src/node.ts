@@ -1,4 +1,5 @@
-import { azureHttps, azureWorkItem } from "./azure.js";
+import { azureWorkItem } from "./azure.js";
+import { azureMcpEffects, withAzureBrowserSession } from "./azure-mcp.js";
 import { createHash, randomUUID } from "node:crypto";
 import { open, readFile, rename, unlink, mkdir, lstat } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -241,13 +242,12 @@ export const requestWithConnector = (client: Client, settings: TrackerSettings, 
 };
 const remoteRequest = (settings: TrackerSettings, request: Request): Task<TrackerReply> => {
   switch (settings.adapter) {
-    case "azure_devops": return azureWorkItem(settings, request, azurePort());
+    case "azure_devops": return () => withAzureBrowserSession(azureWorkItem(settings, request, azureMcpEffects(settings)));
     case "linear": return withLinearConnector(settings, (client) => requestWithConnector(client, settings, request));
     case "local": return () => Promise.resolve(fail("invalid-request", "The local tracker cannot use a remote connection.",
       "Use the selected local tracker through the project operation."));
   }
 };
-const azurePort = () => azureHttps(process.env.AZURE_DEVOPS_PAT ?? ""); // fp-allow: no-ambient-effect -- credential boundary; never persisted or logged
 
 /** Node effects for the target project; all business decisions remain in the shared service. */
 export const nodeProjectIO = (project: string): ProjectIO => {

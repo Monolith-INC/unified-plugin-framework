@@ -1,11 +1,11 @@
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { sha256 } from "@agent-plugins/compiler";
-import { fail, isArtifact, object, ok, parseJson, text, type Result } from "@agent-plugins/project";
+import { fail, flatMap, isArtifact, nodeProjectIO, object, ok, parseJson, parseSettings, text, type Result } from "@agent-plugins/project";
 import { nativeCodexInvocation } from "./tooling-native-codex.js";
-import { recheckStoryReadyForStart, recoverStoryStart, verifyStartBranch } from "./story-readiness.js";
+import { applyScopedStoryStart, recheckStoryReadyForStart, recoverStoryStart, verifyStartBranch } from "./story-readiness.js";
 import { readConfinedText, withSetupStage, writeText } from "./tooling-files.js";
 
 const block = (message:string):Result<never>=>fail("invalid-request",message,
@@ -20,9 +20,7 @@ const nativeFailure=(payload:unknown):Result<never>=>{
 };
 const tool = async(project:string, python:string, args:readonly string[], name:string, parameters:Readonly<Record<string,unknown>>):Promise<Result<unknown>>=>{
   const client=new Client({name:"upf-native-start",version:"1"});
-  const token=name.startsWith("tracker_")?process.env.AZURE_DEVOPS_PAT:undefined; // fp-allow: no-ambient-effect -- forward only the transient connector credential
-  const env=token===undefined?getDefaultEnvironment():{...getDefaultEnvironment(),AZURE_DEVOPS_PAT:token};
-  const transport=new StdioClientTransport({command:python,args:[...args],cwd:project,stderr:"pipe",env});
+  const transport=new StdioClientTransport({command:python,args:[...args],cwd:project,stderr:"pipe"});
   try {
     await client.connect(transport);
     const value=await client.callTool({name,arguments:parameters},undefined,{timeout:15_000});
@@ -40,18 +38,21 @@ const isMatchingArtifact = (native:unknown,artifact:unknown):boolean=>object(nat
 
 type NativeInvocation = Extract<Awaited<ReturnType<typeof nativeCodexInvocation>>, {ok:true}>["value"];
 
-const checkNative = async (root:string,native:NativeInvocation,id:string,key:string,readyDigest:string):Promise<Result<true>>=>{
+const checkNative = async (root:string,native:NativeInvocation,id:string,key:string,readyDigest:string,azure:boolean):Promise<Result<true>>=>{
   const evidence=await recheckStoryReadyForStart(root,id,readyDigest);
   if (!evidence.ok) return evidence;
-  const found=await tool(root,native.python,native.gateway,"tracker_get_work_item",{ref:id});
-  if (!found.ok || !same(found.value,id,key,"ready")) return block("The native gateway does not see the same canonical Ready item.");
-  const byKey=id===key?found:await tool(root,native.python,native.gateway,"tracker_get_work_item",{ref:key});
-  if (!byKey.ok || !same(byKey.value,id,key,"ready")) return block("The canonical key is ambiguous or identifies a different Story.");
-  const artifacts=await tool(root,native.python,native.gateway,"tracker_list_artifacts",{ref:id});
-  if (!artifacts.ok || !Array.isArray(artifacts.value)) return block("The native gateway did not return the approved named artifacts.");
-  const available=artifacts.value as readonly unknown[];
-  if (!evidence.value.artifacts.every((artifact)=>available.some((row)=>isMatchingArtifact(row,artifact))))
-    return block("The native gateway’s artifacts differ from the Ready evidence.");
+  if (azure && id!==key) return block("Use the exact Azure ID as the canonical key.");
+  if (!azure) {
+    const found=await tool(root,native.python,native.gateway,"tracker_get_work_item",{ref:id});
+    if (!found.ok || !same(found.value,id,key,"ready")) return block("The native gateway does not see the same canonical Ready item.");
+    const byKey=id===key?found:await tool(root,native.python,native.gateway,"tracker_get_work_item",{ref:key});
+    if (!byKey.ok || !same(byKey.value,id,key,"ready")) return block("The canonical key is ambiguous or identifies a different Story.");
+    const artifacts=await tool(root,native.python,native.gateway,"tracker_list_artifacts",{ref:id});
+    if (!artifacts.ok || !Array.isArray(artifacts.value)) return block("The native gateway did not return the approved named artifacts.");
+    const available=artifacts.value as readonly unknown[];
+    if (!evidence.value.artifacts.every((artifact)=>available.some((row)=>isMatchingArtifact(row,artifact))))
+      return block("The native gateway’s artifacts differ from the Ready evidence.");
+  }
   const planned=await tool(root,native.python,["-I",native.orchestrator],"start-ticket",{ticket_id:id,existing_artifacts:evidence.value.artifacts.map(({kind})=>kind)});
   return planned.ok && object(planned.value) && planned.value.status==="completed" && object(planned.value.output)
     && planned.value.output.ticket_id===id && planned.value.output.transition_required==="in_progress"
@@ -95,9 +96,19 @@ export const startNativeStory = async(project:string, input:unknown, approved?:s
   if (approved!==undefined && approved!==approvalDigest) return block("Start approval does not match the exact Story and branch.");
   const native=await nativeCodexInvocation(root);
   if (!native.ok) return native;
-  const ready=await checkNative(root,native.value,id,key,readyDigest);
+  const io=nodeProjectIO(root);
+  const configured=flatMap(await io.readSettings(),parseSettings);
+  if (!configured.ok) return configured;
+  const azure=configured.value.tracker.adapter==="azure_devops";
+  const ready=await checkNative(root,native.value,id,key,readyDigest,azure);
   if (!ready.ok) return ready;
   if (approved===undefined) return ok({kind:"native-start-preview",id,key,branch,readyDigest,approvalDigest});
+  // Azure uses the same scoped effect and provider checks without a second browser session in a temporary gateway.
+  if (azure) {
+    const changed=await applyScopedStoryStart(io,configured.value,root,id,readyDigest,branch);
+    const recovered=await recoverStoryStart(root,{id,readyDigest,branch});
+    return recovered.ok?ok({kind:"native-start-confirmed",id,key,branch,readyDigest}):changed.ok?recovered:changed;
+  }
   const matches=await verifyStartBranch(root,branch);
   return matches.ok ? transition(root,native.value,id,key,branch,readyDigest) : matches;
 };

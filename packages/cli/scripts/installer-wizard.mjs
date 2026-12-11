@@ -77,7 +77,7 @@ const previousAzureItem = (saved, scope) => {
   return same && validAzureItem(saved.trackerRef) ? saved.trackerRef : undefined;
 };
 const azureTracker = async (io, current, saved, next) => {
-  await io.say('Azure Boards setup verifies a scoped read. Set AZURE_DEVOPS_PAT in your local environment, not here. Read access verifies setup; approved Ready and Start require Work Items Read & write.');
+  await io.say('Azure Boards uses the Microsoft Azure DevOps MCP browser sign-in. The installer only reads the existing work item; complete sign-in in your browser if it opens.');
   const organization = validAzureOrganization(current?.values?.organization) ? current.values.organization : await text(io, 'azureOrganization');
   const project = validAzureProject(current?.values?.project) ? current.values.project : await text(io, 'azureProject');
   const scope = { organization, project };
