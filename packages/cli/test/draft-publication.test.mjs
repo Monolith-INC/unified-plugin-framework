@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import test from 'node:test';
-import { draftPublication } from '../dist/draft-publication.js';
+import { draftPublication, verifyNativePublication } from '../dist/draft-publication.js';
 import { cli, discoveryTestProject } from './discovery-test-project.mjs';
 
-const makeFixture = (t) => {
+const makeFixture = (t, tracker = {adapter:'local',values:{}}) => {
   const {root}=discoveryTestProject(t,'upf-draft-publication-');
   const save=(file,value)=>writeFileSync(join(root,file),JSON.stringify(value));
-  save('.unified-plugin-framework.json',{schemaVersion:1,language:'en',artifactsPath:'docs',tracker:{adapter:'local',values:{}}});
+  save('.unified-plugin-framework.json',{schemaVersion:1,language:'en',artifactsPath:'docs',tracker});
   const question=(op,input)=>JSON.parse(execFileSync(process.execPath,[cli,'question',op,JSON.stringify(input)],{cwd:root,encoding:'utf8'}));
   const opened=question('entry',{title:'Clarify the daily task totals',mode:'discover-quick'});
   const { session }=opened.state;
@@ -210,3 +211,50 @@ print(json.dumps({'ok':True,'revision':'a'*64,'session':session}))
     assert.equal(publish().ok,false);
     assert.equal(readFileSync(store,'utf8'),bytes);
   });
+
+test('Azure preview and approved handoff use the configured native connector once, then read back receipts', {skip:process.platform==='win32'}, async(t) => {
+  const tracker={adapter:'azure_devops',values:{organization:'example-org',project:'Example'}};
+  const {root,bodies,publish,proposal,store,question}=makeFixture(t,tracker);
+  const preview=publish().value;
+  assert.equal(preview.kind,'publication-preview');
+  assert.equal(preview.destination.adapter,'azure_devops');
+  assert.equal(preview.destination.project,'Example');
+  assert.equal(publish('wrong').ok,false);
+  const approved=publish(preview.approvalDigest);
+  assert.equal(approved.value.kind,'publication-native-handoff');
+  assert.deepEqual(approved.value.items.map(x=>x.ref),['draft:epic','draft:feature']);
+  assert.equal(publish(preview.approvalDigest).ok,false,'an approval must not emit a second create handoff');
+  assert.equal(question('next',{session:proposal.session}).workflow.next,'publication-receipt');
+  assert.equal(existsSync(store),false);
+  const catalog={
+    '100':{kind:'epic',title:'Improve daily task activity visibility',parent:'',description:bodies.epic},
+    '101':{kind:'feature',title:'Show active and completed task totals',parent:'100',description:bodies.feature},
+  };
+  const settings=JSON.parse(readFileSync(join(root,'.unified-plugin-framework.json'),'utf8'));
+  const calls=[];
+  const effect=(scope,request)=>async()=>{
+    assert.deepEqual(scope,tracker);
+    calls.push(request.operation);
+    const {ref}=request;
+    if(request.operation==='get_work_item') return {ok:true,value:{...catalog[ref],id:ref,state:'backlog',url:''}};
+    assert.equal(request.operation,'list_artifacts');
+    const content=readFileSync(join(root,ref==='100'?'docs/epic-spec.md':'docs/feature-spec.md'),'utf8');
+    const revision='sha256:'+createHash('sha256').update(content).digest('hex');
+    return {ok:true,value:{items:[{kind:'draft-spec',title:'draft-spec.md',content,revision}],hasMore:false}};
+  };
+  const io={readSettings:async()=>({ok:true,value:settings}),remote:effect};
+  const receipt={approvalDigest:preview.approvalDigest,items:{'draft:epic':'100','draft:feature':'101'}};
+  assert.equal((await verifyNativePublication(root,proposal,{...receipt,items:{'draft:epic':'100','draft:feature':'100'}},io)).ok,false);
+  assert.deepEqual(calls,[]);
+  const changed={...tracker,values:{...tracker.values,organization:'foreign-org'}};
+  const changedScope={...io,readSettings:async()=>({ok:true,value:{...settings,tracker:changed}})};
+  assert.equal((await verifyNativePublication(root,proposal,receipt,changedScope)).ok,false);
+  assert.deepEqual(calls,[]);
+  const checked=await verifyNativePublication(root,proposal,receipt,io);
+  assert.equal(checked.ok,true,JSON.stringify(checked));
+  assert.equal(checked.value.kind,'publication-read-back');
+  assert.deepEqual(checked.value.items.map(x=>[x.id,x.parent]),[['100',''],['101','100']]);
+  assert.deepEqual(calls,['get_work_item','list_artifacts','get_work_item','list_artifacts']);
+  catalog['101'].parent='555';
+  assert.equal((await verifyNativePublication(root,proposal,receipt,io)).ok,false);
+});

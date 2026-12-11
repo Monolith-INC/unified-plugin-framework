@@ -218,10 +218,27 @@ const stageArchive=async(args,scratch,io)=>{
  const target=join(project,'.upf-tools/distributions',args.version);
  return !validTarget(project,target) ? stopEarly('The project directory is missing or has linked installation paths.',`Choose an existing project directory with no linked installation paths, ${RERUN}`) : prepareArchive(args,scratch,project,io);
 };
+const launcherProgress=async(io,label,task)=>{
+ const started=io.now();
+ const update=status=>io.writeStderr(`[setup] ${label} — ${status} · elapsed ${Math.max(0,Math.floor((io.now()-started)/1000))}s
+`);
+ update('running');
+ const heartbeat=setInterval(()=>update('still running'),5_000);
+ try {
+  const result=await task();
+  update('complete');
+  return result;
+ } catch(error) {
+  update('stopped; see the error below');
+  throw error;
+ } finally {
+  clearInterval(heartbeat);
+ }
+};
 const prepareArchive=async(args,scratch,project,io)=>{
- const archive=await verifiedArchive(args,scratch,io);
+ const archive=await launcherProgress(io,'Verify distribution checksum',()=>verifiedArchive(args,scratch,io));
  const python=args.extractionPython ?? pythonExecutable(args.python,io);
- const extracted=extract(python,archive,scratch,args.version,io);
+ const extracted=await launcherProgress(io,'Unpack verified distribution (2m timeout, not an ETA)',()=>extract(python,archive,scratch,args.version,io));
  const manifest=JSON.parse(await readFile(join(extracted,'distribution.json'),'utf8'));
  return manifest.format!=='upf-distribution/1' || manifest.version!==args.version ? stopEarly('Distribution identity does not match the selected release.','Download the installer again, then run it.')
   : chooseInstallation({...args,extractionPython:python},extracted,project,io);
@@ -238,7 +255,7 @@ const chooseInstallation=async(args,extracted,project,io)=>{
  const acceptedProject=selection.value.project;
  if(!validTarget(acceptedProject,join(acceptedProject,'.upf-tools/distributions',args.version))) return stopEarly('The chosen project directory is missing or has linked installation paths.',`Choose an existing project directory with no linked installation paths, ${RERUN}`);
  const log=await beginRunLog(extracted,acceptedProject,args.version,io);
- const lock=await acquireProjectLock(acceptedProject,io);
+ const lock=await launcherProgress(io,"Wait for the project installer lock (2m timeout, not an ETA)",()=>acquireProjectLock(acceptedProject,io));
  try {
   const python=args.privateRuntime===null ? selection.value.plan.python : await persistPrivatePython(acceptedProject,args.privateRuntime,io,log);
   const accepted={...selection.value,plan:{...selection.value.plan,python}};
@@ -400,6 +417,7 @@ const bootstrap=async(root,project,input,args,io,finishInstall,log,lock)=>{
  const commandArgs=[join(root,'packages/cli/dist/installer-bootstrap-child.js'),reportPath,
   'project','bootstrap','--project',project,'--input',input,'--apply',...(log===null?[]:['--log',log])];
  try {
+  io.writeStderr(`[setup] Start setup worker — running · elapsed 0s · timeout ${BOOTSTRAP_TIMEOUT/60_000}m (not an ETA)\n`);
   const result=await runChild(process.execPath,commandArgs,project,io,lock);
   return result.kind==='completed'
    ? bootstrapReport(await readBootstrapReport(reportPath),root,project,result.status,args,io,finishInstall,log)

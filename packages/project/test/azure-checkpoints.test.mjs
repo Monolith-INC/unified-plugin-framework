@@ -114,3 +114,11 @@ test('reopening a Story cannot replay the same previously used Start approval',a
   assert.equal((await invoke(start)).error.code,'state-conflict');
   assert.equal(patches().length,0);
 });
+
+test('the generic project request parser cannot mint or directly commit a delivery receipt', async()=>{
+  const {parseRequest,DELIVERY_CHECKPOINT_KIND}=await import('../dist/model.js');
+  const delivery={kind:DELIVERY_CHECKPOINT_KIND,title:'Delivery',content:'{}',revision:digestAzureText('unapproved-closeout')};
+  assert.equal(parseRequest({operation:'publish_artifact',ref:storyId,artifact:delivery}).ok,false);
+  assert.equal(parseRequest({operation:'commit_checkpoint',ref:storyId,from:'in_progress',to:'done',checkpoint:delivery,
+    expectedScope:azureScopeKey(settings),evidence:[],activeKind:'requirements-review',activeRevision:delivery.revision}).ok,false);
+});

@@ -15,7 +15,7 @@ export type PublicationProof = readonly {
 }[];
 export type PublicationRef = {
   readonly session: string; readonly revision: string; readonly approval: string;
-  readonly proposal: string; readonly digest: string; readonly stories?: readonly string[]; readonly selectedStory?: string; readonly pending?: true; readonly proof?: PublicationProof;
+  readonly proposal: string; readonly digest: string; readonly stories?: readonly string[]; readonly selectedStory?: string; readonly pending?: true; readonly azureScope?: string; readonly proof?: PublicationProof;
   readonly scope?: readonly { readonly id: string; readonly kind: 'feature' | 'epic' }[];
 };
 type SessionRecord = { readonly state: DiscoveryState; readonly design?: SavedDesign; readonly entry?: DiscoveryEntry; readonly publication?: PublicationRef };
@@ -54,7 +54,7 @@ const decodePublication = (value: unknown): value is PublicationRef => object(va
   && typeof value.session === "string" && typeof value.revision === "string" && typeof value.approval === "string"
   && typeof value.proposal === "string" && typeof value.digest === "string"
   && (value.stories === undefined || Array.isArray(value.stories) && value.stories.every((id) => typeof id === "string"))
-  && (value.pending === undefined || value.pending === true) && (value.proof === undefined || decodeProof(value.proof))
+  && (value.pending === undefined || value.pending === true) && (value.azureScope === undefined || typeof value.azureScope === "string") && (value.proof === undefined || decodeProof(value.proof))
   && (value.scope === undefined || Array.isArray(value.scope) && value.scope.every((item) => object(item)
     && typeof item.id === 'string' && (item.kind === 'feature' || item.kind === 'epic')))
   && (value.selectedStory === undefined || typeof value.selectedStory === "string" && Array.isArray(value.stories) && value.stories.includes(value.selectedStory));

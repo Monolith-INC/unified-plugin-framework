@@ -81,6 +81,34 @@ review does not leave an orphan checkpoint. A stopped publication reports
 already confirmed refs and real IDs, the ref where it stopped, and whether
 that ref needs reconciliation before retrying.
 
+## Verified Azure closeout
+
+Attach the JSON evidence to the **same** Azure Story using the existing Azure
+connector. Name the files `implementation-verification.json` and
+`requirements-review.json`. Their JSON and SHA-256 digests use the Story ID,
+exact reviewed Git revision, verification result, and review decision described
+above. Use UTF-8 content. Competing attachments of either name stop verification;
+keep one current artifact of each kind. Check attachment read-back before
+continuing.
+
+Run `project closeout-delivery --input <delivery.json>` with the fields described
+above and the exact numeric Azure Story ID as a JSON string (for example,
+`"id": "1042"`). An Azure `origin` must match the
+tracker's organization and project; use the approved `refs/heads/main`,
+`refs/heads/master`, or `refs/heads/develop` destination. The read-only preview
+verifies that the current origin branch contains the landed commit and that the
+landed commit contains the reviewed revision. Squash and rebase delivery need
+independent provider proof and aren't inferred from ancestry or a PR title.
+A fixture may instead use the explicitly approved `refs/upf-fixture-delivery/`
+route and matching reflog event above; this never pushes to origin.
+
+Only apply with the preview's accepted `--approve-digest`. The Azure adapter
+uses the existing connector to update the exact current item revision, writing
+its mapped Done state and delivery receipt together. Then it independently
+reads back the same ID, state, and exact receipt. An inconclusive reply is not a
+successful delivery or authorization to write again: check the Story and its
+receipt first. `closeout-local-delivery` remains local-only for compatibility.
+
 The Linux/Codex bootstrap can configure read-only native review against the
 same tracker for a local project without Git remotes. Its review setup declares
 PR operations and direct parent fetch unsupported; it does not create a second

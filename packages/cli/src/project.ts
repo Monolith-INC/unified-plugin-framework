@@ -4,10 +4,10 @@ import { withAzureBrowserSession, fail, flatMap, nodeProjectIO, object, ok, oper
 import type { CliIo } from "./index.js";
 import { serveLocalTrackerReads } from "./local-tracker-reader.js";
 import { startNativeStory } from "./native-start.js";
-import { closeoutLocalDelivery } from "./delivery-closeout.js";
+import { closeoutDelivery, closeoutLocalDelivery } from "./delivery-closeout.js";
 import { recoverStoryStart, verifyStoryReadiness } from "./story-readiness.js";
 import { checkpointDraftDelivery, discoveryChat, matchesPublicationInput, savePendingPublication } from "./discovery-continuity.js";
-import { draftPublication } from "./draft-publication.js";
+import { draftPublication, verifyNativePublication } from "./draft-publication.js";
 import { draftTreeRequest } from "./question-command.js";
 import { runTooling } from "./tooling-command.js";
 import { skillSource } from "./skill-source.js";
@@ -15,7 +15,7 @@ import { isHostName } from "./host-names.js";
 import { readLastInstallLog } from "./install-log.js";
 import { handoffReady, handoffStateRoot, isTaskKind, manageHandoffs, type HandoffAction } from "./tooling-handoffs.js";
 
-const USAGE = "agent-plugin project describe | serve-local-tracker-reads [--approved-start <local-id> --ready-digest <digest> --expected-branch <branch>] | status | skill-source <codex|claude> <absolute SKILL.md path> | handoffs | draft-tree --input <draft-proposal.json> | draft-publication --input <proposal.json> [--approve-digest <preview-digest>] | story-readiness --input <ready.json> [--approve-digest <preview-digest>] | native-start --input <start.json> [--approve-digest <preview-digest>] | recover-story-start --input <start.json> | closeout-local-delivery --input <delivery.json> [--approve-digest <preview-digest>] | request --input <request.json> | setup --input <answers.json> [--resume <request.json>] [--project <directory>]";
+const USAGE = "agent-plugin project describe | serve-local-tracker-reads [--approved-start <local-id> --ready-digest <digest> --expected-branch <branch>] | status | skill-source <codex|claude> <absolute SKILL.md path> | handoffs | draft-tree --input <draft-proposal.json> | draft-publication --input <proposal.json> [--approve-digest <preview-digest>] | publication-receipt --input <proposal.json> --receipt <receipt.json> | story-readiness --input <ready.json> [--approve-digest <preview-digest>] | native-start --input <start.json> [--approve-digest <preview-digest>] | recover-story-start --input <start.json> | closeout-delivery --input <delivery.json> [--approve-digest <preview-digest>] | request --input <request.json> | setup --input <answers.json> [--resume <request.json>] [--project <directory>]";
 const option = (args: readonly string[], name: string): string | undefined => args[args.indexOf(name) + 1];
 const argument = (args: readonly string[], name: string): string | undefined => args.includes(name) ? option(args, name) : undefined;
 
@@ -57,11 +57,12 @@ const setupCommand = (root: string, args: readonly string[], runtime: ProjectIO,
     .then(([answers, request]) => setupResult(answers, request, runtime, io));
 
 const validArgs = (args: readonly string[]): boolean => args.slice(1).length % 2 === 0
-  && args.slice(1).every((entry, index) => index % 2 === 0 ? ["--input", "--resume", "--project", "--approved-start", "--approve-digest", "--ready-digest", "--expected-branch"].includes(entry) : entry !== "" && !entry.startsWith("--"))
+  && args.slice(1).every((entry, index) => index % 2 === 0 ? ["--input", "--resume", "--project", "--approved-start", "--approve-digest", "--ready-digest", "--expected-branch", "--receipt"].includes(entry) : entry !== "" && !entry.startsWith("--"))
   && new Set(args.slice(1).filter((_, index) => index % 2 === 0)).size === args.slice(1).length / 2
-  && (["draft-publication","story-readiness","closeout-local-delivery","native-start"].includes(args[0] ?? "") || !args.includes("--approve-digest"))
+  && (["draft-publication","story-readiness","closeout-delivery","closeout-local-delivery","native-start"].includes(args[0] ?? "") || !args.includes("--approve-digest"))
   && (args.includes("--ready-digest")===args.includes("--expected-branch"))
   && (args.includes("--ready-digest")===args.includes("--approved-start"))
+  && (args.includes("--receipt") === (args[0] === "publication-receipt"))
   && (args[0] === "serve-local-tracker-reads" || !args.includes("--approved-start"))
   && (args[0] === "setup" || !args.includes("--resume")) && (args[0] !== "describe" || !args.includes("--input"));
 
@@ -117,7 +118,7 @@ const runAction = (args: readonly string[], io: CliIo): Promise<number> => {
       if (!raw.ok) return respond(io, raw);
       const file = argument(args, "--input") ?? "";
       const result = await draftPublication(root, raw.value, argument(args, "--approve-digest"),
-        (digest, proof) => savePendingPublication(root, raw.value, file, digest, proof),
+        (digest, proof, azureScope) => savePendingPublication(root, raw.value, file, digest, proof, azureScope),
         () => matchesPublicationInput(root, file, raw.value));
       const chat = discoveryChat(object(raw.value) ? raw.value.chat : undefined) ?? discoveryChat(process.env["CODEX_THREAD_ID"]);
       if (!result.ok || !object(result.value) || (result.value.kind !== "publication-preview" && result.value.kind !== "publication-read-back")) return respond(io, result);
@@ -127,12 +128,26 @@ const runAction = (args: readonly string[], io: CliIo): Promise<number> => {
         "Use next for the same saved Discovery session; preserve the proposal and its approval digest.", result.value));
       return respond(io, chat === undefined ? result : ok({ ...result.value, continuity: saved.continuity }));
     });
+    case "publication-receipt": return readInput(root, argument(args,"--input")).then(async (raw) => {
+      if (!raw.ok) return respond(io,raw);
+      const receipt = await readInput(root,argument(args,"--receipt"));
+      if (!receipt.ok) return respond(io,receipt);
+      const file = argument(args,"--input") ?? "";
+      if (!await matchesPublicationInput(root,file,raw.value)) return respond(io,fail("invalid-request","Use the same project-confined approved proposal.","Recover the existing Azure IDs before continuing."));
+      const checked = await verifyNativePublication(root,raw.value,receipt.value);
+      if (!checked.ok || !object(checked.value)) return respond(io,checked);
+      const chat = discoveryChat(object(raw.value) ? raw.value.chat : undefined) ?? discoveryChat(process.env["CODEX_THREAD_ID"]);
+      const saved = await matchesPublicationInput(root,file,raw.value) && (await checkpointDraftDelivery(root,chat,raw.value,file,checked.value)).recorded;
+      return respond(io,saved ? checked : fail("create-request-conflict","Could not save verification of those exact Azure IDs.","Reconcile the same saved publication; do not create new items."));
+    });
     case "story-readiness": return readInput(root, argument(args, "--input")).then(async (raw) =>
       respond(io, raw.ok ? await verifyStoryReadiness(root, raw.value, argument(args, "--approve-digest")) : raw));
     case "native-start": return readInput(root, argument(args, "--input")).then(async (raw) =>
       respond(io, raw.ok ? await startNativeStory(root,raw.value,argument(args,"--approve-digest")) : raw));
     case "recover-story-start": return readInput(root, argument(args, "--input")).then(async (raw) =>
       respond(io, raw.ok ? await recoverStoryStart(root,raw.value) : raw));
+    case "closeout-delivery": return readInput(root,argument(args,"--input")).then(async (raw) =>
+      respond(io,raw.ok ? await closeoutDelivery(root,raw.value,argument(args,"--approve-digest")) : raw));
     case "closeout-local-delivery": return readInput(root, argument(args, "--input")).then(async (raw) =>
       respond(io, raw.ok ? await closeoutLocalDelivery(root,raw.value,argument(args,"--approve-digest")) : raw));
     case "request": return requestCommand(root, argument(args, "--input"), runtime, io);

@@ -14,6 +14,7 @@ import { writeInstallLog } from "./install-log.js";
 import { handoffStateRoot, manageHandoffs, reconciliationEvidenceAvailable, recordHandoffs } from "./tooling-handoffs.js";
 import { pluginChecks } from "./tooling-plugin-evidence.js";
 import { prepareHostCli, type HostCli } from "./tooling-host-cli.js";
+import { setupProgress } from "./tooling-progress.js";
 
 const USAGE = "agent-plugin project bootstrap --input <accepted-plan.json> [--apply] [--resume <request.json>] [--project <directory>] [--log <path>]";
 const pairs = (args: readonly string[]): readonly string[] => args.filter((entry) => entry !== "--apply");
@@ -41,28 +42,47 @@ const runInput = async (args: readonly string[], io: CliIo): Promise<number> => 
   return !parsed.ok ? output(io, parsed) : !request.ok ? output(io, request)
     : execute(project, parsed.value, args.includes("--apply"), request.value, io, option(args, "--log"));
 };
+const projectProbeNeeded = (apply: boolean, plan: AcceptedPlan): boolean =>
+  apply && plan.consent.headlessDiscovery && plan.steps.includes("knowledge-content");
+
 const execute = async (project: string, plan: AcceptedPlan, apply: boolean, request: Request | null, io: CliIo, logPath?: string): Promise<number> => {
-  const swept = apply ? await sweepSetupWrites(project, plan.python) : ok(project);
-  // Zero-CLI installation: host setup steps materialize files deterministically from pinned host specs.
-  // Host CLIs on PATH are probed only when optional headless knowledge discovery is enabled.
-  const hostClis = new Map<HostName, HostCli>(swept.ok && apply && plan.consent.headlessDiscovery && plan.steps.includes("knowledge-content")
-    ? await Promise.all(plan.hosts.map(async (host) => [host, await prepareHostCli(project, host, plan.python, false)] as const))
-    : []);
+  const probe = projectProbeNeeded(apply, plan);
+  const progress = apply ? setupProgress(io.err, probe) : undefined;
+  const track = progress?.track ?? ((_label, task) => task());
+  const setup = await track("[setup] Prepare project", async () => {
+    const swept = apply ? await sweepSetupWrites(project, plan.python) : ok(project);
+    // Host CLIs are probed only when optional headless knowledge discovery is enabled.
+    const hostClis = new Map<HostName, HostCli>(swept.ok && probe
+      ? await Promise.all(plan.hosts.map(async (host) => [host, await prepareHostCli(project, host, plan.python, false)] as const))
+      : []);
+    return { swept, hostClis };
+  }, ({ swept }) => swept.ok ? "ready" : "not ready; see setup summary");
+  const { swept, hostClis } = setup;
   const claudeState = io.claudeState();
   const ioFor = (host: HostName, patience?: number) => {
     const hostCli = hostClis.get(host);
     return nodeToolingIO(project, forHost(plan, host), { claudeState, ...(hostCli === undefined ? {} : { hostCli }), ...(patience === undefined ? {} : { patience }) });
   };
-  const progress = (host: HostName | undefined, step: typeof TOOLING_STEPS[number]): void =>
-    io.err(`[${host ?? "project"}] ${step}\n`); // fp-allow: no-void-return -- progress output boundary
-  const result = swept.ok ? await bootstrapHosts(ioFor, apply, plan, apply ? progress : undefined)() : swept;
-  return result.ok
-    ? respond(project, plan, apply, request, io, apply ? await acquire(result.value, project, plan, ioFor, hostClis) : result.value, hostClis, logPath)
-    : (apply || logPath !== undefined ? writeInstallLog(project, [{ type: "bootstrap-failure", failure: result.error }], logPath) : Promise.resolve(null)).then((log) => {
+  const result = swept.ok ? await bootstrapHosts(ioFor, apply, plan, progress?.observer)() : swept;
+  const finalize = "[setup] Finalize setup and write report";
+  if (!result.ok) return track(finalize, () => reportSweepFailure(project, apply, logPath, io, result), finalStatus);
+  const collectKnowledge = () => acquire(result.value, project, plan, ioFor, hostClis);
+  const acquired = probe ? await track("[project] Discover project knowledge", collectKnowledge, knowledgeStatus)
+    : apply ? await collectKnowledge() : result.value;
+  return track(finalize, () => respond(project, plan, apply, request, io, acquired, hostClis, logPath), finalStatus);
+};
+const knowledgeStatus = ({ project }: HostSetup): string => project.steps.some(({ step, status }) =>
+  step === "knowledge-content" && status === "action-required") ? "action needed; see setup summary" : "ready";
+const finalStatus = (exit: number): string => exit === 0 ? "finished"
+  : exit === 2 ? "finished with follow-up; see setup summary" : "stopped; see setup summary";
+
+const reportSweepFailure = (project: string, apply: boolean, logPath: string | undefined, io: CliIo,
+  result: Extract<Result<unknown>, { ok: false }>): Promise<number> =>
+  (apply || logPath !== undefined ? writeInstallLog(project, [{ type: "bootstrap-failure", failure: result.error }], logPath) : Promise.resolve(null))
+    .then((log) => {
       io.out(JSON.stringify({ ...result, log }, null, 2)); // fp-allow: no-void-return -- CLI output boundary
       return 1;
     });
-};
 
 const refreshServer = async (run: HostRun, ioFor: (host: HostName) => ToolingIO): Promise<HostRun> => {
   const verify = run.tooling.steps.some((step) => step.step === "knowledge-server" && step.status === "action-required");
