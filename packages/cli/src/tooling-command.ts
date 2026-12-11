@@ -113,7 +113,7 @@ const pluginChecks = (plan: AcceptedPlan, setup: HostSetup, local: boolean) => s
     installed:pass("dependencies") && (plugin!=="codex-workflows-plugin" || pass("knowledge-server")) ? "verified" : "not-verified",
     configured:pass("dependencies") && pass("host-discovery") && (required[plugin]??[]).every(pass) ? "verified" : "not-verified",
     live:"not-verified",
-  }))};
+  })};
 });
 const respond = async (project: string, plan: AcceptedPlan, apply: boolean, request: Request | null, io: CliIo,
   setup: HostSetup, hostClis: ReadonlyMap<HostName, HostCli>, logPath?: string): Promise<number> => {

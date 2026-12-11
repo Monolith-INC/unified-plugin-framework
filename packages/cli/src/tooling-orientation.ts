@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { fail, object, ok, parseJson, type Result } from "@agent-plugins/project";
+import { HOSTS } from "./host-table.js";
 import type { BootstrapInput } from "./tooling-input.js";
 import { directory, readConfinedText, readToml, safePath, setupFailure, writeText } from "./tooling-files.js";
 
@@ -13,9 +14,9 @@ const shell = (args:readonly string[]):string => process.platform==="win32"
   ? "& "+args.map((arg)=>"'"+arg.replaceAll("'","''")+"'").join(" ")
   : args.map((arg)=>"'"+arg.replaceAll("'","'\"'\"'")+"'").join(" ");
 const invocation = (project:string,python:string,source=script):string=>shell([python,"-I",source,project]);
-const group = (command:string)=>({matcher:"startup|resume",hooks:[{type:"command",command,timeout:10}]});
+const group = (command:string,matcher:string)=>({matcher,hooks:[{type:"command",command,timeout:10}]});
 
-const owned = (value:unknown, project:string):boolean => {
+const owned = (value:unknown, project:string, matcher:string):boolean => {
   if (!object(value) || !Array.isArray(value.hooks) || !object(value.hooks[0]) || typeof value.hooks[0].command!=="string") return false;
   const {command}=value.hooks[0];
   const version=/(?:^|[\\/])distributions[\\/]([\d.]+(?:-[A-Za-z0-9.-]+)?)[\\/]/u.exec(command)?.[1];
@@ -27,7 +28,7 @@ const owned = (value:unknown, project:string):boolean => {
       .replaceAll(process.platform === "win32" ? "''" : "'\"'\"'", "'");
     return python!=="" && command===invocation(project,python,source);
   });
-  return ours&&isDeepStrictEqual(value,group(command));
+  return ours&&isDeepStrictEqual(value,group(command,matcher));
 };
 
 /** Avoid installing competing hook registries or changing existing host trust. */
@@ -45,21 +46,26 @@ export const checkCodexHookRegistry = async(project:string,python:string):Promis
 const inspect = async(project:string,python:string,host:BootstrapInput["host"])=>{
   const registry=host==="codex" ? await checkCodexHookRegistry(project,python) : ok(true);
   if (!registry.ok) return registry;
-  const path=join(project,...(host==="claude" ? [".claude","settings.local.json"] : [".codex","hooks.json"]));
+  const path=join(project,...HOSTS[host].knowledgeHooks);
   if (!await safePath(project,path)) return setupFailure("The Project orientation hook path is unsafe.");
   const read=await readConfinedText(project,path,python);
   if (!read.ok) return read;
   const existing=read.value===null ? ok({}) : parseJson(read.value);
   if (!existing.ok || !object(existing.value)) return setupFailure("Project hook settings are not a readable JSON object.");
   const hooks=existing.value.hooks ?? {};
-  if (!object(hooks) || hooks.SessionStart!==undefined && !Array.isArray(hooks.SessionStart)) return setupFailure("Project SessionStart hooks must be an array.");
-  const current=Array.isArray(hooks.SessionStart)?hooks.SessionStart:[];
-  const next=group(invocation(project,python));
-  const ownedCount=current.filter((entry)=>owned(entry,project)).length;
-  if (ownedCount>1) return setupFailure("Multiple UPF orientation hooks already exist; preserve their order and reconcile them explicitly.");
-  const ownedIndex=current.findIndex((entry)=>owned(entry,project));
-  const updated=ownedIndex===-1 ? [...current,next] : current.map((entry,index)=>index===ownedIndex?next:entry);
-  const config={...existing.value,hooks:{...hooks,SessionStart:updated}};
+  if (!object(hooks)) return setupFailure("Project hook settings must be grouped by event.");
+  const events = [["SessionStart","startup|resume"],["UserPromptSubmit",""]] as const;
+  const merged = events.map(([event, matcher]) => {
+    const current=hooks[event];
+    if (current!==undefined && !Array.isArray(current)) return null;
+    const entries=current ?? [];
+    if (entries.filter((entry:unknown)=>owned(entry,project,matcher)).length>1) return null;
+    const index=entries.findIndex((entry:unknown)=>owned(entry,project,matcher));
+    const next=group(invocation(project,python),matcher);
+    return [event,index===-1 ? [...entries,next] : entries.map((entry:unknown,offset:number)=>offset===index ? next : entry)] as const;
+  });
+  if (merged.some(entry=>entry===null)) return setupFailure("UPF orientation hooks are malformed or duplicated; preserve and reconcile the existing groups.");
+  const config={...existing.value,hooks:{...hooks,...Object.fromEntries(merged.filter(entry=>entry!==null))}};
   return ok({path,raw:read.value,config,ready:isDeepStrictEqual(config,existing.value)});
 };
 

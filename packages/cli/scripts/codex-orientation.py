@@ -40,16 +40,21 @@ def pending_setup(project: Path, cli: Path) -> str:
 
 
 def orientation(payload: dict, project: Path, playbook: Path) -> dict:
-    if payload.get("hook_event_name") != "SessionStart" or payload.get("source") not in {"startup", "resume"}:
+    event = payload.get("hook_event_name")
+    if event not in ("SessionStart", "UserPromptSubmit"):
+        return {}
+    if event == "SessionStart" and payload.get("source") not in {"startup", "resume"}:
         return {}
     cwd = payload.get("cwd")
     if not isinstance(cwd, str) or not Path(cwd).is_absolute():
         return {}
     if not Path(cwd).resolve().is_relative_to(project.resolve()):
         return {}
+    setup = pending_setup(project, Path(__file__).resolve().parents[1] / "dist/index.js")
+    if event == "UserPromptSubmit":
+        return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": setup}} if setup else {}
     markdown = playbook.read_text(encoding="utf-8")
     section = markdown.split("## SessionStart orientation\n", 1)[1].split("\nRecord the lifecycle", 1)[0].strip()
-    setup = pending_setup(project, Path(__file__).resolve().parents[1] / "dist/index.js")
     context = (setup + "\n\n" if setup else "") + section
     return {"hookSpecificOutput": {
         "hookEventName": "SessionStart",

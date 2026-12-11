@@ -145,16 +145,18 @@ test('startup advertises only verified pending required work and never claims it
   assert.equal((await recordHandoffs(project,receipts,plan,[task,'reconciliation-offer'])).ok,true);
   const initial=await readFile(pending,'utf8');
   const hook=fileURLToPath(new URL('../scripts/codex-orientation.py',import.meta.url));
-  const launch=()=>JSON.parse(spawnSync('python3',[hook,project],{encoding:'utf8',
+  const launch=(hook_event_name="SessionStart")=>JSON.parse(spawnSync('python3',[hook,project],{encoding:'utf8',
     env:{...process.env,XDG_STATE_HOME:home},
-    input:JSON.stringify({cwd:project,source:'startup',hook_event_name:'SessionStart'})}).stdout)
-    .hookSpecificOutput.additionalContext;
+    input:JSON.stringify({cwd:project,source:'startup',hook_event_name})}).stdout)
+    .hookSpecificOutput?.additionalContext ?? '';
   assert.match(launch(),/Verified setup still pending: populate the project knowledge store/);
+  assert.match(launch("UserPromptSubmit"),/Verified setup still pending/);
   assert.equal(await readFile(pending,'utf8'),initial);
   const claimed=await manageHandoffs(project,receipts,claim,missing);
   assert.equal(claimed.value.status,'claimed');
   assert.equal((await manageHandoffs(project,receipts,{kind:'finish',task,token:claimed.value.token},ready)).value.status,'done');
   assert.doesNotMatch(launch(),/Verified setup still pending/);
+  assert.equal(launch("UserPromptSubmit"),"");
   await writeFile(pending,initial+'\n');
   assert.doesNotMatch(launch(),/populate the project knowledge store/);
 });
