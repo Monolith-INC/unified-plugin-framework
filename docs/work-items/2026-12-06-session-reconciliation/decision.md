@@ -1,6 +1,6 @@
 # Reconcile historical session evidence
 
-[Requirements source in Linear](https://linear.app/agentical-monolithics/document/age-235-requirements-upf-session-reconciliation-2c7d7d72caba)
+Requirements source in Linear
 
 ### FR-001
 

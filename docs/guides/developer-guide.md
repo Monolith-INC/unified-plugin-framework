@@ -75,7 +75,7 @@ sessions in the existing project folder.
 | Host-specific payload, registration, native question behavior | Relevant `packages/adapter-*` |
 | Installer locking, journaling, rollback | `packages/installer/src/index.ts` |
 | Typed workflow operations, adapter composition, readiness | `packages/workflows/src/` |
-| Project settings/local/Linear operations | `packages/project/src/` |
+| Project settings and adapter-routed operations | `packages/project/src/` |
 | CLI dispatch, acquisition, integration/runtime | `packages/cli/src/` |
 | Shared test fixtures | `packages/testing/`, `fixtures/` |
 
@@ -106,7 +106,7 @@ pnpm agent-plugin install --source . --vendor claude --target /path/to/test-proj
 
 `adapter-check` needs observed installed/plugin-root facts to pass readiness; an empty test project is not expected to qualify automatically. `upgrade-check` checks candidate plugin roots against the adapter and writes pins; use only approved versions with explicit source evidence. `install --source` is a development-only compilation path. The distribution path acquires verified bundles and keeps installation transactional.
 
-Project operation contract: `packages/project/src/model.ts`, routing through `service.ts`, `settings.ts` and `node.ts`. Avoid direct tracker provider writes from workflow templates. Reuse the configured local, Linear or Azure Boards adapter. Read back supported effects before reporting success. See [Azure draft publication](../workflows/project-tracking.md#publish-an-approved-draft-to-azure-boards) for connector-owned creation. `project describe|status|skill-source|setup|request|bootstrap` are existing CLI families; inspect command-specific docs/source before invoking writes.
+Project operation contract: `packages/project/src/model.ts`, routing through `service.ts`, `settings.ts` and `node.ts`. Avoid direct tracker provider writes from workflow templates. Use the configured project adapter and verify its read-back before reporting success. See [draft publication](../workflows/project-tracking.md#publish-an-approved-draft) for the shared contract. `project describe|status|skill-source|setup|request|bootstrap` are existing CLI families; inspect command-specific docs/source before invoking writes.
 
 ## 5. Interaction and persistence
 

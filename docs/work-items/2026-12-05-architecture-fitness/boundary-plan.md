@@ -1,6 +1,6 @@
 # AGE-251 implementation plan — Check package and pure-module boundaries
 
-[Linear plan](https://linear.app/agentical-monolithics/document/age-251-implementation-plan-enforce-package-boundaries-and-designated-79c2906900de) · [Feature requirements](adr.md) · [Technical specification](spec.md)
+Linear plan · [Feature requirements](adr.md) · [Technical specification](spec.md)
 
 AGE-251 follows the workspace policy and manifest graphs delivered in AGE-250. In Progress is the active Task lane and Done records accepted evidence.
 

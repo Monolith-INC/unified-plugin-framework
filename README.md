@@ -56,7 +56,7 @@ The installer creates its setup plan internally. The release bundles all seven p
 - Network access to GitHub Releases, and the npm registry if you authorize installation of a missing host CLI. Project knowledge uses stdlib Python 3.12+ with zero MCP and zero third-party Python packages.
 - Credentials for your chosen tracker connection. The installer reads supported environment credentials; it does not ask you to put secrets in a plan or chat.
 
-The supported project trackers are repository-local files and Linear. For a new Linear setup, enter the team and project names or URLs; the connector resolves their identifiers. Your existing choices are reused on subsequent runs.
+Choose a tracker from the installer’s available adapters. The selected adapter supplies setup, scope, and recovery; existing choices are reused on subsequent runs.
 
 Individual payloads are also published for Claude, Cursor and Codex. Their availability does not mean complete setup is automated on every host and operating system. macOS qualification remains deferred.
 
@@ -94,7 +94,7 @@ Setup verifies the project skill files. To identify the copy used in a particula
 node .upf-tools/bin/agent-plugin project skill-source codex "/absolute/path/to/selected/SKILL.md"
 ```
 
-The workflows use your project's saved tracker, language and document locations. Missing choices are handled through `project-bootstrap`, and severe or unrecoverable workflow failures hand over to `repair-workflow` so you get one concise explanation, a consent-gated fix (or exact manual next step), and a clean resume path. Fixed-answer prompts use your host's native selection controls (buttons, grouped multi-select, and safe two-button confirmations with an **Other** option) and fall back to numbered lists when native controls are unavailable; open-ended questions remain typed. The current project-operation adapters support Linear and repository-local work items; remote credentials belong in the supported adapter environment, not in a setup plan or chat.
+The workflows use your project's saved tracker, language and document locations. Missing choices are handled through `project-bootstrap`, and severe or unrecoverable workflow failures hand over to `repair-workflow` so you get one concise explanation, a consent-gated fix (or exact manual next step), and a clean resume path. Fixed-answer prompts use your host's native selection controls (buttons, grouped multi-select, and safe two-button confirmations with an **Other** option) and fall back to numbered lists when native controls are unavailable; open-ended questions remain typed. Provider-specific connection and credentials are owned by the selected adapter, not by the workflow, setup plan, or chat.
 
 Continuity operations can be invoked explicitly. Installing their skills does not establish automatic capture of host events or automatic session management.
 

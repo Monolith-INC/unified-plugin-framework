@@ -34,4 +34,4 @@ The framework shall ship the handoff skill and document optional registration th
 
 The BMAD workspace carries the information needed to resume. The chosen-file verification and document updates apply to the output of the configured BMAD visual tool. Product Design activation, routing, and generation are outside AGE-207 acceptance.
 
-[AGE-207](https://linear.app/agentical-monolithics/issue/AGE-207) · [PR #48](https://github.com/Monolith-INC/unified-plugin-framework/pull/48)
+AGE-207 · [PR #48](https://github.com/Monolith-INC/unified-plugin-framework/pull/48)

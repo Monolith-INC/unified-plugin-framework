@@ -1,6 +1,6 @@
 # Implementation Plan — Workflow handoffs
 
-[AGE-239](https://linear.app/agentical-monolithics/issue/AGE-239/fix-discovery-approval-handoff-optional-review-setup-and-menu-language) · [Technical Spec](spec.md)
+AGE-239 · [Technical Spec](spec.md)
 
 ## Scope and execution order
 

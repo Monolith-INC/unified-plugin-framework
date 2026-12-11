@@ -20,14 +20,18 @@ All entry points share one protocol. Read project settings and the relevant know
 
 On resume, read saved refs and existing children/artifacts first. Resolve uncertain writes by search and read-back before retrying. A failed connection uses the adapter's recovery and retains the draft. Missing project setup invokes `project-bootstrap` through the existing operation boundary. Missing template information or unresolved validation decisions produce a draft with a concrete next question, not another setup process.
 
-## Publish an approved draft to Azure Boards
+## Publish an approved draft
 
-1. Confirm the configured organization and project. Use `project draft-publication --input <proposal.json>` to validate and preview the exact draft hierarchy, destination and specification revisions.
-2. After approval, pass the same proposal to `project draft-publication` with `--approve-digest <preview-digest>`. UPF records the approved batch and returns a handoff for the project's existing Azure Boards connector.
-3. Use that connector to create the approved items, parents first. Write the approved draft as the description and attach the exact specification as `draft-spec.md`. Record each returned Azure ID immediately. For each item, attach `upf-publication.json` with its handoff `publicationRef` and actual Azure `id`, both as strings. If a create has an uncertain outcome, find the existing item before proceeding.
-4. Run `project publication-receipt --input <proposal.json> --receipt <receipt.json>`. The receipt contains the `approvalDigest` and an `items` object that maps each draft reference to its distinct numeric Azure ID as a string. UPF verifies the items, their parent links and attachments in the approved scope before saving the mapping.
+Preview the exact draft hierarchy, destination and specification revisions with
+`project draft-publication --input <proposal.json>`. Apply only after the user
+approves that preview’s digest. Follow the configured adapter’s handoff, if it
+returns one; do not choose a different connector or create a substitute item.
+Record returned IDs as soon as they are confirmed. If a create is uncertain,
+reconcile it through the same adapter before retrying. Complete only after the
+same adapter verifies the IDs, relationships and required artifacts.
 
-Publication leaves new items in Backlog. Use the [delivery checkpoints](../architecture/delivery-checkpoints.md#checkpoints-and-evidence) for separate Story Ready and Start approvals.
+Publication does not authorize Ready or Start. Use the separate approvals in
+the [delivery checkpoints](../architecture/delivery-checkpoints.md#checkpoints-and-evidence).
 
 ## Current adapter and reuse boundary
 

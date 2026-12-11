@@ -18,7 +18,7 @@ itself deliver the project companion described in the core functionality plan.
 Reviewed the existing Linear project **Unified Plugin Framework**, identifier
 **P-AGE-6**, UUID `93a112cc-ef52-49f7-9e04-3642a5f78a17`:
 
-- [Project overview](https://linear.app/agentical-monolithics/project/unified-plugin-framework-fc59ba6d3fd4/overview)
+- Project overview
 - All 28 project issues, including their full descriptions and acceptance criteria.
   The project-scoped listing included archived items and returned no further page.
 - Project description, milestones, and linked resource metadata.
@@ -78,18 +78,18 @@ none explicitly names the knowledge, session, or integrated product workflows.
 
 ### Planning-file cleanup is not knowledge implementation
 
-[AGE-88 — Clean up untracked files on main](https://linear.app/agentical-monolithics/issue/AGE-88/clean-up-untracked-files-on-main)
+AGE-88 — Clean up untracked files on main
 mentions the knowledge planning documents and session archive reference. Its
 acceptance concerns deciding whether files should be committed, ignored, or moved,
 and leaving no unexplained untracked files. It does not deliver their functionality.
 
 ### Repository workflow enforcement is not the product's workflow integration
 
-[AGE-63 — Protect main and establish the delivery workflow](https://linear.app/agentical-monolithics/issue/AGE-63/f0-protect-main-and-establish-the-delivery-workflow)
+AGE-63 — Protect main and establish the delivery workflow
 covers this repository's ticket, branch, review, merge, and completion discipline.
 It does not integrate the product's tracking or knowledge-grounded review tools.
 
-[AGE-87 — Workflow hooks: command-text limits to consider](https://linear.app/agentical-monolithics/issue/AGE-87/workflow-hooks-command-text-limits-to-consider)
+AGE-87 — Workflow hooks: command-text limits to consider
 concerns parsing limitations in those enforcement hooks. It does not implement
 the seven continuity checkpoints or session lifecycle.
 

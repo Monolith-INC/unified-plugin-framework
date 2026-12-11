@@ -1,6 +1,6 @@
 # Patterns to borrow from monolithic-dev-harness
 
-Research note, 2026-11-21. Read-only inspection of the local checkout `/home/monolith/projects/monolithic-dev-harness` (branch `codex/finish-rc15-integration`, equal to `origin/codex/finish-rc15-integration`, head `465e639`; remote `Monolith-INC/monolithic-dev-harness`). No remote fetch was needed; the checkout matches its remote branch. Paths below are relative to `plugins/monolithic-dev-harness/` unless they start with `.superpowers/`.
+Research note, 2026-11-21. Read-only inspection of the local checkout `~/projects/monolithic-dev-harness` (branch `codex/finish-rc15-integration`, equal to `origin/codex/finish-rc15-integration`, head `465e639`; remote `Monolith-INC/monolithic-dev-harness`). No remote fetch was needed; the checkout matches its remote branch. Paths below are relative to `plugins/monolithic-dev-harness/` unless they start with `.superpowers/`.
 
 Short answer to the three questions:
 

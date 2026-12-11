@@ -7,7 +7,7 @@ The toolkit is a pnpm workspace with explicit package boundaries:
 - `packages/adapter-claude` — Claude Code payload rendering, validation, install planning, schema evidence, and the payload build script
 - `packages/adapter-cursor` — Cursor payload rendering, validation, install planning, schema evidence, and the payload build script
 - `packages/adapter-codex` — Codex payload rendering, validation, install planning, schema evidence, and the payload build script
-- `packages/project` — project settings, typed requests, routing for local work items, Linear and Azure Boards, and injected runtime capabilities
+- `packages/project` — project settings, typed requests, adapter-routed work-item operations, and injected runtime capabilities
 - `packages/installer` — lock, stage, journal, commit, verify, cleanup, rollback, and installed-record handling for target directories
 - `packages/cli` — command-line entrypoints (`agent-plugin validate|inspect|install|create|add skill|adapter-check`)
 - `packages/workflows` — the workflow adapter interface, readiness check, workflow contracts and the frozen adapters that fulfil them with onboarded plugins ([ADR-001](adr/ADR-001-workflow-adapter-interface.md))

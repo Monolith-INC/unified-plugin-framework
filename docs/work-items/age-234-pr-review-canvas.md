@@ -1,6 +1,6 @@
 # AGE-234 PR Review Canvas
 
-[Linear work item](https://linear.app/agentical-monolithics/issue/AGE-234/offer-an-on-request-html-walkthrough-after-story-postflight)
+Linear work item
 
 The standard story postflight remains the first step for an open pull request. When the user requests an interactive HTML walkthrough for the same GitHub pull request, run the companion after reporting the review findings. Comment posting retains its own confirmation.
 

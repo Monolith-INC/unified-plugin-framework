@@ -1,6 +1,5 @@
 # AGE-5 Bootstrap Monorepo And Package Boundaries
 
-Linear: https://linear.app/agentical-monolithics/issue/AGE-5/bootstrap-monorepo-and-package-boundaries
 
 Status at planning time: In Progress
 

@@ -1,18 +1,18 @@
 # AGE-196 delivery traceability
 
-This map starts at [AGE-196](https://linear.app/agentical-monolithics/issue/AGE-196/connect-host-adapter-question-responses-to-workflow-decisions), which is the delivery item. AGE-154 and AGE-156 are prior delivery context. T01–T09 are stable plan references linked below to their published Linear tasks. Product verification is planned. The Breakdown task is Done after publication and readback.
+This map starts at AGE-196, which is the delivery item. AGE-154 and AGE-156 are prior delivery context. T01–T09 are stable plan references linked below to their published Linear tasks. Product verification is planned. The Breakdown task is Done after publication and readback.
 
 | Plan reference | Linear task |
 | --- | --- |
-| T01 | [AGE-197 — Verify host boundaries](https://linear.app/agentical-monolithics/issue/AGE-197/verify-host-boundaries) |
-| T02 | [AGE-198 — Define and implement the neutral response seam](https://linear.app/agentical-monolithics/issue/AGE-198/define-and-implement-the-neutral-response-seam) |
-| T03 | [AGE-199 — Connect supported host adapters and continuation](https://linear.app/agentical-monolithics/issue/AGE-199/connect-supported-host-adapters-and-continuation) |
-| T04 | [AGE-200 — Add continuous recovery](https://linear.app/agentical-monolithics/issue/AGE-200/add-continuous-recovery) |
-| T05 | [AGE-201 — Index recovery guidance](https://linear.app/agentical-monolithics/issue/AGE-201/index-recovery-guidance) |
-| T06 | [AGE-202 — Prove the end-to-end path](https://linear.app/agentical-monolithics/issue/AGE-202/prove-the-end-to-end-path) |
-| T07 | [AGE-203 — Staging](https://linear.app/agentical-monolithics/issue/AGE-203/staging) |
-| T08 | [AGE-204 — Review](https://linear.app/agentical-monolithics/issue/AGE-204/review) |
-| T09 | [AGE-205 — Breakdown](https://linear.app/agentical-monolithics/issue/AGE-205/breakdown) |
+| T01 | AGE-197 — Verify host boundaries |
+| T02 | AGE-198 — Define and implement the neutral response seam |
+| T03 | AGE-199 — Connect supported host adapters and continuation |
+| T04 | AGE-200 — Add continuous recovery |
+| T05 | AGE-201 — Index recovery guidance |
+| T06 | AGE-202 — Prove the end-to-end path |
+| T07 | AGE-203 — Staging |
+| T08 | AGE-204 — Review |
+| T09 | AGE-205 — Breakdown |
 
 ## Source requirements
 

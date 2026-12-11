@@ -77,9 +77,9 @@ A first install should leave the project ready without the user diagnosing setup
 
 ### 2. Context & Background
 
-* **Problem:** Step 2a of the [delivery plan](<https://linear.app/agentical-monolithics/document/delivery-plan-age-110-age-114-age-113-age-94-caf977734038>). Covers <issue id="b8200597-6c22-4215-b0ed-42393d1a76b7" label="AGE-114" href="https://linear.app/agentical-monolithics/issue/AGE-114/first-run-experience-gaps-installer-host-selection-and-ui-knowledge" /> problems 5 and 6, and the installer checks from problems 2 and 4.
-* **Current state:** <issue id="0e388be9-2e94-4e0a-8926-e1e084d61d52" label="AGE-110" href="https://linear.app/agentical-monolithics/issue/AGE-110/installer-only-accepts-codex-and-rejects-claude-or-multiple-hosts" /> (#25) lets the installer set up Codex, Claude Code or Cursor, but only one host per run (`packages/cli/scripts/installer-wizard.mjs`, `oneOf(HOST_NAMES)`). Prompts are free-text fields that reject input without saying what is valid. Setup can report success while the knowledge store is empty.
-* **Order:** <issue id="f006c98c-e4bb-400d-9427-0b4b589348c6" label="AGE-113" href="https://linear.app/agentical-monolithics/issue/AGE-113/improve-the-ui-on-user-interactions" /> starts after this Story, so the session's choice controls follow the same rules as the installer's lists.
+* **Problem:** Step 2a of the delivery plan (historical tracker reference). Covers AGE-114 problems 5 and 6, and the installer checks from problems 2 and 4.
+* **Current state:** AGE-110 (#25) lets the installer set up Codex, Claude Code or Cursor, but only one host per run (`packages/cli/scripts/installer-wizard.mjs`, `oneOf(HOST_NAMES)`). Prompts are free-text fields that reject input without saying what is valid. Setup can report success while the knowledge store is empty.
+* **Order:** AGE-113 starts after this Story, so the session's choice controls follow the same rules as the installer's lists.
 
 ---
 

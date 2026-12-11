@@ -1,12 +1,12 @@
 # AGE-250 implementation plan — Validate the workspace policy and detect dependency cycles
 
-[Linear Story plan](https://linear.app/agentical-monolithics/document/age-250-implementation-plan-validate-the-workspace-policy-and-detect-d7ec5215802c)
+Linear Story plan
 
 | Field | Value |
 | -- | -- |
 | Status | Draft for Story start |
-| Feature | [AGE-249](<https://linear.app/agentical-monolithics/issue/AGE-249/enforce-architecture-fitness-on-protected-main>) |
-| Requirements | [Decision and delivery requirements](<https://linear.app/agentical-monolithics/document/architecture-fitness-decision-and-delivery-requirements-5fbcdf432409>) · [Technical specification](<https://linear.app/agentical-monolithics/document/architecture-fitness-technical-specification-50d8954b2db4>) |
+| Feature | AGE-249 (historical tracker reference) |
+| Requirements | Decision and delivery requirements (historical tracker reference) · Technical specification (historical tracker reference) |
 | Dependency | Reviewed workspace inventory on main. |
 
 ## 1. Scope

@@ -87,12 +87,14 @@ From the project root, use `node .upf-tools/bin/maks` for project knowledge comm
 
 Bootstrap publishes staged dependency directories only after their private copies are complete. The `host-discovery` check scans project-local skill files, validates their metadata and compares their content with the compiled framework bundle and staged dependencies. The setup report lists installed, configured and live evidence separately. Open a fresh session to verify live skill loading and complete any host trust or MCP approval shown in the report.
 
-The selected tracker adapter must complete a scoped read. With `trackerRef`, it reads that item. Without a reference, the local and Linear adapters can verify an empty search. Azure Boards requires an existing work-item ID. Use the configured adapter's sign-in or credential mechanism.
+The selected tracker adapter must complete a scoped read. Supply an existing reference when the adapter requires one. Follow its reported sign-in, capability, and recovery instructions.
 
 Each successful step is retained. Re-entry observes working capabilities and configures only missing ones. Reports distinguish ready capabilities from user action, connection failures, unavailable executables and unsupported hosts. A connection failure preserves settings and never restarts the tracker interview.
 
-### Azure Boards: existing Stories and native Start
+### Verify existing work and native Start
 
-For native Start on Linux, select Project Tracking and Implementation for either supported host. When choosing Azure Boards, confirm the organization, project and existing numeric work-item ID. Setup uses [Microsoft's Azure DevOps MCP](https://github.com/microsoft/azure-devops-mcp), pinned to `2.11.0`, for a read of that item. Sign in through the browser if prompted. Use `tracker.values` to match the Azure project's kind and state labels. Ready and Start require edit permission and a process that permits the transition.
-
-Keep the original Azure Story and its child Tasks. Use the Story's exact numeric ID as the canonical branch key. Attach the reviewed UTF-8 `requirements.md`, `implementation-plan.md`, and `tech-spec.md` to that Story. Ready and native Start each require their own approval. If a reply is lost, verify the Story and its checkpoint before retrying. See [Azure draft publication](project-tracking.md#publish-an-approved-draft-to-azure-boards) and [Azure closeout](../architecture/delivery-checkpoints.md#verified-azure-closeout) for the additional evidence those operations require.
+Verify the configured adapter’s scoped read and use the same Story and child
+Tasks throughout the workflow. Respect the configured state mapping, accepted
+requirements and branch policy. Ready and Start need separate approvals.
+If a reply is lost, recover from the same item and checkpoint. Verification of
+a read does not establish publication, transition, review or closeout support.

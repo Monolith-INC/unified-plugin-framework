@@ -8,4 +8,4 @@
 | R4 | Include the proof in the existing preview digest and closeout receipt. | Preview is read-only; the matching approval closes the same fixture Story. Retry returns the existing receipt instead of writing again. |
 | R5 | Keep existing routes and reconcile the user and developer guides. | Existing Local/Azure fixtures pass, and the docs reflect the current setup, connector and approval boundaries. |
 
-Azure PR 835 was inspected read-only as a historical provider example: its completed squash had the reported target as its only parent and matched the source tree. It was not a live Story closeout or independent proof of the historical review. The automated fixture supplies controlled review and verification artifacts; no new or existing Azure work item was changed in the historical check.
+A historical completed delivery was checked read-only. It confirmed the proof shape, not a live Story closeout or independent approval of the historical review. Automated tests use synthetic records for positive, negative and replay cases. No remote work item was changed.

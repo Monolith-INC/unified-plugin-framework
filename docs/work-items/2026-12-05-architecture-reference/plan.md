@@ -1,6 +1,6 @@
 # Implementation plan — Architecture reference
 
-[Feature AGE-246](https://linear.app/agentical-monolithics/issue/AGE-246) · [Story AGE-247](https://linear.app/agentical-monolithics/issue/AGE-247) · [Specification](spec.md)
+Feature AGE-246 · Story AGE-247 · [Specification](spec.md)
 
 The Unified Plugin Framework project in the Agentical Monolithics Cognitivity team contains the Feature, Story and Task below. Use In Progress for active work, In Review for the Story in pull request review, and Done for accepted work. The dependency is AGE-239, which merged in pull request #57.
 

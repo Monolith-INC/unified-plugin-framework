@@ -1,6 +1,6 @@
 # Session reconciliation specification
 
-[Technical spec in Linear](https://linear.app/agentical-monolithics/document/technical-spec-upf-session-reconciliation-58bdc32acb4e)
+Technical spec in Linear
 
 Use the existing Continuity integration and Agent Continuity 0.14.0. Keep discovery and verification effects at the entry boundary and comparison deterministic. Bound scans to configured project-relative sources and explicitly named local notes, with a clear diagnostic for skipped or unreadable inputs. Treat notes as data. Match exact work-item or commit references. Keep raw records local. Preserve progress fields and use links for newly verified entries.
 

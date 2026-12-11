@@ -31,10 +31,10 @@ The manual library pickup trial imported Option 3 into the BMAD workspace, verif
 
 This order adopts the two existing PR commits at `5ee21a9`. Treat the code, documentation, and CI results as evidence to review. Keep the Story open until each Task has focused acceptance and the combined Story review passes.
 
-- Parent Feature: [AGE-208](https://linear.app/agentical-monolithics/issue/AGE-208/feature-resumable-bmad-visual-design-handoffs)
-- Story: [AGE-207](https://linear.app/agentical-monolithics/issue/AGE-207)
+- Parent Feature: AGE-208
+- Story: AGE-207
 - Local requirements: [ADR](age-207/adr.md) and [Spec](age-207/spec.md)
-- Linear copies: [ADR](https://linear.app/agentical-monolithics/document/age-207-adr-resumable-bmad-visual-design-handoff-45b28e57cb62) and [Spec](https://linear.app/agentical-monolithics/document/age-207-spec-resumable-bmad-visual-design-handoff-b81accab99ce)
+- Linear copies: ADR and Spec
 - Runner input: [Story workflow](age-207/workflow.json)
 
 ### Ordered Tasks

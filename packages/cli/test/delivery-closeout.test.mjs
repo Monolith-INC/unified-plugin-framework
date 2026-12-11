@@ -57,7 +57,7 @@ test('local closeout requires actual landing, exact approval and same Story read
   assert.equal(run().ok,false);
   git('update-ref',input.destination,base,input.landedSha);
   git('update-ref','-m','upf-delivery:'+input.review,input.destination,input.landedSha,base);
-  assert.match(run({...input,pullRequest:{id:'835',sourceRef:'refs/heads/user-story/0005-closeout'}}).error.message,/Local closeout requires/);
+  assert.match(run({...input,pullRequest:{id:'42029',sourceRef:'refs/heads/user-story/0005-closeout'}}).error.message,/Local closeout requires/);
   assert.equal(readFileSync(store,'utf8'),original);
   const preview=run().value;
   assert.equal(preview.kind,'local-delivery-preview');
@@ -142,7 +142,7 @@ function tool({name,arguments:a}) {
   const saved=JSON.parse(fs.readFileSync(path,'utf8'));
   assert.equal(a.project,'Fixture Project');
   if (name==='repo_pull_request'){
-    assert.deepEqual(a,{action:'get',repositoryId:'FixtureRepo',project:'Fixture Project',pullRequestId:835,includeWorkItemRefs:true});
+    assert.deepEqual(a,{action:'get',repositoryId:'FixtureRepo',project:'Fixture Project',pullRequestId:42029,includeWorkItemRefs:true});
     return json(saved.pullRequest);
   }
   if (name==='wit_work_item_attachment') {
@@ -274,9 +274,9 @@ test('Azure squash closeout uses scoped PR proof and preserves one exact Story a
   git('remote','add','origin','git@ssh.dev.azure.com:v3/fixture-org/Fixture%20Project/FixtureRepo');
   const landedSha=git('commit-tree',input.reviewedSha+'^{tree}','-p',input.baseSha,'-m','Azure squash result');
   const request={...input,landedSha,destination:'refs/heads/develop',
-    pullRequest:{id:'835',sourceRef:'refs/heads/user-story/1042-closeout'}};
+    pullRequest:{id:'42029',sourceRef:'refs/heads/user-story/1042-closeout'}};
   writeFileSync(lsRemote,landedSha);
-  const pullRequest={pullRequestId:835,status:3,mergeStatus:3,completionOptions:{mergeStrategy:2},
+  const pullRequest={pullRequestId:42029,status:3,mergeStatus:3,completionOptions:{mergeStrategy:2},
     repository:{name:'FixtureRepo',id:'12345678-1234-1234-1234-1234567890ab',project:{name:'Fixture Project'}},
     targetRefName:request.destination,sourceRefName:request.pullRequest.sourceRef,
     lastMergeSourceCommit:{commitId:input.reviewedSha},lastMergeTargetCommit:{commitId:input.baseSha},
@@ -289,7 +289,7 @@ test('Azure squash closeout uses scoped PR proof and preserves one exact Story a
   const preview=run(request);
   assert.equal(preview.ok,true,JSON.stringify(preview));
   assert.equal(preview.value.squash.landedSha,landedSha);
-  assert.equal(preview.value.squash.pullRequestId,'835');
+  assert.equal(preview.value.squash.pullRequestId,'42029');
   for(const changed of [{workItemRefs:[{id:'99'}]},{lastMergeSourceCommit:{commitId:input.baseSha}},
     {lastMergeCommit:{commitId:input.reviewedSha}},{status:1},{completionOptions:{mergeStrategy:1}},
     {targetRefName:'refs/heads/main'}]){
@@ -314,11 +314,11 @@ test('Story-to-Feature squash allows target-approved branch draft cleanup but no
   const testSource=(sourceSha)=>{
     const landedSha=git('commit-tree',sourceSha+'^{tree}','-p',input.baseSha,'-m','Azure squash result');
     writeFileSync(lsRemote,landedSha);
-    put({...provider,pullRequest:{pullRequestId:835,status:3,mergeStatus:3,completionOptions:{mergeStrategy:2},
+    put({...provider,pullRequest:{pullRequestId:42029,status:3,mergeStatus:3,completionOptions:{mergeStrategy:2},
       repository:{name:'FixtureRepo',id:'12345678-1234-1234-1234-1234567890ab',project:{name:'Fixture Project'}},
       targetRefName:destination,sourceRefName:sourceRef,workItemRefs:[{id:input.id}],
       lastMergeSourceCommit:{commitId:sourceSha},lastMergeTargetCommit:{commitId:input.baseSha},lastMergeCommit:{commitId:landedSha}}});
-    return run({...input,landedSha,destination,pullRequest:{id:'835',sourceRef}});
+    return run({...input,landedSha,destination,pullRequest:{id:'42029',sourceRef}});
   };
   git('rm','docs/framework-fixture-drafts/draft.md');
   git('commit','-qm','Remove only branch-added framework draft');

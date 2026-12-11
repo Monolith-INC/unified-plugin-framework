@@ -1,7 +1,7 @@
 # Complete tooling bootstrap
 
 Date: 2026-11-17
-Ticket: [AGE-101](https://linear.app/agentical-monolithics/issue/AGE-101/complete-tooling-bootstrap-and-verified-project-setup)
+Ticket: AGE-101
 Status: Product implementation approved in chat; in progress on `feature/AGE-101-tooling-bootstrap`.
 
 ## Outcome

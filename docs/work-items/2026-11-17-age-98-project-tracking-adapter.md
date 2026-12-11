@@ -2,7 +2,7 @@
 
 Date: 2026-11-17
 
-Ticket: [AGE-98](https://linear.app/agentical-monolithics/issue/AGE-98/project-tracking-workflow-adapter-agile-backlog-toolkit)
+Ticket: AGE-98
 
 Status: Implementation approved in chat. AGE-100 is merged. Work uses one branch from current main: `feature/AGE-98-project-tracking-adapter`.
 

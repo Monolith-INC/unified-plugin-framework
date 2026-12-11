@@ -1,6 +1,6 @@
 # AGE-235 delivery plan
 
-[Feature AGE-269](https://linear.app/agentical-monolithics/issue/AGE-269) · [Story AGE-235](https://linear.app/agentical-monolithics/issue/AGE-235) · [Linear implementation plan](https://linear.app/agentical-monolithics/document/7a883a1a-12ea-42e7-ba7c-2809314bc881)
+Feature AGE-269 · Story AGE-235 · Linear implementation plan
 
 Unified Plugin Framework project, Agentical Monolithics Cognitivity team. Use In Progress and Done. Breakdown is already complete. Verify each requirement against the [specification](spec.md).
 

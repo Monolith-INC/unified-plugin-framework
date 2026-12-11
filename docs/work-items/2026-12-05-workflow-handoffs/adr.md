@@ -4,7 +4,7 @@
 | --- | --- |
 | Status | Accepted for AGE-239 delivery |
 | Date | 2026-12-05 |
-| Related work | [AGE-239](https://linear.app/agentical-monolithics/issue/AGE-239), [ADR-001](../../adr/ADR-001-workflow-adapter-interface.md) |
+| Related work | AGE-239, [ADR-001](../../adr/ADR-001-workflow-adapter-interface.md) |
 
 Keep the project’s recorded evidence, language, and provider choices at the workflow boundaries. Review the existing project record before adding parallel state or provider integrations.
 
