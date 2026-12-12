@@ -84,11 +84,10 @@ const discoverySubject = (settings:TrackerSettings,ref:string,fields:JsonObject)
   const state=mappedState(settings,sourceState);
   if (!text(sourceKind)||!text(sourceState)||!text(title))
     return failed("invalid-reply","Azure Boards did not return a readable title, source type and state.");
-  return isState(state) ? ok({id:ref,title,provider:"azure_devops",sourceKind,sourceState,state,
+  return ok({id:ref,title,provider:"azure_devops",sourceKind,sourceState,state:isState(state)?state:null,
     description:typeof fields["System.Description"]==="string"?fields["System.Description"]:"",
     deliveryKind:isKind(kind)?kind:null,
-    deliveryLimit:"Keep the same Azure ID through Ready, Start and delivery. Publishing and closeout require their own approval, supported project bindings and verified evidence."})
-    : fail("unmapped-state","The Azure Boards state has no unique project mapping.","Check the state mapping and retry the same source item.");
+    deliveryLimit:"Keep the same Azure ID through Ready, Start and delivery. Publishing and closeout require their own approval, supported project bindings and verified evidence."});
 };
 export const readAzureDiscoverySubject = (settings:TrackerSettings,ref:string,port:ReadPort,verifyOrganization=false):Task<DiscoverySubject> =>
   async()=>{

@@ -20,7 +20,7 @@ These acceptance scenarios refine the existing AC1–AC5; they do not move or re
 
 - **Given** a fresh Discovery request that starts with a word, a sentence, a draft, a Markdown path, or an existing item of any type.
 - **When** the user starts Discovery.
-- **Then** preserve the input and begin from it. Ask a focused question only when needed; require no ticket, type, template, or conversion. Untracked requests make no tracker calls. Validate scope only before an actual tracker read.
+- **Then** preserve the input and begin from it. Ask a focused question only when needed; require no ticket, type, template, or conversion. Untracked requests make no tracker calls. Validate scope only before an actual tracker read. A valid scoped item with an unmapped delivery type or state still opens Discovery using its original source metadata. Do not imply it is deliverable or in a mapped state.
 
 ### AC-FR-002-1: Same host tool and result correlation
 

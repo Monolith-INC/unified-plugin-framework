@@ -48,7 +48,7 @@ const single = (io, title, items, initial, next) =>
 const checklist = (io, title, items, initial, next) => select(io, { title, items, initial, mode: 'checklist' }, next);
 const consent = (io, title, next) => single(io, title, [item('yes', 'Allow'), item('no', 'Do not allow')], 'no', answer => next(answer === 'yes'));
 const codexQuestionConsent = (io, selected, next) => selected
-  ? io.say('Interactive choices require a trusted Codex project. When controls are unavailable, Discovery uses numbered choices.')
+  ? io.say('If Discovery is selected, allowing this registers its Codex entry. Interactive choices require a trusted project. Declining does not register the entry.')
     .then(() => consent(io, 'Enable Codex question controls?', next))
   : next(false);
 

@@ -49,3 +49,19 @@ A checklist mark alone is not proof. The reviewer checks the linked documents an
 ## 5. User documentation and rollout
 
 Before promotion, check the current [user guide](../../guides/user-guide.md) against the observed setup, trust, browser, and retry behavior. Record clearly what is installed, configured, and verified in the live host. Watch for repeated host timeouts and unexpected config diffs in the controlled run; no new telemetry needed. On failure do not promote; record the first boundary and fix it in UPF. If rollback is needed after a rollout, use the previous supported version only for its verified behavior, remove/restore only UPF-owned config via the supported procedure, and protect project-owned settings. Verify any rollback before claiming recovery.
+
+## 6. Scoped release-order decision
+
+For the combined UPF-19 and UPF-20 stable release, the product owner
+authorized stable publication before the owner-run UPF-19 Desktop
+acceptance. This changes the order only for that corrected build. It does
+not waive review, automated checks, release-asset verification, or UPF-20
+terminal qualification. The failed v0.14.7 prerelease remains ineligible
+for promotion.
+
+Record the exact published build in the Desktop handoff. When preparing
+the Codex test, choose **Allow** for the installer’s Codex question
+controls so the installer registers the Desktop Discovery entry, and use
+normal hook trust and browser sign-in if prompted. Keep Desktop acceptance
+pending until the owner provides its result. Do not close UPF-19 as
+verified before that result is recorded.

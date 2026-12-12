@@ -121,6 +121,12 @@ test('Discovery preserves a scoped Azure Idea without relaxing typed operations'
   assert.equal(subject.value.sourceState,'New');
   assert.equal(subject.value.state,'backlog');
   assert.equal(subject.value.deliveryKind,null);
+  const customState = { ...idea, fields: { ...idea.fields, 'System.WorkItemType':'User Story', 'System.State':'Exploring' } };
+  const customRead = () => async () => ok(customState);
+  const customSubject = await readAzureDiscoverySubject(settings,'17',customRead)();
+  assert.equal(customSubject.value.state,null);
+  assert.equal(customSubject.value.sourceState,'Exploring');
+  assert.equal((await azureWorkItem(settings,{operation:'get_work_item',ref:'17'},customRead)()).error.code,'unmapped-state');
   assert.match(subject.value.deliveryLimit,/Publishing and closeout require their own approval/);
   assert.equal((await azureWorkItem(settings,{operation:'get_work_item',ref:'17'},read)()).error.code,'unmapped-kind');
   const typedAlias=await azureWorkItem(settings,{operation:'get_work_item',ref:'IDEA 17'},read)();
