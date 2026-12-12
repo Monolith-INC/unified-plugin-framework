@@ -133,5 +133,5 @@ The main offering column is an initial reading and needs confirming per plugin.
 
 - [Unified Plugin Framework — draft plan](unified-plugin-framework-draft-plan.md)
 - [Unified Plugin Framework — core functionalities](unified-plugin-framework-core-functionalities.md)
-- [Unified Plugin Contract draft v0.1](../../Implementation_Plans/unified-plugin-contract-draft-v0.1.md), sections 3, 5.1, 5.4, 6, 7 and 8, for the capability, adapter, versioning, upgrade-check and readiness ideas used here
+- [Unified Plugin Contract draft v0.1](../../AI_Codex/Features/archive-unified-plugin-contract-draft-v0-1.md), sections 3, 5.1, 5.4, 6, 7 and 8, for the capability, adapter, versioning, upgrade-check and readiness ideas used here
 - [Toolkit architecture](../architecture.md) and [vendor payload installation](../vendor-payload-installation.md), for host adapters

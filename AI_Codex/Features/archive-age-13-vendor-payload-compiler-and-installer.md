@@ -1,3 +1,7 @@
+---
+type: spec
+---
+
 # AGE-13 — Vendor Payload Compiler and Transactional Installer
 
 ## Authority and outcome

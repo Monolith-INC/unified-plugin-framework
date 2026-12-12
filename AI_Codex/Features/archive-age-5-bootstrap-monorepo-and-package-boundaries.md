@@ -1,3 +1,7 @@
+---
+type: spec
+---
+
 # AGE-5 Bootstrap Monorepo And Package Boundaries
 
 

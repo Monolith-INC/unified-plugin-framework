@@ -2,11 +2,12 @@
 type: spec
 kind: design-doc
 ticket: AGE-13
-status: accepted
 milestone: M4 — Vendor Payload Compiler & Transactional Installer
 ---
 
 # Design Doc: Vendor Payload Compiler and Transactional Installer
+
+Historical document status: accepted.
 
 ## Context
 

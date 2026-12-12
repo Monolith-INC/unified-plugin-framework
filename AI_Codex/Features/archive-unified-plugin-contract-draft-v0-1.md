@@ -1,3 +1,7 @@
+---
+type: spec
+---
+
 # Unified Plugin Contract
 
 **Status:** Research and architecture proposal, draft 0.1  

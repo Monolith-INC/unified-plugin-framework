@@ -2,12 +2,13 @@
 type: spec
 kind: implementation-plan
 ticket: AGE-13
-status: accepted
 milestone: M4 — Vendor Payload Compiler & Transactional Installer
 target: 2026-09-25
 ---
 
 # Implementation Plan: AGE-13 Vendor Payload Compiler and Installer
+
+Historical document status: accepted.
 
 ## Scope
 

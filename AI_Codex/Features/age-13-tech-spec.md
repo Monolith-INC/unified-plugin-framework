@@ -2,11 +2,12 @@
 type: spec
 kind: tech-spec
 ticket: AGE-13
-status: accepted
 milestone: M4 — Vendor Payload Compiler & Transactional Installer
 ---
 
 # Tech Spec: Vendor Payload Compiler and Transactional Installer
+
+Historical document status: accepted.
 
 ## Overview
 
@@ -246,7 +247,7 @@ The installer validates that `adapter.vendor === bundle.manifest.vendor`, verifi
 agent-plugin install <plugin> --vendor <claude|cursor|codex> --target <directory>
 ```
 
-The CLI resolves `<plugin>` to the shipped bundle for the required vendor. All three arguments are mandatory. Unknown options, duplicate options, extra positional arguments, missing payloads, and unsupported vendors fail before mutation. Successful output and failure envelopes are specified in `api-contract.md`.
+The CLI resolves `<plugin>` to the shipped bundle for the required vendor. All three arguments are mandatory. Unknown options, duplicate options, extra positional arguments, missing payloads, and unsupported vendors fail before mutation. Successful output and failure envelopes are specified in `age-13-api-contract.md`.
 
 ## Implementation Plan
 
