@@ -71,14 +71,14 @@ const updatedArtifact = (value:unknown):readonly Artifact[] => {
     ? [artifact.value] : [];
 };
 const revisionOf = (value:unknown):number|undefined => object(value)&&typeof value.rev==="number"&&Number.isSafeInteger(value.rev) ? value.rev : undefined;
-const approvedDesigns = (rows:readonly JsonObject[]):Result<readonly Artifact[]> => collect(rows.flatMap((row,index)=>{
+const linkedDesignCandidates = (rows:readonly JsonObject[]):Result<readonly Artifact[]> => collect(rows.flatMap((row,index)=>{
   const value=history(row);
   if (value===history(rows[index-1]) || typeof value!=="string" || !value.includes("UPF-APPROVED-DESIGN-1:")) return [];
   const match=/^(?:<(?:div|p)>)?UPF-APPROVED-DESIGN-1:([A-Za-z0-9_-]+)(?:<\/(?:div|p)>)?$/u.exec(value.trim());
   const decoded=match?.[1]===undefined ? azureFailure("invalid-reply","The approved design marker is malformed.")
     : parseJson(Buffer.from(match[1],"base64url").toString("utf8"));
   return [flatMap(decoded,artifact=>isArtifact(artifact)&&artifact.kind==="approved-design"&&artifact.revision===digestAzureText(artifact.content)
-    ? ok(artifact) : azureFailure("invalid-reply","The approved design marker has an invalid artifact or content digest."))];
+    ? ok({...artifact,kind:"linked-design-candidate"}) : azureFailure("invalid-reply","The linked design marker has an invalid artifact or content digest."))];
 }));
 const readRevisions=async(settings:TrackerSettings,ref:string,effects:AzureEffects,previous:readonly JsonObject[]=[]):Promise<Result<readonly JsonObject[]>>=>{
   const result=await effects.revisions(ref,previous.length)();
@@ -125,14 +125,26 @@ export const azureArtifacts = async (settings:TrackerSettings,ref:string,raw:Jso
   if (rev===undefined||rev<1) return azureFailure("invalid-reply","Azure did not supply an auditable item revision.");
   if (new Set(links.map(({kind})=>kind)).size!==links.length)
     return azureFailure("ambiguous-artifact","The Azure Story has duplicate named specification attachments.");
-  const [history,files]=await Promise.all([readRevisions(settings,ref,effects),
-    Promise.all(links.map((link)=>readAttachment(settings,link,effects))).then(collect)]);
+  if (effects.requireCurrentRevision !== true) {
+    const [history,files]=await Promise.all([readRevisions(settings,ref,effects),
+      Promise.all(links.map((link)=>readAttachment(settings,link,effects))).then(collect)]);
+    return flatMap(history,rows=>flatMap(files,artifacts=>ok(page([...artifacts,...currentMarkers(rows,rev,includeHistoricalTransitions)]))));
+  }
+  const history=await readRevisions(settings,ref,effects);
   if (!history.ok) return history;
-  if (!files.ok) return files;
   const markers=currentMarkers(history.value,rev,includeHistoricalTransitions);
-  if (effects.requireCurrentRevision !== true) return ok(page([...files.value,...markers]));
-  const current=history.value.filter(row=>(revisionOf(row)??0)<=rev).sort((a,b)=>(revisionOf(a)??0)-(revisionOf(b)??0));
+  const designs=discoveryDesigns(history.value,rev);
+  if (!designs.ok) return designs;
+  const files=await links.reduce(async (previous,link)=>{
+    const saved=await previous;
+    if (!saved.ok) return saved;
+    return flatMap(await readAttachment(settings,link,effects),file=>ok([...saved.value,file]));
+  },Promise.resolve(ok<readonly Artifact[]>([])));
+  return flatMap(files,artifacts=>ok(page([...artifacts,...markers,...designs.value])));
+};
+const discoveryDesigns = (history:readonly JsonObject[],rev:number):Result<readonly Artifact[]> => {
+  const current=history.filter(row=>(revisionOf(row)??0)<=rev).sort((a,b)=>(revisionOf(a)??0)-(revisionOf(b)??0));
   if (current.length!==rev || current.some((row,index)=>revisionOf(row)!==index+1))
     return azureFailure("invalid-reply","Azure did not return the complete item revision history.");
-  return flatMap(approvedDesigns(current),designs=>ok(page([...files.value,...markers,...designs])));
+  return linkedDesignCandidates(current);
 };

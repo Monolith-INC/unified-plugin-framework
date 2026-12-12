@@ -12,9 +12,9 @@ export interface CodexToolingInput {
 }
 
 /** The adapter owns the name and launch contract of its project runtime. */
-export const codexDiscoveryRegistration = (project: string, node: string, launcher: string) => ({
+export const codexDiscoveryRegistration = (project: string, node: string, launcher: string, python?: string) => ({
   feature: 'enable_mcp_apps', name: 'upf_discovery', command: node,
-  args: [launcher, 'question', 'serve-entry', '--project', project],
+  args: [launcher, 'question', 'serve-entry', '--project', project, ...(python === undefined ? [] : ['--python', python])],
 } as const);
 
 /** Codex owns its configuration names, plugin namespacing and command protocol. */

@@ -25,9 +25,18 @@ export const azureReadUrl = (settings: TrackerSettings, ref: string): Result<URL
   return ok(url);
 };
 
-const rawItem = (settings: TrackerSettings, ref: string, value: unknown) => {
+const responseOrganization = (value:unknown):string|undefined => {
+  const url=typeof value==="string" ? URL.parse(value) : null;
+  if (url?.protocol!=="https:" || url.username!=="" || url.password!=="") return undefined;
+  const host=url.hostname.toLowerCase();
+  return host==="dev.azure.com" ? url.pathname.split("/")[1]?.toLowerCase()
+    : host.endsWith(".visualstudio.com") ? host.slice(0,-".visualstudio.com".length) : undefined;
+};
+const rawItem = (settings: TrackerSettings, ref: string, value: unknown, verifyOrganization=false) => {
   if (!object(value) || !object(value.fields) || String(value.id)!==ref)
     return failed("invalid-reply", "Azure Boards did not return the exact requested work-item ID.");
+  if (verifyOrganization && value.url !== undefined && responseOrganization(value.url)!==settings.values.organization?.toLowerCase())
+    return failed("outside-project", "The returned work item is outside the confirmed Azure Boards organization.");
   const name=value.fields["System.TeamProject"];
   return typeof name==="string" && name.toLowerCase()===settings.values.project?.toLowerCase()
     ? ok({raw:value,fields:value.fields}) : failed("outside-project", "The returned work item is outside the confirmed Azure Boards project.");
@@ -51,10 +60,10 @@ const mappedItem = (settings:TrackerSettings,ref:string,raw:JsonObject,fields:Js
 };
 type AzureItem={readonly raw:JsonObject;readonly item:WorkItem};
 type ReadPort=(ref:string)=>Task<unknown>;
-const readScoped = async(settings:TrackerSettings,ref:string,port:ReadPort)=>{
+const readScoped = async(settings:TrackerSettings,ref:string,port:ReadPort, verifyOrganization=false)=>{
   const scope=azureReadUrl(settings,ref);
   if (!scope.ok) return scope;
-  return flatMap(await port(ref)(),value=>rawItem(settings,ref,value));
+  return flatMap(await port(ref)(),value=>rawItem(settings,ref,value,verifyOrganization));
 };
 const readItem = async(settings:TrackerSettings,ref:string,port:ReadPort):Promise<Result<AzureItem>> =>
   flatMap(await readScoped(settings,ref,port),({raw,fields})=>
@@ -84,7 +93,7 @@ const discoverySubject = (settings:TrackerSettings,ref:string,fields:JsonObject)
 export const readAzureDiscoverySubject = (settings:TrackerSettings,ref:string,port:ReadPort):Task<DiscoverySubject> =>
   async()=>{
     const id=canonicalAzureDiscoveryRef(ref,settings.values)??ref;
-    return flatMap(await readScoped(settings,id,port),({fields})=>discoverySubject(settings,id,fields));
+    return flatMap(await readScoped(settings,id,port,true),({fields})=>discoverySubject(settings,id,fields));
   };
 const readChildren = async(settings:TrackerSettings,target:AzureItem,effects:AzureEffects)=>{
   const children=azureChildIds(settings,target.raw);

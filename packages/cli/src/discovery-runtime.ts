@@ -4,7 +4,7 @@ import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { isAbsolute, resolve, relative, sep } from 'node:path';
 import { dispatchCodexClientMessage, dispatchCodexDiscovery, serveCodexDiscovery } from '@agent-plugins/adapter-codex';
-import { trackerCapabilities, flatMap, isArtifact, parseSettings, matchesDiscoveryReference, nodeProjectIO, object, operate, parseJson, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, text } from '@agent-plugins/project';
+import { knownTrackerAdapter, trackerCapabilities, flatMap, isArtifact, parseSettings, matchesDiscoveryReference, matchesDiscoveryTracker, nodeProjectIO, object, operate, parseJson, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, text } from '@agent-plugins/project';
 import type { DiscoveryDelivery, DiscoveryMessage, DiscoveryRuntime, QuestionCapabilities, QuestionRecoveryLookup } from '@agent-plugins/workflows';
 import { checkpointDiscovery, checkpointPublishedStage, choosePublishedStory, discoveryChat, saveRecoveredPublication, verifiedPublicationRef, workflowFromContinuity } from './discovery-continuity.js';
 import { verifyClosedDelivery } from './delivery-closeout.js';
@@ -190,12 +190,23 @@ const resolveRecordedDelivery = (root: string, result: DiscoveryDelivery, chat?:
   return chat === undefined && marker === undefined ? result : verify(marker);
 };
 
-const mismatchedReference = async (root: string, request: DiscoveryMessage, session: unknown) => {
-  if (!text(request.ref)) return false;
+const mismatchedReference = (root: string, request: DiscoveryMessage, session: unknown): boolean|Promise<boolean> => {
   const entry = text(session) ? readSavedDiscovery(root, session, discoveryState)?.record.entry : undefined;
-  const settings = flatMap(await nodeProjectIO(root).readSettings(), parseSettings);
-  return entry === undefined || !settings.ok || !matchesDiscoveryReference(request.ref, entry, settings.value.tracker);
+  if (entry === undefined) return text(request.ref);
+  const provider=entry.source?.provider;
+  if (!text(request.ref) && (provider===undefined || !knownTrackerAdapter(provider)
+    || trackerCapabilities(provider).checkpointScope===undefined)) return false;
+  return nodeProjectIO(root).readSettings().then(raw=>{
+    const settings=flatMap(raw,parseSettings);
+    if (!settings.ok) return true;
+    return text(request.ref) ? !matchesDiscoveryReference(request.ref,entry,settings.value.tracker)
+      : !matchesDiscoveryTracker(entry,settings.value.tracker);
+  });
 };
+const guardReference = (mismatch:boolean|Promise<boolean>,onMatch:()=>ReturnType<DiscoveryRuntime["dispatch"]>,
+  onMismatch:()=>ReturnType<DiscoveryRuntime["dispatch"]>):ReturnType<DiscoveryRuntime["dispatch"]> =>
+  typeof mismatch==="boolean" ? mismatch ? onMismatch() : onMatch()
+    : mismatch.then(rejected=>rejected ? onMismatch() : onMatch());
 const referenceMismatch = () => deliver({
   ...discoveryRecovery(undefined, 'The saved Discovery checkpoint is not for this reference. Use fresh entry with the requested ref.'),
   reason: 'discovery-reference-mismatch',
@@ -211,7 +222,7 @@ const continueRecorded = (root: string, message: DiscoveryMessage, capabilities:
       ? Promise.resolve(entryRequest(root, { session }, capabilities)).then((value) => resolveRecordedDelivery(root, deliver(value), chat))
       : next(request);
     };
-    return text(message.ref) ? mismatchedReference(root, message, session).then((mismatch) => mismatch ? referenceMismatch() : proceed()) : proceed();
+    return guardReference(mismatchedReference(root,message,session),proceed,referenceMismatch);
   };
   if (text(message.session)) return restore(message.session, message);
   if (message.state !== undefined || chat === undefined)
@@ -227,16 +238,17 @@ const continueRecorded = (root: string, message: DiscoveryMessage, capabilities:
 };
 
 /** Connect a Discovery adapter to the project runtime. */
-const projectRuntime = (root: string, hostChat?: string, useHostReads = false): DiscoveryRuntime => {
- const hostReads = hostDiscoveryReads(root);
- const dispatch: DiscoveryRuntime['dispatch'] = (message, capabilities) => {
+const projectRuntime = (root: string, hostChat?: string, useHostReads = false, python?: string): DiscoveryRuntime => {
+ const hostReads = hostDiscoveryReads(root,python);
+ const dispatch: DiscoveryRuntime['dispatch'] = (message, capabilities) => checkedDispatch(message,capabilities,false);
+ const checkedDispatch = (message:DiscoveryMessage, capabilities:QuestionCapabilities, checked:boolean):ReturnType<DiscoveryRuntime['dispatch']> => {
     if (!scoped(root, message.project)) return deliver(discoveryRecovery(undefined, 'Use the Discovery adapter registered for the current project.'));
     const chat = discoveryChat(message.chat) ?? hostChat;
     if (useHostReads && message.hostRead !== undefined) return chat === undefined
       ? deliver(discoveryRecovery(undefined, 'Restore the original chat before continuing the tracker read.'))
       : hostReads.resume(message, chat, capabilities).then((value) => resolveRecordedDelivery(root, deliver(value), chat));
-    if (text(message.session) && text(message.ref)) return mismatchedReference(root, message, message.session).then((mismatch) =>
-      mismatch ? referenceMismatch() : dispatch({ ...message, ref: undefined }, capabilities));
+    if (!checked && text(message.session)) return guardReference(mismatchedReference(root,message,message.session),
+      ()=>checkedDispatch({...message,ref:undefined},capabilities,true),referenceMismatch);
     if (text(message.session) && (message.response !== undefined || message.fallback !== undefined)) {
       const result = deliver(reply(root, message.session, message));
       return chat === undefined ? result : checkpointDiscovery(root, chat, result);
@@ -255,8 +267,8 @@ const projectRuntime = (root: string, hostChat?: string, useHostReads = false): 
  return {dispatch}; };
 
 export const serveEntryHost = (root: string, compatibility = false, lookup?: QuestionRecoveryLookup,
-  transport?: Parameters<typeof serveCodexDiscovery>[2]) =>
-  serveCodexDiscovery(projectRuntime(root, discoveryChat(process.env['CODEX_THREAD_ID']), !compatibility), root, transport, compatibility, lookup);
+  transport?: Parameters<typeof serveCodexDiscovery>[2], python?: string) =>
+  serveCodexDiscovery(projectRuntime(root, discoveryChat(process.env['CODEX_THREAD_ID']), !compatibility,python), root, transport, compatibility, lookup);
 export const dispatchDiscoveryCommand = (root: string, operation: string, message: unknown) => object(message)
   ? (operation === 'route' ? dispatchCodexClientMessage : dispatchCodexDiscovery)(projectRuntime(root),
     { ...message, project: message.project ?? root, ...(operation === 'route' ? {} : { operation }) },

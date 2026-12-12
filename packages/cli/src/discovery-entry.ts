@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { sha256 } from '@agent-plugins/compiler';
-import { fail, isArtifact, nodeProjectIO, object, operate, readDiscoverySubject, text, withProjectTrackerSession, type Artifact, type ProjectIO } from '@agent-plugins/project';
+import { fail, isArtifact, nodeProjectIO, object, operate, readDiscoverySubject, text, trackerCapabilities, withProjectTrackerSession, type Artifact, type ProjectIO } from '@agent-plugins/project';
 import { entryChoice, extrasQuestion, isDiscoveryOperation, modeQuestion, nextDiscovery, normalizeQuestionAnswer,
   type DiscoveryOperation, type DiscoveryState, type QuestionCapabilities, type QuestionResponse } from '@agent-plugins/workflows';
 import { discoveryState, questionResponse } from './question-command.js';
@@ -10,7 +10,7 @@ import type { DiscoveryEntry, EntrySource } from './discovery-entry-state.js';
 export const textEntry: QuestionCapabilities = { native: null, canvas: null, reply: true };
 export const canvasEntry: QuestionCapabilities = { ...textEntry, canvas: { single: true, several: true, custom: true, consent: false } };
 const recover = (instruction: string, reason?: string) => ({ kind: 'recovery' as const, instruction, ...(reason === undefined ? {} : { reason }) });
-const receipt = (artifact: Artifact): boolean => artifact.kind === 'approved-design' && artifact.revision === `sha256:${sha256(artifact.content)}`;
+const receipt = (artifact: Artifact): boolean => (artifact.kind === 'approved-design' || artifact.kind === 'linked-design-candidate') && artifact.revision === `sha256:${sha256(artifact.content)}`;
 const readProject = (project: ProjectIO, operation: 'get_work_item' | 'list_artifacts', ref: string, cursor?: string) =>
   operate(project, { operation, ref, ...(cursor === undefined ? {} : { cursor }) })();
 const lookupError = (reply: Awaited<ReturnType<typeof readProject>>) => reply.ok
@@ -31,6 +31,7 @@ const resolveApproval = (candidates: readonly (Artifact | LocalDesignApproval)[]
   const distinct = [...new Map(candidates.map((design) => [design.revision, design])).values()]
     .sort((left, right) => left.revision.localeCompare(right.revision));
   const [only] = distinct;
+  const label = distinct.some((design) => design.kind === 'linked-design-candidate') ? 'linked' : 'approved';
   const chosen = approvedRevision === undefined ? (distinct.length === 1 ? only : undefined)
     : distinct.find(({ revision }) => revision === approvedRevision);
   switch (true) {
@@ -39,7 +40,7 @@ const resolveApproval = (candidates: readonly (Artifact | LocalDesignApproval)[]
     case distinct.length === 0: return { ...recover('The selected approval is no longer valid. Reopen the ticket without an approvedRevision to start Discovery again.'),
       reason: 'stale-approved-revision' as const };
     default: return { ...recover(approvedRevision === undefined
-      ? 'Ask which approved revision to use, then send the ticket ref and the selected approvedRevision.'
+      ? `Ask which ${label} revision to use, then send the ticket ref and the selected approvedRevision.`
       : 'The selected approval is no longer valid. Show the remaining verified revisions and ask which one to use.'),
       ...(approvedRevision === undefined ? {} : { reason: 'stale-approved-revision' as const }),
       designs: distinct.map(({ title, revision }) => ({ title, revision })) };
@@ -78,12 +79,13 @@ export const startEntry = (root: string, ref: string, mode: DiscoveryOperation |
   const reply = await readDiscoverySubject(project, ref)();
   if (!reply.ok) return recover(reply.error.recovery, reply.error.code);
   const item = reply.value.subject;
-  const source = { provider: item.provider, kind: item.sourceKind, state: item.sourceState, description: item.description, requestedRef: ref,
+  const trackerScope=trackerCapabilities(reply.value.tracker.adapter).checkpointScope?.(reply.value.tracker);
+  const source = { ...(trackerScope === undefined ? {} : { trackerScope }), provider: item.provider, kind: item.sourceKind, state: item.sourceState, description: item.description, requestedRef: ref,
     ...(item.deliveryLimit === undefined ? {} : { deliveryLimit: item.deliveryLimit }) };
   if (item.deliveryKind === null && item.state !== 'backlog')
     return recover('This source is not in intake. Confirm its current stage before starting or resuming work on the same item.', 'unsupported-delivery-subject');
   if (item.state !== 'backlog') return { kind: 'resume-work', ref: item.id, state: item.state, source } as const;
-  const local = localDesignRecords(root, item.id, discoveryState);
+  const local = localDesignRecords(root, item.id, discoveryState, reply.value.tracker);
   const pending = local.filter((record) => record.kind !== 'approved');
   const [review] = pending;
   if (review !== undefined) return pending.length === 1
@@ -100,6 +102,9 @@ export const startEntry = (root: string, ref: string, mode: DiscoveryOperation |
   if ('kind' in candidates) return candidates;
   const design = resolveApproval(candidates, approvedRevision);
   if (design?.kind === 'recovery') return design;
+  if (design?.kind === 'approved' && design.artifact.kind === 'linked-design-candidate')
+    return { kind:'linked-design-review', ref:item.id, source, design:design.artifact,
+      instruction:'Show this linked candidate and its revision. Obtain a recorded design approval through the normal Discovery review before drafting work items.' } as const;
   if (design?.kind === 'approved') return { kind: 'linked-design', ref: item.id, source, design: design.artifact, ...previewHandoff(design.artifact) } as const;
   return openNew(root, { id: item.id, title: item.title, source }, reply.value.language, mode, capabilities);
 });

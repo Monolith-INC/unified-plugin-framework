@@ -324,7 +324,7 @@ const pinnedVersion = (name: string): string => {
 const hostContext = (project: string, input: BootstrapInput, environment: HostEnvironment, knowledgeCommand?: string): HostContext => ({ project,
   canonical: realProject(project), claudeState: environment.claudeState, tools: toolsRoot(project), python: input.python, codexQuestions: input.consent.codexQuestions,
   ...(input.host === "codex" && input.workflows.includes("discovery") && input.consent.codexQuestions
-    ? { discoveryRegistration: codexDiscoveryRegistration(project, process.execPath, join(toolsRoot(project), "bin/agent-plugin")) } : {}), // fp-allow: no-ambient-effect -- installer program edge
+    ? { discoveryRegistration: codexDiscoveryRegistration(project, process.execPath, join(toolsRoot(project), "bin/agent-plugin"), input.python) } : {}), // fp-allow: no-ambient-effect -- installer program edge
   ...(environment.hostCli?.kind === "available" ? { program: environment.hostCli.program } : {}),
   ...(knowledgeCommand === undefined ? {} : { knowledgeCommand }), ...(environment.patience === undefined ? {} : { patience: environment.patience }) });
 const realProject = (project: string): string => {

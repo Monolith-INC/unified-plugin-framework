@@ -142,10 +142,11 @@ export function run(argv: readonly string[], io: CliIo = NODE_CLI_IO): number | 
 }
 
 const runEntryHost = (args: readonly string[], io: CliIo): number | Promise<number> => {
-  const [option, project] = args;
+  const [option, project, pythonFlag, python] = args;
   if (args.length === 0) return serveEntryHost(io.cwd());
-  return args.length === 2 && option === "--project" && project !== undefined && isAbsolute(project)
-    ? serveEntryHost(project) : printError(io, "Usage: agent-plugin question serve-entry [--project <absolute-path>]", 2);
+  const validPython = args.length === 2 || args.length === 4 && pythonFlag === "--python" && python !== undefined;
+  return validPython && option === "--project" && project !== undefined && isAbsolute(project)
+    ? serveEntryHost(project,false,undefined,undefined,python) : printError(io, "Usage: agent-plugin question serve-entry [--project <absolute-path> [--python <executable>]]", 2);
 };
 
 const runRecordedDiscovery = (operation: string, args: readonly string[], io: CliIo): number | Promise<number> => {

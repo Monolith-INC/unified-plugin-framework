@@ -74,7 +74,13 @@ export const applyHostDesktopProfile = async(project:string,python:string,profil
   if (proposal.value.kind==='unchanged') return ok(true);
   if (proposal.value.kind==='conflict') return failure();
   const entries=Object.entries(profile.files);
-  if (!apply) return ok(proposal.value.kind==='managed' && (await Promise.all(entries.map(([name,content])=>scriptReady(project,python,profile,name,content)))).every(Boolean));
+  const managed=join(project,...profile.directory);
+  if (!apply) {
+    if (proposal.value.kind!=='managed' || !await safePath(project,managed)) return ok(false);
+    const existing=await readdir(managed).catch(()=>[]);
+    if (existing.some(name=>!Object.hasOwn(profile.files,name))) return failure();
+    return ok((await Promise.all(entries.map(([name,content])=>scriptReady(project,python,profile,name,content)))).every(Boolean));
+  }
   const folder=await directory(project,join(project,...profile.directory));
   if (!folder.ok) return folder;
   const existing=await readdir(folder.value);

@@ -60,7 +60,7 @@ When hosted Discovery needs a tracker read, it shall request that read through t
 
 ### FR-003
 
-When selecting the Discovery outcome, the workflow shall preserve existing local pending-review and approved-design precedence. When tracker evidence is needed, it shall complete all required reads on the same binding and distinguish no approval, a valid approval, competing approvals, and incomplete or invalid evidence.
+When selecting the Discovery outcome, the workflow shall preserve existing local pending-review and approved-design precedence. When tracker evidence is needed, it shall complete all required reads on the same binding and distinguish no approval, authoritative approval, a linked review candidate, competing revisions, and incomplete or invalid evidence.
 
 ### FR-004
 

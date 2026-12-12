@@ -45,7 +45,7 @@ flowchart TD
     H -->|Incomplete| I
 ```
 
-For fresh work without an approved design, show the Discovery mode choice for the actual item. Resume or show the applicable decision when a verified checkpoint or genuinely matching approval exists. Progress, hook pending, or a read retry is not a design decision, so none needs a Discovery picker.
+For fresh work without an approved design, show the Discovery mode choice for the actual item. Resume when a verified checkpoint or genuinely matching approval exists. Show a linked candidate for review without treating the tracker history marker as approval. Progress, hook pending, or a read retry is not a design decision, so none needs a Discovery picker.
 
 ## 5. Content, Copy & Tone
 

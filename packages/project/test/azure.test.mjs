@@ -140,7 +140,9 @@ test('Discovery resume compares only the saved reference and provider', () => {
     assert.equal(matchesDiscoveryReference(ref,entry),false,ref);
   assert.equal(matchesDiscoveryReference('Idea #42017',{ref:'42017'}),false);
   assert.equal(matchesDiscoveryReference('Idea #42017',{...entry,source:{...entry.source,provider:'linear'}}),false);
-  assert.equal(matchesDiscoveryReference('https://dev.azure.com/contoso/Research%20Lab/_workitems/edit/42017',entry,settings),true);
+  const previous={...entry,source:{...entry.source,requestedRef:'https://dev.azure.com/contoso/Research%20Lab/_workitems/edit/42017'}};
+  assert.equal(matchesDiscoveryReference(previous.source.requestedRef,entry,settings),false);
+  assert.equal(matchesDiscoveryReference(previous.source.requestedRef,previous,settings),true);
   assert.equal(matchesDiscoveryReference('https://dev.azure.com/other/Research%20Lab/_workitems/edit/42017',entry,settings),false);
 });
 
@@ -163,4 +165,16 @@ test('installer probe uses only exact owned desktop shims and does not change or
   await writeFile(join(dir,'npx'),'untrusted');
   const rejected=await withAzureInstallerProbe(root,async()=>azureLaunchEnvironment({}));
   assert.deepEqual(rejected,original);
+});
+
+test('a scoped checkpoint cannot resume another organization with the same item number',async()=>{
+  const {matchesDiscoveryReference,trackerCapabilities}=await import('../dist/index.js');
+  const original={adapter:'azure_devops',values:{organization:'contoso',project:'Research'}};
+  const other={...original,values:{...original.values,organization:'other'}};
+  const saved={ref:'17',source:{provider:'azure_devops',requestedRef:'17',
+    trackerScope:trackerCapabilities(original.adapter).checkpointScope(original)}};
+  assert.equal(matchesDiscoveryReference('17',saved,original),true);
+  assert.equal(matchesDiscoveryReference('17',saved,other),false);
+  assert.equal(matchesDiscoveryReference('https://dev.azure.com/other/Research/_workitems/edit/17',saved,other),false);
+  assert.equal(matchesDiscoveryReference('17',{ref:'17',source:{provider:'azure_devops',requestedRef:'17'}},original),false);
 });

@@ -30,7 +30,7 @@ These acceptance scenarios refine the existing AC1–AC5; they do not move or re
 
 - **Given** a verified item with either a local decision, no approved design, one matching approval, or competing approvals.
 - **When** Discovery resolves the evidence.
-- **Then** local precedence is unchanged; otherwise complete history returns the mode choice, matching continuation, or existing ambiguity choice respectively. Missing revisions, a failed recognized attachment read, or a bad digest cannot return no approval. Existing delivery evidence interpretation is unchanged.
+- **Then** local precedence is unchanged; otherwise complete history returns the mode choice, a review candidate, or the existing ambiguity choice as applicable. A self-consistent history marker alone cannot enable drafting. Missing revisions, a failed recognized attachment read, or a bad digest cannot return no approval. Existing delivery evidence interpretation is unchanged.
 
 ### AC-FR-004-1: In-place recovery
 

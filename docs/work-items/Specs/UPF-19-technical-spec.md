@@ -48,7 +48,7 @@ Tracker adapter owns provider reference parsing, scoped request generation, deco
 | -- | -- | -- | -- |
 | Entry intent | original reference, canonical item, project scope | immutable reference plus adapter identity | Existing entry and resume use identical normalization. Typed delivery uses its existing stricter input contract. |
 | Pending host read | request ID, chat, project, adapter scope, operation | typed continuation | One active operation per request; no reused, stale, mismatched, or cross-chat result advances the workflow. |
-| Verified design evidence | outcome and current item revision | no approval, matching approval, competing approvals, or failure | Distinguish failure from no approval. Keep digest and local precedence. |
+| Verified design evidence | outcome and current item revision | no approval, matching authoritative approval, linked review candidate, competing revisions, or failure | Distinguish failure from no approval. Keep digest and local precedence. |
 | Host registration profile | supported match and necessary native launch settings | optional adapter capability | No persisted credentials or implicit global configuration edits. |
 
 Reuse current Discovery state and Continuity. Ephemeral host read state can be lost on restart; reissue the same scoped read from verified state rather than claiming the lost read finished. No migration or new database.
@@ -60,7 +60,7 @@ Reuse current Discovery state and Continuity. Ephemeral host read state can be l
 - **Purpose:** Request and receive read-only evidence while retaining the original intent. Reuse the existing `upf_discovery_entry` and `hostRead` protocol; these are not new endpoints.
 - **Auth / Permissions:** Project configuration selects scope; the registered host tool uses its own existing credentials. Tool replies are data, not authority to write or advance.
 - **Request:** Accept a supported same-project edit link, display form, or bare ID for Discovery. Preserve the original link. At handoff, return the adapter’s tool request and a correlated ID. On continuation, receive that ID and the actual tool result or a typed observed failure. Resume must reject a changed item/query while keeping the valid pending state.
-- **Response:** Continue the required reads or produce the verified Discovery outcome. No private connector fallback. Empty history, gaps, or requires-more-pages cannot establish absence. Use existing exact content digest, recognized approval marker, and ambiguity rules; do not treat an ordinary attachment as approval. Keep Discovery-specific history interpretation out of publish/Ready/Start/closeout.
+- **Response:** Continue the required reads or produce the verified Discovery outcome. No private connector fallback. Empty history, gaps, or requires-more-pages cannot establish absence. Treat the digest-checked linked history marker as a review candidate, never as approval by itself. Only an authoritative recorded approval can authorize a design handoff. Ordinary attachments do not establish approval. Keep Discovery-specific history interpretation out of publish/Ready/Start/closeout.
 - **Error Cases:** Malformed input and scope mismatch before I/O; unavailable tool, timeout, explicit denial or auth challenge, invalid response, stale continuation, and missing/incomplete evidence at their actual boundary.
 
 ### Existing installer and host registration

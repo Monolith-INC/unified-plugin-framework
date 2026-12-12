@@ -117,3 +117,10 @@ test('unexpected files in the owned helper directory block registration', {skip:
   assert.equal(await readFile(join(root,'.codex/config.toml'),'utf8'),standard);
   assert.equal(await readFile(join(managed,'project-notes.txt'),'utf8'),'keep this');
 });
+
+test('a managed launcher with an unexpected helper cannot pass read-only inspection', {skip:process.platform!=='linux'},async()=>{
+  const root=await fixture(standard);
+  assert.equal((await configureHostDesktop(root,'python3.12',true)).ok,true);
+  await writeFile(join(root,'.upf-tools/azure-desktop/project-notes.txt'),'keep this');
+  assert.equal((await configureHostDesktop(root,'python3.12',false)).error?.code,'host-configuration-conflict');
+});

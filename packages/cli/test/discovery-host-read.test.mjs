@@ -1,16 +1,19 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { hostDiscoveryReads } from '../dist/discovery-host-read.js';
 
+const python=process.platform==='win32'?'python':'python3.12';
 const make = () => {
   const root = mkdtempSync(join(tmpdir(), 'upf-host-read-'));
   writeFileSync(join(root, '.unified-plugin-framework.json'), JSON.stringify({language:'en', artifactsPath:'docs/work-items',
     tracker:{adapter:'azure_devops', values:{organization:'contoso', project:'Research'}}}));
-  return {root, host:hostDiscoveryReads(root)};
+  mkdirSync(join(root,'.codex'));
+  writeFileSync(join(root,'.codex','config.toml'),'[mcp_servers.selected]\ncommand="npx"\nargs=["-y","@azure-devops/mcp@2.11.0","contoso"]\n');
+  return {root, host:hostDiscoveryReads(root,python)};
 };
 const caps = {native:null, canvas:null, reply:true};
 const envelope = value => ({content:[{type:'text',text:JSON.stringify(value)}]});
@@ -25,13 +28,15 @@ test('host reads the scoped item and revision through the injected connector', a
   const fixture=make();
   const first=await initial(fixture);
   assert.equal(first.kind,'host-read');
+  assert.equal(first.request.server,'selected');
   assert.deepEqual(first.request.arguments,{project:'Research',action:'get',id:17,expand:'Relations'});
   const second=await respond(fixture.host,fixture.root,first,envelope(subject));
   assert.equal(second.request.arguments.action,'list_revisions');
   const stale=await respond(fixture.host,fixture.root,first,envelope(subject));
   assert.equal(stale.reason,'stale-host-read');
   const result=await respond(fixture.host,fixture.root,second,envelope([{...subject,fields:{...subject.fields,'System.History':marker('# Design')}}]));
-  assert.equal(result.kind,'linked-design');
+  assert.equal(result.kind,'linked-design-review');
+  assert.equal(result.handoff,undefined);
   assert.equal(result.design.content,'# Design');
   assert.equal((await respond(fixture.host,fixture.root,second,envelope([]))).reason,'stale-host-read');
 });
@@ -57,7 +62,7 @@ test('the public MCP tool carries a host read to the Discovery choice', async ()
   const { serveEntryHost } = await import('../dist/discovery-runtime.js');
   const {root} = make();
   const [clientTransport,serverTransport] = InMemoryTransport.createLinkedPair();
-  const running = serveEntryHost(root,false,undefined,serverTransport);
+  const running = serveEntryHost(root,false,undefined,serverTransport,python);
   const client = new Client({name:'test',version:'1'});
   await client.connect(clientTransport);
   const call = async args => (await client.callTool({name:'upf_discovery_entry',arguments:args})).structuredContent;
@@ -67,6 +72,12 @@ test('the public MCP tool carries a host read to the Discovery choice', async ()
   assert.equal(second.kind,'host-read');
   const final = await call({project:root,chat:'chat',hostRead:{id:second.request.id,result:envelope([subject])}});
   assert.equal(final.kind,'entry-choice');
+  writeFileSync(join(root,'.unified-plugin-framework.json'),JSON.stringify({language:'en',artifactsPath:'docs/work-items',
+    tracker:{adapter:'azure_devops',values:{organization:'other',project:'Research'}}}));
+  for (const ref of [undefined,'17','https://dev.azure.com/other/Research/_workitems/edit/17']) {
+    const resumed=await call({project:root,chat:'chat',session:final.state.session,...(ref===undefined ? {} : {ref})});
+    assert.equal(resumed.reason,'discovery-reference-mismatch');
+  }
   await client.close();
   await running;
 });
@@ -155,7 +166,7 @@ test('public host validates scope and returns a content-bound linked design with
   const { serveEntryHost } = await import('../dist/discovery-runtime.js');
   const {root} = make();
   const [clientTransport,serverTransport] = InMemoryTransport.createLinkedPair();
-  const running = serveEntryHost(root,false,undefined,serverTransport);
+  const running = serveEntryHost(root,false,undefined,serverTransport,python);
   const client = new Client({name:'test',version:'1'});
   await client.connect(clientTransport);
   const call = async args => (await client.callTool({name:'upf_discovery_entry',arguments:args})).structuredContent;
@@ -166,9 +177,41 @@ test('public host validates scope and returns a content-bound linked design with
   assert.deepEqual([first.request.name,second.request.name],['wit_work_item','wit_work_item']);
   assert.deepEqual([first.request.arguments.action,second.request.arguments.action],['get','list_revisions']);
   const final=await call({project:root,chat:'chat',hostRead:{id:second.request.id,result:envelope([{...subject,fields:{...subject.fields,'System.History':marker('# Approved')}}])}});
-  assert.equal(final.kind,'linked-design');
+  assert.equal(final.kind,'linked-design-review');
+  assert.equal(final.handoff,undefined);
   assert.equal(final.design.content,'# Approved');
   assert.equal(final.design.revision,`sha256:${createHash('sha256').update('# Approved').digest('hex')}`);
   await client.close();
   await running;
+});
+
+test('selects only the exact scoped project registration',async()=>{
+  const {root,host}=make();
+  const path=join(root,'.codex','config.toml');
+  writeFileSync(path,'[mcp_servers.foreign]\ncommand="npx"\nargs=["-y","@azure-devops/mcp@2.11.0","other"]\n[mcp_servers.selected]\ncommand="npx"\nargs=["-y","@azure-devops/mcp@2.11.0","contoso"]\n');
+  const first=await initial({root,host});
+  assert.equal(first.request.server,'selected');
+  writeFileSync(path,'[mcp_servers.foreign]\ncommand="npx"\nargs=["-y","@azure-devops/mcp@2.11.0","other"]\n');
+  const blocked=await respond(host,root,first,envelope(subject));
+  assert.equal(blocked.reason,'host-connector-unverified');
+});
+
+test('wrong-organization response does not reach history', async()=>{
+  const {root,host}=make();
+  const first=await initial({root,host});
+  const result=await respond(host,root,first,envelope({...subject,url:'https://dev.azure.com/foreign/_apis/wit/workitems/17'}));
+  assert.equal(result.reason,'outside-project');
+  assert.equal(result.request.arguments.action,'get');
+});
+
+test('invalid history is reissued before a valid attachment is requested',async()=>{
+  const {root,host}=make();
+  const first=await initial({root,host});
+  const rel={rel:'AttachedFile',url:'https://dev.azure.com/contoso/_apis/wit/attachments/11111111-1111-1111-1111-111111111111',attributes:{name:'requirements.md'}};
+  const history=await respond(host,root,first,envelope({...subject,relations:[rel]}));
+  const retry=await respond(host,root,history,envelope([{...subject,rev:0}]));
+  assert.equal(retry.reason,'invalid-reply');
+  assert.equal(retry.request.arguments.action,'list_revisions');
+  const attachment=await respond(host,root,retry,envelope([subject]));
+  assert.equal(attachment.request.name,'wit_work_item_attachment');
 });
