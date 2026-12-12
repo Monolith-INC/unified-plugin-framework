@@ -35,7 +35,7 @@ const responseOrganization = (value:unknown):string|undefined => {
 const rawItem = (settings: TrackerSettings, ref: string, value: unknown, verifyOrganization=false) => {
   if (!object(value) || !object(value.fields) || String(value.id)!==ref)
     return failed("invalid-reply", "Azure Boards did not return the exact requested work-item ID.");
-  if (verifyOrganization && value.url !== undefined && responseOrganization(value.url)!==settings.values.organization?.toLowerCase())
+  if (verifyOrganization && responseOrganization(value.url)!==settings.values.organization?.toLowerCase())
     return failed("outside-project", "The returned work item is outside the confirmed Azure Boards organization.");
   const name=value.fields["System.TeamProject"];
   return typeof name==="string" && name.toLowerCase()===settings.values.project?.toLowerCase()
@@ -90,10 +90,10 @@ const discoverySubject = (settings:TrackerSettings,ref:string,fields:JsonObject)
     deliveryLimit:"Keep the same Azure ID through Ready, Start and delivery. Publishing and closeout require their own approval, supported project bindings and verified evidence."})
     : fail("unmapped-state","The Azure Boards state has no unique project mapping.","Check the state mapping and retry the same source item.");
 };
-export const readAzureDiscoverySubject = (settings:TrackerSettings,ref:string,port:ReadPort):Task<DiscoverySubject> =>
+export const readAzureDiscoverySubject = (settings:TrackerSettings,ref:string,port:ReadPort,verifyOrganization=false):Task<DiscoverySubject> =>
   async()=>{
     const id=canonicalAzureDiscoveryRef(ref,settings.values)??ref;
-    return flatMap(await readScoped(settings,id,port,true),({fields})=>discoverySubject(settings,id,fields));
+    return flatMap(await readScoped(settings,id,port,verifyOrganization),({fields})=>discoverySubject(settings,id,fields));
   };
 const readChildren = async(settings:TrackerSettings,target:AzureItem,effects:AzureEffects)=>{
   const children=azureChildIds(settings,target.raw);

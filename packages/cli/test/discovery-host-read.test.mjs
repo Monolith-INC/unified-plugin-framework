@@ -17,7 +17,7 @@ const make = () => {
 };
 const caps = {native:null, canvas:null, reply:true};
 const envelope = value => ({content:[{type:'text',text:JSON.stringify(value)}]});
-const subject = {id:17, rev:1, fields:{'System.TeamProject':'Research','System.WorkItemType':'Idea','System.State':'New','System.Title':'Example'}};
+const subject = {id:17, rev:1, url:'https://dev.azure.com/contoso/_apis/wit/workItems/17', fields:{'System.TeamProject':'Research','System.WorkItemType':'Idea','System.State':'New','System.Title':'Example'}};
 const respond = (host, root, pending, result) => host.resume({project:root, hostRead:{id:pending.request.id,result}}, 'chat', caps);
 const initial = ({root,host}) => host.start({project:root,ref:'https://dev.azure.com/contoso/Research/_workitems/edit/17'},'chat',caps);
 const marker = content => {
@@ -192,8 +192,9 @@ test('selects only the exact scoped project registration',async()=>{
   const first=await initial({root,host});
   assert.equal(first.request.server,'selected');
   writeFileSync(path,'[mcp_servers.foreign]\ncommand="npx"\nargs=["-y","@azure-devops/mcp@2.11.0","other"]\n');
-  const blocked=await respond(host,root,first,envelope(subject));
+  const blocked=await host.resume({project:root,hostRead:{id:first.request.id,failure:'timeout'}},'chat',caps);
   assert.equal(blocked.reason,'host-connector-unverified');
+  assert.equal(blocked.request,undefined);
 });
 
 test('wrong-organization response does not reach history', async()=>{
@@ -214,4 +215,25 @@ test('invalid history is reissued before a valid attachment is requested',async(
   assert.equal(retry.request.arguments.action,'list_revisions');
   const attachment=await respond(host,root,retry,envelope([subject]));
   assert.equal(attachment.request.name,'wit_work_item_attachment');
+});
+
+test('a bad marker on a full first history page retries that page',async()=>{
+  const {root,host}=make();
+  const first=await initial({root,host});
+  const history=await respond(host,root,first,envelope({...subject,rev:201}));
+  const page=Array.from({length:200},(_,i)=>({...subject,rev:i+1}));
+  page[15]={...page[15],fields:{...subject.fields,'System.History':'UPF-APPROVED-DESIGN-1:invalid'}};
+  const retry=await respond(host,root,history,envelope(page));
+  assert.equal(retry.reason,'invalid-json');
+  assert.equal(retry.request.arguments.skip,0);
+  const next=await respond(host,root,retry,envelope(Array.from({length:200},(_,i)=>({...subject,rev:i+1}))));
+  assert.equal(next.request.arguments.skip,200);
+});
+
+test('the hosted item must return organization evidence',async()=>{
+  const {root,host}=make();
+  const first=await initial({root,host});
+  const result=await respond(host,root,first,envelope({...subject,url:undefined}));
+  assert.equal(result.reason,'outside-project');
+  assert.equal(result.request.arguments.action,'get');
 });

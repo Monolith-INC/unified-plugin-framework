@@ -91,6 +91,12 @@ const readRevisions=async(settings:TrackerSettings,ref:string,effects:AzureEffec
   const combined=[...previous,...rows] as readonly JsonObject[];
   if (new Set(combined.map(revisionOf)).size!==combined.length || combined.length>10_000)
     return azureFailure("invalid-reply","Azure audit history duplicated a revision or exceeded the supported limit.");
+  if (effects.requireCurrentRevision === true) {
+    if (rows.some((row,index)=>revisionOf(row)!==previous.length+index+1))
+      return azureFailure("invalid-reply","Azure did not return contiguous item revisions at this cursor.");
+    const markers=linkedDesignCandidates([...previous.slice(-1),...rows] as readonly JsonObject[]);
+    if (!markers.ok) return markers;
+  }
   return rows.length<200 ? ok(combined) : readRevisions(settings,ref,effects,combined);
 };
 const state=(row:JsonObject|undefined):unknown=>object(row?.fields)?row.fields["System.State"]:undefined;

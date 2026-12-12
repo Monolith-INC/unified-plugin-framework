@@ -124,3 +124,16 @@ test('a managed launcher with an unexpected helper cannot pass read-only inspect
   await writeFile(join(root,'.upf-tools/azure-desktop/project-notes.txt'),'keep this');
   assert.equal((await configureHostDesktop(root,'python3.12',false)).error?.code,'host-configuration-conflict');
 });
+
+test('installer upgrades the exact prior Discovery registration and keeps its other settings', {skip:process.platform!=='linux'},async()=>{
+  const {HOSTS}=await import('../dist/host-table.js');
+  const root=await fixture(standard);
+  const previous=['launcher','question','serve-entry','--project',root];
+  const ctx={project:root,canonical:root,tools:join(root,'.upf-tools'),claudeState:join(root,'claude.json'),python:'python3.12',codexQuestions:true};
+  const registration={feature:'enable_mcp_apps',name:'upf_discovery',command:'node',args:previous};
+  assert.equal((await HOSTS.codex.register({...ctx,discoveryRegistration:registration})).ok,true);
+  const upgraded={...registration,args:[...previous,'--python','python3.12']};
+  assert.equal((await HOSTS.codex.register({...ctx,discoveryRegistration:upgraded})).ok,true);
+  assert.equal((await HOSTS.codex.registered({...ctx,discoveryRegistration:upgraded})).value,true);
+  assert.match(await readFile(join(root,'.codex/config.toml'),'utf8'),/"--python", "python3.12"/u);
+});

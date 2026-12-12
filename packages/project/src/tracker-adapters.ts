@@ -66,7 +66,7 @@ const adapters:Readonly<Record<TrackerSettings["adapter"],Capabilities>>=Object.
     discovery:(tracker:TrackerSettings,ref:string)=>()=>withAzureBrowserSession(readAzureDiscoverySubject(tracker,ref,azureMcpEffects(tracker).read)),
     hostDiscovery:{decode:azureHostReply,bind:(project:ProjectIO,tracker:TrackerSettings,invoke:HostInvoke)=>{
       const effects={...azureMcpEffects(tracker,invoke),requireCurrentRevision:true};
-      return {...project, discoverySubject:(selected:TrackerSettings,ref:string)=>readAzureDiscoverySubject(selected,ref,effects.read),
+      return {...project, discoverySubject:(selected:TrackerSettings,ref:string)=>readAzureDiscoverySubject(selected,ref,effects.read,true),
         remote:(selected:TrackerSettings,request:Request)=>azureWorkItem(selected,request,effects)};
     }},
     verifyDelivery:(tracker:TrackerSettings,input:DeliveryInput,git:DeliveryGit)=>withAzureBrowserSession(()=>verifyAzureDelivery(tracker,input,git,azureMcpEffects(tracker).readPullRequest)),

@@ -82,9 +82,9 @@ export const hostDiscoveryReads = (root: string,python = "python3.12") => {
       return { kind: 'recovery', reason: 'stale-host-read', instruction: 'Use the current pending host request.' };
     if ((request.ref !== undefined && request.ref !== run.request.ref) || (request.operation !== undefined && request.operation !== 'entry'))
       return {kind:'recovery',reason:'stale-host-read',instruction:'Continue the original request without changing its reference or operation.'};
-    if ((input.failure === 'timeout' || input.failure === 'unavailable') && input.result === undefined)
-      return {kind:'recovery',reason:input.failure,instruction:'Retry the same read through the configured host connector.',request:{id:run.pending.token,server:run.server,...run.pending.tool}};
-    if (!object(input.result)) return { kind: 'recovery', reason: 'invalid-reply', instruction: 'Return the complete host tool result for the same request.' };
+    const typedFailure=(input.failure==='timeout'||input.failure==='unavailable')&&input.result===undefined ? input.failure : undefined;
+    if (typedFailure===undefined && !object(input.result))
+      return { kind:'recovery',reason:'invalid-reply',instruction:'Return the complete host tool result for the same request.' };
     const pending = run.pending;
     run.busy = true;
     try {
@@ -92,6 +92,8 @@ export const hostDiscoveryReads = (root: string,python = "python3.12") => {
       const binding = settings.ok && JSON.stringify(settings.value.tracker) === run.scope ? trackerCapabilities(settings.value.tracker.adapter).hostDiscovery : undefined;
       if (binding === undefined) { runs.delete(chat); return {kind:'recovery',reason:'tracker-changed',instruction:'Restore the original tracker.'}; }
       if (!settings.ok || await projectServer(root,python,settings.value.tracker)!==run.server) { runs.delete(chat); return noServer(); }
+      if (typedFailure!==undefined) return {kind:'recovery',reason:typedFailure,instruction:'Retry the same read through the configured host connector.',
+        request:{id:pending.token,server:run.server,...pending.tool}};
       const decoded: Result<unknown> = binding.decode(input.result);
       if (!decoded.ok) return { kind: 'recovery', reason: decoded.error.code, instruction: decoded.error.recovery, request: { id: pending.token, server:run.server, ...pending.tool } };
       run.replies.set(key(pending.tool), input.result);

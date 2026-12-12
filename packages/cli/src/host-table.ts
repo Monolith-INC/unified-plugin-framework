@@ -181,7 +181,15 @@ def registration(content, requested):
     target = {key: requested[key] for key in ('command', 'args')}
     if name in servers:
         if any(servers[name].get(key) != value for key, value in target.items()):
-            raise ValueError('conflicting Discovery adapter registration')
+            prior = servers[name]
+            args = target['args']
+            if name != 'upf_discovery' or len(args) != 7 or args[-2] != '--python' or prior.get('command') != target['command'] or prior.get('args') != args[:-2]:
+                raise ValueError('conflicting Discovery adapter registration')
+            expected = {**current, 'mcp_servers': {**servers, name: {**prior, 'args': args}}}
+            rows = content.splitlines(keepends=True)
+            candidates = (''.join(rows[:i] + ['args = ' + json.dumps(args, ensure_ascii=False) + newline] + rows[i+1:])
+                          for i, row in enumerate(rows) if row.strip().startswith('args'))
+            return choose(candidates, expected)
         # Remove only the exact installer-owned environment line from the v0.14.0 gateway.
         # Check the entire parsed TOML to preserve unrelated server configuration.
         if name == 'workflow-integrations' and servers[name].get('env_vars') == ['AZURE_DEVOPS_PAT']:
