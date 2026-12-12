@@ -10,6 +10,7 @@ import { directory, readConfinedText, readText, safePath, writeText } from "./to
 import type { HostCli } from "./tooling-host-cli.js";
 import type { ProjectServer, RegisterProjectServers } from "./project-server.js";
 import { setupClaudeServers } from "./tooling-claude-mcp.js";
+import { configureHostDesktop } from "./tooling-azure-desktop.js";
 
 export interface DiscoveredSkill {
   readonly name: string;
@@ -180,7 +181,15 @@ def registration(content, requested):
     target = {key: requested[key] for key in ('command', 'args')}
     if name in servers:
         if any(servers[name].get(key) != value for key, value in target.items()):
-            raise ValueError('conflicting Discovery adapter registration')
+            prior = servers[name]
+            args = target['args']
+            if name != 'upf_discovery' or len(args) != 7 or args[-2] != '--python' or prior.get('command') != target['command'] or prior.get('args') != args[:-2]:
+                raise ValueError('conflicting Discovery adapter registration')
+            expected = {**current, 'mcp_servers': {**servers, name: {**prior, 'args': args}}}
+            rows = content.splitlines(keepends=True)
+            candidates = (''.join(rows[:i] + ['args = ' + json.dumps(args, ensure_ascii=False) + newline] + rows[i+1:])
+                          for i, row in enumerate(rows) if row.strip().startswith('args'))
+            return choose(candidates, expected)
         # Remove only the exact installer-owned environment line from the v0.14.0 gateway.
         # Check the entire parsed TOML to preserve unrelated server configuration.
         if name == 'workflow-integrations' and servers[name].get('env_vars') == ['AZURE_DEVOPS_PAT']:
@@ -291,12 +300,17 @@ const CODEX = Object.freeze<HostTooling>({
   spec: HOST_SPECS.codex,
   catalog: (_context, _plugins) => Promise.resolve(ok(HOST_SPECS_FILE)),
   register: (context) => withCodexHookRegistry(context, () => registerSpec(context, "codex").then((saved) =>
-    saved.ok && context.codexQuestions === true ? ensureCodexConfig(context).then((cfg) => cfg.ok ? saved : cfg) : saved)),
+    saved.ok && context.codexQuestions === true ? ensureCodexConfig(context).then(async (cfg) => {
+      if (!cfg.ok || context.discoveryRegistration === undefined) return cfg.ok ? saved : cfg;
+      const desktop = await configureHostDesktop(context.project, context.python, true);
+      return desktop.ok ? saved : desktop;
+    }) : saved)),
   registered: (context) => withCodexHookRegistry(context, async () => {
     const spec = await specRegistered(context, "codex");
     if (!spec.ok || !spec.value || context.codexQuestions !== true) return spec;
     const cfg = await configPlan(context);
-    return cfg.ok ? ok(cfg.value.plan.kind === "existing") : cfg;
+    if (!cfg.ok || cfg.value.plan.kind !== "existing" || context.discoveryRegistration === undefined) return cfg.ok ? ok(cfg.value.plan.kind === "existing") : cfg;
+    return configureHostDesktop(context.project, context.python, false);
   }),
   activate: (_context, plugin) => Promise.resolve(ok(plugin.name)),
   discover: (context) => discoverLocalSkills(context, codexSkillsFolder),

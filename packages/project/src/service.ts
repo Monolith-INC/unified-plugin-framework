@@ -28,18 +28,35 @@ const toDiscoverySubject = (provider:TrackerSettings["adapter"], value:TrackerRe
 const selectedDiscoveryRead = (io:ProjectIO,settings:Settings,ref:string):Task<DiscoverySubject> =>
   trackerCapabilities(settings.tracker.adapter).discovery!==undefined&&io.discoverySubject!==undefined ? io.discoverySubject(settings.tracker,ref)
     : ()=>route(io,settings,{operation:"get_work_item",ref})().then(read=>flatMap(read,value=>toDiscoverySubject(settings.tracker.adapter,value)));
+type SavedDiscoverySource = { readonly ref: string; readonly source?: { readonly provider: string; readonly requestedRef?: string; readonly trackerScope?: string } };
+/** Existing scoped checkpoints require same selected provider and scope. A legacy link can prove scope; a bare ID cannot. */
+export const matchesDiscoveryTracker = (saved: SavedDiscoverySource, tracker: TrackerSettings): boolean => {
+  const source=saved.source;
+  const adapter=trackerCapabilities(tracker.adapter);
+  if (source === undefined) return adapter.checkpointScope === undefined;
+  if (source.provider !== tracker.adapter) return false;
+  if (adapter.checkpointScope === undefined) return true;
+  if (source.trackerScope !== undefined) return source.trackerScope === adapter.checkpointScope(tracker);
+  const previous=source.requestedRef;
+  return previous?.includes('://') === true && adapter.canonicalRef?.(previous,tracker.values) === saved.ref;
+};
+
 /** Compare only within the existing saved source; never resolve a new item to resume. */
-export const matchesDiscoveryReference = (
-  requested: string, saved: { readonly ref: string; readonly source?: { readonly provider: string; readonly requestedRef?: string } },
-): boolean => requested===saved.ref || requested===saved.source?.requestedRef
-  || (saved.source?.provider!==undefined && knownTrackerAdapter(saved.source.provider) && trackerCapabilities(saved.source.provider).canonicalRef?.(requested)===saved.ref);
+export const matchesDiscoveryReference = (requested: string, saved: SavedDiscoverySource, tracker?: TrackerSettings): boolean => {
+  if (tracker !== undefined && !matchesDiscoveryTracker(saved,tracker)) return false;
+  const provider = saved.source?.provider;
+  const canonical = provider !== undefined && knownTrackerAdapter(provider)
+    ? trackerCapabilities(provider).canonicalRef?.(requested,tracker?.values) : undefined;
+  return requested.includes('://') ? tracker !== undefined && canonical === saved.ref
+    : requested === saved.ref || requested === saved.source?.requestedRef || canonical === saved.ref;
+};
 
 /** Intake uses the configured adapter without granting any delivery operation. */
-export const readDiscoverySubject = (io:ProjectIO,ref:string):Task<{readonly language:string;readonly subject:DiscoverySubject}> =>
+export const readDiscoverySubject = (io:ProjectIO,ref:string):Task<{readonly language:string;readonly subject:DiscoverySubject;readonly tracker:TrackerSettings}> =>
   async()=>{
     const settings=flatMap(await io.readSettings(),parseSettings);
     if (!settings.ok) return settings;
-    return flatMap(await selectedDiscoveryRead(io,settings.value,ref)(),subject=>ok({language:settings.value.language,subject}));
+    return flatMap(await selectedDiscoveryRead(io,settings.value,ref)(),subject=>ok({language:settings.value.language,subject,tracker:settings.value.tracker}));
   };
 
 const execute = (io: ProjectIO, settings: Settings, request: Request): Task<ProjectReply> => {

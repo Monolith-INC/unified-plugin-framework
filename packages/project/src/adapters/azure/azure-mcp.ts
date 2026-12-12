@@ -1,18 +1,49 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { lstat, readFile, readdir } from "node:fs/promises";
+import { join, delimiter } from "node:path";
+import { AZURE_DESKTOP_SCRIPTS } from "./azure-desktop.js";
 import { azureFailure, failAzureDesktopSignIn, type AzureEffects, type AzurePatch } from "./azure-evidence.js";
 import { validAzureItem, validAzureOrganization, validAzureProject } from "./azure-scope.js";
-import { flatMap, object, ok, parseJson, type JsonObject, type Result, type Task } from "../../model.js";
+import { fail, flatMap, object, ok, parseJson, type JsonObject, type Result, type Task } from "../../model.js";
 import type { TrackerSettings } from "../../settings.js";
 
-const browserNames=["DISPLAY","WAYLAND_DISPLAY","XDG_RUNTIME_DIR","XDG_CURRENT_DESKTOP","XDG_CONFIG_HOME","XDG_CONFIG_DIRS","XDG_DATA_HOME","XDG_DATA_DIRS","DBUS_SESSION_BUS_ADDRESS","XAUTHORITY"];
+const browserNames=["DISPLAY","WAYLAND_DISPLAY","XDG_RUNTIME_DIR","XDG_CURRENT_DESKTOP","XDG_CONFIG_HOME","XDG_CONFIG_DIRS","XDG_DATA_HOME","XDG_DATA_DIRS","DBUS_SESSION_BUS_ADDRESS","XAUTHORITY","DESKTOP_SESSION"];
 /** Forward desktop routing, not credentials or an auth callback. The Microsoft MCP owns the browser flow. */
 export const azureBrowserEnvironment=(source:NodeJS.ProcessEnv):Record<string,string>=>({
   ...getDefaultEnvironment(),
   ...Object.fromEntries(browserNames.flatMap(key=>typeof source[key]==="string"?[[key,source[key]]]:[])),
 });
 const sessions=new AsyncLocalStorage<Map<string,Promise<Result<Client>>>>();
+const installerDesktop=new AsyncLocalStorage<string>();
+export const azureLaunchEnvironment=(source:NodeJS.ProcessEnv):Record<string,string>=>{
+  const env=azureBrowserEnvironment(source);
+  const desktop=installerDesktop.getStore();
+  return desktop===undefined ? env : {...env,PATH:[desktop,env.PATH??""].join(delimiter)};
+};
+const verifiedDesktop = async(project:string):Promise<string|undefined> => {
+  const parent=join(project,'.upf-tools');
+  const path=join(parent,'azure-desktop');
+  const entries=Object.entries(AZURE_DESKTOP_SCRIPTS);
+  try {
+    const dirs=await Promise.all([parent,path].map(dir=>lstat(dir)));
+    const names=await readdir(path);
+    const files=await Promise.all(entries.map(async([name,content])=>{
+      const file=join(path,name);
+      const info=await lstat(file);
+      return info.isFile()&&!info.isSymbolicLink()&&(info.mode&0o111)!==0&&await readFile(file,'utf8')===content;
+    }));
+    return dirs.every(info=>info.isDirectory()&&!info.isSymbolicLink()) && names.length===entries.length
+      && names.every(name=>Object.hasOwn(AZURE_DESKTOP_SCRIPTS,name)) && files.every(Boolean) ? path : undefined;
+  } catch { return undefined; }
+};
+/** Linux installer only: use the exact verified project-owned browser shims. */
+export const withAzureInstallerProbe=async<A>(project:string,run:()=>Promise<A>):Promise<A>=>{
+  if (process.platform!=="linux") return run();
+  const path=await verifiedDesktop(project);
+  return path===undefined ? run() : installerDesktop.run(path,run);
+};
 const connectorFailure=()=>failAzureDesktopSignIn("Azure DevOps MCP could not complete the connection.");
 export const withAzureBrowserSession=async<A>(run:()=>Promise<A>):Promise<A>=>{
   if (sessions.getStore()!==undefined) return run();
@@ -28,7 +59,7 @@ export const withAzureBrowserSession=async<A>(run:()=>Promise<A>):Promise<A>=>{
 const connect=async(org:string):Promise<Result<Client>>=>{
   const client=new Client({name:"upf-azure-boards",version:"1"});
   const transport=new StdioClientTransport({command:"npx",args:["-y","@azure-devops/mcp@2.11.0",org,"--authentication","interactive","--domains","work-items","repositories"],
-    env:azureBrowserEnvironment(process.env),stderr:"pipe"}); // fp-allow: no-ambient-effect -- owned process/browser boundary
+    env:azureLaunchEnvironment(process.env),stderr:"pipe"}); // fp-allow: no-ambient-effect -- owned process/browser boundary
   try {
     await client.connect(transport, {timeout:60_000});
     return ok(client);
@@ -69,6 +100,25 @@ const providerFailure=(reply:unknown,write:boolean):Result<never>=>{
     ?"Azure DevOps MCP did not confirm the write. Use recovery before another attempt."
     :"Azure DevOps MCP did not complete the read.");
 };
+/** Interpret only observed host errors; the standalone connector keeps its existing diagnostics. */
+const hostReadFailure = (reply: unknown): Result<never> => {
+  const content = textPart(reply);
+  const value = content.ok ? content.value : "";
+  const reason = /timed?\s*out|timeout/iu.test(value) ? "timeout"
+    : /\b403\b|access denied|forbidden|permission denied/iu.test(value) ? "permission-denied"
+      : /\b401\b|authentication required|sign.?in required/iu.test(value) ? "authentication-needed" : "azure-mcp-read";
+  switch (reason) {
+    case "timeout": return fail(reason, "The registered tracker tool timed out.", "Retry the same read through the registered host connector.");
+    case "permission-denied": return fail(reason, "The registered tracker tool denied access to this item.", "Verify access to this item before retrying the same request.");
+    case "authentication-needed": return fail(reason, "The registered tracker tool requires sign-in.", "Complete its normal browser sign-in and retry the same request.");
+    case "azure-mcp-read": return fail(reason, "The registered tracker tool did not complete the read.", "Retry the same read through the registered host connector.");
+  }
+};
+
+export const azureHostReply = (reply:unknown):Result<unknown> =>
+  object(reply) && reply.isError === true ? hostReadFailure(reply)
+    : object(reply) && Array.isArray(reply.content) ? ok(reply)
+      : azureFailure("invalid-reply","Azure DevOps MCP returned an unreadable response.");
 export type AzureTool = {readonly name:string;readonly arguments:JsonObject};
 const invoke=(org:string,tool:AzureTool,write:boolean):Task<unknown>=>()=>withAzureBrowserSession(async()=>{
   const scope=sessions.getStore();

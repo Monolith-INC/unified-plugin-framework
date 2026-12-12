@@ -1,3 +1,4 @@
+import { matchesDiscoveryTracker, type TrackerSettings } from "@agent-plugins/project";
 import { randomUUID } from "node:crypto";
 import { linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -196,11 +197,11 @@ type LocalDesignRecord =
   | { readonly kind: "approved"; readonly design: LocalDesignApproval }
   | { readonly kind: "pending-review" | "approval-needs-recovery"; readonly state: DiscoveryState; readonly session: string; readonly revision: string };
 
-const designFromSession = (project: string, directory: string, ref: string, decode: DecodeState): readonly LocalDesignRecord[] => {
+const designFromSession = (project: string, directory: string, ref: string, decode: DecodeState, tracker: TrackerSettings): readonly LocalDesignRecord[] => {
   try {
     if (!lstatSync(directory).isDirectory()) return [];
     const record = readSession(directory, decode)?.record;
-    if (record?.entry?.step !== "selected" || record.entry.ref !== ref || record.design === undefined) return [];
+    if (record?.entry?.step !== "selected" || record.entry.ref !== ref || !matchesDiscoveryTracker(record.entry,tracker) || record.design === undefined) return [];
     const state = stateOf(record.state);
     if (sha256(state.session) !== basename(directory)) return [];
     switch (state.node) {
@@ -220,13 +221,13 @@ const designFromSession = (project: string, directory: string, ref: string, deco
 };
 
 /** Read pending reviews and approved versions from the ticket’s local Discovery sessions. */
-export const localDesignRecords = (project: string, ref: string, decode: DecodeState): readonly LocalDesignRecord[] => {
+export const localDesignRecords = (project: string, ref: string, decode: DecodeState, tracker: TrackerSettings): readonly LocalDesignRecord[] => {
   try {
     const tools = join(realpathSync(project), ".upf-tools");
     const sessions = join(tools, "discovery-sessions");
     if (![tools, sessions].every((path) => lstatSync(path).isDirectory())) return [];
     return readdirSync(sessions).filter((name) => /^[a-f0-9]{64}$/.test(name))
-      .flatMap((name) => designFromSession(project, join(sessions, name), ref, decode));
+      .flatMap((name) => designFromSession(project, join(sessions, name), ref, decode, tracker));
   } catch {
     return [];
   }

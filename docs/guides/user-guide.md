@@ -24,6 +24,12 @@ Inspect the project configuration:
 ./.upf-tools/bin/agent-plugin project describe --project "$PWD"
 ```
 
+### Start Discovery from a work-item link in Codex Desktop
+
+After the Linux setup, review the new project hooks in Codex if prompted. Start a fresh chat in that project and paste the work-item link with your request. Use a link in the scope of the tracker selected during setup. UPF uses the project's registered connector to read the item and its related design evidence.
+
+If the connector asks you to sign in, use the system-default browser and return to the same request. No second connector or numeric retry is needed for a supported link. A timeout means the read did not complete; it does not by itself mean you need to sign in again. Successful installation or a standalone tracker probe does not verify this live Desktop path.
+
 ## Choose the right workflow
 
 | Situation | Ask the agent to use |

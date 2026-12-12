@@ -6,8 +6,16 @@ export const validAzureItem = (value: unknown): value is string =>
   typeof value === "string" && /^[1-9][0-9]{0,9}$/u.test(value);
 
 /** Only Discovery accepts displayed references; typed tracker operations still require the bare ID. */
-export const canonicalAzureDiscoveryRef = (ref: string): string | undefined =>
-  /^(?:[\p{L}][\p{L} ._-]{0,39} +)?#?([1-9][0-9]{0,9})$/u.exec(ref.trim())?.[1];
+export const canonicalAzureDiscoveryRef = (ref: string, scope?: Readonly<Record<string, string>>): string | undefined => {
+  const displayed = /^(?:[\p{L}][\p{L} ._-]{0,39} +)?#?([1-9][0-9]{0,9})$/u.exec(ref.trim())?.[1];
+  const url = URL.parse(ref.trim());
+  const parts = url?.pathname.match(/^\/([^/]+)\/([^/]+)\/_workitems\/edit\/([1-9][0-9]{0,9})$/u);
+  const expected = scope === undefined ? undefined : `/${encodeURIComponent(scope.organization ?? "")}/${encodeURIComponent(scope.project ?? "")}`.toLowerCase();
+  return displayed ?? (/^https:\/\/dev\.azure\.com\/[^/?#]+\/[^/?#]+\/_workitems\/edit\/[1-9][0-9]{0,9}$/iu.test(ref.trim())
+    && url?.origin === "https://dev.azure.com" && url.username === "" && url.password === ""
+    && url.search === "" && url.hash === "" && parts !== null && parts !== undefined
+    && `/${parts[1]}/${parts[2]}`.toLowerCase() === expected ? parts[3] : undefined);
+};
 
 /** Persist scoped configuration, never the setup probe item or credentials. */
 export const scopedAzureValues = (values: Readonly<Record<string, string>>) => Object.fromEntries(

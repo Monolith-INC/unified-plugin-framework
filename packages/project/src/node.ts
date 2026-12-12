@@ -281,3 +281,8 @@ export const withProjectTrackerSession = async <A>(project:string,run:()=>Promis
   const settings=flatMap(await nodeProjectIO(project).readSettings(),parseSettings);
   return settings.ok ? trackerCapabilities(settings.value.tracker.adapter).session(run) : run();
 };
+/** The installer may supply provider-owned desktop routing without affecting ordinary CLI calls. */
+export const withProjectInstallerProbe = async <A>(project:string,run:()=>Promise<A>):Promise<A> => {
+  const settings=flatMap(await nodeProjectIO(project).readSettings(),parseSettings);
+  return settings.ok ? trackerCapabilities(settings.value.tracker.adapter).installerProbe?.(project,run) ?? run() : run();
+};

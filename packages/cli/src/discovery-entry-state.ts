@@ -2,7 +2,7 @@ import type { DiscoveryOperation, PendingChoice } from '@agent-plugins/workflows
 import { isDiscoveryOperation } from '@agent-plugins/workflows';
 import { object, text } from '@agent-plugins/project';
 
-export type EntrySource = { readonly provider: string; readonly kind: string; readonly state: string; readonly description: string; readonly requestedRef?: string; readonly deliveryLimit?: string };
+export type EntrySource = { readonly provider: string; readonly kind: string; readonly state: string; readonly description: string; readonly requestedRef?: string; readonly trackerScope?: string; readonly deliveryLimit?: string };
 type WorkScope = { readonly ref: string; readonly title: string; readonly language: string; readonly ordinal: number; readonly source?: EntrySource };
 export type DiscoveryEntry = WorkScope & (
   | { readonly step: 'mode'; readonly decision: PendingChoice; readonly clarification?: string }
@@ -15,6 +15,7 @@ export const isDiscoveryEntry = (value: unknown): value is DiscoveryEntry => obj
   && (value.source === undefined || object(value.source) && text(value.source.provider) && text(value.source.kind)
     && text(value.source.state) && typeof value.source.description === "string"
     && (value.source.requestedRef === undefined || text(value.source.requestedRef))
+    && (value.source.trackerScope === undefined || text(value.source.trackerScope))
     && (value.source.deliveryLimit === undefined || text(value.source.deliveryLimit)))
   && Number.isSafeInteger(value.ordinal) && value.ordinal >= 0
   && (value.step === 'mode' && isPending(value.decision)
