@@ -10,3 +10,18 @@ Status: Approved verification procedure; gate outcomes must be recorded separate
 | V5 / R4–R6 | Review exact implementation diff and full required CI; qualify the release asset through the normal entry point before closing the Story. | Review references the exact snapshot; candidate evidence and final receipts agree. No unrelated install changes. |
 
 Use synthetic data and a controlled test harness for the failure and latency conditions; do not fault real credentials. Do not use the active UPF-19 consumer fixture for this new Story. Redact project identifiers and secrets from shared screens and logs.
+
+## Local qualification receipt
+
+The checked implementation is `5cb4496`. The designated fixture ran the
+packaged interactive installer from a checksum-verified development
+distribution. A first install with pending knowledge and review returned
+exit 2; a second run with synthetic fixture data returned exit 0. Both
+terminal captures showed one heading per group and a compact result, and
+both matched the corresponding structured receipt. The detailed plugin
+checks stayed in the diagnostics log. The test fixture returned to clean
+`develop` after its evidence was saved.
+
+The local build, type checks, package tests, payload checks, host-spec checks,
+and architecture check passed. This receipt does not establish tagged release
+qualification or the UPF-19 live Desktop outcome.
