@@ -6,6 +6,18 @@
 
 Use the primary repository checkout and Node.js >=22 and pnpm 10.14.0 as declared in the root package manifest. Follow `AGENTS.md`, including mandatory functional rules, one ticket at a time and the UPF local tracker. The existing ticket flow helper is `scripts/dev-hooks/ticket-flow.py`. Use the existing UPF fixture and its branch guard for installation and end-to-end checks, never this source checkout.
 
+### Recording a combined delivery
+
+When a closed, unmerged ticket PR was incorporated into a different merged PR, review the source PR changes, all subsequent changes to those files, and the merged result before recording the delivery. A PR description or shared history alone does not establish that the intended changes survived. After fetching the relevant commits and `origin/main`, record the exact reviewed revisions:
+
+```sh
+python3 scripts/dev-hooks/ticket-flow.py record-combined feature/KEY-description \
+  --source-pr SOURCE_NUMBER --delivery-pr MERGED_NUMBER \
+  --reviewed-source SOURCE_HEAD_SHA --reviewed-delivery DELIVERY_HEAD_SHA
+```
+
+The record is local to this checkout. The helper rechecks the source PR and branch tip, the merged PR, their ancestry, and the merge on `origin/main` when starting subsequent work. If a revision changes, review it again before recording a new association. Recording delivery does not verify acceptance or change tracker status.
+
 ```sh
 pnpm install --frozen-lockfile
 pnpm build
