@@ -67,7 +67,7 @@ const gatherScope = async (io, fields, current) => {
   }
   return accepted;
 };
-const tracker = (io, current, lookup, suggested, saved, next) => {
+const tracker = (io, current, lookup, suggested, next) => {
   if (current?.adapter !== undefined && !Object.hasOwn(TRACKERS, current.adapter)) {
     return fail('unsupported-settings', 'The saved tracker is not supported by this installer.',
       'Preserve the configured provider and use a separate supported adapter setup. No Local tracker was created.');
@@ -84,11 +84,7 @@ const tracker = (io, current, lookup, suggested, saved, next) => {
         const resolved=await lookup(scope,prior,adapter);
         return resolved.ok ? next({...prior,adapter,values:{...values,...resolved.value}}) : resolved;
       }
-      if (setup.probe === undefined) return next({adapter,values});
-      const earlier=saved?.answers?.tracker;
-      const same=earlier?.adapter===adapter && Object.entries(scope).every(([key,value])=>earlier.values?.[key]===value);
-      const trackerRef=await askField(io,setup.probe,same&&setup.probe.valid(saved.trackerRef)?saved.trackerRef:undefined);
-      return next({adapter,values},trackerRef);
+      return next({adapter,values});
     });
 };
 const trackerHint = async project => {
@@ -144,11 +140,10 @@ const details = async (io, project, settings, knowledge, options, { hosts, workf
     ? consent(io, 'Run headless knowledge discovery?', next) : next(false);
   const suggested = settings?.tracker === undefined ? await trackerHint(project) : undefined;
   if (suggested) await io.say(`${TRACKERS[suggested].label} declaration detected in .mcp.json. Verify whether it is the project tracker before accepting.`);
-  return tracker(io, settings?.tracker, lookup, suggested, options.savedPlan, (selected, trackerRef) =>
+  return tracker(io, settings?.tracker, lookup, suggested, selected =>
     codexQuestionConsent(io, hosts.includes('codex'), codexQuestions =>
       knowledgeConsent(headlessDiscovery => complete(io, project, settings, {
         hosts, python, workflows, knowledge: roots, pluginRoots: [],
-        ...(trackerRef === undefined ? {} : { trackerRef }),
         consent: { privatePython: options.privatePython === true, installHostClis: false, headlessDiscovery, codexQuestions },
         answers: { ...(settings ?? {}), language, artifactsPath, tracker: selected,
           ...(continuity === undefined ? {} : { continuity }) },

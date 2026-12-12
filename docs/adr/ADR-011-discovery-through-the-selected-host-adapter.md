@@ -52,7 +52,7 @@ Choose option 1. The tracker adapter owns scope normalization, provider tool arg
 
 ### FR-001
 
-When a user supplies a supported same-project work-item reference, Discovery shall resolve it to the same canonical item on entry and resume. If the link is malformed or outside configured scope, Discovery shall reject it before calling the tracker.
+Discovery accepts whatever the user starts with: an existing work item of any type, a sentence, a word, a draft, or a path to a Markdown document. These are examples, not an allowlist. Preserve the original input; if intent is unclear, ask a focused question rather than requiring a different input. When resolving an explicit work-item reference, use the same canonical item on entry and resume. Do not make a tracker call for a malformed or foreign-scope reference; explain the scope issue without rejecting the rest of the request. Only operations that actually need a mapped delivery type may require one.
 
 ### FR-002
 
@@ -68,7 +68,7 @@ If the host read cannot complete, Discovery shall keep the original request and 
 
 ### FR-005
 
-When the interactive installer encounters a supported existing connector registration that requires desktop routing, setup shall apply only the selected adapter’s approved profile, honor the system-default browser and normal host trust, and preserve custom settings. Preview shall not write. Setup shall not report live first-request verification from a standalone probe.
+When the interactive installer encounters a supported existing connector registration that requires desktop routing, setup shall apply only the selected adapter’s approved profile, honor the system-default browser and normal host trust, and preserve custom settings. Preview shall not write. Setup verifies access to the configured tracker scope without requiring a work-item ID or mapped delivery type. Setup shall not report live first-request verification from a standalone probe.
 
 ### FR-006
 

@@ -52,12 +52,11 @@ Example structure (replace the illustrative choices with accepted project choice
     "documentMode": "shared",
     "docsRoot": "docs",
     "vaultRoot": "docs"
-  },
-  "trackerRef": "<existing scoped work item>"
+  }
 }
 ```
 
-Optional `answers` contains accepted project setup answers, using the existing project settings shape. No tracker is selected by this example. Optional `steps` limits an explicit repair to named capabilities; omit it for the complete plan. The capability names are `settings`, `cli`, `skills`, `dependencies`, `knowledge-runtime`, `knowledge-settings`, `knowledge-content`, `knowledge-server`, `review`, `host-discovery`, `tracker`.
+Optional `answers` contains accepted project setup answers, using the existing project settings shape. No tracker is selected by this example. The installer verifies Azure Boards access with a read-only project query and does not require a sample ticket. Legacy plans with a `trackerRef` still parse; Azure project verification does not use it. Optional `steps` limits an explicit repair to named capabilities; omit it for the complete plan. The capability names are `settings`, `cli`, `skills`, `dependencies`, `knowledge-runtime`, `knowledge-settings`, `knowledge-content`, `knowledge-server`, `review`, `host-discovery`, `tracker`.
 
 All consent flags default to `false`. Set `privatePython` to `true` only to let the release launcher download a pinned private runtime when it cannot find Python 3.12+. Set `headlessDiscovery` to `true` only to allow a model run that reads the project and writes to the accepted knowledge store. Setup checks the installed skills and knowledge runtime before attempting discovery. `installHostClis` remains accepted for plan compatibility. Project skill installation works without the host CLI. A headless knowledge run still needs an eligible host executable.
 

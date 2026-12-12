@@ -3,7 +3,7 @@ import { readAzureDiscoverySubject } from '../dist/adapters/azure/azure.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { azureReadUrl, azureWorkItem } from '../dist/adapters/azure/azure.js';
-import { azureMcpEffects,azureBrowserEnvironment } from '../dist/adapters/azure/azure-mcp.js';
+import { azureMcpEffects,azureBrowserEnvironment,probeAzureProjectRead } from '../dist/adapters/azure/azure-mcp.js';
 import { ok } from '../dist/model.js';
 import { configure } from '../dist/settings.js';
 const settings={adapter:'azure_devops',values:{organization:'contoso',project:'Research Lab'}};
@@ -37,7 +37,7 @@ test('switching providers does not inherit the other provider’s scope, field m
   assert.deepEqual(switched.value.tracker,{adapter:'local',values:{}});
 });
 
-test('Azure setup cannot mark an existing item verified if the tracker cannot map it', async () => {
+test('Typed Azure item reads still reject an unmapped state', async () => {
   const port = () => async () => ({ok:true,value:{...raw,fields:{...raw.fields,'System.State':'Custom state'}}});
   assert.equal((await azureWorkItem(settings, {operation:'get_work_item',ref:'17'},port)()).error.code,'unmapped-state');
   const custom = {...settings,values:{...settings.values,'state.in_progress':'Custom state'}};
@@ -74,17 +74,35 @@ test('Azure runtime scope does not require or save a setup probe ID', async () =
     ()=>async()=>({ok:true,value:raw}))()).value.id,'17');
 });
 
-test('project readiness and runtime use the existing Azure item without any tracker writes', async (t) => {
+test('Azure readiness does not depend on a work item, mapping, or nonempty result', async () => {
+  const calls=[];
+  const reply=(data)=> (tool,write)=>async()=>{
+    calls.push({tool,write});
+    return ok({content:[{type:'text',text:JSON.stringify(data)}]});
+  };
+  assert.equal((await probeAzureProjectRead(settings,reply({workItems:[]}))()).ok,true);
+  assert.equal((await probeAzureProjectRead(settings,reply({workItems:[{id:17}]}))()).ok,true);
+  assert.equal((await probeAzureProjectRead(settings,reply({workItems:[{id:'17'}]}))()).error.code,'invalid-reply');
+  assert.equal((await probeAzureProjectRead(settings,reply({notWorkItems:[]}))()).error.code,'invalid-reply');
+  assert.equal((await probeAzureProjectRead(settings,()=>async()=>({ok:false,error:{code:'permission-denied'}}))()).error.code,'permission-denied');
+  assert.equal(calls.length,4);
+  for (const {tool,write} of calls) {
+    assert.equal(write,false);
+    assert.deepEqual(tool,{name:'wit_query',arguments:{project:'Research Lab',action:'wiql',top:1,
+      wiql:'SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project'}});
+  }
+});
+
+test('runtime does not write to Azure through unsupported generic delivery operations', async (t) => {
   const {mkdtemp,writeFile,readdir,rm}=await import('node:fs/promises');
   const {tmpdir}=await import('node:os');
   const {join}=await import('node:path');
-  const {nodeProjectIO,probeProjectRead}=await import('../dist/node.js');
+  const {nodeProjectIO}=await import('../dist/node.js');
   const {operate}=await import('../dist/service.js');
   const project=await mkdtemp(join(tmpdir(),'upf-azure-adapter-'));
   t.after(()=>rm(project,{recursive:true,force:true}));
   const config='.unified-plugin-framework.json';
   await writeFile(join(project,config),JSON.stringify({language:'en',artifactsPath:'AI_Codex',tracker:settings}));
-  assert.equal((await probeProjectRead(project)()).error.code,'azure-item-required');
   assert.equal((await operate(nodeProjectIO(project),{operation:'transition_work_item',ref:'17',state:'done'})()).error.code,'unsupported-operation');
   assert.deepEqual(await readdir(project),[config]);
 });

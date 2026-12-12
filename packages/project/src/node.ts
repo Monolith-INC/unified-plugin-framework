@@ -9,7 +9,7 @@ import { artifactPage, linearCall, linearReply, verifyLinearScope, type ToolCall
 import { fail, flatMap, isWrite, object, ok, parseJson, publication, type Artifact, type Request, type Result, type Task, type TrackerReply } from "./model.js";
 import { SETTINGS_FILE, parseSettings, type TrackerSettings } from "./settings.js";
 import { trackerCapabilities } from "./tracker-adapters.js";
-import type { ProjectIO } from "./service.js";
+import { operate, type ProjectIO } from "./service.js";
 
 const codeOf = (error: unknown): unknown => object(error) ? error.code : undefined;
 const diskFailure = (): Result<never> => fail("storage-error", "Project files could not be read or saved.", "Check the project directory's access and preserve existing files before resuming.");
@@ -214,10 +214,14 @@ export const probeLinearWithConnector = (client: Client, settings: TrackerSettin
     flatMap(raw, (value) => object(value) && Array.isArray(value.issues) ? ok("Selected tracker completed a scoped read without creating a test item.")
       : fail("invalid-reply", "The tracker returned no readable listing.", "Restore the configured connector and retry verification.")));
 };
-const probeTracker = (project: string, settings: TrackerSettings): Task<string> => {
+const probeTracker = (project: string, settings: TrackerSettings, legacyRef?:string): Task<string> => {
+  const adapterProbe=trackerCapabilities(settings.adapter).probeProjectRead;
+  if (adapterProbe!==undefined) return adapterProbe(settings);
+  if (legacyRef!==undefined) return () => operate(nodeProjectIO(project),{operation:"get_work_item",ref:legacyRef})()
+    .then(result=>flatMap(result, value=>value.status==="completed" ? ok("Selected adapter read an existing project-scoped item.")
+      : fail("tracker-attention","The item read did not complete.","Complete project settings and retry the scoped read.")));
   switch (settings.adapter) {
-    case "azure_devops": return async () => fail("azure-item-required", "Azure Boards needs an existing item ID for setup verification.",
-      "Set trackerRef in the accepted installer plan to an existing work item in the selected Azure Boards project; then resume setup.");
+    case "azure_devops": return async()=>fail("unsupported-operation","The selected adapter has no project read verification.","Check the selected tracker adapter.");
     case "linear": return withLinearConnector(settings, (client) => probeLinearWithConnector(client, settings));
     case "local": return () => nodeProjectIO(project).local({ operation: "search_work_items", query: "" })().then((result) =>
       flatMap(result, () => ok("Selected adapter completed a read in the configured project without creating a test item.")));
@@ -225,10 +229,10 @@ const probeTracker = (project: string, settings: TrackerSettings): Task<string> 
 };
 
 /** Adapter verification shares the runtime's decoding and read-only connector. */
-export const probeProjectRead = (project: string): Task<string> => () => nodeProjectIO(project).readSettings()
+export const probeProjectRead = (project: string, legacyRef?:string): Task<string> => () => nodeProjectIO(project).readSettings()
   .then((raw) => {
     const settings = flatMap(raw, parseSettings);
-    return settings.ok ? probeTracker(project, settings.value.tracker)() : settings;
+    return settings.ok ? probeTracker(project, settings.value.tracker, legacyRef)() : settings;
   });
 
 /** The production connector path is also usable by an embedded host with an existing MCP client. */

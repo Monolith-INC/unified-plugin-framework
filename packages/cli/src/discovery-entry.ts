@@ -184,4 +184,4 @@ export const entryRequest = (root: string, input: unknown, capabilities = textEn
   if (text(input.fallback)) return continueEntry(root, input.session, { fallback: input.fallback });
   return input.response === undefined && input.fallback === undefined ? continueEntry(root, input.session) : invalid();
 };
-const invalid = () => fail('invalid-entry', 'Supply a tracker reference or a recorded session and answer.', 'Run question --help for entry requests.');
+const invalid = () => fail('invalid-entry', 'Supply your starting text, a tracker reference, or a recorded session and answer.', 'Run question --help for entry requests.');

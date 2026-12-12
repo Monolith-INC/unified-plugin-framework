@@ -26,6 +26,18 @@ const appExtension = { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: 
 const call = async (client, name, args) => (await client.callTool({ name, arguments: args })).structuredContent;
 const submit = (client, current, keys) => call(client, 'upf_submit_discovery_choice', { session: current.state.session,
   instance: current.choice.instance, keys });
+test('the host entry accepts free-form input without requiring a tracker item', async (t) => {
+  const { root, connect } = fixture(t);
+  const host = await connect({});
+  const tracker = join(root, '.unified-plugin-framework', 'items.json');
+  const baseline = readFileSync(tracker);
+  for (const title of ['Billing', 'Help me simplify the onboarding flow.', 'docs/discovery-notes.md', '# A rough draft\nA first thought.']) {
+    const result = await call(host, 'upf_discovery_entry', { project: root, title });
+    assert.equal(result.entry.step, 'mode');
+    assert.equal(result.entry.title, title);
+    assert.deepEqual(readFileSync(tracker), baseline);
+  }
+});
 test('the current tracker owns the entry and Quick remains a recommendation until selected', (t) => {
   const content = '# Approved in another checkout';
   const artifact = { kind: 'approved-design', title: 'Design', content, revision: `sha256:${createHash('sha256').update(content).digest('hex')}` };

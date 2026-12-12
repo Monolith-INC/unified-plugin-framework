@@ -153,7 +153,7 @@ const spec=(reply:unknown):Result<string>=>{
 };
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu;
 export type AzureInvoke = (tool:AzureTool,write:boolean)=>Task<unknown>;
-type AzureMcpEffects = AzureEffects & {readonly readPullRequest:(repository:string,id:string)=>Task<unknown>};
+type AzureMcpEffects = AzureEffects & {readonly readProjectScope:Task<unknown>; readonly readPullRequest:(repository:string,id:string)=>Task<unknown>};
 export const azureMcpEffects=(settings:TrackerSettings,execute?:AzureInvoke):AzureMcpEffects=>{
   const {organization:org,project}=settings.values;
   const invalid=()=>azureFailure("invalid-request","Azure Boards needs an accepted organization, project and exact target.");
@@ -162,6 +162,8 @@ export const azureMcpEffects=(settings:TrackerSettings,execute?:AzureInvoke):Azu
     : async()=>invalid();
   const json=(task:Task<unknown>)=>()=>task().then(result=>flatMap(flatMap(result,textPart),parseJson));
   return {
+    readProjectScope: () => json(call("wit_query",{action:"wiql",top:1,
+      wiql:"SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project"}))(),
     readPullRequest:(repository,id)=>validAzureItem(id)&&/^[\p{L}\p{N}][\p{L}\p{N} ._-]*$/u.test(repository)
       ? json(call("repo_pull_request",{action:"get",repositoryId:repository,pullRequestId:Number(id),includeWorkItemRefs:true}))
       : async()=>invalid(),
@@ -171,3 +173,11 @@ export const azureMcpEffects=(settings:TrackerSettings,execute?:AzureInvoke):Azu
     patch:(ref,updates:AzurePatch)=>validAzureItem(ref)?json(call("wit_work_item_write",{action:"update",id:Number(ref),updates},true)):async()=>invalid(),
   };
 };
+
+/** Verify scoped work-item read access even when the project contains no work items. */
+export const probeAzureProjectRead = (settings:TrackerSettings,execute?:AzureInvoke):Task<string> =>
+  () => azureMcpEffects(settings,execute).readProjectScope().then(result => flatMap(result, value =>
+    object(value) && Array.isArray(value.workItems) && value.workItems.length<=1
+      && value.workItems.every(row => object(row) && typeof row.id==="number" && validAzureItem(String(row.id)))
+      ? ok("Selected adapter completed a project-scoped read without requiring a work item.")
+      : azureFailure("invalid-reply","Azure Boards did not return a readable project-scoped query result.")));
