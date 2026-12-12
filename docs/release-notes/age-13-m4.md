@@ -9,10 +9,10 @@ Parent feature: AGE-13
 Accepted specs:
 
 - [Feature brief](../../AI_Codex/Features/age-13-vendor-payload-compiler-and-installer.md)
-- [Design document](../../AI_Codex/Specs/age-13/design-doc.md)
-- [Technical specification](../../AI_Codex/Specs/age-13/tech-spec.md)
-- [API contract](../../AI_Codex/Specs/age-13/api-contract.md)
-- [Implementation plan](../../AI_Codex/Specs/age-13/implementation-plan.md)
+- [Design document](../../AI_Codex/Features/age-13-design-doc.md)
+- [Technical specification](../../AI_Codex/Features/age-13-tech-spec.md)
+- [API contract](../../AI_Codex/Features/age-13-api-contract.md)
+- [Implementation plan](../../AI_Codex/Features/age-13-implementation-plan.md)
 
 ## What Shipped
 

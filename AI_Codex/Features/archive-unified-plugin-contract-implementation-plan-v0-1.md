@@ -1,3 +1,7 @@
+---
+type: spec
+---
+
 # Unified Plugin Contract — Implementation Plan
 
 **Status:** Proposed; no implementation authorized or performed  

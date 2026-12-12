@@ -2,13 +2,14 @@
 type: feature
 id: AGE-13
 title: Vendor Payload Compiler and Transactional Installer
-status: planned
 milestone: M4 — Vendor Payload Compiler & Transactional Installer
 target: 2026-09-25
 
 ---
 
 # AGE-13 — Vendor Payload Compiler and Transactional Installer
+
+Historical document status: planned.
 
 ## Outcome
 
@@ -18,10 +19,10 @@ Compilation is a release-time responsibility. Installation never compiles, wires
 
 ## Specs
 
-- Accepted: [[Specs/age-13/design-doc]]
-- Accepted: [[Specs/age-13/tech-spec]]
-- Accepted: [[Specs/age-13/api-contract]]
-- Accepted: [[Specs/age-13/implementation-plan]]
+- Accepted: [[Features/age-13-design-doc]]
+- Accepted: [[Features/age-13-tech-spec]]
+- Accepted: [[Features/age-13-api-contract]]
+- Accepted: [[Features/age-13-implementation-plan]]
 
 ## Linear Breakdown
 

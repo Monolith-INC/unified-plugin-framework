@@ -2,11 +2,12 @@
 type: spec
 kind: api-contract
 ticket: AGE-13
-status: accepted
 milestone: M4 — Vendor Payload Compiler & Transactional Installer
 ---
 
 # API Contract: Vendor Compiler and Installer
+
+Historical document status: accepted.
 
 ## Endpoints
 
