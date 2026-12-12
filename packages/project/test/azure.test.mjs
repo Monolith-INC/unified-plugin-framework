@@ -160,7 +160,8 @@ test('installer probe uses only exact owned desktop shims and does not change or
   }));
   const original=azureLaunchEnvironment({});
   const selected=await withAzureInstallerProbe(root,async()=>azureLaunchEnvironment({}));
-  assert.equal(selected.PATH.split(delimiter)[0],dir);
+  if (process.platform==="linux") assert.equal(selected.PATH.split(delimiter)[0],dir);
+  else assert.deepEqual(selected,original);
   assert.deepEqual(azureLaunchEnvironment({}),original);
   await writeFile(join(dir,'npx'),'untrusted');
   const rejected=await withAzureInstallerProbe(root,async()=>azureLaunchEnvironment({}));

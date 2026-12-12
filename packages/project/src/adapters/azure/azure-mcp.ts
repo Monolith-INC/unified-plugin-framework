@@ -38,8 +38,9 @@ const verifiedDesktop = async(project:string):Promise<string|undefined> => {
       && names.every(name=>Object.hasOwn(AZURE_DESKTOP_SCRIPTS,name)) && files.every(Boolean) ? path : undefined;
   } catch { return undefined; }
 };
-/** Installer-only capability: use the exact verified project-owned browser shims, or keep existing behavior. */
+/** Linux installer only: use the exact verified project-owned browser shims. */
 export const withAzureInstallerProbe=async<A>(project:string,run:()=>Promise<A>):Promise<A>=>{
+  if (process.platform!=="linux") return run();
   const path=await verifiedDesktop(project);
   return path===undefined ? run() : installerDesktop.run(path,run);
 };
