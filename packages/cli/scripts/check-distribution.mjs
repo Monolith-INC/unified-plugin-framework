@@ -21,6 +21,8 @@ const installWithBootstrapProbe=async (probe,accelerate=false)=>{
  const target=await mkdtemp(join(tmpdir(),'upf-artifact-bootstrap-probe-'));
  const plan=join(target,'plan.json');
  const preload=join(target,'bootstrap-probe.mjs');
+ const probeReceipt=join(target,'bootstrap-probe.reached');
+ const descendantPid=join(target,'bootstrap-probe.descendant');
  await writeFile(plan,JSON.stringify(multiHostPlan));
  await writeFile(preload,`
   const entry=process.argv[1]?.replaceAll('\\\\','/');
@@ -29,16 +31,18 @@ const installWithBootstrapProbe=async (probe,accelerate=false)=>{
    globalThis.setTimeout=(callback,delay,...args)=>schedule(callback,delay===15*60_000?2500:delay,...args);
   }
   if (entry?.endsWith('/dist/installer-bootstrap-child.js')) {
+   process.getBuiltinModule('node:fs').writeFileSync(${JSON.stringify(probeReceipt)},'reached');
    process.stderr.write('Bootstrap probe reached.\\n');
    ${probe}
   }
  `);
  const result=spawnSync(process.execPath,installArgs(target,plan),{
-  encoding:'utf8',maxBuffer:16*1024*1024,
-  env:{...process.env,NODE_OPTIONS:[process.env.NODE_OPTIONS,'--import='+pathToFileURL(preload).href].filter(Boolean).join(' ')},
+  encoding:'utf8',maxBuffer:16*1024*1024,timeout:35_000,
+  env:{...process.env,UPF_TEST_DESCENDANT:descendantPid,UPF_TEST_LATE_REPORT:join(target,'bootstrap-probe.late'),NODE_OPTIONS:[process.env.NODE_OPTIONS,'--import='+pathToFileURL(preload).href].filter(Boolean).join(' ')},
  });
  assert.ifError(result.error);
- assert.match(result.stderr,/Bootstrap probe reached\./);
+ assert.equal(await readFile(probeReceipt,'utf8'),'reached');
+ assert.doesNotMatch(result.stderr,/Bootstrap probe reached\./,'raw worker stderr is not a human progress channel');
  return {target,result};
 };
 const silent=await installWithBootstrapProbe('process.stdout.write=()=>true;');
@@ -73,14 +77,35 @@ assertBootstrapFailure(malformed,/unreadable result/);
 const timedOut=await installWithBootstrapProbe(`
  process.once('SIGTERM',()=>{
   process.getBuiltinModule('node:fs').writeFileSync(process.argv[2],${JSON.stringify(JSON.stringify(silentReport.result))});
+  process.getBuiltinModule('node:fs').writeFileSync(process.env.UPF_TEST_LATE_REPORT,'late report');
   process.stderr.write('Bootstrap probe wrote a late report.\\n');
   process.exit(0);
  });
  setInterval(()=>{},5000);
  await new Promise(()=>{});
 `,true);
-assert.match(timedOut.result.stderr,/Bootstrap probe wrote a late report\./);
+assert.equal(await readFile(join(timedOut.target,'bootstrap-probe.late'),'utf8'),'late report');
+assert.doesNotMatch(timedOut.result.stderr,/Bootstrap probe wrote a late report\./);
 assertBootstrapFailure(timedOut,/Setup timed out before returning a report/);
+const lingeringPipe=await installWithBootstrapProbe(`
+ const worker=process.getBuiltinModule('node:child_process').spawn(process.execPath,
+  ['-e',"setTimeout(()=>require('node:fs').writeFileSync(process.argv[1],'finished'),20000)",process.env.UPF_TEST_DESCENDANT+'.done'],
+  {stdio:['ignore','inherit','ignore'],detached:true});
+ process.getBuiltinModule('node:fs').writeFileSync(process.env.UPF_TEST_DESCENDANT,String(worker.pid));
+ worker.unref();
+ process.on('SIGTERM',()=>{});
+ setInterval(()=>{},5000);
+ await new Promise(()=>{});
+`,true);
+const descendant=Number(await readFile(join(lingeringPipe.target,'bootstrap-probe.descendant'),'utf8'));
+try {
+ // If the launcher's new stdout pipe was left open, exec would not return until its holder quit.
+ await assert.rejects(readFile(join(lingeringPipe.target,'bootstrap-probe.descendant.done')),{code:'ENOENT'});
+ assertBootstrapFailure(lingeringPipe,/Setup timed out before returning a report/);
+} finally {
+ try {process.kill(descendant,'SIGKILL');} catch(error){if(error.code!=='ESRCH')throw error;}
+}
+
 const input=join(project,'plan.json');await writeFile(input,JSON.stringify(multiHostPlan));
 assert.equal(install(project,input).ok,true);
 const invalidInput=join(project,'invalid-plan.json');await writeFile(invalidInput,'{}');
@@ -120,7 +145,7 @@ assert.equal(pending.text.match(/Use the project-bootstrap skill to finish setup
 assert.match(pending.text,/Next: Open a new Codex or Claude Code session [^\n]+$/);
 const strict=await interactive(wizardProject,pick(wizardProject,selected),['--strict']);
 assert.equal(strict.code,1,strict.text);
-assert.match(strict.text,/installed · setup needed/);
+assert.match(strict.text,/setup needs attention/);
 
 // Exercise the actual first-session knowledge commands before rerunning the packaged installer.
 const knowledgeProject=await fixture();
@@ -252,10 +277,11 @@ assert.equal(await readFile(conflict,'utf8'),'[broken');
 const canceledProject=await fixture();
 const canceled=await interactive(canceledProject,{ok:false,error:{message:'Installation canceled.',recovery:'Rerun when ready.'}});
 assert.equal(canceled.code,1,canceled.text);
-assert.match(canceled.text,/Verify distribution checksum — complete/);
-assert.match(canceled.text,/Unpack verified distribution[^\n]* — complete/);
+assert.match(canceled.text,/Preparing the UPF installer/);
+assert.doesNotMatch(canceled.text,/checksum|elapsed|ETA unavailable/);
+assert.deepEqual(await readdir(canceledProject),[],'cancellation must not activate a distribution or start a worker');
 assert.match(canceled.text,/(?:^|\n)Installation canceled\. Rerun when ready\.$/);
-assert.doesNotMatch(canceled.text,/Start setup worker|Wait for the project installer lock/);
+assert.doesNotMatch(canceled.text,/Setting up UPF|Acquire setup lock/);
 const unattended=spawnSync(process.execPath,[join(output,'install.mjs'),...launchArgs(canceledProject)],{encoding:'utf8'});
 assert.equal(unattended.status,1);
 assert.equal(JSON.parse(unattended.stdout).outcome,'needs-input');

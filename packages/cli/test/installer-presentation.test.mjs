@@ -85,3 +85,29 @@ test('prompts clear the owned rows; an interrupt never claims completion',()=>{
   assert.match(writes.join(''),/Troubleshooting log:/);
   assert.doesNotMatch(writes.join(''),/success/);
 });
+
+test('resizing an active terminal relinquishes its frame without clearing the new viewport',()=>{
+  for (const resized of [{ columns:40, rows:28 },{ columns:78, rows:2 }]) {
+    const dimensions={columns:78,rows:28};
+    const {writes,surface}=capture({},dimensions);
+    surface.accept('/workspace/project',['codex']);
+    surface.event(stage('Running'));
+    const afterFrame=writes.length;
+    Object.assign(dimensions,resized);
+    surface.event(stage('Running',5));
+    surface.event(stage('Ready'));
+    surface.finish('UPF: setup checks passed');
+    assert.equal(writes.slice(afterFrame).join(''),
+      'Live view ended; setup continues below.\n\nUPF: setup checks passed\n');
+  }
+});
+
+test('resize immediately before the wizard does not erase unrelated rows',()=>{
+  const dimensions={columns:78,rows:28};
+  const {writes,surface}=capture({},dimensions);
+  surface.event({group:'setup',key:'unpack',label:'Unpack verified files',state:'Ready',elapsed:0});
+  const afterFrame=writes.length;
+  dimensions.rows=2;
+  surface.suspend();
+  assert.equal(writes.slice(afterFrame).join(''),'Live view ended.\n');
+});

@@ -113,13 +113,19 @@ with tarfile.open(archive) as source:
  source.extractall(destination,filter='data')
 `,archive,destination,version];
  await new Promise((resolve,reject)=>{
-  const child=io.spawn(python,arguments_,{stdio:'inherit'});
+  const child=io.spawn(python,arguments_,{stdio:['ignore','ignore','pipe']});
+  let diagnostics='';
+  child.stderr?.setEncoding('utf8');
+  child.stderr?.on('data',chunk=>{diagnostics=(diagnostics+chunk).slice(-2048);});
   const deadline=setTimeout(()=>{child.kill('SIGKILL');reject(new Error('Verified distribution unpacking exceeded 2 minutes.'));},120_000);
   child.once('error',error=>{clearTimeout(deadline);reject(error);});
   child.once('close',(status,signal)=>{
    clearTimeout(deadline);
    if(status===0&&signal===null)resolve();
-   else reject(new Error('Could not unpack the verified distribution. Check the Python and archive errors above.'));
+   else {
+    const reason=displayText(diagnostics.trim().split(/\r?\n/u).at(-1));
+    reject(new Error(`Could not unpack the verified distribution.${reason ? ' '+reason : ' Check the Python version and archive, then retry.'}`));
+   }
   });
  });
  return join(destination,`unified-plugin-framework-${version}`);
@@ -151,7 +157,13 @@ export const installerPresentation=(io,interactive)=>{
  const color=()=>redraw&&io.env?.NO_COLOR===undefined;
  const write=text=>{try {io.writeStderr(text);} catch {redraw=false;}};
  const up=count=>count>0?`\x1b[${count}F`:'';
- const erase=()=>{if(painted.length)write(`${up(painted.length)}\x1b[J`);painted=[];};
+ const erase=()=>{
+  const {columns=80,rows:height=24}=io.terminalSize?.()??{};
+  if(painted.length===0)return;
+  if(previousWidth===columns-1&&painted.length<height)write(`${up(painted.length)}\x1b[J`);
+  else {redraw=false;write('Live view ended.\n');}
+  painted=[];
+ };
  const headline=()=>accepted?`Setting up UPF | ${terminalText(project)}${hosts.length?' | '+hosts.map(id=>DISPLAY_GROUPS[id]??terminalText(id)).join(', '):''}`:'Preparing the UPF installer';
  const lines=width=>{
   const labelWidth=Math.min(31,Math.max(12,width-25));
@@ -178,9 +190,11 @@ export const installerPresentation=(io,interactive)=>{
   const next=lines(width);
   if(width<43||next.length>=(dimensions.rows??24)||painted.length>0&&previousWidth!==width){
    // Previously painted rows are bounded by the old viewport. Stop before writing a new region on resize.
-   if(previousWidth===width)erase();
+   const existingFrame=painted.length>0;
+   if(previousWidth===width&&painted.length<(dimensions.rows??24))erase();
    else painted=[];
    redraw=false;
+   if(existingFrame){write('Live view ended; setup continues below.\n');shown=true;}
    plainStart();
    return;
   }
@@ -583,6 +597,7 @@ const runChild=(command,arguments_,cwd,io,lock)=>new Promise(resolveResult=>{
   signalBootstrap(child,io,'SIGTERM');
   const escalation=setTimeout(()=>{
    signalBootstrap(child,io,'SIGKILL');
+   child.stdout?.destroy();
    child.stderr.destroy();
    child.unref();
    void finish({kind:'timeout'});
