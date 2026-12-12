@@ -17,6 +17,7 @@ MAIN = "main"
 ORIGIN_MAIN = "refs/remotes/origin/main"
 REPOSITORY = "Monolith-INC/unified-plugin-framework"
 STATE = "workflow.ticketFlow"
+COMBINED_STATE = "workflow.combinedDeliveries"
 KEY = r"[A-Z][A-Z0-9]*-[0-9]+"
 BRANCH = re.compile(rf"feature/({KEY})-[a-z0-9]+(?:-[a-z0-9]+)*")
 SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -137,6 +138,56 @@ def landed(repo: Path, name: str, tip: str, base: str, raw: object) -> bool:
             return False
 
 
+def combined_records(repo: Path) -> dict:
+    result = run(repo, "git", "config", "--local", "--get", COMBINED_STATE, accepted=(0, 1))
+    if result.returncode == 1:
+        return {}
+    records = json.loads(result.stdout)
+    if not isinstance(records, dict):
+        raise Refusal("Combined-delivery evidence is unreadable; preserve it and inspect the local record.")
+    return records
+
+
+def combined_delivery(repo: Path, name: str, tip: str, base: str, record: object) -> bool:
+    """Verify a reviewed combined delivery against exact source, delivery and merge revisions."""
+    if not isinstance(record, dict):
+        return False
+    source_pr, delivery_pr = record.get("source_pr"), record.get("delivery_pr")
+    source_tip, delivery_head, merge = record.get("source_tip"), record.get("delivery_head"), record.get("merge")
+    if not all(isinstance(value, str) and value.isdecimal() for value in (source_pr, delivery_pr)) \
+            or not all(isinstance(value, str) and SHA.fullmatch(value) for value in (source_tip, delivery_head, merge)) \
+            or source_tip != tip:
+        return False
+    source = github(repo, "view", source_pr, "--json", PR_FIELDS)
+    delivery = github(repo, "view", delivery_pr, "--json", PR_FIELDS)
+    if not isinstance(source, dict) or not isinstance(delivery, dict):
+        return False
+    return source.get("state") == "CLOSED" and source.get("baseRefName") == MAIN \
+        and source.get("isCrossRepository") is False and source.get("headRefName") == name \
+        and source.get("headRefOid") == tip and pr_record(delivery) == (delivery.get("headRefName"), delivery_head, merge) \
+        and ancestor(repo, tip, delivery_head) and ancestor(repo, merge, base)
+
+
+def record_combined(repo: Path, name: str, source_pr: str, delivery_pr: str, source_tip: str, delivery_head: str) -> str:
+    """Record a reviewed source and delivery pair; the caller must review their exact differences first."""
+    if not BRANCH.fullmatch(name) or not source_pr.isdecimal() or not delivery_pr.isdecimal() \
+            or not SHA.fullmatch(source_tip) or not SHA.fullmatch(delivery_head):
+        raise Refusal("Supply the branch, PR numbers, and exact reviewed source and delivery revisions.")
+    tip = git(repo, "rev-parse", f"refs/heads/{name}")
+    delivery = github(repo, "view", delivery_pr, "--json", PR_FIELDS)
+    match pr_record(delivery):
+        case (_, head, merge) if head == delivery_head and tip == source_tip:
+            record = {"source_pr": source_pr, "delivery_pr": delivery_pr, "source_tip": tip,
+                      "delivery_head": head, "merge": merge}
+            if not combined_delivery(repo, name, tip, git(repo, "rev-parse", ORIGIN_MAIN), record):
+                raise Refusal("The reviewed PRs do not establish this combined delivery on origin/main.")
+            records = combined_records(repo)
+            git(repo, "config", "--local", COMBINED_STATE, json.dumps({**records, name: record}, sort_keys=True))
+            return f"Recorded reviewed combined delivery of {name} via PR #{delivery_pr}; tracker status is unchanged."
+        case _:
+            raise Refusal("The reviewed revisions no longer match the source branch and merged delivery PR.")
+
+
 def no_open_pr(repo: Path) -> None:
     fields = ("--state", "open", "--limit", "100", "--json", "headRefName,url")
     branches = git(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads/feature/").splitlines()
@@ -186,7 +237,8 @@ def unfinished_branch(repo: Path, base: str) -> str | None:
         if not BRANCH.fullmatch(name) or ancestor(repo, head, base):
             return False
         records = github(repo, "list", "--state", "merged", "--head", name, "--limit", "100", "--json", PR_FIELDS)
-        return not isinstance(records, list) or not any(landed(repo, name, head, base, item) for item in records)
+        return not isinstance(records, list) or not (any(landed(repo, name, head, base, item) for item in records)
+                or combined_delivery(repo, name, head, base, combined_records(repo).get(name)))
 
     refs = git(repo, "for-each-ref", "--format=%(refname:short)%09%(objectname)", "refs/heads/feature/")
     return next((row.split("\t", 1)[0] for row in refs.splitlines() if unfinished(row)), None)
@@ -360,6 +412,12 @@ def main() -> int:
     commands.add_parser("resume")
     commands.add_parser("closeout").add_argument("pr", type=int)
     commands.add_parser("finish").add_argument("--done", required=True, metavar="TICKET")
+    combined = commands.add_parser("record-combined", help="Record independently reviewed combined delivery evidence.")
+    combined.add_argument("branch")
+    combined.add_argument("--source-pr", required=True)
+    combined.add_argument("--delivery-pr", required=True)
+    combined.add_argument("--reviewed-source", required=True, metavar="SHA")
+    combined.add_argument("--reviewed-delivery", required=True, metavar="SHA")
     commands.add_parser("guard", help=argparse.SUPPRESS).add_argument("branch")
     commands.add_parser("guard-merge", help=argparse.SUPPRESS).add_argument("pr", nargs="?", default="")
     args = parser.parse_args()
@@ -368,6 +426,8 @@ def main() -> int:
         "resume": resume,
         "closeout": lambda repo: closeout(repo, str(args.pr)),
         "finish": lambda repo: finish(repo, args.done),
+        "record-combined": lambda repo: record_combined(repo, args.branch, args.source_pr, args.delivery_pr,
+                                                         args.reviewed_source, args.reviewed_delivery),
         "guard": lambda repo: guard(repo, args.branch),
         "guard-merge": lambda repo: guard_merge(repo, args.pr),
     }

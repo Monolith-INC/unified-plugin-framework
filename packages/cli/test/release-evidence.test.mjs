@@ -236,10 +236,10 @@ test("release documentation describes release-asset installs and exercises the s
 
   for (const path of [
     "AI_Codex/Features/age-13-vendor-payload-compiler-and-installer.md",
-    "AI_Codex/Specs/age-13/design-doc.md",
-    "AI_Codex/Specs/age-13/tech-spec.md",
-    "AI_Codex/Specs/age-13/api-contract.md",
-    "AI_Codex/Specs/age-13/implementation-plan.md",
+    "AI_Codex/Features/age-13-design-doc.md",
+    "AI_Codex/Features/age-13-tech-spec.md",
+    "AI_Codex/Features/age-13-api-contract.md",
+    "AI_Codex/Features/age-13-implementation-plan.md",
   ]) {
     assert.ok(existsSync(join(repositoryRoot, path)), path);
     assert.match(documentation, new RegExp(path.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "u"));

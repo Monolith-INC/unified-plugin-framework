@@ -26,11 +26,15 @@ class TicketFlowTests(unittest.TestCase):
         self.bin.mkdir()
         self.pr = self.root / "pr.json"
         self.open_prs = self.root / "open.json"
+        self.source_pr = self.root / "source.json"
+        self.delivery_pr = self.root / "delivery.json"
         self.open_prs.write_text("[]")
         self.stub("gh", """#!/usr/bin/env python3
 import os, sys
 from pathlib import Path
-key = 'FIXTURE_PR' if sys.argv[2] == 'view' or 'merged' in sys.argv else 'FIXTURE_OPEN'
+key = ('FIXTURE_SOURCE' if sys.argv[2:4] == ['view', '83'] else
+       'FIXTURE_DELIVERY' if sys.argv[2:4] == ['view', '84'] else
+       'FIXTURE_PR' if sys.argv[2] == 'view' or 'merged' in sys.argv else 'FIXTURE_OPEN')
 path = Path(os.environ[key])
 print(path.read_text() if path.exists() else '[]')
 """)
@@ -45,6 +49,7 @@ else:
         self.env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
                     "PATH": f"{self.bin}:{os.environ['PATH']}",
                     "FIXTURE_PR": str(self.pr), "FIXTURE_OPEN": str(self.open_prs),
+                    "FIXTURE_SOURCE": str(self.source_pr), "FIXTURE_DELIVERY": str(self.delivery_pr),
                     "FIXTURE_SESSION": str(self.root / "session")}
         self.git(self.root, "init", "-q", "--bare", "-b", "main", str(self.remote))
         self.git(self.root, "init", "-q", "-b", "main", str(self.writer))
@@ -106,6 +111,38 @@ else:
         self.assertIn(A, self.flow("start", B, code=2))
         self.git(self.repo, "switch", A)
         self.assertIn(A, self.flow("resume"))
+
+    def test_combined_delivery_requires_current_source_and_merged_main_evidence(self):
+        self.git(self.repo, "switch", "-c", A)
+        tip = self.commit(self.repo, "source work")
+        self.git(self.repo, "switch", "-c", "combined")
+        head = self.commit(self.repo, "later reviewed work")
+        self.git(self.repo, "switch", "main")
+        merge = self.commit(self.writer, "combined delivery")
+        self.git(self.writer, "push", "-q", str(self.remote), "main")
+        self.git(self.repo, "fetch", "-q", "origin")
+        source = {"number": 83, "state": "CLOSED", "baseRefName": "main", "isCrossRepository": False,
+                  "headRefName": A, "headRefOid": tip}
+        combined = {"state": "MERGED", "baseRefName": "main", "isCrossRepository": False,
+                    "headRefName": "combined", "headRefOid": head,
+                    "mergeCommit": {"oid": merge}, "body": "This PR combines #83."}
+        self.source_pr.write_text(json.dumps(source))
+        self.delivery_pr.write_text(json.dumps(combined))
+        self.pr.write_text("[]")
+        self.assertIn(A, self.flow("start", B, code=2))
+        args = ("record-combined", A, "--source-pr", "83", "--delivery-pr", "84",
+                "--reviewed-source", tip, "--reviewed-delivery", head)
+        self.flow(*args[:-1], "a" * 40, code=2)
+        self.delivery_pr.write_text(json.dumps({**combined, "baseRefName": "other"}))
+        self.flow(*args, code=2)
+        self.delivery_pr.write_text(json.dumps({**combined, "headRefOid": merge}))
+        self.flow(*args[:-1], merge, code=2)
+        self.delivery_pr.write_text(json.dumps(combined))
+        self.assertIn("tracker status is unchanged", self.flow(*args))
+        self.source_pr.write_text(json.dumps({**source, "headRefOid": "a" * 40}))
+        self.assertIn(A, self.flow("start", B, code=2))
+        self.source_pr.write_text(json.dumps(source))
+        self.flow("start", B)
 
     def test_start_resumes_existing_remote_branch_instead_of_replacing_its_base(self):
         self.git(self.writer, "switch", "-c", A)
