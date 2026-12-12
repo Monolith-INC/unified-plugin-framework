@@ -15,6 +15,7 @@ export type ToolingOutcome =
 export interface ToolingIO {
   readonly inspect: (step: ToolingStep) => Task<ToolingObservation>;
   readonly configure: (step: ToolingStep) => Task<string>;
+  readonly prepare?: (step: ToolingStep) => Task<string>;
 }
 export interface ToolingReport {
   readonly status: "ready" | "action-required";

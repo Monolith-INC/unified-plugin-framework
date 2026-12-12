@@ -114,6 +114,24 @@ test('Discovery preserves a scoped Azure Idea without relaxing typed operations'
   assert.equal(other.error.code,'outside-project');
 });
 
+test('Discovery accepts only edit URLs in the configured Azure scope', async () => {
+  const idea = { ...raw, fields: { ...raw.fields, 'System.WorkItemType':'Idea', 'System.State':'New' } };
+  const read = ref => async () => { assert.equal(ref, '17'); return ok(idea); };
+  const accepted = await readAzureDiscoverySubject(settings, 'https://dev.azure.com/contoso/Research%20Lab/_workitems/edit/17', read)();
+  assert.equal(accepted.value.id, '17');
+  for (const ref of [
+    'http://dev.azure.com/contoso/Research%20Lab/_workitems/edit/17',
+    'https://dev.azure.com/other/Research%20Lab/_workitems/edit/17',
+    'https://dev.azure.com/contoso/Other/_workitems/edit/17',
+    'https://dev.azure.com/contoso/Research%20Lab/_workitems/edit/17?x=1',
+    'https://dev.azure.com/contoso/Other/../Research%20Lab/_workitems/edit/17',
+    'https://dev.azure.com/contoso/Research%20Lab/_workitems/edit/017',
+  ]) {
+    const rejected = await readAzureDiscoverySubject(settings, ref, () => assert.fail('unexpected provider call'))();
+    assert.equal(rejected.error.code, 'invalid-request', ref);
+  }
+});
+
 test('Discovery resume compares only the saved reference and provider', () => {
   const entry={ref:'42017',source:{provider:'azure_devops',requestedRef:'IDEA 42017'}};
   for (const ref of ['42017','IDEA 42017','Idea #42017','#42017','  idea 42017  '])
@@ -122,4 +140,27 @@ test('Discovery resume compares only the saved reference and provider', () => {
     assert.equal(matchesDiscoveryReference(ref,entry),false,ref);
   assert.equal(matchesDiscoveryReference('Idea #42017',{ref:'42017'}),false);
   assert.equal(matchesDiscoveryReference('Idea #42017',{...entry,source:{...entry.source,provider:'linear'}}),false);
+  assert.equal(matchesDiscoveryReference('https://dev.azure.com/contoso/Research%20Lab/_workitems/edit/42017',entry,settings),true);
+  assert.equal(matchesDiscoveryReference('https://dev.azure.com/other/Research%20Lab/_workitems/edit/42017',entry,settings),false);
+});
+
+test('installer probe uses only exact owned desktop shims and does not change ordinary Azure sessions',async()=>{
+  const {mkdtemp,mkdir,writeFile,chmod}=await import('node:fs/promises');
+  const {tmpdir}=await import('node:os');
+  const {join,delimiter}=await import('node:path');
+  const {AZURE_DESKTOP_SCRIPTS}=await import('../dist/adapters/azure/azure-desktop.js');
+  const {withAzureInstallerProbe,azureLaunchEnvironment}=await import('../dist/adapters/azure/azure-mcp.js');
+  const root=await mkdtemp(join(tmpdir(),'upf-probe-shims-'));
+  const dir=join(root,'.upf-tools','azure-desktop');
+  await mkdir(dir,{recursive:true});
+  await Promise.all(Object.entries(AZURE_DESKTOP_SCRIPTS).map(async([name,content])=>{
+    const file=join(dir,name); await writeFile(file,content); await chmod(file,0o755);
+  }));
+  const original=azureLaunchEnvironment({});
+  const selected=await withAzureInstallerProbe(root,async()=>azureLaunchEnvironment({}));
+  assert.equal(selected.PATH.split(delimiter)[0],dir);
+  assert.deepEqual(azureLaunchEnvironment({}),original);
+  await writeFile(join(dir,'npx'),'untrusted');
+  const rejected=await withAzureInstallerProbe(root,async()=>azureLaunchEnvironment({}));
+  assert.deepEqual(rejected,original);
 });

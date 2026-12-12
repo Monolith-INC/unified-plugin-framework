@@ -55,7 +55,10 @@ const patienceFor = (action: RecoveryAction["kind"]): number => action === "retr
 export type PatientIO = (patience: number) => ToolingIO;
 type RetryState = { readonly code: string; readonly remaining: number; readonly attempt: number; readonly patience: number };
 const recoveryStep = (io: PatientIO, apply: boolean, step: ToolingStep, observer: BootstrapObserver, host?: HostName, state?: RetryState): Task<StepResult> => async () => {
-  const run = await bootstrapTooling(io(state?.patience ?? 1), apply, [step])();
+  const tooling = io(state?.patience ?? 1);
+  const prepared = apply && step === 'tracker' && tooling.prepare !== undefined ? await tooling.prepare(step)() : undefined;
+  if (prepared !== undefined && !prepared.ok) return ok({step:{step,status:'action-required',failure:prepared.error},events:recoveryEvents.empty});
+  const run = await bootstrapTooling(tooling, apply, [step])();
   const observed = run.ok ? run.value.steps[0] : undefined;
   const outcome: ToolingOutcome = observed ?? { step, status: "action-required",
     failure: run.ok ? { code: "tooling-missing", message: "No observation was recorded.", recovery: "Repeat setup for this step." } : run.error };
@@ -82,9 +85,9 @@ const withRecovery = (failure: Failure, instruction: string): Failure =>
   failure.code === "tooling-missing" ? failure : { ...failure, recovery: instruction };
 
 const runPhase = (io: PatientIO, apply: boolean, steps: readonly ToolingStep[], host?: HostName,
-  observer: BootstrapObserver = unobserved): Promise<ProjectPhase> =>
+  observer: BootstrapObserver = unobserved, select?: (step:ToolingStep)=>PatientIO): Promise<ProjectPhase> =>
   steps.reduce<Promise<ProjectPhase>>((pending, step) => pending.then(async (phase) => {
-    const result = await observer.run(host, step, recoveryStep(io, apply, step, observer, host));
+    const result = await observer.run(host, step, recoveryStep(select?.(step) ?? io, apply, step, observer, host));
     return result.ok
       ? { report: summarizeSteps([...phase.report.steps, result.value.step]), events: recoveryEvents.concat(phase.events, result.value.events) }
       : { ...phase, report: summarizeSteps([...phase.report.steps, { step, status: "action-required", failure: result.error }]) };
@@ -103,7 +106,9 @@ export const bootstrapHosts = (ioFor: (host: HostName, patience?: number) => Too
     && plan.workflows.includes("implementation") ? (plan.hosts.includes("codex") ? "codex" : plan.hosts[0]) : undefined;
   const projectSteps=TOOLING_STEPS.filter((step)=>plan.steps.includes(step) && !HOST_STEPS.includes(step)
     && !(reviewHost!==undefined && step==="review"));
-  const project=await runPhase(patient(plan.hosts[0]),apply,projectSteps,undefined,observer);
+  const project=await runPhase(patient(plan.hosts[0]),apply,projectSteps,undefined,observer,
+    (step)=>step==='tracker'&&plan.hosts.includes('codex')&&plan.workflows?.includes('discovery')&&plan.consent?.codexQuestions===true
+      ? patient('codex') : patient(plan.hosts[0]));
   const setup=await plan.hosts.reduce<Promise<HostSetup>>((pending,host)=>pending.then(async(current)=>{
     const phase=await runPhase(patient(host),apply,selectedSteps(plan,host),host,observer);
     return {...current,hosts:[...current.hosts,{host,tooling:phase.report}],events:recoveryEvents.concat(current.events,phase.events)};

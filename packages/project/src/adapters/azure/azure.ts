@@ -83,7 +83,7 @@ const discoverySubject = (settings:TrackerSettings,ref:string,fields:JsonObject)
 };
 export const readAzureDiscoverySubject = (settings:TrackerSettings,ref:string,port:ReadPort):Task<DiscoverySubject> =>
   async()=>{
-    const id=canonicalAzureDiscoveryRef(ref)??ref;
+    const id=canonicalAzureDiscoveryRef(ref,settings.values)??ref;
     return flatMap(await readScoped(settings,id,port),({fields})=>discoverySubject(settings,id,fields));
   };
 const readChildren = async(settings:TrackerSettings,target:AzureItem,effects:AzureEffects)=>{

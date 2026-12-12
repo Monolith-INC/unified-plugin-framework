@@ -20,6 +20,8 @@ const tool = {
       project: { type: 'string' }, operation: { enum: ['entry', 'next', 'design'] }, ref: { type: 'string' }, title: { type: 'string' }, mode: { type: 'string' },
       session: { type: 'string' }, chat: { type: 'string' }, story: { type: 'string' }, state: { type: 'object' }, event: { type: 'object' }, path: { type: 'string' }, language: { type: 'string' },
       approvedRevision: { type: 'string' }, fallback: { type: 'string' }, response: { type: 'object' },
+      hostRead: { type: 'object', properties: { id: { type: 'string' }, result: { type: 'object' }, failure: { enum: ['timeout', 'unavailable'] } }, required: ['id'] },
+      restartHostRead: { type: 'boolean' },
     },
   },
 } satisfies Tool;

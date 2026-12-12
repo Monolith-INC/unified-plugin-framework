@@ -1,7 +1,9 @@
 import { azureScopeKey, AZURE_DESKTOP_SIGN_IN } from "./adapters/azure/azure-evidence.js";
-import { azureMcpEffects, withAzureBrowserSession } from "./adapters/azure/azure-mcp.js";
+import { azureDesktopRegistration } from "./adapters/azure/azure-desktop.js";
+import { azureHostReply, azureMcpEffects, withAzureBrowserSession, withAzureInstallerProbe } from "./adapters/azure/azure-mcp.js";
+import type { ProjectIO } from "./service.js";
 import { azureSetup, canonicalAzureDiscoveryRef, validAzureItem } from "./adapters/azure/azure-scope.js";
-import { fail, ok, text, type Result, type Request, type Artifact, type Task, type TrackerReply, type DiscoverySubject } from "./model.js";
+import { fail, ok, text, type Result, type Request, type Artifact, type Task, type TrackerReply, type DiscoverySubject, type JsonObject } from "./model.js";
 import type { DeliveryInput, DeliveryGit, DeliveryLanding } from "./delivery.js";
 import type { TrackerSettings } from "./settings.js";
 import { nativePublicationReceipt, nativePublicationInstruction, azureWorkItem, readAzureDiscoverySubject, verifyAzureDelivery } from "./adapters/azure/azure.js";
@@ -9,6 +11,10 @@ import { nativePublicationReceipt, nativePublicationInstruction, azureWorkItem, 
 const withoutSession = <A>(run:()=>Promise<A>):Promise<A> => run();
 export type PublicationDestination = {readonly adapter:string;readonly project:string;readonly scope?:string;readonly organization?:string};
 export type NativeStartMode = "gateway"|"scoped";
+/** Adapter-owned description of an existing host server and its desktop helper files. */
+export type HostDesktopRegistration = { readonly directory:readonly string[]; readonly launcher:string;
+  readonly match:{readonly command:string;readonly args:readonly string[]}; readonly environment:readonly string[];
+  readonly files:Readonly<Record<string,string>> };
 /** Normalized facts supplied to a provider's native publication verifier. */
 export type NativePublicationEvidence = {
   readonly id:string;readonly kind:string;readonly parent:string;readonly title:string;readonly body:string;
@@ -17,18 +23,23 @@ export type NativePublicationEvidence = {
 type SetupField = {readonly key:string;readonly label:string;readonly rule:string;readonly example:string;readonly valid:(value:unknown)=>boolean};
 type SetupInterview = {readonly mode:"direct"|"resolved"|"scoped";readonly note?:string;readonly fields?:readonly SetupField[];
   readonly probe?:SetupField;readonly hint?:(names:readonly string[])=>boolean};
+type HostInvoke = (tool:{readonly name:string;readonly arguments:JsonObject},write:boolean)=>Task<unknown>;
 type Capabilities = {
   readonly setup:SetupInterview;
   readonly storage:"local"|"remote";
   readonly nativeWritesOnly?:true;
   readonly request?:(tracker:TrackerSettings,request:Request)=>Task<TrackerReply>;
   readonly discovery?:(tracker:TrackerSettings,ref:string)=>Task<DiscoverySubject>;
+  readonly hostDiscovery?: { readonly bind:(project:ProjectIO,tracker:TrackerSettings,invoke:HostInvoke)=>ProjectIO;
+    readonly decode:(reply:unknown)=>Result<unknown> };
   readonly verifyDelivery?:(tracker:TrackerSettings,input:DeliveryInput,git:DeliveryGit)=>Promise<Result<DeliveryLanding>>;
   readonly session:typeof withoutSession;
+  readonly installerProbe?:<A>(project:string,run:()=>Promise<A>)=>Promise<A>;
+  readonly hostDesktop?:(tracker:TrackerSettings)=>HostDesktopRegistration|undefined;
   readonly nativeStart?:NativeStartMode;
   readonly checkpointScope?:(tracker:TrackerSettings)=>string;
   readonly destination?:(tracker:TrackerSettings,root:string)=>PublicationDestination|undefined;
-  readonly canonicalRef?:(ref:string)=>string|undefined;
+  readonly canonicalRef?:(ref:string,values?:Readonly<Record<string,string>>)=>string|undefined;
   readonly canonicalStartKey?:(id:string,key:string|undefined)=>Result<string>;
   readonly directPublication?:true;
   readonly deliveryReceipt?:{readonly digestKey:string;readonly label:string;readonly kind:string};
@@ -53,8 +64,14 @@ const adapters:Readonly<Record<TrackerSettings["adapter"],Capabilities>>=Object.
     setup:azureSetup,storage:"remote",nativeWritesOnly:true,
     request:(tracker:TrackerSettings,request:Request)=>()=>withAzureBrowserSession(azureWorkItem(tracker,request,azureMcpEffects(tracker))),
     discovery:(tracker:TrackerSettings,ref:string)=>()=>withAzureBrowserSession(readAzureDiscoverySubject(tracker,ref,azureMcpEffects(tracker).read)),
+    hostDiscovery:{decode:azureHostReply,bind:(project:ProjectIO,tracker:TrackerSettings,invoke:HostInvoke)=>{
+      const effects={...azureMcpEffects(tracker,invoke),requireCurrentRevision:true};
+      return {...project, discoverySubject:(selected:TrackerSettings,ref:string)=>readAzureDiscoverySubject(selected,ref,effects.read),
+        remote:(selected:TrackerSettings,request:Request)=>azureWorkItem(selected,request,effects)};
+    }},
     verifyDelivery:(tracker:TrackerSettings,input:DeliveryInput,git:DeliveryGit)=>withAzureBrowserSession(()=>verifyAzureDelivery(tracker,input,git,azureMcpEffects(tracker).readPullRequest)),
-    session:withAzureBrowserSession,nativeStart:"scoped",checkpointScope:azureScopeKey,
+    session:withAzureBrowserSession,installerProbe:withAzureInstallerProbe,nativeStart:"scoped",checkpointScope:azureScopeKey,
+    hostDesktop:(tracker:TrackerSettings)=>text(tracker.values.organization) ? azureDesktopRegistration(tracker.values.organization) : undefined,
     destination:(tracker:TrackerSettings)=>text(tracker.values.organization)&&text(tracker.values.project)
       ? {adapter:tracker.adapter,organization:tracker.values.organization,project:tracker.values.project,scope:azureScopeKey(tracker)} : undefined,
     // Existing approved receipts retain their wire labels and digest field.

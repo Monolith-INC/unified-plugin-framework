@@ -7,4 +7,5 @@ export { nodeProjectIO, nodeProjectFiles, readLocalCreates, keyedCreationDigest,
 export { applyLocal, matchesLocalCreation, parseLocal } from "./local.js";
 export { linearCall, linearReply } from "./linear.js";
 export { deliveryDenied, deliverySha, type DeliveryInput } from "./delivery.js";
-export { resolveTrackerScope, withProjectTrackerSession } from "./node.js";
+export { resolveTrackerScope, withProjectInstallerProbe, withProjectTrackerSession } from "./node.js";
+export { AZURE_DESKTOP_SCRIPTS } from "./adapters/azure/azure-desktop.js";

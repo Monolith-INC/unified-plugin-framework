@@ -10,6 +10,7 @@ import { directory, readConfinedText, readText, safePath, writeText } from "./to
 import type { HostCli } from "./tooling-host-cli.js";
 import type { ProjectServer, RegisterProjectServers } from "./project-server.js";
 import { setupClaudeServers } from "./tooling-claude-mcp.js";
+import { configureHostDesktop } from "./tooling-azure-desktop.js";
 
 export interface DiscoveredSkill {
   readonly name: string;
@@ -291,12 +292,17 @@ const CODEX = Object.freeze<HostTooling>({
   spec: HOST_SPECS.codex,
   catalog: (_context, _plugins) => Promise.resolve(ok(HOST_SPECS_FILE)),
   register: (context) => withCodexHookRegistry(context, () => registerSpec(context, "codex").then((saved) =>
-    saved.ok && context.codexQuestions === true ? ensureCodexConfig(context).then((cfg) => cfg.ok ? saved : cfg) : saved)),
+    saved.ok && context.codexQuestions === true ? ensureCodexConfig(context).then(async (cfg) => {
+      if (!cfg.ok || context.discoveryRegistration === undefined) return cfg.ok ? saved : cfg;
+      const desktop = await configureHostDesktop(context.project, context.python, true);
+      return desktop.ok ? saved : desktop;
+    }) : saved)),
   registered: (context) => withCodexHookRegistry(context, async () => {
     const spec = await specRegistered(context, "codex");
     if (!spec.ok || !spec.value || context.codexQuestions !== true) return spec;
     const cfg = await configPlan(context);
-    return cfg.ok ? ok(cfg.value.plan.kind === "existing") : cfg;
+    if (!cfg.ok || cfg.value.plan.kind !== "existing" || context.discoveryRegistration === undefined) return cfg.ok ? ok(cfg.value.plan.kind === "existing") : cfg;
+    return configureHostDesktop(context.project, context.python, false);
   }),
   activate: (_context, plugin) => Promise.resolve(ok(plugin.name)),
   discover: (context) => discoverLocalSkills(context, codexSkillsFolder),

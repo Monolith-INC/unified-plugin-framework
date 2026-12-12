@@ -1,12 +1,13 @@
 import { chmod } from "node:fs/promises";
 import { join } from "node:path";
-import { configure, fail, nodeProjectFiles, nodeProjectIO, object, ok, operate, parseSettings, probeProjectRead, setup, type Result, type ToolingIO, type ToolingObservation, type ToolingStep } from "@agent-plugins/project";
+import { configure, fail, nodeProjectFiles, nodeProjectIO, object, ok, operate, parseSettings, probeProjectRead, setup, withProjectInstallerProbe, type Result, type ToolingIO, type ToolingObservation, type ToolingStep } from "@agent-plugins/project";
 import { HOSTS, type HostEnvironment } from "./host-table.js";
 import { requireHost, type BootstrapInput } from "./tooling-input.js";
 import { command, scaled } from "./tooling-process.js";
 import { readText, setupFailure } from "./tooling-files.js";
 import { DISCOVERY_MARKER } from "./tooling-recovery.js";
 import { configureNativeCodex, nativeCodexReady, needsNativeCodex } from "./tooling-native-codex.js";
+import { configureHostDesktop } from "./tooling-azure-desktop.js";
 import { installedOrientation, needsOrientation, wireOrientation } from "./tooling-orientation.js";
 import { configureBacklogArtifacts, inspectBacklogArtifacts } from "./tooling-backlog.js";
 import { continuityJournalReady, installedAutomaticContinuity, needsAutomaticContinuity, wireAutomaticContinuity } from "./tooling-continuity.js";
@@ -27,6 +28,9 @@ const guarded = <A>(input: BootstrapInput, run: () => Promise<Result<A>>): Promi
  * accepted input and, once resolved, the same input with fetched dependency roots added.
  */
 export const nodeToolingIO = (project: string, input: BootstrapInput, environment: HostEnvironment): ToolingIO => ({
+  prepare: (step) => async () => step !== 'tracker' || input.host !== 'codex' || input.trackerRef === undefined
+    || !input.workflows.includes('discovery') || !input.consent.codexQuestions ? ok('No tracker preparation needed.')
+    : configureHostDesktop(project,input.python,true).then((result)=>result.ok ? ok('Tracker desktop routing prepared.') : result),
   inspect: (step) => () => Promise.resolve().then(() => guarded(input, () =>
     inspect(project, input, resolvedInput(project, input), environment, step))).catch(() => setupFailure("A tooling capability could not be inspected; configuration is preserved.")),
   configure: (step) => () => Promise.resolve().then(() => guarded(input, () => configureStep(project, input, resolvedInput(project, input), environment, step))).catch(() => setupFailure("A tooling setup step failed; successful configuration is preserved.")),
@@ -45,10 +49,13 @@ const inspect = async (project: string, input: BootstrapInput, resolved: Bootstr
     case "knowledge-server": return inspectServer(project, input, environment);
     case "review": return inspectReview(project, input);
     case "host-discovery": return inspectDiscovery(project, resolved, environment);
-    case "tracker": return input.trackerRef === undefined ? probeProjectRead(project)().then((result) => result.ok ? ready(result.value) : result)
-      : operate(nodeProjectIO(project), { operation: "get_work_item", ref: input.trackerRef })().then((result) => result.ok && result.value.status === "completed"
-        ? ready("Selected adapter read an existing project-scoped item.")
-        : result.ok ? missing("Complete project settings and retry the scoped read.") : result);
+    case "tracker": {
+      const probe = () => input.trackerRef === undefined ? probeProjectRead(project)().then((result) => result.ok ? ready(result.value) : result)
+        : operate(nodeProjectIO(project), { operation: "get_work_item", ref: input.trackerRef })().then((result) => result.ok && result.value.status === "completed"
+          ? ready("Selected adapter read an existing project-scoped item.")
+          : result.ok ? missing("Complete project settings and retry the scoped read.") : result);
+      return input.host === "codex" ? withProjectInstallerProbe(project, probe) : probe();
+    }
   }
 };
 const inspectSettings = async (project: string, input: BootstrapInput): Promise<Result<ToolingObservation>> => {

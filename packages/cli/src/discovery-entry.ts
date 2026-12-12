@@ -72,9 +72,9 @@ const openNew = (root: string, item: { readonly id: string; readonly title: stri
   const opened = openDiscovery(root, discoveryState, session, { session, occurrence: 0, phase: 'active', node: 'context' });
   return 'kind' in opened ? opened : openMode(opened, item, language, mode, capabilities);
 };
-export const startEntry = (root: string, ref: string, mode: DiscoveryOperation | undefined, capabilities: QuestionCapabilities, approvedRevision?: string) =>
-  withProjectTrackerSession(root,async () => {
-  const project = nodeProjectIO(root);
+export const startEntry = (root: string, ref: string, mode: DiscoveryOperation | undefined, capabilities: QuestionCapabilities, approvedRevision?: string, supplied?: ProjectIO) =>
+  (supplied === undefined ? (run:()=>Promise<unknown>) => withProjectTrackerSession(root,run) : (run:()=>Promise<unknown>) => run())(async () => {
+  const project = supplied ?? nodeProjectIO(root);
   const reply = await readDiscoverySubject(project, ref)();
   if (!reply.ok) return recover(reply.error.recovery, reply.error.code);
   const item = reply.value.subject;
@@ -163,11 +163,11 @@ const projectLanguage = (root: string, fallback: string): Promise<string> =>
   operate(nodeProjectIO(root), null)().then((reply) =>
     reply.ok && reply.value.status === 'completed' ? reply.value.language : fallback);
 
-export const entryRequest = (root: string, input: unknown, capabilities = textEntry) => {
+export const entryRequest = (root: string, input: unknown, capabilities = textEntry, project?: ProjectIO) => {
   if (!object(input)) return invalid();
   if (text(input.ref) && input.session === undefined && (input.mode === undefined || isDiscoveryOperation(input.mode))
     && (input.approvedRevision === undefined || text(input.approvedRevision)))
-    return startEntry(root, input.ref, input.mode, capabilities, input.approvedRevision);
+    return startEntry(root, input.ref, input.mode, capabilities, input.approvedRevision, project);
   if (input.ref === undefined && input.session === undefined && text(input.title) && (input.mode === undefined || isDiscoveryOperation(input.mode))) {
     const { title, mode, language } = input;
     return projectLanguage(root, text(language) ? language : 'en').then((selected) =>

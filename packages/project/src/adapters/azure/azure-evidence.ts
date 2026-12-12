@@ -11,6 +11,7 @@ export const AZURE_DESKTOP_SIGN_IN =
 export const failAzureDesktopSignIn = (message: string) => fail("azure-desktop-sign-in", message, AZURE_DESKTOP_SIGN_IN);
 export type AzurePatch = readonly {readonly op:"test"|"add"; readonly path:string; readonly value:unknown}[];
 export type AzureEffects = {
+  readonly requireCurrentRevision?:boolean;
   readonly read:(ref:string)=>Task<unknown>;
   readonly revisions:(ref:string,skip:number)=>Task<unknown>;
   readonly attachment:(id:string)=>Task<string>;
@@ -70,6 +71,15 @@ const updatedArtifact = (value:unknown):readonly Artifact[] => {
     ? [artifact.value] : [];
 };
 const revisionOf = (value:unknown):number|undefined => object(value)&&typeof value.rev==="number"&&Number.isSafeInteger(value.rev) ? value.rev : undefined;
+const approvedDesigns = (rows:readonly JsonObject[]):Result<readonly Artifact[]> => collect(rows.flatMap((row,index)=>{
+  const value=history(row);
+  if (value===history(rows[index-1]) || typeof value!=="string" || !value.includes("UPF-APPROVED-DESIGN-1:")) return [];
+  const match=/^(?:<(?:div|p)>)?UPF-APPROVED-DESIGN-1:([A-Za-z0-9_-]+)(?:<\/(?:div|p)>)?$/u.exec(value.trim());
+  const decoded=match?.[1]===undefined ? azureFailure("invalid-reply","The approved design marker is malformed.")
+    : parseJson(Buffer.from(match[1],"base64url").toString("utf8"));
+  return [flatMap(decoded,artifact=>isArtifact(artifact)&&artifact.kind==="approved-design"&&artifact.revision===digestAzureText(artifact.content)
+    ? ok(artifact) : azureFailure("invalid-reply","The approved design marker has an invalid artifact or content digest."))];
+}));
 const readRevisions=async(settings:TrackerSettings,ref:string,effects:AzureEffects,previous:readonly JsonObject[]=[]):Promise<Result<readonly JsonObject[]>>=>{
   const result=await effects.revisions(ref,previous.length)();
   if (!result.ok) return result;
@@ -119,5 +129,10 @@ export const azureArtifacts = async (settings:TrackerSettings,ref:string,raw:Jso
     Promise.all(links.map((link)=>readAttachment(settings,link,effects))).then(collect)]);
   if (!history.ok) return history;
   if (!files.ok) return files;
-  return ok(page([...files.value,...currentMarkers(history.value,rev,includeHistoricalTransitions)]));
+  const markers=currentMarkers(history.value,rev,includeHistoricalTransitions);
+  if (effects.requireCurrentRevision !== true) return ok(page([...files.value,...markers]));
+  const current=history.value.filter(row=>(revisionOf(row)??0)<=rev).sort((a,b)=>(revisionOf(a)??0)-(revisionOf(b)??0));
+  if (current.length!==rev || current.some((row,index)=>revisionOf(row)!==index+1))
+    return azureFailure("invalid-reply","Azure did not return the complete item revision history.");
+  return flatMap(approvedDesigns(current),designs=>ok(page([...files.value,...markers,...designs])));
 };

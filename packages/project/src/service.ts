@@ -31,8 +31,15 @@ const selectedDiscoveryRead = (io:ProjectIO,settings:Settings,ref:string):Task<D
 /** Compare only within the existing saved source; never resolve a new item to resume. */
 export const matchesDiscoveryReference = (
   requested: string, saved: { readonly ref: string; readonly source?: { readonly provider: string; readonly requestedRef?: string } },
-): boolean => requested===saved.ref || requested===saved.source?.requestedRef
-  || (saved.source?.provider!==undefined && knownTrackerAdapter(saved.source.provider) && trackerCapabilities(saved.source.provider).canonicalRef?.(requested)===saved.ref);
+  tracker?: TrackerSettings,
+): boolean => {
+  const provider = saved.source?.provider;
+  const canonical = provider !== undefined && knownTrackerAdapter(provider)
+    && (tracker === undefined || tracker.adapter === provider)
+    ? trackerCapabilities(provider).canonicalRef?.(requested,tracker?.values) : undefined;
+  return requested.includes('://') ? tracker !== undefined && canonical === saved.ref
+    : requested === saved.ref || requested === saved.source?.requestedRef || canonical === saved.ref;
+};
 
 /** Intake uses the configured adapter without granting any delivery operation. */
 export const readDiscoverySubject = (io:ProjectIO,ref:string):Task<{readonly language:string;readonly subject:DiscoverySubject}> =>
