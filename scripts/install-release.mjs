@@ -35,10 +35,16 @@ const NEED_PYTHON=`Install Python 3.12 or newer, or pass --python <executable>, 
 const options=args=>parseArgs({args,options:{help:{type:'boolean'},strict:{type:'boolean'},version:{type:'string'},dest:{type:'string'},project:{type:'string'},input:{type:'string'},source:{type:'string'},checksums:{type:'string'},python:{type:'string'}},strict:true}).values;
 const NODE_IO=Object.freeze({env:process.env,platform:process.platform,arch:process.arch,libc:process.report?.getReport?.().header?.glibcVersionRuntime?'gnu':'musl',
  nodeVersion:process.versions.node,stdinIsTTY:process.stdin.isTTY,
- stdoutIsTTY:process.stdout.isTTY,cwd:()=>process.cwd(),fetch:(...args)=>fetch(...args),spawnSync:(...args)=>spawnSync(...args),
+ stdoutIsTTY:process.stdout.isTTY,stderrIsTTY:process.stderr.isTTY,terminalSize:()=>({columns:process.stderr.columns,rows:process.stderr.rows}),cwd:()=>process.cwd(),fetch:(...args)=>fetch(...args),spawnSync:(...args)=>spawnSync(...args),
  spawn:(...args)=>spawn(...args),execFileSync:(...args)=>execFileSync(...args),writeStdout:text=>process.stdout.write(text),writeStderr:text=>process.stderr.write(text),
  ask:prompt=>{const terminal=createInterface({input:process.stdin,output:process.stdout});return terminal.question(prompt).finally(()=>terminal.close());},
  sleep:milliseconds=>new Promise(resolve=>setTimeout(resolve,milliseconds)),now:()=>Date.now(),
+ onInterrupt:callback=>{
+  const handlers=['SIGINT','SIGTERM'].map(signal=>[signal,()=>{clear();callback(signal);process.kill(process.pid,signal);}]);
+  const clear=()=>handlers.forEach(([signal,handler])=>process.removeListener(signal,handler));
+  handlers.forEach(([signal,handler])=>process.once(signal,handler));
+  return clear;
+ },
  processAlive:pid=>{try{process.kill(pid,0);return true;}catch(error){return error.code==='EPERM';}},killGroup:(pid,signal)=>process.kill(-pid,signal)});
 const inspectTree=root=>readdirSync(root).toSorted().flatMap(name=>{
  const path=join(root,name);const stat=lstatSync(path);
@@ -124,6 +130,92 @@ const publish=async(source,target)=>{
   : mkdir(dirname(target),{recursive:true}).then(()=>rename(source,target)).then(()=>target);
 };
 const interactiveOutput=(args,io)=>args.input===undefined && !!io.stdinIsTTY && !!io.stdoutIsTTY;
+const DISPLAY_GROUPS=Object.freeze({setup:'Setup',project:'Project',codex:'Codex',claude:'Claude Code',cursor:'Cursor'});
+const DISPLAY_CHECKS=Object.freeze({settings:'Project settings',cli:'UPF command',tracker:'Tracker access',review:'Code review',
+ 'knowledge-runtime':'Knowledge runtime','knowledge-settings':'Knowledge settings','knowledge-content':'Knowledge content',
+ 'knowledge-server':'Knowledge server','host-discovery':'Host configuration',skills:'Skills',dependencies:'Dependencies'});
+const DISPLAY_STATES=new Set(['Running','Ready','Action needed','Deferred','Retrying','Stopped']);
+const displayText=value=>String(value??'').replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\))/gu,'').replace(/[\p{Cc}\p{Cf}]/gu,' ').trim();
+const terminalText=value=>displayText(value).normalize('NFKD').replace(/\p{M}/gu,'').replace(/[^ -~]/gu,'?');
+const limitLine=(value,width)=>value.length<=width ? value : `${value.slice(0,Math.max(0,width-3))}...`;
+const timeLabel=seconds=>seconds<60?`${seconds}s`:`${Math.floor(seconds/60)}m ${seconds%60}s`;
+const paintColor=Object.freeze({Ready:32,Running:36,Retrying:33,Deferred:33,'Action needed':33,Stopped:31});
+const compactTiming=elapsed=>elapsed>=5?timeLabel(5*Math.floor(elapsed/5)):'';
+
+/** Own only the installer's bounded region. Tool text is never used as terminal control. */
+export const installerPresentation=(io,interactive)=>{
+ const rows=new Map();
+ const announced=new Set();
+ let painted=[], previousWidth=0, shown=false, accepted=false, closed=false, current=null, project='', hosts=[], detailLog=null;
+ let redraw=interactive&&io.stderrIsTTY===true&&io.env?.TERM!=='dumb';
+ const color=()=>redraw&&io.env?.NO_COLOR===undefined;
+ const write=text=>{try {io.writeStderr(text);} catch {redraw=false;}};
+ const up=count=>count>0?`\x1b[${count}F`:'';
+ const erase=()=>{if(painted.length)write(`${up(painted.length)}\x1b[J`);painted=[];};
+ const headline=()=>accepted?`Setting up UPF | ${terminalText(project)}${hosts.length?' | '+hosts.map(id=>DISPLAY_GROUPS[id]??terminalText(id)).join(', '):''}`:'Preparing the UPF installer';
+ const lines=width=>{
+  const labelWidth=Math.min(31,Math.max(12,width-25));
+  const groups=['setup','project',...hosts,...Object.keys(DISPLAY_GROUPS)].filter((group,index,all)=>all.indexOf(group)===index);
+  const cells=groups.flatMap(group=>{
+   const visible=[...rows.values()].filter(row=>row.group===group);
+   return visible.length===0?[]:[{text:DISPLAY_GROUPS[group]},...visible.map(row=>{
+    const label=limitLine(terminalText(DISPLAY_CHECKS[row.key]??row.label),labelWidth).padEnd(labelWidth);
+    const time=row.state==='Running'?compactTiming(row.elapsed):'';
+    return {text:`  ${label}  ${row.state}${time?'  '+time:''}`,state:row.state};
+   })];
+  });
+  const action=current?.action?[`Action: ${terminalText(current.action)}`]:[];
+  return [{text:headline()},...cells,...action.map(text=>({text}))].map(({text,state})=>{
+   const clipped=limitLine(text,width);
+   return state===undefined||!color()?clipped:`\x1b[${paintColor[state]}m${clipped}\x1b[0m`;
+  });
+ };
+ const plainStart=()=>{if(!shown){write(`${headline()}\n`);shown=true;}};
+ const reconcile=()=>{
+  if(!redraw){plainStart();return;}
+  const dimensions=io.terminalSize?.()??{};
+  const width=(dimensions.columns??80)-1;
+  const next=lines(width);
+  if(width<43||next.length>=(dimensions.rows??24)||painted.length>0&&previousWidth!==width){
+   // Previously painted rows are bounded by the old viewport. Stop before writing a new region on resize.
+   if(previousWidth===width)erase();
+   else painted=[];
+   redraw=false;
+   plainStart();
+   return;
+  }
+  if(next.length===painted.length&&next.every((row,index)=>row===painted[index]))return;
+  const count=painted.length;
+  const first=next.findIndex((row,index)=>row!==painted[index]);
+  const offset=first<0?0:first;
+  write(`${up(count-offset)}${next.slice(offset).map(row=>`\x1b[2K${row}\n`).join('')}${next.length<count?'\x1b[J':''}`);
+  painted=next;
+  previousWidth=width;
+ };
+ const accept=(path,selected)=>{
+  accepted=true; project=path.replace(/[/\\]+$/u,'').split(/[/\\]/u).at(-1)??path; hosts=selected;
+  shown=false; reconcile();
+ };
+ const event=row=>{
+  if(closed||!Object.hasOwn(DISPLAY_GROUPS,row.group)||typeof row.key!=='string'||row.key.length>100||
+    typeof row.label!=='string'||!DISPLAY_STATES.has(row.state)||!Number.isSafeInteger(row.elapsed)||row.elapsed<0)return;
+  const key=`${row.group}/${row.key}`;
+  const prior=rows.get(key);
+  if(prior&&['Ready','Deferred','Stopped'].includes(prior.state)&&row.state==='Running')return;
+  if(row.state==='Running'&&prior?.state==='Running'&&prior.elapsed>row.elapsed)return;
+  if(!prior&&rows.size>=48)return;
+  const value={...row,label:displayText(row.label),action:row.action===undefined?'':displayText(row.action)};
+  rows.set(key,value); current=value;
+  reconcile();
+  if(!redraw&&value.action&& !announced.has(value.action)){
+   announced.add(value.action);write(`Action: ${value.action}\n`);
+  }
+ };
+ const suspend=()=>{erase();rows.clear();current=null;shown=false;};
+ const finish=message=>{if(!closed){closed=true;write(`\n${message}\n`);}};
+return {accept,event,suspend,finish, setLog:log=>{detailLog=log;},
+  interrupt:()=>finish(`UPF setup interrupted.${current?.state==='Running'||current?.state==='Retrying'? ` Unfinished: ${displayText(DISPLAY_CHECKS[current.key]??current.label)}.`:''}${detailLog===null?'':`\nTroubleshooting log: ${displayText(detailLog)}`}`)};
+};
 const runMain=async(args,parsed,io)=>{
  return parsed.help ? {ok:true,message:`${usage}\n`,exitCode:0}
   : Number(io.nodeVersion.split('.')[0])<22 ? stopEarly('Node.js 22+ is required.',`Install Node.js 22 or newer, ${RERUN}`)
@@ -132,15 +224,25 @@ const runMain=async(args,parsed,io)=>{
     : prepare(parsed,io);
 };
 export const main=async(args,io=NODE_IO)=>{
+ let clearInterrupt;
  try {
   const parsed=options(args);
-  const result=await runMain(args,parsed,io);
+  const presentation=installerPresentation(io,interactiveOutput(parsed,io));
+  let stopWorker;
+  clearInterrupt=io.onInterrupt?.(signal=>{
+   presentation.interrupt();
+   stopWorker?.(signal);
+  });
+  const installIo={...io,presentation,workerInterrupt:handler=>{stopWorker=handler;}};
+  const result=await runMain(args,parsed,installIo);
   if(!interactiveOutput(parsed,io) || parsed.help) io.writeStdout(`${JSON.stringify(result)}\n`);
   if(result.outcome==='needs-input') io.writeStderr('Interactive installation needs a terminal. Run the installer in a terminal or supply --input for automation.\n');
   return result.exitCode ?? 0;
  } catch(error) {
   io.writeStderr(`${error instanceof Error ? error.message : 'Unexpected installer failure.'}\n`);
   return 1;
+ } finally {
+  clearInterrupt?.();
  }
 };
 // A UPF source checkout holds the framework's own plugin and CLI sources. Installing into it makes sessions there load
@@ -228,27 +330,26 @@ const stageArchive=async(args,scratch,io)=>{
  const target=join(project,'.upf-tools/distributions',args.version);
  return !validTarget(project,target) ? stopEarly('The project directory is missing or has linked installation paths.',`Choose an existing project directory with no linked installation paths, ${RERUN}`) : prepareArchive(args,scratch,project,io);
 };
-const launcherProgress=async(io,label,task)=>{
+const launcherProgress=async(io,key,label,task)=>{
  const started=performance.now();
- const update=status=>io.writeStderr(`[setup] ${label} — ${status} · elapsed ${Math.max(0,Math.floor((performance.now()-started)/1000))}s
-`);
- update('running');
- const heartbeat=setInterval(()=>update('still running'),5_000);
+ const update=state=>io.presentation.event({group:'setup',key,label,state,elapsed:Math.max(0,Math.floor((performance.now()-started)/1000))});
+ update('Running');
+ const heartbeat=setInterval(()=>update('Running'),5_000);
  try {
   const result=await task();
-  update('complete');
+  update('Ready');
   return result;
  } catch(error) {
-  update('stopped; see the error below');
+  update('Stopped');
   throw error;
  } finally {
   clearInterval(heartbeat);
  }
 };
 const prepareArchive=async(args,scratch,project,io)=>{
- const archive=await launcherProgress(io,'Verify distribution checksum',()=>verifiedArchive(args,scratch,io));
+ const archive=await launcherProgress(io,'checksum','Verify download',()=>verifiedArchive(args,scratch,io));
  const python=args.extractionPython ?? pythonExecutable(args.python,io);
- const extracted=await launcherProgress(io,'Unpack verified distribution (2m timeout, not an ETA)',()=>extract(python,archive,scratch,args.version,io));
+ const extracted=await launcherProgress(io,'unpack','Unpack verified files',()=>extract(python,archive,scratch,args.version,io));
  const manifest=JSON.parse(await readFile(join(extracted,'distribution.json'),'utf8'));
  return manifest.format!=='upf-distribution/1' || manifest.version!==args.version ? stopEarly('Distribution identity does not match the selected release.','Download the installer again, then run it.')
   : chooseInstallation({...args,extractionPython:python},extracted,project,io);
@@ -258,6 +359,7 @@ const chooseInstallation=async(args,extracted,project,io)=>{
   import(pathToFileURL(join(extracted,'packages/cli/scripts/installer-wizard.mjs')).href),
   import(pathToFileURL(join(extracted,'packages/cli/scripts/install-report.mjs')).href),
  ]);
+ if(args.input===undefined)io.presentation.suspend();
  const selection=args.input!==undefined ? await explicitPlan(args,extracted,project) : await (io.wizard ?? wizard.interactiveInstallation)({
   project,version:args.version,python:args.python,detectedPython:args.extractionPython,privatePython:args.privateRuntime!==null,
  });
@@ -265,7 +367,9 @@ const chooseInstallation=async(args,extracted,project,io)=>{
  const acceptedProject=selection.value.project;
  if(!validTarget(acceptedProject,join(acceptedProject,'.upf-tools/distributions',args.version))) return stopEarly('The chosen project directory is missing or has linked installation paths.',`Choose an existing project directory with no linked installation paths, ${RERUN}`);
  const log=await beginRunLog(extracted,acceptedProject,args.version,io);
- const lock=await launcherProgress(io,"Wait for the project installer lock (2m timeout, not an ETA)",()=>acquireProjectLock(acceptedProject,io));
+ io.presentation.setLog(log);
+ io.presentation.accept(acceptedProject,selection.value.plan.hosts??[selection.value.plan.host].filter(Boolean));
+ const lock=await launcherProgress(io,"lock","Acquire setup lock",()=>acquireProjectLock(acceptedProject,io));
  try {
   const python=args.privateRuntime===null ? selection.value.plan.python : await persistPrivatePython(acceptedProject,args.privateRuntime,io,log);
   const accepted={...selection.value,plan:{...selection.value.plan,python}};
@@ -427,7 +531,6 @@ const bootstrap=async(root,project,input,args,io,finishInstall,log,lock)=>{
  const commandArgs=[join(root,'packages/cli/dist/installer-bootstrap-child.js'),reportPath,
   'project','bootstrap','--project',project,'--input',input,'--apply',...(log===null?[]:['--log',log])];
  try {
-  io.writeStderr(`[setup] Start setup worker — running · elapsed 0s · timeout ${BOOTSTRAP_TIMEOUT/60_000}m (not an ETA)\n`);
   const result=await runChild(process.execPath,commandArgs,project,io,lock);
   return result.kind==='completed'
    ? bootstrapReport(await readBootstrapReport(reportPath),root,project,result.status,args,io,finishInstall,log)
@@ -446,13 +549,33 @@ const signalBootstrap=(child,io,signal)=>{
  }
 };
 const runChild=(command,arguments_,cwd,io,lock)=>new Promise(resolveResult=>{
- const child=io.spawn(command,arguments_,{cwd,stdio:['ignore','ignore','pipe'],detached:io.platform!=='win32',env:io.env});
+ const runId=randomUUID();
+ const child=io.spawn(command,arguments_,{cwd,stdio:['ignore','pipe','pipe'],detached:io.platform!=='win32',env:{...io.env,UPF_INSTALL_PROGRESS_RUN:runId}});
+ io.workerInterrupt?.(signal=>signalBootstrap(child,io,signal));
+ let seq=0, pending='', discarded=false;
+ child.stdout?.setEncoding?.('utf8');
+ child.stdout?.on('data',chunk=>{
+  const lines=String(chunk).split('\n');
+  for (const [index,line] of lines.entries()) {
+   const last=index===lines.length-1;
+   if(discarded||pending.length+line.length>8192){pending='';discarded=last;continue;}
+   if(last){pending+=line;continue;}
+   try {
+    const event=JSON.parse(pending+line);
+    if(event?.protocol==='upf-install-progress/1'&&event.runId===runId&&Number.isSafeInteger(event.sequence)&&event.sequence>seq){
+     seq=event.sequence;io.presentation.event(event);
+    }
+   } catch { /* unknown worker output is not a progress event */ }
+   pending='';
+  }
+ });
  const owner=updateLockOwner(lock,value=>({...value,childPid:child.pid}));
  const expired=new AbortController();
  const finished=new AbortController();
  const finish=result=>{
   clearTimeout(deadline);
   finished.abort();
+  io.workerInterrupt?.(undefined);
   return owner.then(()=>resolveResult(result));
  };
  const deadline=setTimeout(()=>{
@@ -466,7 +589,7 @@ const runChild=(command,arguments_,cwd,io,lock)=>new Promise(resolveResult=>{
   },BOOTSTRAP_GRACE);
   finished.signal.addEventListener('abort',()=>clearTimeout(escalation),{once:true});
  },BOOTSTRAP_TIMEOUT);
- child.stderr.on('data',chunk=>io.writeStderr(chunk.toString()));
+ child.stderr.resume?.(); // Worker details are recorded in the structured report and existing log.
  child.once('error',()=>finish({kind:expired.signal.aborted?'timeout':'failed'}));
  child.once('close',(status,signal)=>finish(expired.signal.aborted ? {kind:'timeout'}
   : signal===null && [0,1,2].includes(status) ? {kind:'completed',status} : {kind:'failed'}));
@@ -476,7 +599,7 @@ const runChild=(command,arguments_,cwd,io,lock)=>new Promise(resolveResult=>{
 const FOLLOW_UPS=new Set(['knowledge-content','knowledge-server','review','tracker']);
 const followUp=({step,failure})=>FOLLOW_UPS.has(step) && failure.code!=='host-configuration-conflict';
 const bootstrapFailure=(io,project,log,result,message)=>{
- io.writeStderr(`\n${message}\n`);
+ io.presentation.finish(message);
  return {ok:false,project,...(log===null?{}:{log}),result,exitCode:1};
 };
 const bootstrapReport=(output,root,project,exitCode,args,io,finishInstall,log)=>{
@@ -507,7 +630,7 @@ const finishStructured=(report,root,project,args,io,finishInstall,log,exitCode)=
  const finished=finishInstall(JSON.stringify(report),{strict:args.strict,version:args.version,project,log,bootstrapFailed:exitCode===1});
  const open=(report.value.tooling.steps??[]).filter(({status})=>status!=='ready');
  const followUps=open.filter(followUp).map(({step})=>step);
- io.writeStderr(`\n${finished.message}\n`);
+ io.presentation.finish(finished.message);
  const result={ok:true,distribution:root,project,followUps,...(log===null?{}:{log}),status:report.value.status,result:report};
  return {...result,exitCode:exitCode===1 ? 1 : finished.exitCode};
 };

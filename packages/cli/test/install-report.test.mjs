@@ -118,13 +118,14 @@ test('receipt names verified checks and prints the first-session instruction jus
     handoffs: ['review-setup'], pendingTasks: '/tmp/test-project-template/.upf-tools/pending-tasks.json',
   });
   assert.deepEqual(pending, { exitCode: 2, message: [
-    'UPF 0.5.0 installed · setup needed',
+    'UPF 0.5.0: setup needs attention',
     'Project: test-project-template',
     'Installation checks passed: Codex, Claude Code',
     'Verified for this project: issue tracker, project knowledge',
+    'Live workflows were not tested.',
     'Needs setup in your next session: code review',
     'Troubleshooting log: /tmp/setup.jsonl',
-    'Next: Open a new Codex or Claude Code session in this project and say: “Use the project-bootstrap skill to finish setup.”',
+    'Next: Open a new Codex or Claude Code session in this project and say: "Use the project-bootstrap skill to finish setup."',
   ].join('\n') });
   const clean = receipt([trackerReady], { status: 'ready', workflows: ['discovery'] });
   assert.equal(clean.exitCode, 0);
@@ -176,7 +177,7 @@ test('configured Review and native plugin setup are not presented as live verifi
     status:'ready',project:{steps:[{step:'review',status:'ready'}]},
     pluginChecks:[{host:'codex',plugins:[{plugin:'monolithic-code-review-toolkit',installed:'verified',configured:'verified',live:'not-verified'}]}],
   }}));
-  assert.match(result.message,/Review settings checked; live requirements and pull-request access not verified/);
-  assert.match(result.message,/configured verified, live not-verified/);
+  assert.match(result.message,/Live workflows were not tested/);
+  assert.doesNotMatch(result.message,/configured verified|live not-verified|monolithic-code-review-toolkit/);
   assert.doesNotMatch(result.message,/Verified for this project: code review/);
 });

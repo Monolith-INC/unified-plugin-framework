@@ -47,9 +47,9 @@ const projectProbeNeeded = (apply: boolean, plan: AcceptedPlan): boolean =>
 
 const execute = async (project: string, plan: AcceptedPlan, apply: boolean, request: Request | null, io: CliIo, logPath?: string): Promise<number> => {
   const probe = projectProbeNeeded(apply, plan);
-  const progress = apply ? setupProgress(io.err, probe) : undefined;
+  const progress = apply ? setupProgress(io.err, probe, undefined, io.installerProgress) : undefined;
   const track = progress?.track ?? ((_label, task) => task());
-  const setup = await track("[setup] Prepare project", async () => {
+  const setup = await track({group:"setup",key:"prepare",label:"Prepare project"}, async () => {
     const swept = apply ? await sweepSetupWrites(project, plan.python) : ok(project);
     // Host CLIs are probed only when optional headless knowledge discovery is enabled.
     const hostClis = new Map<HostName, HostCli>(swept.ok && probe
@@ -64,10 +64,10 @@ const execute = async (project: string, plan: AcceptedPlan, apply: boolean, requ
     return nodeToolingIO(project, forHost(plan, host), { claudeState, ...(hostCli === undefined ? {} : { hostCli }), ...(patience === undefined ? {} : { patience }) });
   };
   const result = swept.ok ? await bootstrapHosts(ioFor, apply, plan, progress?.observer)() : swept;
-  const finalize = "[setup] Finalize setup and write report";
+  const finalize = {group:"setup",key:"finalize",label:"Finalize setup and write report"};
   if (!result.ok) return track(finalize, () => reportSweepFailure(project, apply, logPath, io, result), finalStatus);
   const collectKnowledge = () => acquire(result.value, project, plan, ioFor, hostClis);
-  const acquired = probe ? await track("[project] Discover project knowledge", collectKnowledge, knowledgeStatus)
+  const acquired = probe ? await track({group:"project",key:"discover",label:"Discover project knowledge"}, collectKnowledge, knowledgeStatus)
     : apply ? await collectKnowledge() : result.value;
   return track(finalize, () => respond(project, plan, apply, request, io, acquired, hostClis, logPath), finalStatus);
 };
