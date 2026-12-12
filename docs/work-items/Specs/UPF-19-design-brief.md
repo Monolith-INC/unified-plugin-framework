@@ -14,7 +14,7 @@
 
 ## 1. Context & User Problem
 
-A developer is starting ordinary work in a fresh Linux Desktop chat. They expect the installed workflow to recognize the link. A recovery screen on the first valid input, or a green setup followed by silence, leaves them guessing which tool or account needs attention.
+A developer is starting ordinary work in a fresh Linux Desktop chat. They can start with a work item, a Markdown path, a sentence, a word, or any other input; they don’t need a ticket to begin. A recovery screen on the first valid input, or a green setup followed by silence, leaves them guessing which tool or account needs attention.
 
 ## 2. Design Principles & Constraints
 
@@ -33,8 +33,9 @@ Use the host’s normal trust review and the system-default browser. Keep the or
 ```mermaid
 flowchart TD
     A[Normal interactive install] --> B[Native hook approval if prompted]
-    B --> C[Fresh chat: shape the pasted work item]
-    C --> D[Validate configured project scope]
+    B --> C[Fresh chat: start with any input]
+    C -->|Explicit tracker reference| D[Validate configured project scope]
+    C -->|No tracker reference| K[Start untracked Discovery or ask one focused question]
     D -->|In scope| E[Read through registered host tool]
     D -->|Out of scope| F[Explain scope without making a call]
     E -->|Sign-in needed| G[Sign in with default browser]

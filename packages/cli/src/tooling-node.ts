@@ -1,6 +1,6 @@
 import { chmod } from "node:fs/promises";
 import { join } from "node:path";
-import { configure, fail, nodeProjectFiles, nodeProjectIO, object, ok, operate, parseSettings, probeProjectRead, setup, withProjectInstallerProbe, type Result, type ToolingIO, type ToolingObservation, type ToolingStep } from "@agent-plugins/project";
+import { configure, fail, nodeProjectFiles, nodeProjectIO, object, ok, parseSettings, probeProjectRead, setup, withProjectInstallerProbe, type Result, type ToolingIO, type ToolingObservation, type ToolingStep } from "@agent-plugins/project";
 import { HOSTS, type HostEnvironment } from "./host-table.js";
 import { requireHost, type BootstrapInput } from "./tooling-input.js";
 import { command, scaled } from "./tooling-process.js";
@@ -28,7 +28,7 @@ const guarded = <A>(input: BootstrapInput, run: () => Promise<Result<A>>): Promi
  * accepted input and, once resolved, the same input with fetched dependency roots added.
  */
 export const nodeToolingIO = (project: string, input: BootstrapInput, environment: HostEnvironment): ToolingIO => ({
-  prepare: (step) => async () => step !== 'tracker' || input.host !== 'codex' || input.trackerRef === undefined
+  prepare: (step) => async () => step !== 'tracker' || input.host !== 'codex'
     || !input.workflows.includes('discovery') || !input.consent.codexQuestions ? ok('No tracker preparation needed.')
     : configureHostDesktop(project,input.python,true).then((result)=>result.ok ? ok('Tracker desktop routing prepared.') : result),
   inspect: (step) => () => Promise.resolve().then(() => guarded(input, () =>
@@ -50,10 +50,7 @@ const inspect = async (project: string, input: BootstrapInput, resolved: Bootstr
     case "review": return inspectReview(project, input);
     case "host-discovery": return inspectDiscovery(project, resolved, environment);
     case "tracker": {
-      const probe = () => input.trackerRef === undefined ? probeProjectRead(project)().then((result) => result.ok ? ready(result.value) : result)
-        : operate(nodeProjectIO(project), { operation: "get_work_item", ref: input.trackerRef })().then((result) => result.ok && result.value.status === "completed"
-          ? ready("Selected adapter read an existing project-scoped item.")
-          : result.ok ? missing("Complete project settings and retry the scoped read.") : result);
+      const probe = () => probeProjectRead(project,input.trackerRef)().then(result => result.ok ? ready(result.value) : result);
       return input.host === "codex" ? withProjectInstallerProbe(project, probe) : probe();
     }
   }

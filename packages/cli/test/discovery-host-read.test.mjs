@@ -40,6 +40,21 @@ test('host reads the scoped item and revision through the injected connector', a
   assert.equal(result.design.content,'# Design');
   assert.equal((await respond(fixture.host,fixture.root,second,envelope([]))).reason,'stale-host-read');
 });
+test('unmapped source types or states still reach the Discovery choice for the same item', async () => {
+  for (const [kind,state] of [['Idea','Active'],['Idea','Exploring'],['User Story','Exploring']]) {
+    const fixture=make();
+    const item={...subject,fields:{...subject.fields,'System.WorkItemType':kind,'System.State':state}};
+    const first=await initial(fixture);
+    const next=await respond(fixture.host,fixture.root,first,envelope(item));
+    assert.equal(next.kind,'host-read');
+    const result=await respond(fixture.host,fixture.root,next,envelope([item]));
+    assert.equal(result.kind,'entry-choice');
+    assert.equal(result.entry.ref,'17');
+    assert.equal(result.entry.source.kind,kind);
+    assert.equal(result.entry.source.state,state);
+  }
+});
+
 test('incomplete history is not an empty design result', async () => {
   const fixture=make();
   const first=await initial(fixture);

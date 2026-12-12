@@ -53,7 +53,7 @@ export interface DiscoverySubject {
   readonly provider: "local" | "linear" | "azure_devops";
   readonly sourceKind: string;
   readonly sourceState: string;
-  readonly state: State;
+  readonly state: State | null;
   readonly deliveryKind: Kind | null;
   readonly deliveryLimit?: string;
 }

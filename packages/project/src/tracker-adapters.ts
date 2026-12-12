@@ -1,6 +1,6 @@
 import { azureScopeKey, AZURE_DESKTOP_SIGN_IN } from "./adapters/azure/azure-evidence.js";
 import { azureDesktopRegistration } from "./adapters/azure/azure-desktop.js";
-import { azureHostReply, azureMcpEffects, withAzureBrowserSession, withAzureInstallerProbe } from "./adapters/azure/azure-mcp.js";
+import { azureHostReply, azureMcpEffects, probeAzureProjectRead, withAzureBrowserSession, withAzureInstallerProbe } from "./adapters/azure/azure-mcp.js";
 import type { ProjectIO } from "./service.js";
 import { azureSetup, canonicalAzureDiscoveryRef, validAzureItem } from "./adapters/azure/azure-scope.js";
 import { fail, ok, text, type Result, type Request, type Artifact, type Task, type TrackerReply, type DiscoverySubject, type JsonObject } from "./model.js";
@@ -22,7 +22,7 @@ export type NativePublicationEvidence = {
 };
 type SetupField = {readonly key:string;readonly label:string;readonly rule:string;readonly example:string;readonly valid:(value:unknown)=>boolean};
 type SetupInterview = {readonly mode:"direct"|"resolved"|"scoped";readonly note?:string;readonly fields?:readonly SetupField[];
-  readonly probe?:SetupField;readonly hint?:(names:readonly string[])=>boolean};
+  readonly hint?:(names:readonly string[])=>boolean};
 type HostInvoke = (tool:{readonly name:string;readonly arguments:JsonObject},write:boolean)=>Task<unknown>;
 type Capabilities = {
   readonly setup:SetupInterview;
@@ -34,6 +34,7 @@ type Capabilities = {
     readonly decode:(reply:unknown)=>Result<unknown> };
   readonly verifyDelivery?:(tracker:TrackerSettings,input:DeliveryInput,git:DeliveryGit)=>Promise<Result<DeliveryLanding>>;
   readonly session:typeof withoutSession;
+  readonly probeProjectRead?:(tracker:TrackerSettings)=>Task<string>;
   readonly installerProbe?:<A>(project:string,run:()=>Promise<A>)=>Promise<A>;
   readonly hostDesktop?:(tracker:TrackerSettings)=>HostDesktopRegistration|undefined;
   readonly nativeStart?:NativeStartMode;
@@ -70,6 +71,7 @@ const adapters:Readonly<Record<TrackerSettings["adapter"],Capabilities>>=Object.
         remote:(selected:TrackerSettings,request:Request)=>azureWorkItem(selected,request,effects)};
     }},
     verifyDelivery:(tracker:TrackerSettings,input:DeliveryInput,git:DeliveryGit)=>withAzureBrowserSession(()=>verifyAzureDelivery(tracker,input,git,azureMcpEffects(tracker).readPullRequest)),
+    probeProjectRead:probeAzureProjectRead,
     session:withAzureBrowserSession,installerProbe:withAzureInstallerProbe,nativeStart:"scoped",checkpointScope:azureScopeKey,
     hostDesktop:(tracker:TrackerSettings)=>text(tracker.values.organization) ? azureDesktopRegistration(tracker.values.organization) : undefined,
     destination:(tracker:TrackerSettings)=>text(tracker.values.organization)&&text(tracker.values.project)
@@ -89,7 +91,7 @@ export const trackerCapabilities=(adapter:TrackerSettings["adapter"]):Capabiliti
 
 const adapterRecoveries=Object.freeze({
   "azure-desktop-sign-in":{instruction:AZURE_DESKTOP_SIGN_IN,signIn:true},
-  "azure-item-required":{instruction:"Use an existing work-item ID for the configured connector in the accepted installer plan’s trackerRef field and rerun setup.",signIn:false},
+  "azure-item-required":{instruction:"Rerun the current installer to verify the configured project without a sample work item.",signIn:false},
 });
 export const trackerRecoveryCodes=Object.keys(adapterRecoveries);
 const adapterRecovery=(code:string)=>Object.hasOwn(adapterRecoveries,code)

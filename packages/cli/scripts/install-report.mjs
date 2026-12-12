@@ -83,12 +83,12 @@ const diagnosticLines = (value, log, project) => [
 const initialAction = (value, passedHosts) => (value.workflows ?? []).includes('discovery')
   ? `Open ${passedHosts} in this project and ask it to help shape an idea.`
   : `Open ${passedHosts} in this project and try a workflow you enabled.`;
-const nextSession = (passedHosts) => `Open a new ${passedHosts || 'agent'} session in this project and say: “Use the project-bootstrap skill to finish setup.”`;
+const nextSession = (passedHosts) => `Open a new ${passedHosts || 'agent'} session in this project and say: "Use the project-bootstrap skill to finish setup."`;
 const titleFor = (value, steps, bootstrapFailed, version) => {
   const release = version ? `UPF ${clean(version)}` : 'UPF';
   switch (true) {
     case bootstrapFailed || steps.some(terminalFailure): return `${release}: setup stopped`;
-    case steps.length > 0 || value.status === 'action-required': return `${release} installed · setup needed`;
+    case steps.length > 0 || value.status === 'action-required': return `${release}: setup needs attention`;
     case value.status === 'ready': return `${release}: setup checks passed`;
     default: return `${release}: selected checks passed`;
   }
@@ -96,28 +96,28 @@ const titleFor = (value, steps, bootstrapFailed, version) => {
 const finishValue = (value, { strict, version, project, log, bootstrapFailed }) => {
   const steps = openSteps(value);
   const deferred = steps.filter((step) => !bootstrapFailed && isSavedHandoff(value, step));
-  const blockers = steps.filter((step) => !deferred.includes(step)).map((step) => detailsFor(step, bootstrapFailed && !value.pendingTasks));
+  const blockers = steps.filter((step) => !deferred.includes(step));
+  const primary = blockers.find(terminalFailure) ?? blockers[0];
+  const primaryDetail = primary === undefined ? null : detailsFor(primary, bootstrapFailed && !value.pendingTasks);
   const passedHosts = (value.hosts ?? []).filter(hostChecksPassed).map(({ host }) => labelHost(host)).join(' or ');
-  const actions = unique([
-    ...blockers.map(({ recovery }) => recovery).filter(Boolean),
+  const actions = [
+    ...[primaryDetail?.recovery].filter(Boolean),
     ...(deferred.length === 0 && !value.optionalHandoff ? [] : [nextSession(passedHosts)]),
     ...(bootstrapFailed && steps.every((step) => !terminalFailure(step)) && value.next ? [clean(value.next)] : []),
     ...(steps.length === 0 && !bootstrapFailed && !value.optionalHandoff && value.status === 'ready' ? [initialAction(value, passedHosts || 'your agent')] : []),
-  ]);
+  ];
   return {
     message: [
       titleFor(value, steps, bootstrapFailed, version),
       ...(project === undefined ? [] : [`Project: ${clean(basename(project))}`]),
       ...hostLines(value),
       ...lineFor('Verified for this project', projectChecks(value)),
-      ...((value.project?.steps ?? []).some(step=>step.step === 'review' && ready(step))
-        ? ['Review settings checked; live requirements and pull-request access not verified.'] : []),
-      ...(value.pluginChecks ?? []).flatMap(({host,plugins}) => plugins.map(({plugin,installed,configured,live,reason}) =>
-        `${labelHost(host)} · ${clean(plugin)}: installed ${clean(installed)}, configured ${clean(configured)}, live ${clean(live)}.${reason ? " " + clean(reason) : ""}`)),
+      ...(!bootstrapFailed && !steps.some(terminalFailure) && (passedHosts || value.status === 'ready') ? ['Live workflows were not tested.'] : []),
       ...lineFor('Needs setup in your next session', unique(deferred.map(outcomeLabel))),
-      ...blockers.map(({ issue }) => `Needs attention: ${issue}`),
-      ...diagnosticLines(value, log, project),
-      ...actions.map((action) => `Next: ${action}`),
+      ...(primaryDetail === null ? [] : [`Needs attention: ${primaryDetail.issue}`]),
+      ...(blockers.length>1 ? [`See diagnostics for ${blockers.length-1} other setup issue(s).`] : []),
+      ...diagnosticLines(log === undefined || log === null ? value : {}, log, project),
+      ...actions.slice(0,1).map((action) => `Next: ${action}`),
     ].join('\n'),
     exitCode: exitFor(steps, strict),
   };

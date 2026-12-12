@@ -38,7 +38,7 @@ For explicit full setup, or when a required tool is missing, use `node .upf-tool
 
 Read existing settings and reuse valid choices before asking. Show the concrete plan: reused tools, required installations, local cache/runtime locations, registration changes and authentication needs. After the user accepts, add `--apply`; add `--resume <original-request.json>` only for the saved pending request. Existing authorization for these exact changes remains valid. Setup verifies each configured capability before resuming; unfinished steps retain the request and successful setup.
 
-The setup input contains `hosts` (legacy plans can use `host`), `python`, `workflows`, `pluginRoots`, `knowledge` (`knowledgeRoot`, `documentMode`, `docsRoot`, `vaultRoot`), optional project `answers` and an existing `trackerRef` for a read-only check. Paths are project-relative for knowledge/documents. Optional `steps` restricts setup to named missing capabilities. The `consent` flags cover private Python, host CLI installation and headless discovery. Use project-selected adapter settings and keep credentials out of the plan and chat.
+The setup input contains `hosts` (legacy plans can use `host`), `python`, `workflows`, `pluginRoots`, `knowledge` (`knowledgeRoot`, `documentMode`, `docsRoot`, `vaultRoot`), and optional project `answers`. Setup checks tracker access against the selected project without requiring a sample work item. Paths are project-relative for knowledge/documents. Optional `steps` restricts setup to named missing capabilities. The `consent` flags cover private Python, host CLI installation and headless discovery. Use project-selected adapter settings and keep credentials out of the plan and chat.
 
 ## Installer hand-offs
 

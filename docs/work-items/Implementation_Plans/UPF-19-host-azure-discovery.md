@@ -41,6 +41,12 @@ These are ordered slices of the **existing local Story**, not newly published is
 - [ ] **D. Finish installed host configuration** ([FR-005](../../adr/ADR-011-discovery-through-the-selected-host-adapter.md#fr-005)). Use adapter-selected profile through host configuration and normal installer; verify fresh supported, repeated, preview, and unsupported/custom cases.
 - [ ] **E. Qualify and close** ([FR-006](../../adr/ADR-011-discovery-through-the-selected-host-adapter.md#fr-006), [NFR-SAFETY-001](../../adr/ADR-011-discovery-through-the-selected-host-adapter.md#nfr-safety-001)). Complete G2, publish candidate only when authorized, run G3, then perform G4 under existing repository rules.
 
+### Release-blocking correction: no entry prerequisites
+
+The v0.14.7 live installer exposed a violation of the existing open-input rule. Do not reclassify the Idea, substitute another item, or repair the fixture. Before G2, remove the wizard’s requirement for a sample item. The selected adapter verifies read access using a bounded project-scoped query; delivery type mapping stays at the delivery boundary. Use the existing Discovery entry for references and untracked input.
+
+G2 must check [open input and setup](../Specs/UPF-19-acceptance-spec.md#ac-fr-001-2-open-first-input), [read-only installer verification](../Specs/UPF-19-acceptance-spec.md#ac-fr-005-2-setup-does-not-depend-on-a-work-item), and unchanged delivery checks. G3 requires a new exact candidate, the normal installer in the same fixture, and the original first Desktop request. The failed v0.14.7 candidate is not eligible for promotion.
+
 ## 3. Dependency & Sequencing
 
 ```mermaid

@@ -82,9 +82,10 @@ export const startEntry = (root: string, ref: string, mode: DiscoveryOperation |
   const trackerScope=trackerCapabilities(reply.value.tracker.adapter).checkpointScope?.(reply.value.tracker);
   const source = { ...(trackerScope === undefined ? {} : { trackerScope }), provider: item.provider, kind: item.sourceKind, state: item.sourceState, description: item.description, requestedRef: ref,
     ...(item.deliveryLimit === undefined ? {} : { deliveryLimit: item.deliveryLimit }) };
-  if (item.deliveryKind === null && item.state !== 'backlog')
-    return recover('This source is not in intake. Confirm its current stage before starting or resuming work on the same item.', 'unsupported-delivery-subject');
-  if (item.state !== 'backlog') return { kind: 'resume-work', ref: item.id, state: item.state, source } as const;
+  // Only a known delivery subject in a mapped non-intake state can be routed to delivery.
+  // An unmapped type or state is evidence for Discovery, not a reason to reject the input.
+  if (item.deliveryKind !== null && item.state !== null && item.state !== 'backlog')
+    return { kind: 'resume-work', ref: item.id, state: item.state, source } as const;
   const local = localDesignRecords(root, item.id, discoveryState, reply.value.tracker);
   const pending = local.filter((record) => record.kind !== 'approved');
   const [review] = pending;
@@ -184,4 +185,4 @@ export const entryRequest = (root: string, input: unknown, capabilities = textEn
   if (text(input.fallback)) return continueEntry(root, input.session, { fallback: input.fallback });
   return input.response === undefined && input.fallback === undefined ? continueEntry(root, input.session) : invalid();
 };
-const invalid = () => fail('invalid-entry', 'Supply a tracker reference or a recorded session and answer.', 'Run question --help for entry requests.');
+const invalid = () => fail('invalid-entry', 'Supply your starting text, a tracker reference, or a recorded session and answer.', 'Run question --help for entry requests.');

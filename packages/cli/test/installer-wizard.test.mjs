@@ -177,27 +177,28 @@ test('malformed configuration and a failed read-only preview stop before confirm
   assert.equal((await questions().run(project)).error.code, 'unreadable-settings');
 });
 
-test('the wizard suggests explicitly declared Azure tooling and asks for an existing read-only probe', async () => {
+test('the wizard suggests explicitly declared Azure tooling and sets the project scope without a ticket', async () => {
   const project = await mkdtemp(join(tmpdir(), 'upf-wizard-azure-'));
   await writeFile(join(project,'.mcp.json'),JSON.stringify({mcpServers:{'Azure DevOps':{type:'stdio',command:'unexecuted'}}}));
-  const q=questions({answers:['','','','contoso','Research Lab','17'],choices:{'Apply this setup?':['install']}});
+  const q=questions({answers:['','','','contoso','Research Lab'],choices:{'Apply this setup?':['install']}});
   const result=await q.run(project);
   assert.equal(result.ok,true,JSON.stringify(result));
   assert.deepEqual(q.shown.find(x=>x.title==='Tracker').initial,['azure_devops']);
   assert.deepEqual(result.value.plan.answers.tracker,{adapter:'azure_devops',values:{organization:'contoso',project:'Research Lab'}});
-  assert.equal(result.value.plan.trackerRef,'17');
+  assert.equal(result.value.plan.trackerRef,undefined);
+  assert.equal(q.asked.length,5);
   assert.ok(q.output.some(x=>x.includes('declaration detected')));
   assert.deepEqual(await readdir(project),['.mcp.json']);
 });
 
 test('Azure inputs re-prompt without echoing rejected values', async () => {
   const project=await mkdtemp(join(tmpdir(),'upf-wizard-azure-invalid-'));
-  const q=questions({answers:['','','','<wrong-org>','contoso','<wrong-project>','Research Lab','<wrong-id>','17'],
+  const q=questions({answers:['','','','<wrong-org>','contoso','<wrong-project>','Research Lab'],
     choices:{Tracker:['azure_devops'],'Apply this setup?':['install']}});
   const result=await q.run(project);
   assert.equal(result.ok,true,JSON.stringify(result));
-  assert.equal(result.value.plan.trackerRef,'17');
-  assert.equal(q.asked.length,9);
+  assert.equal(result.value.plan.trackerRef,undefined);
+  assert.equal(q.asked.length,7);
   assert.doesNotMatch(q.output.join('\n'),/<wrong-(org|project|id)>/);
 });
 

@@ -38,7 +38,7 @@
 
 | Priority | Requirement | Acceptance Criteria | Linear Issue |
 | -- | -- | -- | -- |
-| P0 | Scoped reference intake | [FR-001](../../adr/ADR-011-discovery-through-the-selected-host-adapter.md#fr-001), AC1 | Local UPF-19 |
+| P0 | Open-ended Discovery intake; scoped validation only for a tracker read | [FR-001](../../adr/ADR-011-discovery-through-the-selected-host-adapter.md#fr-001), AC1 | Local UPF-19 |
 | P0 | Host-backed read and safe handoff | [FR-002](../../adr/ADR-011-discovery-through-the-selected-host-adapter.md#fr-002), AC2 | Local UPF-19 |
 | P0 | Complete linked-design decision | [FR-003](../../adr/ADR-011-discovery-through-the-selected-host-adapter.md#fr-003), AC3 | Local UPF-19 |
 | P0 | Actionable recovery, repeatable setup, exact release evidence | [FR-004–006](../../adr/ADR-011-discovery-through-the-selected-host-adapter.md#fr-004), AC4–AC5 | Local UPF-19 |

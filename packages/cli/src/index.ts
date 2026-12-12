@@ -79,6 +79,7 @@ SHA256SUMS, then installs it. With --source, builds the payload from a plugin so
 export interface CliIo {
   readonly out: (line: string) => void;
   readonly err: (line: string) => void;
+  readonly installerProgress?: (event: import("./tooling-progress.js").InstallerProgressEvent) => void;
   readonly cwd: () => string;
   /** Claude Code's user state file, where it keeps local-scope servers for each project. */
   readonly claudeState: () => string;

@@ -16,6 +16,12 @@ These acceptance scenarios refine the existing AC1–AC5; they do not move or re
 - **When** each form enters or resumes Discovery.
 - **Then** the same canonical item is used and the original reference is retained. A malformed or foreign-scope URL with the same ID produces zero provider calls; typed delivery still rejects a URL.
 
+### AC-FR-001-2: Open first input
+
+- **Given** a fresh Discovery request that starts with a word, a sentence, a draft, a Markdown path, or an existing item of any type.
+- **When** the user starts Discovery.
+- **Then** preserve the input and begin from it. Ask a focused question only when needed; require no ticket, type, template, or conversion. Untracked requests make no tracker calls. Validate scope only before an actual tracker read. A valid scoped item with an unmapped delivery type or state still opens Discovery using its original source metadata. Do not imply it is deliverable or in a mapped state.
+
 ### AC-FR-002-1: Same host tool and result correlation
 
 [FR-002](../../adr/ADR-011-discovery-through-the-selected-host-adapter.md#fr-002) · Story AC2
@@ -47,6 +53,12 @@ These acceptance scenarios refine the existing AC1–AC5; they do not move or re
 - **Given** an unmodified supported registration, an already-managed registration, and a custom or ambiguous registration.
 - **When** normal setup and preview run.
 - **Then** preview writes nothing; supported setup is repeatable; custom and ambiguous settings are preserved; native hook trust is unchanged. System-default browser sign-in, when needed, completes the same live read. A standalone probe alone cannot mark it live-verified.
+
+### AC-FR-005-2: Setup does not depend on a work item
+
+- **Given** an accessible configured tracker scope with no work items or only custom types.
+- **When** the user follows the normal installer without providing a sample item.
+- **Then** the adapter verifies a read in that scope without creating or retrieving a specific ticket. Permission errors and malformed replies do not pass. Existing delivery rules remain unchanged.
 
 ### AC-FR-006-1: Exact release gate
 
