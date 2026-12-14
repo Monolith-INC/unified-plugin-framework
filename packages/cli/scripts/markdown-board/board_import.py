@@ -16,6 +16,7 @@ from urllib.parse import quote
 from board_files import FileEdit, confined, read_text
 from board_format import (
     format_ticket,
+    imported_source_update,
     managed_fields,
     record_name,
     shape_body,
@@ -513,11 +514,10 @@ def apply_choice(
                 "source_attachments": (*previous_attachments, *new_links),
                 board.templates.fields["updatedAt"]: now,
             }
-            update = f"\n\n## Imported source update\n\n**Source title:** {item.title}\n\n{item.description.rstrip()}"
             body = (
                 current.ticket.body.rstrip()
                 + (
-                    update
+                    imported_source_update(item.title, item.description)
                     if current.ticket.fields.get("source_content_revision")
                     != source_content_revision(item)
                     else ""

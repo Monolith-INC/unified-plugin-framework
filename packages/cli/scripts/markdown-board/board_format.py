@@ -23,13 +23,16 @@ COMPLETION_KINDS = frozenset(("epic", "feature", "user_story"))
 RECORD_NAME = re.compile(r"(epic|feature|user-story|task|bug)-(\d{4,})-[^/]+\.md")
 SECTION = re.compile(r"(?m)^## ([^\n]+)\n")
 NON_CONTENT = re.compile(
-    r"(?ms)<!--.*?(?:-->|\Z)"
+    r"(?ms)^ {0,3}>[^\n]*"
+    r"|<!--.*?(?:-->|\Z)"
     r"|^ {0,3}(?P<fence>(?P<marker>`|~)(?P=marker){2,})[^\n]*\n"
     r".*?(?:^ {0,3}(?P=fence)(?P=marker)*[ \t]*(?:\n|\Z)|\Z)"
 )
 TASK_LINE = re.compile(r"(?m)^([ \t]*)(?:[-+*]|[0-9]{1,9}[.)])[ \t]+([^\n]*)$")
 CHECKED_TASK = re.compile(r"\[[xX]\][ \t]+\S")
 DEFINITION_OF_DONE = "Definition of Done"
+IMPORTED_SOURCE_UPDATE = "Imported source update"
+IMPORTED_SOURCE_TITLE = "**Source title:**"
 SOURCE_START = "<!-- markdown-board:source-description -->"
 SOURCE_END = "<!-- /markdown-board:source-description -->"
 SOURCE_SECTION = re.compile(
@@ -125,7 +128,7 @@ def format_ticket(fields: Mapping[str, object], body: str) -> str:
 
 
 def visible_markdown(body: str) -> str:
-    """Mask comments and fenced examples without changing section offsets."""
+    """Mask quotes, comments, and fenced examples without changing section offsets."""
     return NON_CONTENT.sub(lambda match: re.sub(r"[^\n]", " ", match[0]), body)
 
 
@@ -145,6 +148,16 @@ def top_level_item(item: re.Match[str]) -> bool:
 def definition_of_done_satisfied(body: str) -> bool:
     """Accept a locally reviewed, nonempty checklist in the ticket's own section."""
     _, sections = split_sections(SOURCE_SECTION.sub("", body))
+    if any(
+        title == IMPORTED_SOURCE_UPDATE
+        and any(
+            line.startswith(IMPORTED_SOURCE_TITLE)
+            for line in visible_markdown(content).splitlines()
+        )
+        for title, content in sections
+    ):
+        # Older merges wrote source text as local Markdown and may have mixed checklists.
+        return False
     match tuple(content for title, content in sections if title == DEFINITION_OF_DONE):
         case [checklist]:
             items = tuple(TASK_LINE.finditer(visible_markdown(checklist)))
@@ -158,6 +171,15 @@ def definition_of_done_satisfied(body: str) -> bool:
             )
         case _:
             return False
+
+
+def imported_source_update(title: str, description: str) -> str:
+    """Keep source headings and checklists inside a quotation during reshaping."""
+    source_text = f"{IMPORTED_SOURCE_TITLE} {title}\n\n{description.rstrip()}"
+    quoted = "\n".join(
+        f"> {line}" if line else ">" for line in source_text.splitlines()
+    )
+    return f"\n\n## {IMPORTED_SOURCE_UPDATE}\n\n{quoted}"
 
 
 def template_sections(template: str, kind: str) -> tuple[str, ...]:

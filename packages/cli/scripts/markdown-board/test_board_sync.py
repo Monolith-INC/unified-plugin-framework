@@ -24,6 +24,7 @@ from scripts.integrations.contracts import (
     WorkItem,
     WorkItemKind,
 )
+from scripts.integrations.mcp_client import _integration_error_from_content
 from sync_batch import apply_formatting_batch, formatting_batch
 from sync_connector import RemoteItem, SyncConnector
 from sync_rules import Projection
@@ -242,6 +243,61 @@ class SynchronizationTests(unittest.TestCase):
                 self.assertEqual(self.sync(local_id).phase, phase)
                 self.assertTrue(read_note(self.board, local_id).path.is_file())
         self.assertEqual(self.connector.writes, [])
+
+    def test_native_azure_read_errors_preserve_the_local_ticket_and_queue(self):
+        local_id = self.link()
+        self.edit_local(local_id, title="Keep this queued")
+        connector = SyncConnector(
+            {
+                "adapter": "azure_devops",
+                "project": "fixture",
+                "connection": {"command": sys.executable},
+                "bindings": {
+                    "get_work_item": "wit_work_item",
+                    "update_work_item": "wit_work_item_write",
+                },
+                "sync": {"write_mode": "azure-json-patch", "fields": ["title"]},
+            },
+            "fixture",
+        )
+        call = Mock()
+        connector.adapter.client = SimpleNamespace(call=call)
+        cases = (
+            ("HTTP 401 Unauthorized", "access_lost"),
+            ("[HTTP 403 Forbidden]", "access_lost"),
+            ("Failed request: (403)", "access_lost"),
+            ("VS30063: You are not authorized to access the project.", "access_lost"),
+            ("HTTP 404 Not Found", "source_unavailable"),
+            ("TF401232: Work item unavailable or inaccessible.", "source_unavailable"),
+            ("HTTP 410 Gone", "source_read_failed"),
+            ("Unexpected response from Azure", "source_read_failed"),
+        )
+        nonce = "a" * 32
+        for reason, phase in cases:
+            with self.subTest(reason=reason):
+                message = f"Error retrieving work item: {reason}"
+                payload = f"<<{nonce}>> [UNTRUSTED WORK ITEM] <<{nonce}>>\n{message}\n<</{nonce}>>"
+                call.side_effect = _integration_error_from_content(
+                    [{"type": "text", "text": payload}]
+                )
+                with self.board.transaction():
+                    outcome = synchronize(self.board, local_id, connector)
+                self.assertEqual((outcome.phase, outcome.pending), (phase, ("title",)))
+                self.assertTrue(read_note(self.board, local_id).path.is_file())
+        call.side_effect = None
+        call.return_value = (
+            f"<<{nonce}>> [UNTRUSTED WORK ITEM] <<{nonce}>>\nnull\n<</{nonce}>>"
+        )
+        with self.board.transaction():
+            outcome = synchronize(self.board, local_id, connector)
+        self.assertEqual(
+            (outcome.phase, outcome.pending), ("source_unavailable", ("title",))
+        )
+        self.assertTrue(read_note(self.board, local_id).path.is_file())
+        self.assertEqual(
+            [entry.args[0] for entry in call.call_args_list],
+            ["wit_work_item"] * (len(cases) + 1),
+        )
 
     def test_discovers_stable_tasks_and_keeps_unidentified_task_for_recovery(self):
         local_id = self.link()

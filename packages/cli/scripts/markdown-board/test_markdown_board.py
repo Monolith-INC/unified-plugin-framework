@@ -281,6 +281,11 @@ class BoardTests(unittest.TestCase):
             "## Definition of Done\n\n<!--\n- [x] Hidden\n-->\n",
             "## Acceptance Criteria\n\n- [x] Verify\n",
             (
+                "## Definition of Done\n\n- [x] Previous review\n\n"
+                "## Imported source update\n\n**Source title:** Older import\n\n"
+                "Older source text\n"
+            ),
+            (
                 "<!-- markdown-board:source-description -->\n"
                 "## Definition of Done\n\n- [x] Provider content\n"
                 "<!-- /markdown-board:source-description -->\n"

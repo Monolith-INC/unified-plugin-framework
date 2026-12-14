@@ -27,6 +27,20 @@ MAX_ATTACHMENT_BYTES = 16 * 1024 * 1024
 AZURE_ENVELOPE = re.compile(
     r"<<([a-f0-9]{32})>> \[UNTRUSTED [^\r\n]+\] <<\1>>\n([\s\S]*)\n<</\1>>"
 )
+AZURE_READ_ERROR = re.compile(r"\AError retrieving work items?(?: batch)?:\s*")
+AZURE_HTTP_STATUS = re.compile(
+    r"\A(?:\[?HTTP(?: Error)?[ \t]+|(?:Request failed with )?status code[: \t]+|Failed request: \()"
+    r"(401|403|404)\b",
+    re.IGNORECASE,
+)
+AZURE_READ_FAILURES = {
+    "401": ("unauthorized", "Sign in to Azure DevOps and retry this work item."),
+    "403": ("forbidden", "Check access to this work item in Azure DevOps."),
+    "404": (
+        "not_found",
+        "Azure could not find the work item. Check its reference and your access.",
+    ),
+}
 
 
 def native_azure_work_items(adapter: TrackerAdapter) -> bool:
@@ -66,6 +80,41 @@ def azure_payload(value: object) -> object:
     return value
 
 
+def azure_read_failure(error: IntegrationError) -> tuple[str, str] | None:
+    """Recover only explicit status signals from the native tool's error envelope."""
+    if error.code != "provider_error":
+        return None
+    envelope = AZURE_ENVELOPE.fullmatch(str(error))
+    message = envelope[2] if envelope else str(error)
+    prefix = AZURE_READ_ERROR.match(message)
+    if prefix is None:
+        return None
+    reason = message[prefix.end() :]
+    match reason.partition(":")[0]:
+        case "VS30063" | "TF400813":
+            return AZURE_READ_FAILURES["401"]
+        case "TF401232":
+            return AZURE_READ_FAILURES["404"]
+        case _:
+            status = AZURE_HTTP_STATUS.match(reason)
+            return AZURE_READ_FAILURES[status[1]] if status else None
+
+
+def read_native_azure(adapter: TrackerAdapter, arguments: dict) -> object:
+    try:
+        value = azure_payload(adapter._call("get_work_item", arguments))
+    except IntegrationError as error:
+        match azure_read_failure(error):
+            case (code, message):
+                raise IntegrationError(code, message) from error
+            case None:
+                raise
+    if value is None:
+        # The pinned Azure SDK delivers a 404 as a successful response with a null result.
+        raise IntegrationError(*AZURE_READ_FAILURES["404"])
+    return value
+
+
 def scoped_azure_item(value: object, project: str, adapter: TrackerAdapter) -> WorkItem:
     match value:
         case {"id": int(item_id), "fields": {"System.TeamProject": str(team)}} if (
@@ -86,8 +135,8 @@ def read_tracker_item(adapter: TrackerAdapter, ref: str) -> WorkItem:
     if not native_azure_work_items(adapter):
         return adapter.get_work_item(ref)
     project = azure_project(adapter)
-    value = adapter._call(
-        "get_work_item",
+    value = read_native_azure(
+        adapter,
         {
             "action": "get",
             "id": azure_item_id(ref),
@@ -95,7 +144,7 @@ def read_tracker_item(adapter: TrackerAdapter, ref: str) -> WorkItem:
             "expand": "Relations",
         },
     )
-    item = scoped_azure_item(azure_payload(value), project, adapter)
+    item = scoped_azure_item(value, project, adapter)
     if item.id != ref:
         raise IntegrationError(
             "source_scope_mismatch", "Azure returned a different work-item ID."
@@ -119,8 +168,8 @@ def related_azure_id(relation: object) -> int | None:
 def read_azure_child_batch(
     adapter: TrackerAdapter, project: str, ids: tuple[int, ...]
 ) -> tuple[WorkItem, ...]:
-    value = adapter._call(
-        "get_work_item",
+    value = read_native_azure(
+        adapter,
         {
             "action": "get_batch",
             "ids": list(ids),
@@ -128,7 +177,7 @@ def read_azure_child_batch(
             "fields": list(AZURE_CHILD_FIELDS),
         },
     )
-    match azure_payload(value):
+    match value:
         case list() as records:
             items = tuple(
                 scoped_azure_item(record, project, adapter) for record in records

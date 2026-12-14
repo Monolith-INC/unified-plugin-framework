@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from board_format import parse_ticket
+from board_format import definition_of_done_satisfied, parse_ticket, split_sections
 from test_markdown_board import BOARD, RUNTIME, TOOLKIT
 
 
@@ -183,7 +183,14 @@ class BoardImportTests(unittest.TestCase):
         self.assertNotIn("Updated source text", local.read_text())
         merge = ("--merge", "source.json")
         reviewed = self.preview(*merge)
-        source.write_text(json.dumps({**item, "description": "Changed after preview"}))
+        source.write_text(
+            json.dumps(
+                {
+                    **item,
+                    "description": "Changed after preview\n\n## Source delivery notes\n\n- [x] Report attached",
+                }
+            )
+        )
         stale = self.run_import(
             "--import-apply",
             "--approve-digest",
@@ -196,6 +203,16 @@ class BoardImportTests(unittest.TestCase):
         self.apply(self.preview(*merge), *merge)
         self.assertIn("Local edit stays.", local.read_text())
         self.assertIn("Changed after preview", local.read_text())
+        merged = self.note(filename).body
+        self.assertNotIn("Source delivery notes", dict(split_sections(merged)[1]))
+        self.assertIn("> ## Source delivery notes", merged)
+        self.assertIn("> - [x] Report attached", merged)
+        self.assertFalse(definition_of_done_satisfied(merged))
+        reviewed = merged.replace(
+            "## Definition of Done\n",
+            "## Definition of Done\n\n- [x] Locally reviewed\n",
+        )
+        self.assertTrue(definition_of_done_satisfied(reviewed))
         self.assertEqual(self.preview()["items"][0]["action"], "unchanged")
         self.assertEqual(len(tuple(self.root.glob("Backlog/*.md"))), 1)
 
