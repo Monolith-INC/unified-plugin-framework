@@ -15,9 +15,12 @@ from urllib.parse import quote
 
 from board_files import FileEdit, confined, read_text
 from board_format import (
+    IMPORTED_SOURCE,
+    IMPORTED_SOURCE_UPDATE,
+    SOURCE_DESCRIPTION_ISOLATED,
     format_ticket,
-    imported_source_update,
     managed_fields,
+    quoted_imported_source,
     record_name,
     shape_body,
     with_linked_description,
@@ -461,7 +464,10 @@ def apply_choice(
             display_body = (
                 with_linked_description(description, item.description)
                 if linked
-                else item.description.rstrip() + description
+                else quoted_imported_source(
+                    item.title, item.description, heading=IMPORTED_SOURCE
+                )
+                + description
             )
             synchronization = (
                 {
@@ -488,7 +494,12 @@ def apply_choice(
             }
             board.commit(
                 board.new_record_edit(
-                    record, source_fields={**metadata, **synchronization}
+                    record,
+                    source_fields={
+                        **metadata,
+                        **synchronization,
+                        SOURCE_DESCRIPTION_ISOLATED: True,
+                    },
                 )
             )
         case BoardNote() as existing:
@@ -517,7 +528,9 @@ def apply_choice(
             body = (
                 current.ticket.body.rstrip()
                 + (
-                    imported_source_update(item.title, item.description)
+                    quoted_imported_source(
+                        item.title, item.description, heading=IMPORTED_SOURCE_UPDATE
+                    )
                     if current.ticket.fields.get("source_content_revision")
                     != source_content_revision(item)
                     else ""

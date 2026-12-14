@@ -10,7 +10,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from board_format import definition_of_done_satisfied, parse_ticket, split_sections
+from board_format import (
+    SOURCE_DESCRIPTION_ISOLATED,
+    definition_of_done_satisfied,
+    format_ticket,
+    parse_ticket,
+    split_sections,
+)
 from test_markdown_board import BOARD, RUNTIME, TOOLKIT
 
 
@@ -151,6 +157,76 @@ class BoardImportTests(unittest.TestCase):
             (self.project / "AI_Codex" / result["recovery_report"]).is_file()
         )
         self.assertFalse(tuple(self.root.glob("*/*missing-parent.md")))
+
+    def test_first_file_import_requires_its_own_reviewed_checklist(self):
+        original = "## Source delivery notes\n\n- [x] Report attached\n"
+        (self.project / "draft.md").write_text(f"# Markdown story\n\n{original}")
+        (self.project / "legacy.json").write_text(
+            json.dumps(
+                {
+                    "id": "STORY-12",
+                    "kind": "user_story",
+                    "title": "Legacy story",
+                    "description": original,
+                }
+            )
+        )
+        self.selection(
+            {"file": "draft.md", "kind": "user_story"}, {"file": "legacy.json"}
+        )
+        proposal = self.preview()
+        self.apply(proposal)
+
+        def transition(item):
+            request = {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "transition_work_item",
+                    "arguments": {"ref": item["id"], "state": "done"},
+                },
+            }
+            result = subprocess.run(
+                (*self.command, "--serve"),
+                input=json.dumps(request) + "\n",
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=20,
+            )
+            return json.loads(result.stdout)["result"]
+
+        for item in proposal["items"]:
+            with self.subTest(source=item["selection"]):
+                path = self.root / "Backlog" / item["filename"]
+                note = self.note(item["filename"])
+                sections = dict(split_sections(note.body)[1])
+                self.assertIn("> ## Source delivery notes", sections["Imported source"])
+                self.assertIn("> - [x] Report attached", sections["Imported source"])
+                self.assertNotIn("Source delivery notes", sections)
+                self.assertEqual(sections["Definition of Done"].strip(), "")
+                self.assertTrue(note.fields[SOURCE_DESCRIPTION_ISOLATED])
+                pending = transition(item)
+                self.assertTrue(pending["isError"])
+                self.assertIn("completion_unverified", pending["content"][0]["text"])
+                reviewed = note.body.replace(
+                    "## Definition of Done\n",
+                    "## Definition of Done\n\n- [x] Local evidence reviewed\n",
+                )
+                earlier_fields = {
+                    key: value
+                    for key, value in note.fields.items()
+                    if key != SOURCE_DESCRIPTION_ISOLATED
+                }
+                path.write_text(format_ticket(earlier_fields, reviewed))
+                self.assertTrue(transition(item)["isError"])
+                path.write_text(format_ticket(note.fields, reviewed))
+                completed = transition(item)
+                self.assertFalse(completed.get("isError"), completed)
+                self.assertEqual(
+                    json.loads(completed["content"][0]["text"])["state"], "done"
+                )
 
     def test_source_change_requires_preview_and_merge_preserves_local_body(self):
         source = self.project / "source.json"

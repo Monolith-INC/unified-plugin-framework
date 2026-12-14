@@ -21,7 +21,7 @@ The defaults are `AI_Codex/Tickets` and `Backlog`, `Ready`, `Active`, `Done`, an
 
 Add `--templates /path/to/approved/templates` to select project templates by the toolkit's canonical filenames. Use `--field-aliases '{"id":"ticket_number"}'` to map a field, for example. Starting the provider with a new selection reshapes the managed notes and preserves unmatched frontmatter in supporting notes. For a duplicate ID, choose the file to reassign and run the same launcher with `--reassign-duplicate <project-relative-path>` in place of `--serve`.
 
-Record the completion requirements as Markdown checklist items under `## Definition of Done`. After checking the evidence, mark each item `[x]`. The provider requires a nonempty, fully checked local list before a Done transition. Checkboxes in linked source descriptions, examples, and comments supply no completion evidence. A manual move to Done remains visible with `completion_pending` while the checklist is incomplete. A Bug or Task can use the same gate by adding the section to its ticket.
+Record the completion requirements as Markdown checklist items under `## Definition of Done`. After checking the evidence, mark each item `[x]`. The provider requires a nonempty, fully checked local list before a Done transition. It ignores checkboxes in imported source quotations, linked source descriptions, examples, and comments. A manual move to Done remains visible with `completion_pending` while the checklist is incomplete. A Bug or Task can use the same gate by adding the section to its ticket.
 
 ## Preview and import selected items
 
@@ -42,6 +42,8 @@ Prepare a JSON manifest inside the project. Keep `scope` stable for repeat impor
 ```
 
 Use `--import-preview <manifest>` in place of `--serve` with the same board and template arguments. The preview lists proposed IDs and lanes, shows matching local and source content, and reports unresolved items. To apply the selection, use `--import-apply <manifest> --approve-digest <digest>`. For a source match you want to merge, add `--merge <file-or-tracker-reference>` to both commands. An approved merge preserves local content and quotes the changed source under `Imported source update`. Its checklist stays outside the ticket's local Definition of Done. If an older ticket has an unquoted source update, review the local checklist against the ticket's requirements and quote the old source text or move it to a supporting note before marking the ticket Done.
+
+First-time Markdown and legacy JSON imports quote the original description under `Imported source`. For older file imports, separate any remaining source text from the local checklist and review the checklist against the ticket's requirements. Set `source_description_isolated: true` in the ticket frontmatter once the source content is in a quotation or a supporting note.
 
 For a configured tracker, add an item such as `{"tracker":"6868"}` to the manifest. The importer uses the configured Codex Workflows adapter for reads. It lists a selected Task's source parent and siblings when the adapter supports those reads. Azure MCP supplies children through hierarchy links and scoped batch reads on `wit_work_item`. Bind `get_attachment` to `wit_work_item_attachment` to read native attachment resources. Custom connectors can supply attachment bytes as `{"base64":"…"}`. Inaccessible files remain in the recovery report with their source references. The importer fetches bytes through the configured connector.
 

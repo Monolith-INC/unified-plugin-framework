@@ -31,8 +31,10 @@ NON_CONTENT = re.compile(
 TASK_LINE = re.compile(r"(?m)^([ \t]*)(?:[-+*]|[0-9]{1,9}[.)])[ \t]+([^\n]*)$")
 CHECKED_TASK = re.compile(r"\[[xX]\][ \t]+\S")
 DEFINITION_OF_DONE = "Definition of Done"
+IMPORTED_SOURCE = "Imported source"
 IMPORTED_SOURCE_UPDATE = "Imported source update"
 IMPORTED_SOURCE_TITLE = "**Source title:**"
+SOURCE_DESCRIPTION_ISOLATED = "source_description_isolated"
 SOURCE_START = "<!-- markdown-board:source-description -->"
 SOURCE_END = "<!-- /markdown-board:source-description -->"
 SOURCE_SECTION = re.compile(
@@ -173,13 +175,13 @@ def definition_of_done_satisfied(body: str) -> bool:
             return False
 
 
-def imported_source_update(title: str, description: str) -> str:
+def quoted_imported_source(title: str, description: str, *, heading: str) -> str:
     """Keep source headings and checklists inside a quotation during reshaping."""
     source_text = f"{IMPORTED_SOURCE_TITLE} {title}\n\n{description.rstrip()}"
     quoted = "\n".join(
         f"> {line}" if line else ">" for line in source_text.splitlines()
     )
-    return f"\n\n## {IMPORTED_SOURCE_UPDATE}\n\n{quoted}"
+    return f"\n\n## {heading}\n\n{quoted}"
 
 
 def template_sections(template: str, kind: str) -> tuple[str, ...]:

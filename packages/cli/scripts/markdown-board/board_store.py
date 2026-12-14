@@ -24,10 +24,12 @@ from board_files import (
 from board_format import (
     FIELD_KEYS,
     RECORD_NAME,
+    SOURCE_DESCRIPTION_ISOLATED,
     FormatFailure,
     MarkdownTicket,
     definition_of_done_satisfied,
     format_ticket,
+    linked_description,
     managed_fields,
     parse_ticket,
     record_name,
@@ -76,6 +78,7 @@ RETAINED_FIELDS = frozenset(
         "source_snapshot",
         "source_attachments",
         "source_content_revision",
+        SOURCE_DESCRIPTION_ISOLATED,
         "source_copy_pending",
         "sync",
         "sync_format_pending",
@@ -159,7 +162,13 @@ class BoardNote:
 
 
 def verify_ticket_completion(note: BoardNote) -> bool:
-    return definition_of_done_satisfied(note.ticket.body)
+    fields, body = note.ticket.fields, note.ticket.body
+    source_isolated = (
+        "source_snapshot" not in fields
+        or fields.get(SOURCE_DESCRIPTION_ISOLATED) is True
+        or ("sync" in fields and linked_description(body) is not None)
+    )
+    return source_isolated and definition_of_done_satisfied(body)
 
 
 class MarkdownBoardStore(LocalTrackerStore):
