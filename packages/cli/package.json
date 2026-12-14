@@ -13,7 +13,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "scripts/markdown-board"
   ],
   "scripts": {
     "build": "tsc -b tsconfig.json",
