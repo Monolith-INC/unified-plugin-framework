@@ -287,6 +287,10 @@ assert.equal(unattended.status,1);
 assert.equal(JSON.parse(unattended.stdout).outcome,'needs-input');
 
 const root=join(project,'.upf-tools/distributions',version);
+const markdownBoard=join(root,'packages/cli/scripts/markdown-board');
+const markdownBoardHelp=execFileSync(planFields.python,['-B',join(markdownBoard,'run-markdown-board.py'),'--help'],{encoding:'utf8'});
+assert.match(markdownBoardHelp,/--import-preview/);
+assert.match(await readFile(join(markdownBoard,'requirements.txt'),'utf8'),/^PyYAML==\S+/m);
 const importFromArchive=path=>import(pathToFileURL(join(root,path)).href);
 const load=name=>importFromArchive('packages/cli/dist/'+name+'.js');
 await Promise.all(['installer-wizard','install-report','installer-picker'].map(name=>importFromArchive('packages/cli/scripts/'+name+'.mjs')));
