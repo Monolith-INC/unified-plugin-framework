@@ -26,7 +26,7 @@ test("tracking contract is total, registered, declared and pinned at the reviewe
   assert.equal(findWorkflow("project-tracking"), adapter);
   assert.equal(Object.isFrozen(adapter), true);
   assert.deepEqual(Object.keys(adapter.fulfil), [...TRACKING_OPERATIONS]);
-  assert.equal(pin.version, "0.12.1");
+  assert.equal(pin.version, "0.13.0");
   assert.equal(pin.mappingDigest, mappingDigest(adapter));
   assert.deepEqual(checkAdapterReadiness(facts), { status: "ready" });
 });

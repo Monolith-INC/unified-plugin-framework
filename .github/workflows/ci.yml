@@ -117,17 +117,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Test ticket-first hook
-        run: bash scripts/dev-hooks/tests/require-ticket-branch.test.sh
-
-      - name: Test ticket start and closeout
-        run: python3 -B -m unittest discover -s scripts/dev-hooks/tests -p test_ticket_flow.py -v
-
-      - name: Test Codex hook adapter
-        run: python3 -B -m unittest discover -s scripts/dev-hooks/tests -p test_codex_workflow.py -v
-
-      - name: Test file inventory guard
-        run: python3 -B -m unittest discover -s scripts/dev-hooks/tests -p test_inventory_guard.py -v
+      - name: Test the project single-checkout guard
+        run: python3 -B -m unittest discover -s scripts/dev-hooks/tests -p test_single_checkout.py -v
 
   distribution:
     name: Complete release distribution / Linux

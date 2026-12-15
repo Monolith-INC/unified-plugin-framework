@@ -32,9 +32,9 @@
           "mappingDigest": "63a3925c3dc5a3396c252a4a3b7838d190085ed0abeee9cf3cac8bbacb5b9eeb"
         }
       ],
-      "checksum": "c33aea4ba8e188280ac73fe4f40dfa5e0ef36fdf9a1b9e1f826ad5a17bacf8b2",
+      "checksum": "8334b4d47c1d4ab349a744fe8a6502e59936061fe5f3d02b0a59321aee07974c",
       "plugin": "agile-backlog-toolkit",
-      "version": "0.12.1"
+      "version": "0.13.0"
     },
     {
       "bindings": [

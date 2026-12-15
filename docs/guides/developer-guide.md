@@ -4,14 +4,52 @@
 
 ## 1. Setup and working agreements
 
-Use the primary repository checkout and Node.js >=22 and pnpm 10.14.0 as declared in the root package manifest. Follow `AGENTS.md`, including mandatory functional rules, one ticket at a time and the UPF local tracker. The existing ticket flow helper is `scripts/dev-hooks/ticket-flow.py`. Use the existing UPF fixture and its branch guard for installation and end-to-end checks, never this source checkout.
+Use the primary repository checkout and Node.js >=22 and pnpm 10.14.0 as declared in the root package manifest. Follow `AGENTS.md`, including mandatory functional rules, one ticket at a time and the UPF local tracker. Ticket flow is owned by the installed Codex Workflows Plugin; the local developer runtime is `.upf-tools/codex-workflows-dev/current`. Use the existing UPF fixture and its branch guard for installation and end-to-end checks, never this source checkout.
+
+### Developer workflow runtime
+
+From the UPF source checkout, use Python 3.11 or later and run:
+
+```sh
+pnpm install --frozen-lockfile
+pnpm build
+pnpm setup:developer-workflows
+```
+
+The setup command downloads the release pinned by UPF, verifies the archive
+digest, and selects the verified runtime under `.upf-tools/codex-workflows-dev/current`.
+For offline setup, pass the path to the pinned ZIP as the first argument to
+`pnpm setup:developer-workflows`. The same digest check applies.
+
+Wire the host from the installed runtime. Run this with `--target codex`
+for Codex and with `--target claude` for Claude Code:
+
+```sh
+runtime="$PWD/.upf-tools/codex-workflows-dev/current"
+python3 -I "$runtime/scripts/installer/bootstrap.py" \
+  --dest "$PWD" --install-dir "$runtime" --target codex
+```
+
+On an existing checkout, use the command as shown to preserve the project's
+tracker and branch associations. If the local tracker connection points to an
+older version of `scripts/integrations/run_local_tracker.py`, update that
+executable path to the installed runtime and keep the other arguments.
+
+If the checkout has no tracker configuration, add `--tracker local_tracker
+--local-tracker-storage ignored --scm github` when wiring the first host. In
+the generated `.codex-workflows/integrations.json`, set `tracker.root` and the
+connection's `--root` argument to `.unified-plugin-framework` before creating
+any work items. Set `tracker.ticketFlow` to
+`{"enabled": true, "baseBranch": "main", "planPaths": ["docs/work-items"]}`.
+Install the single-checkout guard using the steps below, then trust the project
+hooks and restart the host session so it loads the updated wiring.
 
 ### Recording a combined delivery
 
 When a closed, unmerged ticket PR was incorporated into a different merged PR, review the source PR changes, all subsequent changes to those files, and the merged result before recording the delivery. A PR description or shared history alone does not establish that the intended changes survived. After fetching the relevant commits and `origin/main`, record the exact reviewed revisions:
 
 ```sh
-python3 scripts/dev-hooks/ticket-flow.py record-combined feature/KEY-description \
+python3 .upf-tools/codex-workflows-dev/current/scripts/ticket-flow/ticket-flow.py record-combined feature/KEY-description \
   --source-pr SOURCE_NUMBER --delivery-pr MERGED_NUMBER \
   --reviewed-source SOURCE_HEAD_SHA --reviewed-delivery DELIVERY_HEAD_SHA
 ```
