@@ -21,6 +21,8 @@ For a request such as “I want to work on backlog item DAY-002”, use the inst
 
 If the adapter tool is unavailable during host-backed tracker entry, preserve the request and report that the host adapter is unavailable; do not substitute the CLI tracker reader. For other requests, use `node .upf-tools/bin/agent-plugin question route <json>` from the project root with the same request. This uses the adapter's CLI transport. Keep the project and session associated with the returned decision. Give the user the next relevant action in plain language.
 
+For status-only activation on an installed CWP binding, use `agent-plugin project native-activate --input <file> --project <project-directory>`. Put the exact `ref` in the input. Include `reconcile: true` only when the selected ticket is already Active and its ancestors need reconciliation. Show the selected item and every planned ancestor transition, then use the returned `--approve-digest` once the user approves that plan. If the plan changes or CWP reports a partial result, read the same ticket and preview the remaining work. Use `implement-work` for direct implementation approval.
+
 For other operations, use the neutral request below.
 
 Write the neutral request to a JSON file and run `node .upf-tools/bin/agent-plugin project request --input <file> --project <project-directory>`. The supported operations are:
@@ -33,7 +35,7 @@ Run the installed launcher from the project root. In a source checkout, the equi
 | `search_work_items` | `query`, optional `cursor` |
 | `create_work_item` | `kind`, `title`, `description`, optional `parent` |
 | `update_work_item` | `ref`, `changes` containing the fields to change: `title`, `description`, `parent` |
-| `transition_work_item` | `ref`, `state` |
+| `transition_work_item` | `ref`, `state`. With CWP installed, use `native-activate` or `native-start` to request `in_progress`. |
 | `list_children` | `ref`, optional `cursor` |
 | `list_artifacts` | `ref`, optional `cursor` |
 | `publish_artifact` | `ref`, `artifact` containing `kind`, `title`, `content`, `revision` |

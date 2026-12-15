@@ -43,6 +43,7 @@ export interface WorkItem {
   readonly parent: string;
   readonly url: string;
   readonly readyCycle?: number;
+  readonly providerRevision?: number;
 }
 
 /** Read-only Discovery intake; a provider's source kind need not be a delivery kind. */
@@ -88,7 +89,14 @@ export type ReadyGuard = {
   readonly descriptionRevision: string;
   readonly branch?: string;
   readonly expectedScope?: string;
+  readonly expectedState?: "ready" | "in_progress";
 };
+export const ACTIVITY_CHECKPOINT_KIND = "upf-activation-checkpoint";
+export const hasTrackerActivity = (artifacts:readonly unknown[], id:string):boolean => artifacts.some((artifact)=>{
+  if (!isArtifact(artifact) || artifact.kind!==ACTIVITY_CHECKPOINT_KIND || !/^sha256:[a-f0-9]{64}$/u.test(artifact.revision)) return false;
+  const decoded=parseJson(artifact.content);
+  return decoded.ok && object(decoded.value) && decoded.value.id===id && text(decoded.value.originId);
+});
 export const READY_CHECKPOINT_KIND = "upf-ready-checkpoint";
 export const START_CHECKPOINT_KIND = "upf-start-checkpoint";
 export const DELIVERY_CHECKPOINT_KIND = "upf-delivery-checkpoint";
@@ -104,7 +112,9 @@ export type CheckpointTransition = {
   readonly operation:"commit_checkpoint";
   readonly ref:string;
   readonly from:State;
-  readonly to:"ready"|"done";
+  readonly to:"ready"|"in_progress"|"done";
+  readonly expectedKind?:Kind;
+  readonly expectedProviderRevision?:number;
   readonly checkpoint:Artifact;
   readonly expectedScope?:string;
   readonly evidence:readonly Artifact[];
@@ -141,13 +151,6 @@ const changesValid = (value: unknown): boolean => object(value) && Object.keys(v
   && Object.entries(value).every(([key, entry]) => ["title", "description", "parent"].includes(key) && typeof entry === "string")
   && (value.title === undefined || text(value.title));
 
-const readyGuard = (value: unknown): value is ReadyGuard => object(value)
-  && isArtifact(value.receipt) && value.receipt.kind === READY_CHECKPOINT_KIND
-  && Array.isArray(value.artifacts) && value.artifacts.length > 0 && value.artifacts.every(isArtifact)
-  && Array.isArray(value.taskIds) && value.taskIds.length > 0 && value.taskIds.every(text)
-  && text(value.title) && typeof value.parent === "string" && text(value.descriptionRevision)
-  && (value.branch === undefined || text(value.branch));
-
 const requestValid = (value: JsonObject): boolean => {
   switch (value.operation) {
     case "get_work_item": case "list_children": case "list_artifacts": return text(value.ref);
@@ -157,8 +160,8 @@ const requestValid = (value: JsonObject): boolean => {
     case "update_work_item": return text(value.ref) && changesValid(value.changes);
     case "transition_work_item": return text(value.ref) && isState(value.state)
       && (value.expectedState === undefined || isState(value.expectedState))
-      && (value.expectedReady === undefined || value.expectedState === "ready" && value.state === "in_progress" && readyGuard(value.expectedReady));
-    case "publish_artifact": return text(value.ref) && isArtifact(value.artifact) && ![READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, DELIVERY_CHECKPOINT_KIND].includes(value.artifact.kind);
+      && value.expectedReady === undefined;
+    case "publish_artifact": return text(value.ref) && isArtifact(value.artifact) && ![ACTIVITY_CHECKPOINT_KIND, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, DELIVERY_CHECKPOINT_KIND].includes(value.artifact.kind);
     default: return false;
   }
 };

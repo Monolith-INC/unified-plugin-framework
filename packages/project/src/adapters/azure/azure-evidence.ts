@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { validAzureItem } from "./azure-scope.js";
-import { collect, fail, flatMap, isArtifact, object, ok, page, parseJson, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND,
+import { ACTIVITY_CHECKPOINT_KIND, collect, fail, flatMap, isArtifact, object, ok, page, parseJson, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND,
   DELIVERY_CHECKPOINT_KIND, type Artifact, type JsonObject, type Result, type Task } from "../../model.js";
 import type { TrackerSettings } from "../../settings.js";
 
@@ -67,7 +67,7 @@ const updatedArtifact = (value:unknown):readonly Artifact[] => {
   const match=/^(?:<(div|p)>)?UPF-CHECKPOINT-1:([A-Za-z0-9_-]+)(?:<\/\1>)?$/u.exec(candidate);
   if (match?.[2]===undefined) return [];
   const artifact=parseJson(Buffer.from(match[2],"base64url").toString("utf8"));
-  return artifact.ok&&isArtifact(artifact.value)&&[READY_CHECKPOINT_KIND,START_CHECKPOINT_KIND,DELIVERY_CHECKPOINT_KIND].includes(artifact.value.kind)
+  return artifact.ok&&isArtifact(artifact.value)&&[ACTIVITY_CHECKPOINT_KIND,READY_CHECKPOINT_KIND,START_CHECKPOINT_KIND,DELIVERY_CHECKPOINT_KIND].includes(artifact.value.kind)
     ? [artifact.value] : [];
 };
 const revisionOf = (value:unknown):number|undefined => object(value)&&typeof value.rev==="number"&&Number.isSafeInteger(value.rev) ? value.rev : undefined;
@@ -103,10 +103,12 @@ const state=(row:JsonObject|undefined):unknown=>object(row?.fields)?row.fields["
 const history=(row:JsonObject|undefined):unknown=>object(row?.fields)?row.fields["System.History"]:undefined;
 const currentMarkers = (rows:readonly JsonObject[],rev:number,includeHistoricalTransitions:boolean):readonly Artifact[]=>{
   const ordered=[...rows].sort((a,b)=>(revisionOf(a)??0)-(revisionOf(b)??0)).filter(row=>(revisionOf(row)??0)<=rev);
-  const changed=ordered.filter((row,index)=>typeof state(row)==="string"&&state(row)!==state(ordered[index-1]));
+  const stated=ordered.filter((row)=>typeof state(row)==="string");
+  const changed=stated.filter((row,index)=>state(row)!==state(stated[index-1]));
   const lastStateChange=changed.at(-1);
   return ordered.flatMap((row,index)=>history(row)===history(ordered[index-1])?[]
-    :updatedArtifact(row).filter(artifact=>includeHistoricalTransitions||artifact.kind===READY_CHECKPOINT_KIND||row===lastStateChange));
+    :updatedArtifact(row).filter(artifact=>includeHistoricalTransitions||artifact.kind===READY_CHECKPOINT_KIND
+      || (revisionOf(row)??0)>=(revisionOf(lastStateChange)??Infinity)));
 };
 /** A board without a dedicated Ready state can use an approved marker in its current Backlog state. */
 export const azureReadyInCurrentState = async (settings:TrackerSettings,ref:string,raw:JsonObject,effects:AzureEffects):Promise<Result<{ readonly ready:boolean;readonly cycle?:number }>> => {

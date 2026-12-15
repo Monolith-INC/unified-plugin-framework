@@ -1,5 +1,5 @@
 import { ancestry, deliveryDenied, fixtureLanding, fixtureRef, type DeliveryGit, type DeliveryInput, type DeliveryLanding } from "./delivery.js";
-import { fail, flatMap, isArtifact, isKind, isState, object, ok, page, publication, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, readyCheckpointKey, type ReadyGuard, type CheckpointTransition, type Artifact, type Request, type Result, type TrackerReply, type WorkItem } from "./model.js";
+import { hasTrackerActivity, fail, flatMap, isArtifact, isKind, isState, object, ok, page, publication, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, readyCheckpointKey, type ReadyGuard, type CheckpointTransition, type Artifact, type Request, type Result, type TrackerReply, type WorkItem } from "./model.js";
 
 type CreateReceipt = { readonly key: string; readonly digest: string };
 export interface LocalItem extends WorkItem {
@@ -86,7 +86,8 @@ const sameArtifact = (left:Artifact|undefined, right:Artifact):boolean => left?.
 const readyStillMatches = (items:readonly LocalItem[], item:LocalItem, expected:ReadyGuard, descriptionRevision?:string):boolean => {
   const active=item.artifacts.filter((artifact)=>artifact.kind===READY_CHECKPOINT_KIND).at(-1);
   const children=items.filter((entry)=>entry.parent===item.id);
-  return item.kind==="user_story" && item.state==="ready" && sameArtifact(active,expected.receipt)
+  return item.kind==="user_story" && (item.state==="ready" || item.state==="in_progress" && hasTrackerActivity(item.artifacts,item.id)) && sameArtifact(active,expected.receipt)
+    && !item.artifacts.some(({kind,revision})=>kind===START_CHECKPOINT_KIND && revision===expected.receipt.revision)
     && item.title===expected.title && item.parent===expected.parent && descriptionRevision===expected.descriptionRevision
     && expected.artifacts.every((artifact)=>item.artifacts.filter((row)=>sameArtifact(row,artifact)).length===1)
     && children.length===expected.taskIds.length && children.every((child)=>child.kind==="task" && expected.taskIds.includes(child.id));
@@ -105,7 +106,7 @@ const transitioned = (item:LocalItem, request:Extract<Request,{operation:"transi
 const commitCheckpoint = (items:readonly LocalItem[],item:LocalItem,request:CheckpointTransition,descriptionRevision?:string):Result<LocalChange> => {
   const active=request.activeKind===undefined?undefined:item.artifacts.filter((a)=>a.kind===request.activeKind).at(-1);
   const children=items.filter((row)=>row.parent===item.id);
-  const valid=item.kind==="user_story" && item.state===request.from
+  const valid=item.kind===(request.expectedKind??"user_story") && item.state===request.from
     && (request.activeKind===undefined || active?.revision===request.activeRevision)
     && (request.title===undefined || item.title===request.title)
     && (request.parent===undefined || item.parent===request.parent)

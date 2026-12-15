@@ -163,12 +163,27 @@ test('the local transaction compares the active Ready generation instead of just
   const task={...story,id:'task',kind:'task',parent:'story',artifacts:[]};
   const scope={receipt:receipt('a'),artifacts:[spec],taskIds:['task'],title:story.title,parent:'',descriptionRevision:'sha256:story'};
   const request={operation:'transition_work_item',ref:'story',state:'in_progress',expectedState:'ready',expectedReady:scope};
+  assert.equal(parseRequest({...request,expectedReady:{...scope,branch:'user-story/STORY-work'}}).ok,false);
   assert.equal(applyLocal([story,task],request,'unused',undefined,scope.descriptionRevision).value.reply.state,'in_progress');
   const superseded={...story,artifacts:[...story.artifacts,receipt('b')]};
   assert.equal(applyLocal([superseded,task],request,'unused',undefined,scope.descriptionRevision).error.code,'state-conflict');
   assert.equal(applyLocal([story,{...task,parent:'elsewhere'}],request,'unused',undefined,scope.descriptionRevision).error.code,'state-conflict');
   assert.equal(applyLocal([story,task],request,'unused',undefined,'sha256:changed').error.code,'state-conflict');
   assert.equal(parseRequest({operation:'publish_artifact',ref:'story',artifact:receipt('forged')}).ok,false);
+});
+
+test('the local transaction cannot record the same approved Start twice for a Story already Active',()=>{
+  const spec={kind:'tech-spec',title:'Native spec',content:'Verified bytes',revision:'spec-rev'};
+  const receipt={kind:'upf-ready-checkpoint',title:'Ready',content:'approved proof',revision:'ready-rev'};
+  const activity={kind:'upf-activation-checkpoint',title:'Activity',revision:'sha256:'+'a'.repeat(64),
+    content:JSON.stringify({id:'story',originId:'task'})};
+  const story={id:'story',title:'Story',description:'Description',url:'',kind:'user_story',parent:'',state:'in_progress',artifacts:[spec,receipt,activity]};
+  const task={...story,id:'task',kind:'task',parent:'story',artifacts:[]};
+  const request={operation:'transition_work_item',ref:'story',state:'in_progress',expectedState:'in_progress',
+    expectedReady:{receipt,artifacts:[spec],taskIds:['task'],title:story.title,parent:'',descriptionRevision:'sha256:story',branch:'user-story/STORY-work'}};
+  const started=applyLocal([story,task],request,'unused',undefined,'sha256:story');
+  assert.equal(started.ok,true);
+  assert.equal(applyLocal(started.value.items,request,'unused',undefined,'sha256:story').error.code,'state-conflict');
 });
 
 test('a canonical key is unique in the same tracker and cannot be replaced on the same Story',()=>{

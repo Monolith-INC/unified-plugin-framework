@@ -2,7 +2,7 @@
 
 In a project configured for stock Codex Workflows, UPF’s installed Implement Work skill identifies the ready item and its requirements before asking for implementation approval. After approval, UPF hands the existing ticket ID to native `start-ticket`. Codex Workflows checks the configured tracker and branch and reports any missing specifications.
 
-The existing UPF stdio provider serves reads by default. An approved invocation can use `project serve-local-tracker-reads --project <path> --approved-start <local-id>` for the single allowed Ready to In Progress transition. The provider checks the stable ID and expected Ready state. UPF’s local adapter applies the state condition within the existing store lock. The test uses the same one-store Daybook fixture pattern as UPF-3.
+The installed UPF stdio provider serves reads. BUG-0001 superseded the original single-ticket write flag. The approved [Story Start workflow](../local-tracker-and-workflow-improvements/bug-0001-activate-ticket-ancestors.md) now uses CWP to confirm the ancestor chain before UPF records Start.
 
 ## Daybook verification
 

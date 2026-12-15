@@ -183,8 +183,10 @@ def registration(content, requested):
         if any(servers[name].get(key) != value for key, value in target.items()):
             prior = servers[name]
             args = target['args']
-            if name != 'upf_discovery' or len(args) != 7 or args[-2] != '--python' or prior.get('command') != target['command'] or prior.get('args') != args[:-2]:
-                raise ValueError('conflicting Discovery adapter registration')
+            known_discovery = name == 'upf_discovery' and len(args) == 7 and args[-2] == '--python' and prior.get('args') == args[:-2]
+            known_native = isinstance(requested.get('previousArgs'), list) and prior.get('args') == requested['previousArgs']
+            if prior.get('command') != target['command'] or not (known_discovery or known_native):
+                raise ValueError('conflicting project server registration')
             expected = {**current, 'mcp_servers': {**servers, name: {**prior, 'args': args}}}
             rows = content.splitlines(keepends=True)
             candidates = (''.join(rows[:i] + ['args = ' + json.dumps(args, ensure_ascii=False) + newline] + rows[i+1:])
