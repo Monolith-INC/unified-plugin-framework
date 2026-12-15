@@ -185,3 +185,17 @@ test('activation rejects changes between CWP revalidation and the bridge write',
   const denied=await writeActivationCheckpoint({},settings,project,grant,edited,activationRow(edited));
   assert.equal(denied.error.code,'activation-conflict');
 });
+
+test('the generic CLI requires the CWP activation entry point when the runtime is installed',(t)=>{
+  const {store,original}=fixture(t);
+  const root=join(store,'../..');
+  const input=join(root,'transition.json');
+  writeFileSync(input,JSON.stringify({operation:'transition_work_item',ref:original.id,state:'in_progress'}));
+  const request=()=>JSON.parse(spawnSync(process.execPath,[cli,'project','request','--input',input],{cwd:root,encoding:'utf8'}).stdout);
+  const before=readFileSync(store,'utf8');
+  assert.equal(request().value.value.state,'in_progress');
+  writeFileSync(store,before);
+  mkdirSync(join(root,'.upf-tools','native-codex-workflows'),{recursive:true});
+  assert.equal(request().error.code,'unsupported-operation');
+  assert.equal(readFileSync(store,'utf8'),before);
+});

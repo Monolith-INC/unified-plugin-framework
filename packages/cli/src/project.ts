@@ -11,6 +11,7 @@ import { checkpointDraftDelivery, discoveryChat, matchesPublicationInput, savePe
 import { draftPublication, verifyNativePublication } from "./draft-publication.js";
 import { draftTreeRequest } from "./question-command.js";
 import { runTooling } from "./tooling-command.js";
+import { hasNativeCodexRuntime } from "./tooling-native-codex.js";
 import { skillSource } from "./skill-source.js";
 import { isHostName } from "./host-names.js";
 import { readLastInstallLog } from "./install-log.js";
@@ -24,8 +25,15 @@ const argument = (args: readonly string[], name: string): string | undefined => 
 const readInput = (root: string, path: string | undefined): Promise<Result<unknown>> => path === undefined
   ? Promise.resolve(fail("missing-input", USAGE, "Provide --input with a JSON file containing the accepted choices or operation."))
   : readFile(resolve(root, path), "utf8").then(parseJson).catch(() => fail("unreadable-input", "The input file could not be read.", "Correct its path and repeat the command."));
+const readTrackerRequest = async (root:string,path:string|undefined):Promise<Result<Request>> => {
+  const request=flatMap(await readInput(root,path),parseRequest);
+  if (request.ok && request.value.operation==="transition_work_item" && request.value.state==="in_progress"
+    && await hasNativeCodexRuntime(root))
+    return fail("unsupported-operation","CWP owns activation in this project.","Use native-activate for tracker activity or native-start for an approved Story Start.");
+  return request;
+};
 const readResume = (root: string, path: string | undefined): Promise<Result<Request | null>> => path === undefined
-  ? Promise.resolve(ok(null)) : readInput(root, path).then((raw) => flatMap(raw, parseRequest));
+  ? Promise.resolve(ok(null)) : readTrackerRequest(root,path);
 
 const respond = (io: CliIo, result: Result<unknown>): number => {
   io.out(JSON.stringify(result, null, 2)); // fp-allow: no-void-return -- external CLI output contract
@@ -34,7 +42,7 @@ const respond = (io: CliIo, result: Result<unknown>): number => {
 
 /** CLI edge: both bootstrap and ordinary operations use the same project service. */
 const requestCommand = (root: string, input: string | undefined, runtime: ProjectIO, io: CliIo): Promise<number> =>
-  readInput(root, input).then((raw) => requestResult(flatMap(raw, parseRequest), runtime, io));
+  readTrackerRequest(root,input).then((request) => requestResult(request, runtime, io));
 const requestResult = (request: Result<Request>, runtime: ProjectIO, io: CliIo): number | Promise<number> => {
   switch (request.ok) {
     case false: return respond(io, request);

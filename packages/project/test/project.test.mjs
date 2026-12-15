@@ -163,6 +163,7 @@ test('the local transaction compares the active Ready generation instead of just
   const task={...story,id:'task',kind:'task',parent:'story',artifacts:[]};
   const scope={receipt:receipt('a'),artifacts:[spec],taskIds:['task'],title:story.title,parent:'',descriptionRevision:'sha256:story'};
   const request={operation:'transition_work_item',ref:'story',state:'in_progress',expectedState:'ready',expectedReady:scope};
+  assert.equal(parseRequest({...request,expectedReady:{...scope,branch:'user-story/STORY-work'}}).ok,false);
   assert.equal(applyLocal([story,task],request,'unused',undefined,scope.descriptionRevision).value.reply.state,'in_progress');
   const superseded={...story,artifacts:[...story.artifacts,receipt('b')]};
   assert.equal(applyLocal([superseded,task],request,'unused',undefined,scope.descriptionRevision).error.code,'state-conflict');

@@ -8,6 +8,8 @@ Preview status-only activation with `agent-plugin project native-activate --inpu
 
 A Story with separate activity evidence can pass the normal Ready and Start approval even while it is Active. UPF records its own Start receipt only after CWP confirms the entire approved plan. Status-only activation records activity and preserves the separate approval requirement for direct implementation.
 
+Projects with the UPF-managed CWP runtime use these protected commands for Active transitions. The generic request command cannot persist Start evidence.
+
 The packaged setup upgrades exact UPF-owned v0.5.29 runtime registrations for Codex and Claude. Customized entries require reconciliation.
 
 The existing UPF fixture passed the packaged upgrade and preserved an unrelated Codex MCP registration. Its status-only Task activation changed the Task, Story and Epic, skipped an already Active Feature, and left a sibling in Backlog. The Story then passed its own Ready and approved Start, and only the Story received a Start receipt. Azure revision checks were exercised through the adapter with a test transport.

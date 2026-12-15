@@ -35,7 +35,7 @@ Run the installed launcher from the project root. In a source checkout, the equi
 | `search_work_items` | `query`, optional `cursor` |
 | `create_work_item` | `kind`, `title`, `description`, optional `parent` |
 | `update_work_item` | `ref`, `changes` containing the fields to change: `title`, `description`, `parent` |
-| `transition_work_item` | `ref`, `state` |
+| `transition_work_item` | `ref`, `state`. With CWP installed, use `native-activate` or `native-start` to request `in_progress`. |
 | `list_children` | `ref`, optional `cursor` |
 | `list_artifacts` | `ref`, optional `cursor` |
 | `publish_artifact` | `ref`, `artifact` containing `kind`, `title`, `content`, `revision` |
