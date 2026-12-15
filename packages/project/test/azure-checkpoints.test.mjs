@@ -160,3 +160,21 @@ test('a board without Approved records Ready on New and discards it after return
   assert.equal(reopened.value.state,'backlog');
   assert.equal(reopened.value.readyCycle,9);
 });
+
+test('approved Azure activation writes only mapped state and separate activity evidence',async(t)=>{
+  const checkpoint={kind:'upf-activation-checkpoint',title:'CWP tracker activation',
+    revision:'sha256:'+'b'.repeat(64),content:JSON.stringify({id:storyId,originId:taskId})};
+  const {invoke,patches}=fake(t,{history:[]});
+  const request={operation:'commit_checkpoint',ref:storyId,from:'ready',to:'in_progress',
+    expectedScope:azureScopeKey(settings),expectedKind:'user_story',checkpoint,evidence:[],
+    activeKind:checkpoint.kind,title:'Original Story',parent:'',descriptionRevision:digestAzureText('')};
+  const denied=await invoke({...request,expectedScope:'different'});
+  assert.equal(denied.ok,false);
+  assert.deepEqual(patches(),[]);
+  assert.equal((await invoke(request)).ok,true);
+  assert.deepEqual(patches()[0].args.updates,[
+    {op:'test',path:'/rev',value:6},
+    {op:'add',path:'/fields/System.State',value:'Doing'},
+    {op:'add',path:'/fields/System.History',value:azureMarker(checkpoint)},
+  ]);
+});

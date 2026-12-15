@@ -39,10 +39,16 @@ const configuration = (project:string)=>({
 });
 const gatewayArgs = (project:string):readonly string[] =>
   ["-I",gateway(project),runner(project,"integrations/run_gateway.py"),project,configPath(project)];
-const servers = (project:string,python:string):readonly ProjectServer[] => [
-  {name:"agentic-orchestrator",command:python,args:["-I",runner(project,"orchestrator/run_mcp_server.py")]},
-  {name:"workflow-integrations",command:python,args:gatewayArgs(project)},
-];
+const servers = (project:string,python:string):readonly ProjectServer[] => {
+  const previous=join(project,".upf-tools","native-codex-workflows","0.5.29");
+  return [
+    {name:"agentic-orchestrator",command:python,args:["-I",runner(project,"orchestrator/run_mcp_server.py")],
+      previousArgs:["-I",join(previous,"scripts","orchestrator", "run_mcp_server.py")]},
+    {name:"workflow-integrations",command:python,args:gatewayArgs(project),
+      previousArgs:["-I",join(previous,"upf-gateway.py"),join(previous,"scripts","integrations","run_gateway.py"),
+        project,join(previous,"upf-integrations.json")]},
+  ];
+};
 
 const resolvePython = async(project:string,python:string):Promise<Result<string>>=>{
   const result=await command(python,["-I","-c","import sys,tomllib; assert sys.version_info >= (3, 11); print(sys.executable)"],project,10_000);

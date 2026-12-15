@@ -88,7 +88,14 @@ export type ReadyGuard = {
   readonly descriptionRevision: string;
   readonly branch?: string;
   readonly expectedScope?: string;
+  readonly expectedState?: "ready" | "in_progress";
 };
+export const ACTIVITY_CHECKPOINT_KIND = "upf-activation-checkpoint";
+export const hasTrackerActivity = (artifacts:readonly unknown[], id:string):boolean => artifacts.some((artifact)=>{
+  if (!isArtifact(artifact) || artifact.kind!==ACTIVITY_CHECKPOINT_KIND || !/^sha256:[a-f0-9]{64}$/u.test(artifact.revision)) return false;
+  const decoded=parseJson(artifact.content);
+  return decoded.ok && object(decoded.value) && decoded.value.id===id && text(decoded.value.originId);
+});
 export const READY_CHECKPOINT_KIND = "upf-ready-checkpoint";
 export const START_CHECKPOINT_KIND = "upf-start-checkpoint";
 export const DELIVERY_CHECKPOINT_KIND = "upf-delivery-checkpoint";
@@ -104,7 +111,8 @@ export type CheckpointTransition = {
   readonly operation:"commit_checkpoint";
   readonly ref:string;
   readonly from:State;
-  readonly to:"ready"|"done";
+  readonly to:"ready"|"in_progress"|"done";
+  readonly expectedKind?:Kind;
   readonly checkpoint:Artifact;
   readonly expectedScope?:string;
   readonly evidence:readonly Artifact[];
@@ -158,7 +166,7 @@ const requestValid = (value: JsonObject): boolean => {
     case "transition_work_item": return text(value.ref) && isState(value.state)
       && (value.expectedState === undefined || isState(value.expectedState))
       && (value.expectedReady === undefined || value.expectedState === "ready" && value.state === "in_progress" && readyGuard(value.expectedReady));
-    case "publish_artifact": return text(value.ref) && isArtifact(value.artifact) && ![READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, DELIVERY_CHECKPOINT_KIND].includes(value.artifact.kind);
+    case "publish_artifact": return text(value.ref) && isArtifact(value.artifact) && ![ACTIVITY_CHECKPOINT_KIND, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, DELIVERY_CHECKPOINT_KIND].includes(value.artifact.kind);
     default: return false;
   }
 };

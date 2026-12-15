@@ -69,3 +69,21 @@ test('Codex upgrade removes only the old installer-owned Azure credential passth
     assert.deepEqual(await setupCodexServers(root,'python3.12',plan,true),{ok:true,value:true});
     assert.equal(await readFile(path,'utf8'),customized);
   });
+
+test('a pinned native upgrade replaces only the exact previous registration in both hosts',
+  {skip:process.platform==='win32'},async(t)=>{
+    const {setupClaudeServers}=await import('../dist/tooling-claude-mcp.js');
+    const root=await mkdtemp(join(tmpdir(),'upf-native-version-upgrade-'));
+    t.after(()=>rm(root,{recursive:true,force:true}));
+    const previous={name:'workflow-integrations',command:'python3',args:['/owned/0.5.29/gateway.py']};
+    const target={...previous,args:['/owned/0.5.30/gateway.py'],previousArgs:previous.args};
+    for(const setup of [setupCodexServers,setupClaudeServers]){
+      assert.equal((await setup(root,'python3.12',[previous],true)).value,true);
+      assert.equal((await setup(root,'python3.12',[target],false)).value,false);
+      assert.equal((await setup(root,'python3.12',[target],true)).value,true);
+      assert.equal((await setup(root,'python3.12',[target],true)).value,true);
+      assert.equal((await setup(root,'python3.12',[{...target,args:['/unexpected.py'],previousArgs:['/unrelated.py']}],true)).ok,false);
+    }
+    assert.match(await readFile(join(root,'.codex','config.toml'),'utf8'),/owned\/0\.5\.30\/gateway/);
+    assert.deepEqual(JSON.parse(await readFile(join(root,'.mcp.json'),'utf8')).mcpServers['workflow-integrations'].args,target.args);
+  });

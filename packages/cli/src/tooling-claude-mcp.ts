@@ -21,9 +21,14 @@ export const setupClaudeServers = async (
   const current = parsed.value.mcpServers ?? {};
   if (!object(current)) return conflict();
   const expected = Object.fromEntries(servers.map(({ name, command, args }) => [name, { type: "stdio", command, args }]));
+  const exactPrevious = (name:string):boolean => {
+    const server=servers.find((entry)=>entry.name===name);
+    return server?.previousArgs!==undefined
+      && isDeepStrictEqual(current[name],{type:"stdio",command:server.command,args:server.previousArgs});
+  };
   if (Object.entries(expected).some(([name, entry]) =>
-    Object.hasOwn(current, name) && !isDeepStrictEqual(current[name], entry))) return conflict();
-  if (Object.keys(expected).every((name) => Object.hasOwn(current, name))) return ok(true);
+    Object.hasOwn(current, name) && !isDeepStrictEqual(current[name],entry) && !exactPrevious(name))) return conflict();
+  if (Object.entries(expected).every(([name, entry]) => isDeepStrictEqual(current[name],entry))) return ok(true);
   if (!apply) return ok(false);
   const merged = { ...parsed.value, mcpServers: { ...current, ...expected } };
   const saved = await writeText(project, path, JSON.stringify(merged, null, 2) + "\n", raw.value, python, true);

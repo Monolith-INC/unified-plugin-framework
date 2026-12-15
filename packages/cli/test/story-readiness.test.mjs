@@ -89,6 +89,10 @@ test('the scoped Start provider requires the exact live Ready evidence and does 
   assert.equal(alias.isError,false);
   assert.equal(JSON.parse(alias.content[0].text).id,original.id);
   assert.equal(JSON.parse(alias.content[0].text).key,'0005');
+  const child=await correct.callTool({name:'get_work_item',arguments:{ref:'known-task'}});
+  const nativeChild=JSON.parse(child.content[0].text);
+  assert.equal(nativeChild.parentId,original.id);
+  assert.equal(Object.hasOwn(nativeChild,'parent'),false);
   assert.equal((await transition(correct,'known-task')).isError,true);
   const changed=JSON.parse(ready);
   changed[0].artifacts.find(({kind})=>kind==='tech-spec').content='Changed after approval.';
@@ -132,4 +136,24 @@ test('the scoped Start provider requires the exact live Ready evidence and does 
   withoutProof[0].artifacts=withoutProof[0].artifacts.filter((item)=>item.kind!=='upf-start-checkpoint');
   writeFileSync(store,JSON.stringify(withoutProof));
   assert.equal(recover().ok,false);
+});
+
+test('an Active Story with activity evidence still needs its own approval and stays Active while preparing it',(t)=>{
+  const {run,original,store}=fixture(t);
+  const items=JSON.parse(readFileSync(store,'utf8'));
+  items[0].state='in_progress';
+  writeFileSync(store,JSON.stringify(items));
+  assert.equal(run(original).ok,false);
+  items[0].artifacts.push({
+    kind:'upf-activation-checkpoint',title:'CWP tracker activation',revision:'sha256:'+'a'.repeat(64),
+    content:JSON.stringify({id:original.id,originId:'known-task'}),
+  });
+  writeFileSync(store,JSON.stringify(items));
+  const preview=run(original).value;
+  assert.equal(preview.kind,'story-ready-preview');
+  assert.equal(preview.state,'in_progress');
+  assert.equal(run(original,preview.approvalDigest).value.kind,'story-ready-confirmed');
+  const [story]=JSON.parse(readFileSync(store,'utf8'));
+  assert.equal(story.state,'in_progress');
+  assert.equal(story.artifacts.some(({kind})=>kind==='upf-start-checkpoint'),false);
 });

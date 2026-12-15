@@ -112,6 +112,7 @@ const BY_CODE: ReadonlyMap<string, Recovery> = new Map<string, Recovery>([
   ["storage-error", final(stop("Project files could not be read or saved. Check access and preserve existing files before retrying."))],
   ["project-busy", final(stop("Another process is updating project records. Wait for it to finish before retrying."))],
   ["state-conflict", final(stop("Read the ticket’s current state before requesting another transition."))],
+  ["activation-incomplete", final(stop("Reconcile the reported ticket states before approving another activation plan."))],
   ["settings-changed", PRESERVE],
   ["unsupported-settings", PRESERVE],
   ["invalid-json", final(stop("The input JSON could not be read. Correct it and retry."))],

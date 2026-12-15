@@ -4,7 +4,7 @@ import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { isAbsolute, resolve, relative, sep } from 'node:path';
 import { dispatchCodexClientMessage, dispatchCodexDiscovery, serveCodexDiscovery } from '@agent-plugins/adapter-codex';
-import { knownTrackerAdapter, trackerCapabilities, flatMap, isArtifact, parseSettings, matchesDiscoveryReference, matchesDiscoveryTracker, nodeProjectIO, object, operate, parseJson, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, text } from '@agent-plugins/project';
+import { hasTrackerActivity, knownTrackerAdapter, trackerCapabilities, flatMap, isArtifact, parseSettings, matchesDiscoveryReference, matchesDiscoveryTracker, nodeProjectIO, object, operate, parseJson, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, text } from '@agent-plugins/project';
 import type { DiscoveryDelivery, DiscoveryMessage, DiscoveryRuntime, QuestionCapabilities, QuestionRecoveryLookup } from '@agent-plugins/workflows';
 import { checkpointDiscovery, checkpointPublishedStage, choosePublishedStory, discoveryChat, saveRecoveredPublication, verifiedPublicationRef, workflowFromContinuity } from './discovery-continuity.js';
 import { verifyClosedDelivery } from './delivery-closeout.js';
@@ -111,6 +111,13 @@ const resumePublished = async (root: string, original: DiscoveryDelivery, marker
       if (artifacts === null) return recovery('The current Story evidence could not be read. Reconcile it before repeating work.');
       const start = artifacts.filter((artifact) => artifact.kind === START_CHECKPOINT_KIND).at(-1);
       const receipt = start === undefined ? null : parseJson(start.content);
+      if (start === undefined && hasTrackerActivity(artifacts,ref)) {
+        const evidence=artifacts.filter((artifact)=>artifact.kind===READY_CHECKPOINT_KIND).at(-1);
+        const ready=evidence!==undefined && (await recheckStoryReadyForStart(root,ref,evidence.revision)).ok;
+        return { ...original, message: { ...base, workflow: ready
+          ? { step:'ready',next:'start-ticket',id:ref,evidence:evidence.revision,authorization:'implementation-start-required' }
+          : { step:'published',next:'story-readiness',id:ref } } };
+      }
       if (start === undefined || !receipt?.ok || !object(receipt.value) ||
           !(await recoverStoryStart(root, { id: ref, readyDigest: start.revision, branch: receipt.value.branch })).ok)
         return recovery('The active branch and the same Story’s Start receipt could not be verified. Do not start it again.');

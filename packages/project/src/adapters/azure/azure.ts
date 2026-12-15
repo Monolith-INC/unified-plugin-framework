@@ -3,7 +3,7 @@ import { ancestor, ancestry, deliveryDenied, deliverySha, fixtureLanding, fixtur
 import { azureArtifacts, azureChildIds, azureFailure, azureMarker, azureParent, azureReadyInCurrentState, azureScopeKey, digestAzureText,
   type AzureEffects } from "./azure-evidence.js";
 import { canonicalAzureDiscoveryRef, validAzureItem, validAzureOrganization, validAzureProject } from "./azure-scope.js";
-import { collect, fail, flatMap, isArtifact, parseJson, isKind, isState, object, ok, page, DELIVERY_CHECKPOINT_KIND, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, text,
+import { ACTIVITY_CHECKPOINT_KIND, hasTrackerActivity, collect, fail, flatMap, isArtifact, parseJson, isKind, isState, object, ok, page, DELIVERY_CHECKPOINT_KIND, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, text,
   type Artifact, type CheckpointTransition, type DiscoverySubject, type JsonObject, type Request, type Result, type State, type Task, type TrackerReply, type WorkItem } from "../../model.js";
 import type { TrackerSettings } from "../../settings.js";
 
@@ -105,28 +105,36 @@ const readChildren = async(settings:TrackerSettings,target:AzureItem,effects:Azu
 const same = (a:Artifact,b:Artifact)=>a.kind===b.kind&&a.title===b.title&&a.revision===b.revision&&a.content===b.content;
 type Write=Extract<Request,{operation:"transition_work_item"}>|CheckpointTransition;
 type Guarded = {
-  readonly from:State;readonly to:State;readonly marker:Artifact;readonly evidence:readonly Artifact[];
+  readonly from:State;readonly to:State;readonly marker:Artifact;readonly kind?:WorkItem["kind"];readonly evidence:readonly Artifact[];
   readonly activeKind:string;readonly revision?:string;readonly children?:readonly string[];readonly title:string;readonly parent:string;readonly descriptionRevision:string;
 };
 const validBranch = (branch:unknown):branch is string=>typeof branch==="string"
   && /^(?:feature|user-story|bugfix|hotfix|refactor|chore|task|spike)\/[a-zA-Z0-9]+(?:-[a-zA-Z0-9]+)+$/u.test(branch);
 const writePlan = (settings:TrackerSettings,request:Write):Guarded|undefined=>{
   const scope=azureScopeKey(settings);
-  if (request.operation==="commit_checkpoint" && request.to==="ready" && (request.from==="backlog"||request.from==="ready")
+  if (request.operation==="commit_checkpoint" && ((request.to==="ready" && (request.from==="backlog"||request.from==="ready")) || (request.to==="in_progress" && request.from==="in_progress"))
     && request.expectedScope===scope && request.activeKind===READY_CHECKPOINT_KIND && request.checkpoint.kind===READY_CHECKPOINT_KIND
     && request.evidence.length>0 && request.childIds!==undefined && request.childIds.length>0 && request.title!==undefined
     && request.parent!==undefined && request.descriptionRevision!==undefined)
-    return {from:request.from,to:"ready",activeKind:READY_CHECKPOINT_KIND,marker:request.checkpoint,evidence:request.evidence,children:request.childIds,
+    return {from:request.from,to:request.to,activeKind:READY_CHECKPOINT_KIND,marker:request.checkpoint,evidence:request.evidence,children:request.childIds,
       title:request.title,parent:request.parent,descriptionRevision:request.descriptionRevision,
       ...(request.activeRevision===undefined?{}:{revision:request.activeRevision})};
-  if (request.operation==="transition_work_item" && request.state==="in_progress" && request.expectedState==="ready"
+  if (request.operation==="transition_work_item" && request.state==="in_progress" && (request.expectedState==="ready"||request.expectedState==="in_progress")
     && request.expectedReady?.expectedScope===scope && validBranch(request.expectedReady.branch)) {
     const guard=request.expectedReady;
-    return {from:"ready",to:"in_progress",activeKind:READY_CHECKPOINT_KIND,evidence:[...guard.artifacts,guard.receipt],revision:guard.receipt.revision,children:guard.taskIds,
+    return {from:request.expectedState,to:"in_progress",activeKind:READY_CHECKPOINT_KIND,evidence:[...guard.artifacts,guard.receipt],revision:guard.receipt.revision,children:guard.taskIds,
       title:guard.title,parent:guard.parent,descriptionRevision:guard.descriptionRevision,
       marker:{kind:START_CHECKPOINT_KIND,title:"UPF implementation start evidence",revision:guard.receipt.revision,
         content:JSON.stringify({id:request.ref,branch:guard.branch,readyRevision:guard.receipt.revision})}};
   }
+  if (request.operation==="commit_checkpoint" && request.to==="in_progress"
+    && request.expectedScope===scope && request.checkpoint.kind===ACTIVITY_CHECKPOINT_KIND
+    && request.expectedKind!==undefined && request.evidence.length===0
+    && (request.from==="backlog"||request.from==="ready"||request.from==="in_progress")
+    && request.title!==undefined && request.parent!==undefined && request.descriptionRevision!==undefined)
+    return {from:request.from,to:request.to,kind:request.expectedKind,activeKind:ACTIVITY_CHECKPOINT_KIND,
+      marker:request.checkpoint,evidence:[],title:request.title,parent:request.parent,descriptionRevision:request.descriptionRevision,
+      ...(request.activeRevision===undefined?{}:{revision:request.activeRevision})};
   if (request.operation==="commit_checkpoint" && request.from==="in_progress" && request.to==="done"
     && request.expectedScope===scope && request.activeKind==="requirements-review" && text(request.activeRevision)
     && request.checkpoint.kind===DELIVERY_CHECKPOINT_KIND && request.evidence.length===2
@@ -160,13 +168,15 @@ const matchesChildTasks = (parent:string,expected:readonly string[],actual:reado
 const guardedWrite = async(settings:TrackerSettings,target:AzureItem,plan:Guarded,effects:AzureEffects):Promise<Result<WorkItem>>=>{
   const item=target.item;
   const conflict=()=>failed("state-conflict","The exact Azure Story, active checkpoint or its prerequisites changed.");
-  if (item.kind!=="user_story"||item.state!==plan.from||item.title!==plan.title||item.parent!==plan.parent
+  if (item.kind!==(plan.kind??"user_story")||item.state!==plan.from||item.title!==plan.title||item.parent!==plan.parent
     || digestAzureText(item.description)!==plan.descriptionRevision) return conflict();
   const [children,artifacts]=await Promise.all([plan.children===undefined ? ok(page<WorkItem>([])) : readChildren(settings,target,effects),
     azureArtifacts(settings,target.item.id,target.raw,effects,true)]);
   if (!children.ok) return children;
   if (!artifacts.ok) return artifacts;
   const active=artifacts.value.items.filter(({kind})=>kind===plan.activeKind).at(-1);
+  if (plan.from==="in_progress" && plan.activeKind===READY_CHECKPOINT_KIND
+    && !hasTrackerActivity(artifacts.value.items,item.id)) return conflict();
   if (active?.revision!==plan.revision || (plan.children!==undefined && !matchesChildTasks(item.id,plan.children,children.value.items))
     || plan.evidence.some((expected)=>artifacts.value.items.filter((actual)=>same(actual,expected)).length!==1)) return conflict();
   if (plan.from===plan.to && active!==undefined && same(active,plan.marker)) return ok(item);
