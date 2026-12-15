@@ -18,7 +18,7 @@ For a request to work on an idea, card, backlog item, or project change, use UPF
 | New work needs design, or Discovery is unfinished | The appropriate UPF Discovery skill; resume the saved storyboard when present. |
 | The design is approved and its draft tree is incomplete | Agile Backlog Toolkit `generate-work-item`, using that exact design revision. |
 | The draft tree exists but is not ready | Agile Backlog Toolkit `enrich-work-item` from parent to child, then native validation. Publish through the configured tracker only after separate approval; read back the Ready item. |
-| The same ticket is Ready and start prerequisites are met | Use `implement-work` for the protected Codex Workflows Start handoff. |
+| The same ticket is Ready and start prerequisites are met | Use `implement-work` for the protected Codex Workflows `start-ticket` handoff. |
 | The ticket is In Progress and implementation is not verified | Use `implement-work` to check its Start evidence. Resume approved work or prepare a separate Start if the Story only has tracker activity. |
 | Implementation is verified but the target revision is not accepted | Invoke the configured requirements review, such as `review-story-postflight` for an open PR. Fix blocking findings on the same ticket. |
 | The reviewed revision is accepted and delivery is authorized | Use the configured delivery and closeout operations. Verify delivery before closing the same tracker item; read back its final state. |
