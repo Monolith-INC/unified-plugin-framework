@@ -10,6 +10,7 @@
     "build:core": "pnpm --filter @agent-plugins/core build",
     "build:cli": "pnpm --filter @agent-plugins/cli build",
     "build:testing": "pnpm --filter @agent-plugins/testing build",
+    "setup:developer-workflows": "node packages/cli/scripts/install-developer-workflows.mjs",
     "payloads:build": "pnpm -r --workspace-concurrency=1 --if-present run payload:build",
     "payloads:verify": "pnpm -r --workspace-concurrency=1 --if-present run payload:verify",
     "release:assets": "node packages/cli/scripts/release-assets.mjs",
