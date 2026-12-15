@@ -43,6 +43,7 @@ export interface WorkItem {
   readonly parent: string;
   readonly url: string;
   readonly readyCycle?: number;
+  readonly providerRevision?: number;
 }
 
 /** Read-only Discovery intake; a provider's source kind need not be a delivery kind. */
@@ -113,6 +114,7 @@ export type CheckpointTransition = {
   readonly from:State;
   readonly to:"ready"|"in_progress"|"done";
   readonly expectedKind?:Kind;
+  readonly expectedProviderRevision?:number;
   readonly checkpoint:Artifact;
   readonly expectedScope?:string;
   readonly evidence:readonly Artifact[];

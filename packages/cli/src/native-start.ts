@@ -4,6 +4,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { trackerCapabilities, trackerRecovery, fail, flatMap, isArtifact, nodeProjectIO, object, ok, parseJson, parseSettings, text, type Result, type Settings } from "@agent-plugins/project";
 import { nativeCodexInvocation } from "./tooling-native-codex.js";
+import { bridgeActivationRow } from "./local-tracker-reader.js";
 import { applyScopedStoryStart, recheckStoryReadyForStart, recoverStoryStart } from "./story-readiness.js";
 import { readConfinedText, withSetupStage, writeText } from "./tooling-files.js";
 import { activationApproval, activationBlocked, activationDestination, activationGrantEnv,
@@ -97,7 +98,8 @@ const completeStatus = async(root:string,settings:Settings,grant:ActivationGrant
   const io=nodeProjectIO(root);
   const read=await (settings.tracker.adapter==="local" ? io.local({operation:"get_work_item",ref:target.id}) : io.remote(settings.tracker,{operation:"get_work_item",ref:target.id}))();
   if (!read.ok || !("id" in read.value)) return activationBlocked("The reconciled target could not be read back.");
-  const recorded=await writeActivationCheckpoint(io,settings,root,grant,read.value,true);
+  const row=await bridgeActivationRow(io,settings,root,read.value);
+  const recorded=await writeActivationCheckpoint(io,settings,root,grant,read.value,row,true);
   return recorded.ok?ok(applied):recorded;
 };
 

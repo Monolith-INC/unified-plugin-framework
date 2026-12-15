@@ -103,10 +103,12 @@ const state=(row:JsonObject|undefined):unknown=>object(row?.fields)?row.fields["
 const history=(row:JsonObject|undefined):unknown=>object(row?.fields)?row.fields["System.History"]:undefined;
 const currentMarkers = (rows:readonly JsonObject[],rev:number,includeHistoricalTransitions:boolean):readonly Artifact[]=>{
   const ordered=[...rows].sort((a,b)=>(revisionOf(a)??0)-(revisionOf(b)??0)).filter(row=>(revisionOf(row)??0)<=rev);
-  const changed=ordered.filter((row,index)=>typeof state(row)==="string"&&state(row)!==state(ordered[index-1]));
+  const stated=ordered.filter((row)=>typeof state(row)==="string");
+  const changed=stated.filter((row,index)=>state(row)!==state(stated[index-1]));
   const lastStateChange=changed.at(-1);
   return ordered.flatMap((row,index)=>history(row)===history(ordered[index-1])?[]
-    :updatedArtifact(row).filter(artifact=>includeHistoricalTransitions||artifact.kind===READY_CHECKPOINT_KIND||row===lastStateChange));
+    :updatedArtifact(row).filter(artifact=>includeHistoricalTransitions||artifact.kind===READY_CHECKPOINT_KIND
+      || (revisionOf(row)??0)>=(revisionOf(lastStateChange)??Infinity)));
 };
 /** A board without a dedicated Ready state can use an approved marker in its current Backlog state. */
 export const azureReadyInCurrentState = async (settings:TrackerSettings,ref:string,raw:JsonObject,effects:AzureEffects):Promise<Result<{ readonly ready:boolean;readonly cycle?:number }>> => {

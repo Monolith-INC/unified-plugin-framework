@@ -55,6 +55,7 @@ const mappedItem = (settings:TrackerSettings,ref:string,raw:JsonObject,fields:Js
   const title=fields["System.Title"];
   return text(title) ? flatMap(azureParent(settings,raw),parent=>ok({id:ref,kind,state,title,
     description:typeof fields["System.Description"]==="string"?fields["System.Description"]:"",
+    ...(typeof raw.rev==="number"&&Number.isSafeInteger(raw.rev)&&raw.rev>0?{providerRevision:raw.rev}:{}),
     parent,url:`https://dev.azure.com/${encodeURIComponent(settings.values.organization??"")}/${encodeURIComponent(settings.values.project??"")}/_workitems/edit/${ref}`}))
     : failed("invalid-reply","Azure Boards did not return a readable title.");
 };
@@ -106,6 +107,7 @@ const same = (a:Artifact,b:Artifact)=>a.kind===b.kind&&a.title===b.title&&a.revi
 type Write=Extract<Request,{operation:"transition_work_item"}>|CheckpointTransition;
 type Guarded = {
   readonly from:State;readonly to:State;readonly marker:Artifact;readonly kind?:WorkItem["kind"];readonly evidence:readonly Artifact[];
+  readonly expectedProviderRevision?:number;
   readonly activeKind:string;readonly revision?:string;readonly children?:readonly string[];readonly title:string;readonly parent:string;readonly descriptionRevision:string;
 };
 const validBranch = (branch:unknown):branch is string=>typeof branch==="string"
@@ -129,10 +131,11 @@ const writePlan = (settings:TrackerSettings,request:Write):Guarded|undefined=>{
   }
   if (request.operation==="commit_checkpoint" && request.to==="in_progress"
     && request.expectedScope===scope && request.checkpoint.kind===ACTIVITY_CHECKPOINT_KIND
-    && request.expectedKind!==undefined && request.evidence.length===0
+    && request.expectedKind!==undefined && request.expectedProviderRevision!==undefined && request.evidence.length===0
     && (request.from==="backlog"||request.from==="ready"||request.from==="in_progress")
     && request.title!==undefined && request.parent!==undefined && request.descriptionRevision!==undefined)
     return {from:request.from,to:request.to,kind:request.expectedKind,activeKind:ACTIVITY_CHECKPOINT_KIND,
+      expectedProviderRevision:request.expectedProviderRevision,
       marker:request.checkpoint,evidence:[],title:request.title,parent:request.parent,descriptionRevision:request.descriptionRevision,
       ...(request.activeRevision===undefined?{}:{revision:request.activeRevision})};
   if (request.operation==="commit_checkpoint" && request.from==="in_progress" && request.to==="done"
@@ -169,9 +172,10 @@ const guardedWrite = async(settings:TrackerSettings,target:AzureItem,plan:Guarde
   const item=target.item;
   const conflict=()=>failed("state-conflict","The exact Azure Story, active checkpoint or its prerequisites changed.");
   if (item.kind!==(plan.kind??"user_story")||item.state!==plan.from||item.title!==plan.title||item.parent!==plan.parent
+    || (plan.expectedProviderRevision!==undefined && item.providerRevision!==plan.expectedProviderRevision)
     || digestAzureText(item.description)!==plan.descriptionRevision) return conflict();
   const [children,artifacts]=await Promise.all([plan.children===undefined ? ok(page<WorkItem>([])) : readChildren(settings,target,effects),
-    azureArtifacts(settings,target.item.id,target.raw,effects,true)]);
+    azureArtifacts(settings,target.item.id,target.raw,effects,plan.activeKind!==ACTIVITY_CHECKPOINT_KIND)]);
   if (!children.ok) return children;
   if (!artifacts.ok) return artifacts;
   const active=artifacts.value.items.filter(({kind})=>kind===plan.activeKind).at(-1);

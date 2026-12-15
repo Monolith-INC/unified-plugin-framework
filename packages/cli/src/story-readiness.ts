@@ -43,6 +43,10 @@ const nativeSettings=async(io:ProjectIO):Promise<Result<Settings>>=>flatMap(flat
   supportsNativeTracker(settings.tracker.adapter) ? ok(settings) : rejected("This tracker does not support durable Ready and Start checkpoints."));
 const scopeOf=(settings:Settings):string|undefined=>trackerCapabilities(settings.tracker.adapter).checkpointScope?.(settings.tracker);
 const persist=(io:ProjectIO,settings:Settings,request:Request)=>route(io,settings,request)();
+export const latestReady = (items:readonly unknown[]):Artifact|undefined =>
+  items.filter((item):item is Artifact=>isArtifact(item)&&item.kind===READY_CHECKPOINT_KIND).at(-1);
+const hasStartFor = (items:readonly unknown[],revision:string|undefined):boolean =>
+  items.some((item)=>isArtifact(item)&&item.kind===START_CHECKPOINT_KIND&&item.revision===revision);
 
 const proposal = async (io: ProjectIO, project:string, settings:Settings, raw:unknown, recovering=false): Promise<Result<{ readonly snapshot:Snapshot;readonly state:"backlog"|"ready"|"in_progress";readonly activeRevision?:string }>> => {
   if (!object(raw) || !text(raw.id) || (raw.key!==undefined && !isTicketKey(raw.key)) || !object(raw.artifacts) || !Array.isArray(raw.files) || raw.files.length===0
@@ -61,7 +65,7 @@ const proposal = async (io: ProjectIO, project:string, settings:Settings, raw:un
   if (!tasks.ok) return tasks;
   const item=found.value;
   const activity="items" in specs.value && hasTrackerActivity(specs.value.items,id)
-    && !specs.value.items.some((artifact)=>isArtifact(artifact)&&artifact.kind===START_CHECKPOINT_KIND);
+    && !hasStartFor(specs.value.items,latestReady(specs.value.items)?.revision);
   if (!("id" in item) || item.id!==id || item.kind!=="user_story"
     || (item.state!=="backlog" && item.state!=="ready" && !(item.state==="in_progress"&&(recovering||activity))))
     return rejected("The same Story must be Backlog, Ready, or Active with separate activation evidence.");
@@ -80,7 +84,7 @@ const proposal = async (io: ProjectIO, project:string, settings:Settings, raw:un
   if (ids.length===0 || new Set(ids).size!==ids.length || ids.some((req)=>!coverage.some((edge)=>edge.requirement===req))
     || coverage.some((edge)=>!ids.includes(edge.requirement)))
     return rejected("List each stable requirement ID followed by a colon, and map all those IDs to the verified Tasks.");
-  const active=available.filter((entry):entry is Artifact=>isArtifact(entry)&&entry.kind===READY_CHECKPOINT_KIND).at(-1);
+  const active=latestReady(available);
   const scope=scopeOf(settings);
   const keyCheck=trackerCapabilities(settings.tracker.adapter).canonicalStartKey?.(id,key)??ok(key);
   if (!keyCheck.ok) return keyCheck;
@@ -148,13 +152,12 @@ const checkStartEvidence = async (project:string, id:string, expected:string, st
   const listed=await persist(io,settings,{operation:"list_artifacts",ref:id});
   if (!listed.ok) return listed;
   if (!("items" in listed.value) || listed.value.hasMore) return rejected("Could not read the Story’s complete Ready evidence.");
-  const active=listed.value.items.filter((item):item is Artifact=>isArtifact(item) && item.kind===READY_CHECKPOINT_KIND).at(-1);
+  const active=latestReady(listed.value.items);
   if (active===undefined || active.revision!==expected) return rejected("The requested Ready evidence is missing or superseded.");
   const result=parseReady(active.content,id);
   if (!result.ok) return result;
   const checked=await proposal(io,root,settings,result.value,stateForCheck==="in_progress");
-  const activatedForStart=hasTrackerActivity(listed.value.items,id)
-    && !listed.value.items.some((artifact)=>isArtifact(artifact)&&artifact.kind===START_CHECKPOINT_KIND);
+  const activatedForStart=hasTrackerActivity(listed.value.items,id) && !hasStartFor(listed.value.items,expected);
   return flatMap(checked,({snapshot,state})=>(state===stateForCheck || stateForCheck==="ready"&&state==="in_progress"&&activatedForStart)
     && hash(JSON.stringify(snapshot))===expected && readyArtifact(snapshot,expected).content===active.content
     ? ok({receipt:active,artifacts:snapshot.artifacts,...(expectedScope===undefined?{}:{expectedScope}),title:snapshot.title,parent:snapshot.parent,

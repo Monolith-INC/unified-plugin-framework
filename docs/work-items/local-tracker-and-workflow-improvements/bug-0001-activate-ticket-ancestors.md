@@ -11,3 +11,5 @@ A Story with separate activity evidence can pass the normal Ready and Start appr
 The packaged setup upgrades exact UPF-owned v0.5.29 runtime registrations for Codex and Claude. Customized entries require reconciliation.
 
 The existing UPF fixture passed the packaged upgrade and preserved an unrelated Codex MCP registration. Its status-only Task activation changed the Task, Story and Epic, skipped an already Active Feature, and left a sibling in Backlog. The Story then passed its own Ready and approved Start, and only the Story received a Start receipt. Azure revision checks were exercised through the adapter with a test transport.
+
+The final packaged fixture also verified direct activation at each hierarchy level, reconciliation of an already Active Task and rejection of a Done ancestor without writes. The Azure adapter tests reject an intervening provider revision and recover a Start receipt written after the Story entered Active. They use a test transport.

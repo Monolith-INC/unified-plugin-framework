@@ -109,10 +109,10 @@ const resumePublished = async (root: string, original: DiscoveryDelivery, marker
     case 'in_progress': {
       const artifacts = await deliveryArtifacts(io, ref);
       if (artifacts === null) return recovery('The current Story evidence could not be read. Reconcile it before repeating work.');
-      const start = artifacts.filter((artifact) => artifact.kind === START_CHECKPOINT_KIND).at(-1);
+      const evidence=artifacts.filter((artifact)=>artifact.kind===READY_CHECKPOINT_KIND).at(-1);
+      const start = artifacts.filter((artifact) => artifact.kind === START_CHECKPOINT_KIND && artifact.revision===evidence?.revision).at(-1);
       const receipt = start === undefined ? null : parseJson(start.content);
       if (start === undefined && hasTrackerActivity(artifacts,ref)) {
-        const evidence=artifacts.filter((artifact)=>artifact.kind===READY_CHECKPOINT_KIND).at(-1);
         const ready=evidence!==undefined && (await recheckStoryReadyForStart(root,ref,evidence.revision)).ok;
         return { ...original, message: { ...base, workflow: ready
           ? { step:'ready',next:'start-ticket',id:ref,evidence:evidence.revision,authorization:'implementation-start-required' }

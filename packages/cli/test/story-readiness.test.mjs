@@ -6,6 +6,9 @@ import { join } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { cli } from './discovery-test-project.mjs';
+import { applyScopedStoryStart, recheckStoryReadyForStart } from '../dist/story-readiness.js';
+import { activationDestination, activationRow, activationRowRevision, writeActivationCheckpoint } from '../dist/activation-approval.js';
+import { nodeProjectIO } from '@agent-plugins/project';
 
 const revision=(content)=>'sha256:'+createHash('sha256').update(content).digest('hex');
 const fixture=(t)=>{
@@ -64,27 +67,29 @@ test('Readiness blocks missing specs, foreign Tasks, uncovered requirements, and
   assert.equal(readFileSync(store,'utf8'),before);
 });
 
-test('the scoped Start provider requires the exact live Ready evidence and does not replay a transition',async(t)=>{
+test('the tracker binding is read-only and internal Start verifies the current Ready generation',async(t)=>{
   const {run,original,store}=fixture(t);
   const root=join(store,'../..');
   const branch='user-story/0005-readiness';
   execFileSync('git',['init','-q','-b',branch],{cwd:root});
   const {Client}=await import('@modelcontextprotocol/sdk/client/index.js');
   const {StdioClientTransport}=await import('@modelcontextprotocol/sdk/client/stdio.js');
-  const connect=async(digest,expected=branch)=>{
-    const client=new Client({name:'upf-ready-start-test',version:'1.0.0'});
-    await client.connect(new StdioClientTransport({command:process.execPath,args:[cli,'project','serve-local-tracker-reads','--project',root,
-      '--approved-start',original.id,'--ready-digest',digest,'--expected-branch',expected],stderr:'pipe'}));
-    t.after(()=>client.close());
-    return client;
-  };
   const preview=run(original).value;
   assert.equal(run(original,preview.approvalDigest).value.kind,'story-ready-confirmed');
   const ready=readFileSync(store,'utf8');
-  const transition=(client,ref=original.id)=>client.callTool({name:'transition_work_item',arguments:{ref,state:'in_progress'}});
-  const wrong=await connect('sha256:'+'a'.repeat(64));
-  assert.equal((await transition(wrong)).isError,true);
-  const correct=await connect(preview.approvalDigest);
+  const legacy=spawnSync(process.execPath,[cli,'project','serve-local-tracker-reads','--project',root,
+    '--approved-start',original.id,'--ready-digest',preview.approvalDigest,'--expected-branch',branch],{encoding:'utf8'});
+  assert.equal(legacy.status,1);
+  assert.equal(JSON.parse(legacy.stdout).error.code,'usage');
+  const correct=new Client({name:'upf-ready-start-test',version:'1.0.0'});
+  await correct.connect(new StdioClientTransport({command:process.execPath,args:[cli,'project','serve-local-tracker-reads','--project',root],stderr:'pipe'}));
+  t.after(()=>correct.close());
+  assert.equal((await correct.listTools()).tools.some(({name})=>name==='transition_work_item'),false);
+  const transition=(ref=original.id)=>correct.callTool({name:'transition_work_item',arguments:{ref,state:'in_progress'}});
+  const settings={schemaVersion:1,language:'en',artifactsPath:'docs',tracker:{adapter:'local',values:{}}};
+  const complete=(digest,expected=branch)=>applyScopedStoryStart(nodeProjectIO(root),settings,root,original.id,digest,expected);
+  assert.equal((await transition()).isError,true);
+  assert.equal((await complete('sha256:'+'a'.repeat(64))).ok,false);
   const alias=await correct.callTool({name:'get_work_item',arguments:{ref:'0005'}});
   assert.equal(alias.isError,false);
   assert.equal(JSON.parse(alias.content[0].text).id,original.id);
@@ -93,11 +98,11 @@ test('the scoped Start provider requires the exact live Ready evidence and does 
   const nativeChild=JSON.parse(child.content[0].text);
   assert.equal(nativeChild.parentId,original.id);
   assert.equal(Object.hasOwn(nativeChild,'parent'),false);
-  assert.equal((await transition(correct,'known-task')).isError,true);
+  assert.equal((await transition('known-task')).isError,true);
   const changed=JSON.parse(ready);
   changed[0].artifacts.find(({kind})=>kind==='tech-spec').content='Changed after approval.';
   writeFileSync(store,JSON.stringify(changed));
-  assert.equal((await transition(correct)).isError,true);
+  assert.equal((await complete(preview.approvalDigest)).ok,false);
   assert.equal(readFileSync(store,'utf8'),JSON.stringify(changed));
   writeFileSync(store,ready);
   const newerContent='A revised, separately approved design explanation.';
@@ -110,16 +115,23 @@ test('the scoped Start provider requires the exact live Ready evidence and does 
   assert.equal(run(nextInputs,nextPreview.approvalDigest).value.kind,'story-ready-confirmed');
   const superseded=readFileSync(store,'utf8');
   assert.equal(JSON.parse(superseded)[0].artifacts.filter((a)=>a.kind==='upf-ready-checkpoint').length,2);
-  assert.equal((await transition(correct)).isError,true);
+  assert.equal((await complete(preview.approvalDigest)).ok,false);
   assert.equal(readFileSync(store,'utf8'),superseded);
-  const mismatch=await connect(nextPreview.approvalDigest,'user-story/9999-other');
-  assert.equal((await transition(mismatch)).isError,true);
+  assert.equal((await complete(nextPreview.approvalDigest,'user-story/9999-other')).ok,false);
   assert.equal(readFileSync(store,'utf8'),superseded);
-  const active=await connect(nextPreview.approvalDigest);
-  const started=await transition(active);
-  assert.equal(started.isError,false);
-  assert.equal(JSON.parse(started.content[0].text).id,original.id);
-  assert.equal(JSON.parse(started.content[0].text).state,'in_progress');
+  const activated=JSON.parse(superseded);
+  activated[0].state='in_progress';
+  activated[0].artifacts.push(
+    {kind:'upf-start-checkpoint',title:'Prior Start',revision:preview.approvalDigest,content:'{}'},
+    {kind:'upf-activation-checkpoint',title:'CWP tracker activation',revision:'sha256:'+'a'.repeat(64),
+      content:JSON.stringify({id:original.id,originId:original.id})},
+  );
+  writeFileSync(store,JSON.stringify(activated));
+  assert.equal((await recheckStoryReadyForStart(root,original.id,nextPreview.approvalDigest)).ok,true);
+  const started=await complete(nextPreview.approvalDigest);
+  assert.equal(started.ok,true);
+  assert.equal(started.value.id,original.id);
+  assert.equal(started.value.state,'in_progress');
   const after=readFileSync(store,'utf8');
   // A fresh CLI receives no start response, only the previously approved identity and branch.
   const recover=(approved=nextPreview.approvalDigest, scopedBranch=branch)=>{
@@ -130,7 +142,7 @@ test('the scoped Start provider requires the exact live Ready evidence and does 
   assert.equal(recover().value.kind,'story-start-recovered');
   assert.equal(recover(preview.approvalDigest).ok,false);
   assert.equal(recover(nextPreview.approvalDigest,'user-story/9999-other').ok,false);
-  assert.equal((await transition(active)).isError,true);
+  assert.equal((await complete(nextPreview.approvalDigest)).ok,false);
   assert.equal(readFileSync(store,'utf8'),after);
   const withoutProof=JSON.parse(after);
   withoutProof[0].artifacts=withoutProof[0].artifacts.filter((item)=>item.kind!=='upf-start-checkpoint');
@@ -156,4 +168,20 @@ test('an Active Story with activity evidence still needs its own approval and st
   const [story]=JSON.parse(readFileSync(store,'utf8'));
   assert.equal(story.state,'in_progress');
   assert.equal(story.artifacts.some(({kind})=>kind==='upf-start-checkpoint'),false);
+});
+
+test('activation rejects changes between CWP revalidation and the bridge write',async()=>{
+  const project='/fixture';
+  const settings={tracker:{adapter:'azure_devops',values:{organization:'example',project:'Example'}}};
+  const item={id:'12',kind:'task',state:'backlog',parent:'',title:'Revisão 🧪',description:'Task',url:'',providerRevision:3};
+  const row=activationRow(item);
+  const expected=execFileSync('python3',['-c',
+    'import json, hashlib, sys; print(hashlib.sha256(json.dumps(json.load(sys.stdin), sort_keys=True, separators=(",", ":")).encode()).hexdigest())'],
+    {input:JSON.stringify(row),encoding:'utf8'}).trim();
+  assert.equal(activationRowRevision(row),expected);
+  const grant={destination:activationDestination(project,settings),intent:{kind:'status',ref:item.id,reconcile:false},
+    plan:{planId:'a'.repeat(64),originId:item.id,items:[{...row,parentId:null,revision:expected}]}};
+  const edited={...item,providerRevision:4};
+  const denied=await writeActivationCheckpoint({},settings,project,grant,edited,activationRow(edited));
+  assert.equal(denied.error.code,'activation-conflict');
 });

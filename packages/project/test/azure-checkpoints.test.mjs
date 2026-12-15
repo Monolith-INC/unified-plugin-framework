@@ -166,10 +166,11 @@ test('approved Azure activation writes only mapped state and separate activity e
     revision:'sha256:'+'b'.repeat(64),content:JSON.stringify({id:storyId,originId:taskId})};
   const {invoke,patches}=fake(t,{history:[]});
   const request={operation:'commit_checkpoint',ref:storyId,from:'ready',to:'in_progress',
-    expectedScope:azureScopeKey(settings),expectedKind:'user_story',checkpoint,evidence:[],
+    expectedScope:azureScopeKey(settings),expectedKind:'user_story',expectedProviderRevision:6,checkpoint,evidence:[],
     activeKind:checkpoint.kind,title:'Original Story',parent:'',descriptionRevision:digestAzureText('')};
   const denied=await invoke({...request,expectedScope:'different'});
   assert.equal(denied.ok,false);
+  assert.equal((await invoke({...request,expectedProviderRevision:5})).error.code,'state-conflict');
   assert.deepEqual(patches(),[]);
   assert.equal((await invoke(request)).ok,true);
   assert.deepEqual(patches()[0].args.updates,[
@@ -177,4 +178,31 @@ test('approved Azure activation writes only mapped state and separate activity e
     {op:'add',path:'/fields/System.State',value:'Doing'},
     {op:'add',path:'/fields/System.History',value:azureMarker(checkpoint)},
   ]);
+});
+
+test('Azure exposes Start and activity receipts written within the current Active cycle',async()=>{
+  const activity={kind:'upf-activation-checkpoint',title:'CWP tracker activation',
+    revision:digestAzureText('activation'),content:JSON.stringify({id:storyId,originId:taskId})};
+  const oldStart={kind:START_CHECKPOINT_KIND,title:'Old Start',revision:digestAzureText('old'),content:'{}'};
+  const initial={...story('Doing'),rev:9};
+  const history=[event(4,oldStart,'Doing'),event(5,undefined,'New'),event(6,receipt,'Committed'),
+    event(7,undefined,'Doing'),event(8,activity,'Doing'),event(9,undefined,'Doing')];
+  const readyToStart={...start,expectedState:'in_progress'};
+  const patches=[];
+  const invoke=(item,audit,request)=>azureWorkItem(settings,request,{
+    read:ref=>async()=>ok(ref===storyId?item:task),
+    revisions:()=>async()=>ok(audit),
+    attachment:()=>async()=>ok(requirements),
+    patch:(_ref,updates)=>async()=>{
+      patches.push(updates);
+      return ok({...item,rev:item.rev+1});
+    },
+  })();
+  assert.equal((await invoke(initial,history,readyToStart)).ok,true);
+  const serialized=patches[0].at(-1).value;
+  const marker=JSON.parse(Buffer.from(serialized.split(':')[1],'base64url'));
+  const read={operation:'list_artifacts',ref:storyId};
+  const current=await invoke({...initial,rev:10},[...history,event(10,marker,'Doing')],read);
+  assert.deepEqual(current.value.items.filter(({kind})=>kind===START_CHECKPOINT_KIND),[marker]);
+  assert.equal(current.value.items.some(({revision})=>revision===activity.revision),true);
 });

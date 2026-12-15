@@ -38,6 +38,13 @@ export const activationBlocked = (message:string):Result<never> => fail(
 );
 
 const digest = (value:unknown):string => `sha256:${sha256(JSON.stringify(value))}`;
+export const activationRow = ({parent,...row}:WorkItem,key=row.id) => ({...row,key,parentId:parent||null});
+type ActivationRow = ReturnType<typeof activationRow>;
+
+// CWP v0.5.30 hashes the flat provider row with sorted keys and Python's ASCII JSON escaping.
+export const activationRowRevision = (row:ActivationRow):string => sha256(JSON.stringify(
+  Object.fromEntries(Object.keys(row).sort().map((key)=>[key,row[key as keyof ActivationRow]])),
+).replace(/[\u007f-\u{10ffff}]/gu,(character)=>character.split("").map((unit)=>`\\u${unit.charCodeAt(0).toString(16).padStart(4,"0")}`).join("")));
 const revision = (value:unknown):value is string => typeof value==="string" && /^[a-f0-9]{64}$/u.test(value);
 const step = (value:unknown):value is ActivationStep => object(value) && text(value.id) && text(value.key) && isKind(value.kind)
   && (value.state==="backlog" || value.state==="ready" || value.state==="in_progress")
@@ -87,12 +94,13 @@ export const verifyActivationStart = async (project:string,intent:ActivationInte
 };
 
 export const writeActivationCheckpoint = async (io:ProjectIO,settings:Settings,project:string,
-  grant:ActivationGrant,item:WorkItem,alreadyActive=false) => {
+  grant:ActivationGrant,item:WorkItem,row:ActivationRow,alreadyActive=false) => {
   const approved=grant.plan.items.find(({id})=>id===item.id);
   const stateMatches=alreadyActive ? approved?.state==="in_progress" && item.state==="in_progress"
     : approved?.state===item.state && item.state!=="in_progress";
   if (grant.destination!==activationDestination(project,settings) || approved===undefined || !stateMatches
-    || approved.kind!==item.kind || (approved.parentId??"")!==item.parent)
+    || approved.kind!==item.kind || (approved.parentId??"")!==item.parent || approved.revision!==activationRowRevision(row)
+    || (settings.tracker.adapter==="azure_devops"&&item.providerRevision===undefined))
     return activationBlocked("The write target does not match the approved CWP plan and tracker scope.");
   const authorized=await verifyActivationStart(project,grant.intent);
   if (!authorized.ok) return authorized;
@@ -112,6 +120,7 @@ export const writeActivationCheckpoint = async (io:ProjectIO,settings:Settings,p
     revision:`sha256:${grant.plan.planId}`,content:JSON.stringify({id:item.id,originId:grant.plan.originId})};
   return route(io,settings,{operation:"commit_checkpoint",ref:item.id,from:item.state,to:"in_progress",
     expectedKind:item.kind,checkpoint,evidence:[],activeKind:ACTIVITY_CHECKPOINT_KIND,
+    ...(item.providerRevision===undefined?{}:{expectedProviderRevision:item.providerRevision}),
     ...(isArtifact(existing)?{activeRevision:existing.revision}:{}),...(expectedScope===undefined?{}:{expectedScope}),
     title:item.title,parent:item.parent,descriptionRevision:`sha256:${sha256(item.description)}`})();
 };
