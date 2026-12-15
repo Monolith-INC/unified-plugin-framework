@@ -258,12 +258,16 @@ const remoteRequest = (settings: TrackerSettings, request: Request): Task<Tracke
   }
 };
 
+export const nativeCodexRuntimeRoot = (project:string):string => join(project,".upf-tools","native-codex-workflows");
+
 /** Node effects for the target project; all business decisions remain in the shared service. */
 export const nodeProjectIO = (project: string): ProjectIO => {
   const repo = resolve(project);
   const settings = join(repo, SETTINGS_FILE);
   return {
     readSettings: readJson(settings),
+    hasManagedActivation: () => lstat(nativeCodexRuntimeRoot(repo)).then(()=>ok(true),
+      (error:unknown)=>codeOf(error)==="ENOENT"?ok(false):diskFailure()),
     saveSettings: (value, previous) => locked(settings, () => readJson(settings)().then((read) => {
       switch (read.ok) {
         case false: return read;

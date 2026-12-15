@@ -8,7 +8,7 @@ import test from 'node:test';
 import { cli } from './discovery-test-project.mjs';
 import { applyScopedStoryStart, recheckStoryReadyForStart } from '../dist/story-readiness.js';
 import { activationDestination, activationRow, activationRowRevision, writeActivationCheckpoint } from '../dist/activation-approval.js';
-import { nodeProjectIO } from '@agent-plugins/project';
+import { nodeProjectIO, operate } from '@agent-plugins/project';
 
 const revision=(content)=>'sha256:'+createHash('sha256').update(content).digest('hex');
 const fixture=(t)=>{
@@ -186,16 +186,19 @@ test('activation rejects changes between CWP revalidation and the bridge write',
   assert.equal(denied.error.code,'activation-conflict');
 });
 
-test('the generic CLI requires the CWP activation entry point when the runtime is installed',(t)=>{
+test('generic requests and bootstrap resume require the CWP activation entry point after installation',async(t)=>{
   const {store,original}=fixture(t);
   const root=join(store,'../..');
   const input=join(root,'transition.json');
-  writeFileSync(input,JSON.stringify({operation:'transition_work_item',ref:original.id,state:'in_progress'}));
+  const activation={operation:'transition_work_item',ref:original.id,state:'in_progress'};
+  writeFileSync(input,JSON.stringify(activation));
   const request=()=>JSON.parse(spawnSync(process.execPath,[cli,'project','request','--input',input],{cwd:root,encoding:'utf8'}).stdout);
   const before=readFileSync(store,'utf8');
   assert.equal(request().value.value.state,'in_progress');
   writeFileSync(store,before);
+  const resume=operate(nodeProjectIO(root),activation);
   mkdirSync(join(root,'.upf-tools','native-codex-workflows'),{recursive:true});
   assert.equal(request().error.code,'unsupported-operation');
+  assert.equal((await resume()).error.code,'unsupported-operation');
   assert.equal(readFileSync(store,'utf8'),before);
 });

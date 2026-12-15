@@ -7,6 +7,7 @@ import { configure, parseSettings, setupPrompt, type Settings, type TrackerSetti
 /** Effects supplied once at the application edge. */
 export interface ProjectIO {
   readonly readSettings: Task<unknown>;
+  readonly hasManagedActivation?: Task<boolean>;
   readonly saveSettings: (settings: Settings, previous: unknown) => Task<null>;
   readonly local: (request: Request) => Task<TrackerReply>;
   readonly remote: (settings: TrackerSettings, request: Request) => Task<TrackerReply>;
@@ -63,7 +64,15 @@ const execute = (io: ProjectIO, settings: Settings, request: Request): Task<Proj
   if (trackerCapabilities(settings.tracker.adapter).nativeWritesOnly===true && isWrite(request))
     return async()=>fail("unsupported-operation","Writes through this adapter require the native, approved checkpoint command.",
       "Use story-readiness or native-start for the same work item.");
-  return ()=>route(io,settings,request)().then(result=>flatMap(result,value=>ok(completed(settings,value))));
+  const run=()=>route(io,settings,request)().then(result=>flatMap(result,value=>ok(completed(settings,value))));
+  if (request.operation!=="transition_work_item" || request.state!=="in_progress") return run;
+  return async()=>{
+    const managed=await (io.hasManagedActivation?.()??Promise.resolve(ok(false)));
+    if (!managed.ok) return managed;
+    return managed.value || request.expectedReady!==undefined
+      ? fail("unsupported-operation","This activation requires the approved workflow.",
+        "Use native-activate for tracker activity or native-start for an approved Story Start.") : run();
+  };
 };
 const completed = (settings: Settings, value: Settings | TrackerReply): ProjectReply => ({ status: "completed", language: settings.language, artifactsPath: settings.artifactsPath, value });
 

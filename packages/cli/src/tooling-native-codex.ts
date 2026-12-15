@@ -5,7 +5,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { fileURLToPath } from "node:url";
 import { sha256 } from "@agent-plugins/compiler";
-import { fail, flatMap, KINDS, nodeProjectIO, object, ok, parseJson, parseSettings, STATES, type Result } from "@agent-plugins/project";
+import { fail, flatMap, KINDS, nativeCodexRuntimeRoot, nodeProjectIO, object, ok, parseJson, parseSettings, STATES, type Result } from "@agent-plugins/project";
 import { supportsNativeTracker } from "./story-readiness.js";
 import type { ProjectServer, RegisterProjectServers } from "./project-server.js";
 import { NATIVE_CODEX_RELEASE } from "./native-codex-pin.js";
@@ -16,10 +16,7 @@ import { command } from "./tooling-process.js";
 const source = fileURLToPath(new URL(`../../../native-dependencies/${NATIVE_CODEX_RELEASE.file}`, import.meta.url));
 const installer = fileURLToPath(new URL("../scripts/native-codex-bootstrap.py", import.meta.url));
 const gatewaySource = fileURLToPath(new URL("../scripts/native-codex-gateway.py", import.meta.url));
-const nativeRoot = (project:string):string => join(project,".upf-tools","native-codex-workflows");
-const runtime = (project:string):string => join(nativeRoot(project),NATIVE_CODEX_RELEASE.version);
-export const hasNativeCodexRuntime = (project:string):Promise<boolean> => lstat(nativeRoot(project))
-  .then(()=>true,(error:unknown)=>!object(error)||error.code!=="ENOENT");
+const runtime = (project:string):string => join(nativeCodexRuntimeRoot(project),NATIVE_CODEX_RELEASE.version);
 const gateway = (project:string):string => join(runtime(project),"upf-gateway.py");
 const interpreterPath = (project:string):string => join(runtime(project),"upf-python.json");
 const configPath = (project:string):string => join(runtime(project),"upf-integrations.json");
@@ -43,7 +40,7 @@ const configuration = (project:string)=>({
 const gatewayArgs = (project:string):readonly string[] =>
   ["-I",gateway(project),runner(project,"integrations/run_gateway.py"),project,configPath(project)];
 const servers = (project:string,python:string):readonly ProjectServer[] => {
-  const previous=join(nativeRoot(project),"0.5.29");
+  const previous=join(nativeCodexRuntimeRoot(project),"0.5.29");
   return [
     {name:"agentic-orchestrator",command:python,args:["-I",runner(project,"orchestrator/run_mcp_server.py")],
       previousArgs:["-I",join(previous,"scripts","orchestrator", "run_mcp_server.py")]},
