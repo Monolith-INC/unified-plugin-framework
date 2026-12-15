@@ -176,8 +176,8 @@ test('activation rejects changes between CWP revalidation and the bridge write',
   const item={id:'12',kind:'task',state:'backlog',parent:'',title:'Revisão 🧪',description:'Task',url:'',providerRevision:3};
   const row=activationRow(item);
   const expected=execFileSync('python3',['-c',
-    'import json, hashlib, sys; print(hashlib.sha256(json.dumps(json.load(sys.stdin), sort_keys=True, separators=(",", ":")).encode()).hexdigest())'],
-    {input:JSON.stringify(row),encoding:'utf8'}).trim();
+    'import json, hashlib, sys; print(hashlib.sha256(json.dumps(json.load(sys.stdin.buffer), sort_keys=True, separators=(",", ":")).encode()).hexdigest())'],
+    {input:JSON.stringify(row),encoding:'utf8',env:{...process.env,PYTHONIOENCODING:'ascii'}}).trim();
   assert.equal(activationRowRevision(row),expected);
   const grant={destination:activationDestination(project,settings),intent:{kind:'status',ref:item.id,reconcile:false},
     plan:{planId:'a'.repeat(64),originId:item.id,items:[{...row,parentId:null,revision:expected}]}};
