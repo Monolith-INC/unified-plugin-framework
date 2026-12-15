@@ -30,19 +30,34 @@ python3 -I "$runtime/scripts/installer/bootstrap.py" \
   --dest "$PWD" --install-dir "$runtime" --target codex
 ```
 
-On an existing checkout, use the command as shown to preserve the project's
-tracker and branch associations. If the local tracker connection points to an
-older version of `scripts/integrations/run_local_tracker.py`, update that
-executable path to the installed runtime and keep the other arguments.
+On an existing checkout, back up `.codex/hooks.json` for Codex or
+`.claude/settings.json` for Claude Code before running the wiring command.
+The v0.5.29 installer replaces the target file. Merge its newly generated
+Codex Workflows pre- and post-tool hooks into the backup, then put that merged
+file back before restarting the host. Replace only the previous Codex Workflows
+hooks and the retired UPF hooks that invoke `codex-workflow.py`,
+`require-ticket-branch.sh`, or `after-merge.sh`. Preserve all other settings
+and handlers, including the UPF single-checkout guard.
+
+Run the wiring command without tracker options to keep the project's tracker
+configuration and branch associations. If the local tracker connection points
+to an older version of `scripts/integrations/run_local_tracker.py`, update that
+path to the installed runtime and keep the other arguments.
 
 If the checkout has no tracker configuration, add `--tracker local_tracker
 --local-tracker-storage ignored --scm github` when wiring the first host. In
 the generated `.codex-workflows/integrations.json`, set `tracker.root` and the
 connection's `--root` argument to `.unified-plugin-framework` before creating
-any work items. Set `tracker.ticketFlow` to
-`{"enabled": true, "baseBranch": "main", "planPaths": ["docs/work-items"]}`.
+any work items. For new and existing configurations, confirm
+`tracker.ticketFlow.enabled` is `true`. A new configuration can use
+`{"enabled": true, "baseBranch": "main", "planPaths": ["docs/work-items"]}`
+for `tracker.ticketFlow`. Preserve the existing plan paths when upgrading.
 Install the single-checkout guard using the steps below, then trust the project
 hooks and restart the host session so it loads the updated wiring.
+
+UPF requires the full checks before pushing a dependency-lock change under
+`io.github.monolith-inc.upf/` or to a `pnpm-*.yaml` file. CWP v0.5.29’s generic
+hook does not require a local checked commit for changes limited to those paths.
 
 ### Recording a combined delivery
 

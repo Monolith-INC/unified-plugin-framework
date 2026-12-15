@@ -17,7 +17,7 @@ const blocked = (message) => fail("developer-workflows-install", message,
 const inspect = (path) => lstat(path).catch((error) =>
   error.code === "ENOENT" ? null : Promise.reject(error));
 const verify = (archive, candidate) =>
-  command("python3", ["-I", installer, "--verify", archive, candidate], project, 15_000);
+  command("python3", ["-I", installer, "--verify-developer", archive, candidate], project, 15_000);
 
 const installVersion = async (archive, stage) => {
   const existing = await inspect(runtime);
