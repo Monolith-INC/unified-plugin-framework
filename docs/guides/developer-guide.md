@@ -52,6 +52,9 @@ any work items. For new and existing configurations, confirm
 `tracker.ticketFlow.enabled` is `true`. A new configuration can use
 `{"enabled": true, "baseBranch": "main", "planPaths": ["docs/work-items"]}`
 for `tracker.ticketFlow`. Preserve the existing plan paths when upgrading.
+When UPF adopts a qualified Codex Workflows release with configurable one-ticket
+enforcement, select **Block** in setup and confirm that the saved configuration
+sets `tracker.ticketFlow.oneTicketMode` to `block`.
 Install the single-checkout guard using the steps below, then trust the project
 hooks and restart the host session so it loads the updated wiring.
 

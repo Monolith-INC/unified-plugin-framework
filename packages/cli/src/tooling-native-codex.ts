@@ -5,8 +5,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { fileURLToPath } from "node:url";
 import { sha256 } from "@agent-plugins/compiler";
-import { fail, flatMap, KINDS, nativeCodexRuntimeRoot, nodeProjectIO, object, ok, parseJson, parseSettings, STATES, type Result } from "@agent-plugins/project";
-import { supportsNativeTracker } from "./story-readiness.js";
+import { ACTIVITY_CHECKPOINT_KIND, DELIVERY_CHECKPOINT_KIND, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, fail, flatMap, KINDS, nativeCodexRuntimeRoot, nodeProjectIO, object, ok, parseJson, parseSettings, STATES, trackerCapabilities, type Result } from "@agent-plugins/project";
 import type { ProjectServer, RegisterProjectServers } from "./project-server.js";
 import { NATIVE_CODEX_RELEASE } from "./native-codex-pin.js";
 import { directory, readConfinedText, safePath, withSetupStage, writeText } from "./tooling-files.js";
@@ -14,6 +13,7 @@ import type { BootstrapInput } from "./tooling-input.js";
 import { command } from "./tooling-process.js";
 
 const source = fileURLToPath(new URL(`../../../native-dependencies/${NATIVE_CODEX_RELEASE.file}`, import.meta.url));
+const supportsNativeTracker = (adapter:Parameters<typeof trackerCapabilities>[0]):boolean=>trackerCapabilities(adapter).nativeStart!==undefined;
 const installer = fileURLToPath(new URL("../scripts/native-codex-bootstrap.py", import.meta.url));
 const gatewaySource = fileURLToPath(new URL("../scripts/native-codex-gateway.py", import.meta.url));
 const runtime = (project:string):string => join(nativeCodexRuntimeRoot(project),NATIVE_CODEX_RELEASE.version);
@@ -33,20 +33,28 @@ const configuration = (project:string)=>({
   schemaVersion:1,branchTemplate:"{category}/{key}-{slug}",
   tracker:{adapter:"local_tracker",root:".unified-plugin-framework",storagePolicy:"ignored",
     connection:{command:join(project,".upf-tools","bin","agent-plugin"),args:["project","serve-local-tracker-reads","--project",project]},
-    bindings:pairs(["get_work_item","list_children","list_artifacts"]),
+    checkpointConnection:{command:join(project,".upf-tools","bin","agent-plugin"),args:["project","serve-native-checkpoint","--project",project],grantEnv:"UPF_CWP_CHECKPOINT_GRANT",tool:"commit_checkpoint"},
+    checkpointKinds:{activation:ACTIVITY_CHECKPOINT_KIND,ready:READY_CHECKPOINT_KIND,start:START_CHECKPOINT_KIND,delivery:DELIVERY_CHECKPOINT_KIND,readyTitle:"UPF Story Ready evidence",startTitle:"UPF implementation start evidence"},
+    bindings:pairs(["get_work_item","list_children","list_artifacts","checkpoint_scope","verify_delivery"]),
     mappings:{kinds:pairs(KINDS),states:pairs(STATES)}},
   scm:{adapter:"github",bindings:{}},tracking:{mode:"enforced"},
 });
 const gatewayArgs = (project:string):readonly string[] =>
   ["-I",gateway(project),runner(project,"integrations/run_gateway.py"),project,configPath(project)];
-const servers = (project:string,python:string):readonly ProjectServer[] => {
-  const previous=join(nativeCodexRuntimeRoot(project),"0.5.29");
+const orchestratorArgs = (root:string):readonly string[] =>
+  ["-I",join(root,"scripts","orchestrator","run_mcp_server.py")];
+const previousGatewayArgs = (root:string,project:string):readonly string[] =>
+  ["-I",join(root,"upf-gateway.py"),join(root,"scripts","integrations","run_gateway.py"),project,join(root,"upf-integrations.json")];
+
+/** Migrate only exact registrations written by known UPF installations. */
+export const nativeCodexServers = (project:string,python:string):readonly ProjectServer[] => {
+  const legacy=["0.5.26","0.5.30"].map(version=>join(nativeCodexRuntimeRoot(project),version));
+  const previous=join(nativeCodexRuntimeRoot(project),"0.5.31");
   return [
-    {name:"agentic-orchestrator",command:python,args:["-I",runner(project,"orchestrator/run_mcp_server.py")],
-      previousArgs:["-I",join(previous,"scripts","orchestrator", "run_mcp_server.py")]},
+    {name:"agentic-orchestrator",command:python,args:orchestratorArgs(runtime(project)),
+      previousArgs:orchestratorArgs(previous),legacyArgs:legacy.map(orchestratorArgs)},
     {name:"workflow-integrations",command:python,args:gatewayArgs(project),
-      previousArgs:["-I",join(previous,"upf-gateway.py"),join(previous,"scripts","integrations","run_gateway.py"),
-        project,join(previous,"upf-integrations.json")]},
+      previousArgs:previousGatewayArgs(previous,project),legacyArgs:legacy.map(root=>previousGatewayArgs(root,project))},
   ];
 };
 
@@ -68,8 +76,9 @@ export const nativeCodexInvocation = async(project:string)=>{
   const path=interpreterPath(project);
   if (!await safePath(project,path)) return gated("The recorded native interpreter path is unsafe.");
   const record=await readFile(path,"utf8").then(parseJson).catch(()=>gated("Rerun UPF setup to record the selected native interpreter."));
-  if (!record.ok || !object(record.value) || typeof record.value.python!=="string" || !isAbsolute(record.value.python))
-    return gated("The verified native interpreter record is missing.");
+  if (!record.ok) return record;
+  if (!object(record.value) || typeof record.value.python!=="string" || !isAbsolute(record.value.python))
+    return gated("The verified native interpreter record is missing or invalid. Rerun UPF setup.");
   const python=record.value.python;
   if (!await safePath(project,runtime(project))) return gated("The installed native runtime path is unsafe.");
   const installed=await nativeInstalled(project,python);
@@ -144,8 +153,15 @@ const binding = async(project:string,python:string,apply:boolean):Promise<Result
     return saved.ok ? ok(true) : saved;
   }
   const parsed=parseJson(raw.value);
-  return parsed.ok && isDeepStrictEqual(parsed.value,expected) ? ok(true)
-    : gated("The installed native tracker binding differs from the accepted UPF read-only binding.");
+  if (!parsed.ok) return gated("The installed native tracker binding is unreadable.");
+  if (isDeepStrictEqual(parsed.value,expected)) return ok(true);
+  const {checkpointConnection:_checkpoint,checkpointKinds:_kinds,...tracker}=expected.tracker;
+  const {checkpoint_scope:_scope,verify_delivery:_delivery,...bindings}=tracker.bindings;
+  const previous={...expected,tracker:{...tracker,bindings}};
+  if (!isDeepStrictEqual(parsed.value,previous)) return gated("The installed native tracker binding differs from the accepted UPF binding.");
+  if (!apply) return ok(false);
+  const saved=await writeText(project,path,JSON.stringify(expected,null,2)+"\n",raw.value,python,true);
+  return saved.ok ? ok(true) : saved;
 };
 const adopt = async(project:string,selected:string,register: RegisterProjectServers,apply:boolean):Promise<Result<boolean>> => {
   const active=await selectedTracker(project);
@@ -164,7 +180,7 @@ const adopt = async(project:string,selected:string,register: RegisterProjectServ
   if (!interpreter.ok || !interpreter.value) return interpreter;
   const connected=await binding(project,python,apply);
   if (!connected.ok || !connected.value) return connected;
-  const wired=await register(project,python,servers(project,python),apply);
+  const wired=await register(project,python,nativeCodexServers(project,python),apply);
   if (!wired.ok || !wired.value) return wired;
   const probe=await command(python,[...gatewayArgs(project),"--probe"],project,15_000);
   return probe.ok && probe.value.trim()==="UPF scoped read verified" ? ok(true)

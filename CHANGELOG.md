@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Ticket workflow
+
+- Use Codex Workflows for ticket safeguards, branch associations and verified delivery closeout, with recovery guidance when setup or tracker access is interrupted.
+- Upgrade the bundled Codex Workflows runtime to 0.5.32 and preserve existing host configuration during upgrades.
+
 ### Azure browser sign-in
 
 - Use the pinned Microsoft Azure DevOps MCP for interactive sign-in, scoped reads, and approved Ready/Start updates. Remove the separate PAT requirement.

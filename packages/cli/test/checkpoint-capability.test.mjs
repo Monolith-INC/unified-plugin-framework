@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { cli } from './discovery-test-project.mjs';
+import { activationDestination } from '../dist/activation-approval.js';
+import { checkpointGrantEnv } from '../dist/checkpoint-capability.js';
+
+test('scoped checkpoint capability permits only the approved request and preserves provider guards',async(t)=>{
+  const root=mkdtempSync(join(tmpdir(),'upf-checkpoint-'));
+  const settings={schemaVersion:1,language:'en',artifactsPath:'docs',tracker:{adapter:'local',values:{}}};
+  const content='REQ-1: Verify';
+  const revision='sha256:'+createHash('sha256').update(content).digest('hex');
+  const artifact={kind:'requirements',title:'Requirements',revision,content};
+  const story={id:'S-1',title:'Story',description:'Description',kind:'user_story',state:'backlog',parent:'',url:'',artifacts:[artifact]};
+  const task={id:'T-1',title:'Task',description:'',kind:'task',state:'backlog',parent:'S-1',url:'',artifacts:[]};
+  mkdirSync(join(root,'.unified-plugin-framework'));
+  writeFileSync(join(root,'.unified-plugin-framework','items.json'),JSON.stringify([story,task]));
+  writeFileSync(join(root,'.unified-plugin-framework.json'),JSON.stringify(settings));
+  const checkpoint={kind:'upf-ready-checkpoint',title:'Ready',revision:'sha256:'+'a'.repeat(64),content:JSON.stringify({id:'S-1',key:'S-1'})};
+  const request={operation:'commit_checkpoint',ref:'S-1',from:'backlog',to:'ready',checkpoint,evidence:[artifact],activeKind:'upf-ready-checkpoint',childIds:['T-1'],title:'Story',parent:'',descriptionRevision:'sha256:'+createHash('sha256').update(story.description).digest('hex')};
+  const grant={destination:activationDestination(root,settings),request};
+  const client=new Client({name:'checkpoint-test',version:'1'});
+  t.after(async()=>{await client.close();rmSync(root,{recursive:true,force:true});});
+  await client.connect(new StdioClientTransport({command:process.execPath,args:[cli,'project','serve-native-checkpoint','--project',root],env:{...process.env,[checkpointGrantEnv]:JSON.stringify(grant)},stderr:'pipe'}));
+  const call=(value)=>client.callTool({name:'commit_checkpoint',arguments:{request:value}});
+  assert.equal((await call({...request,ref:'other'})).isError,true);
+  const written=await call(request);
+  assert.equal(written.isError,false);
+  assert.equal(JSON.parse(written.content[0].text).state,'ready');
+  assert.equal((await call(request)).isError,true);
+});

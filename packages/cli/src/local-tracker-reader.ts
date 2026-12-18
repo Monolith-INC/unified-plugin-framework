@@ -4,22 +4,35 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { fail, nodeProjectIO, route, object, parseSettings, text, READY_CHECKPOINT_KIND, readyCheckpointKey, type ProjectIO, type Request, type Settings, type Artifact, type WorkItem } from "@agent-plugins/project";
+import { deliverySha, fail, nodeProjectIO, route, routeDelivery, object, parseSettings, text, READY_CHECKPOINT_KIND, readyCheckpointKey, type DeliveryInput, type ProjectIO, type Request, type Settings, type Artifact, type WorkItem } from "@agent-plugins/project";
 import { supportsNativeTracker } from "./story-readiness.js";
-import { activationBlocked, activationRow, writeActivationCheckpoint, type ActivationGrant } from "./activation-approval.js";
+import { activationDestination, activationRow } from "./activation-approval.js";
+import { authorizeCheckpoint, type CheckpointGrant } from "./checkpoint-capability.js";
 import { parseSkillFrontmatter } from "./host-specs.js";
+import { command } from "./tooling-process.js";
 
 const tools = ["get_work_item", "list_children", "list_artifacts"] as const;
-const startTool = {
-  name: "transition_work_item",
-  description: "Start the approved existing UPF ticket.",
-  inputSchema: { type: "object" as const, properties: { ref: { type: "string" }, state: { enum: ["in_progress"] } }, required: ["ref", "state"] },
-};
 const toolList = tools.map((name) => ({
   name,
   description: "Read an existing item from the UPF tracker.",
   inputSchema: { type: "object" as const, properties: { ref: { type: "string" }, kind: { type: "string" } }, required: ["ref"] },
 }));
+const checkpointScopeTool = {
+  name: "checkpoint_scope",
+  description: "Read the configured tracker scope for a guarded checkpoint.",
+  inputSchema: { type: "object" as const, properties: {} },
+};
+const deliveryReadTool = {
+  name:"verify_delivery", description:"Verify the configured provider's delivery evidence without changing tracker state.",
+  inputSchema:{type:"object" as const,properties:{input:{type:"object"}},required:["input"]},
+};
+const validDelivery = (value:unknown):value is DeliveryInput => object(value)&&text(value.id)&&text(value.review)&&text(value.verification)
+  &&deliverySha(value.reviewedSha)&&deliverySha(value.landedSha)&&deliverySha(value.baseSha)&&text(value.destination)
+  &&(value.pullRequest===undefined||object(value.pullRequest)&&text(value.pullRequest.id)&&text(value.pullRequest.sourceRef));
+const checkpointWriteTool = {
+  name:"commit_checkpoint", description:"Apply the exact scoped checkpoint capability.",
+  inputSchema:{type:"object" as const,properties:{request:{type:"object"}},required:["request"]},
+};
 const reply = (value: unknown, isError = false) => ({ content: [{ type: "text" as const, text: JSON.stringify(value) }], isError });
 
 const ticketKeys = async (project: string, artifactsPath: string) => {
@@ -76,23 +89,32 @@ const scopedDispatch=async(io:ProjectIO,settings:Settings,request:Request,kind:u
     : reply(value.items.filter((row):row is Artifact=>"revision" in row).filter(row=>kind==null||kind===row.kind));
 };
 
-const writeActivation = async (project:string,grant:ActivationGrant,args:Readonly<Record<string,unknown>>) => {
-  if (!text(args.ref) || args.state!=="in_progress") return reply(activationBlocked("Supply the approved activation target."),true);
-  const io=nodeProjectIO(project);
-  const settings=await io.readSettings();
-  const configured=settings.ok?parseSettings(settings.value):settings;
-  if (!configured.ok) return reply(configured.error,true);
-  const found=await route(io,configured.value,{operation:"get_work_item",ref:args.ref})();
-  if (!found.ok) return reply(found.error,true);
-  if (!("id" in found.value) || found.value.id!==args.ref) return reply(activationBlocked("The read did not confirm the approved tracker ID."),true);
-  const row=await bridgeActivationRow(io,configured.value,project,found.value);
-  const written=await writeActivationCheckpoint(io,configured.value,project,grant,found.value,row);
-  return written.ok && "id" in written.value ? reply(activationRow(written.value))
-    : reply(written.ok?activationBlocked("The tracker did not confirm activation."):written.error,true);
-};
-
-const dispatch = async (project: string, name: string, args: Readonly<Record<string, unknown>>, grant?:ActivationGrant) => {
-  if (grant!==undefined && name===startTool.name) return writeActivation(project,grant,args);
+const dispatch = async (project: string, name: string, args: Readonly<Record<string, unknown>>, checkpointGrant?:CheckpointGrant) => {
+  if (checkpointGrant!==undefined && name===checkpointWriteTool.name) {
+    const io=nodeProjectIO(project);
+    const configured=await io.readSettings().then((settings)=>settings.ok?parseSettings(settings.value):settings);
+    if (!configured.ok) return reply(configured.error,true);
+    const allowed=authorizeCheckpoint(project,configured.value,checkpointGrant,args.request);
+    if (!allowed.ok) return reply(allowed.error,true);
+    const written=await route(io,configured.value,allowed.value)();
+    return written.ok ? reply(written.value) : reply(written.error,true);
+  }
+  if (name==="checkpoint_scope") {
+    const settings=await nodeProjectIO(project).readSettings();
+    const configured=settings.ok?parseSettings(settings.value):settings;
+    if (!configured.ok) return reply(configured.error,true);
+    const scope=trackerCapabilities(configured.value.tracker.adapter).checkpointScope?.(configured.value.tracker);
+    return reply({adapter:configured.value.tracker.adapter,scope:scope??null,destination:activationDestination(project,configured.value),
+      receipt:trackerCapabilities(configured.value.tracker.adapter).deliveryReceipt??null});
+  }
+  if (name==="verify_delivery") {
+    if (!validDelivery(args.input)) return reply({code:"invalid_request",message:"Supply valid delivery verification input."},true);
+    const io=nodeProjectIO(project);
+    const configured=await io.readSettings().then((settings)=>settings.ok?parseSettings(settings.value):settings);
+    if (!configured.ok) return reply(configured.error,true);
+    const verified=await routeDelivery(io,configured.value,args.input,(values,timeout)=>command("git",values,project,timeout));
+    return verified.ok ? reply(verified.value) : reply(verified.error,true);
+  }
   if (!text(args.ref) || (args.kind != null && !text(args.kind))) {
     return reply({ code: "invalid_request", message: "Supply an existing tracker reference." }, true);
   }
@@ -134,11 +156,11 @@ const dispatch = async (project: string, name: string, args: Readonly<Record<str
       .filter((row) => args.kind == null || args.kind === row.kind));
 };
 
-export const serveLocalTrackerReads = async (project: string, grant?:ActivationGrant): Promise<number> => {
+export const serveLocalTrackerReads = async (project: string, checkpointGrant?:CheckpointGrant): Promise<number> => {
   const server = new Server({ name: "upf-local-tracker", version: "1.0.0" }, { capabilities: { tools: {} } });
-  server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: grant!==undefined ? [...toolList,startTool] : toolList }));
+  server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: [...toolList,checkpointScopeTool,deliveryReadTool,...(checkpointGrant===undefined?[]:[checkpointWriteTool])] }));
   server.setRequestHandler(CallToolRequestSchema, ({ params }) =>
-    dispatch(project, params.name, params.arguments ?? {},grant).catch((error: unknown) =>
+    dispatch(project, params.name, params.arguments ?? {},checkpointGrant).catch((error: unknown) =>
       reply({ code: "provider_error", message: error instanceof Error ? error.message : "UPF tracker read failed." }, true)));
   await server.connect(new StdioServerTransport());
   return 0;

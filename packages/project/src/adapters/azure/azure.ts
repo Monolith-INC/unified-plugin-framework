@@ -3,7 +3,7 @@ import { ancestor, ancestry, deliveryDenied, deliverySha, fixtureLanding, fixtur
 import { azureArtifacts, azureChildIds, azureFailure, azureMarker, azureParent, azureReadyInCurrentState, azureScopeKey, digestAzureText,
   type AzureEffects } from "./azure-evidence.js";
 import { canonicalAzureDiscoveryRef, validAzureItem, validAzureOrganization, validAzureProject } from "./azure-scope.js";
-import { ACTIVITY_CHECKPOINT_KIND, hasTrackerActivity, collect, fail, flatMap, isArtifact, parseJson, isKind, isState, object, ok, page, DELIVERY_CHECKPOINT_KIND, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, text,
+import { collect, fail, flatMap, isArtifact, parseJson, isKind, isState, object, ok, page, sameArtifactSet, text,
   type Artifact, type CheckpointTransition, type DiscoverySubject, type JsonObject, type Request, type Result, type State, type Task, type TrackerReply, type WorkItem } from "../../model.js";
 import type { TrackerSettings } from "../../settings.js";
 
@@ -109,43 +109,27 @@ type Guarded = {
   readonly from:State;readonly to:State;readonly marker:Artifact;readonly kind?:WorkItem["kind"];readonly evidence:readonly Artifact[];
   readonly expectedProviderRevision?:number;
   readonly activeKind:string;readonly revision?:string;readonly children?:readonly string[];readonly title:string;readonly parent:string;readonly descriptionRevision:string;
+  readonly childStates?:readonly {readonly id:string;readonly state:State}[];
+  readonly artifactSets?:readonly {readonly kind:string;readonly artifacts:readonly Artifact[]}[];
 };
-const validBranch = (branch:unknown):branch is string=>typeof branch==="string"
-  && /^(?:feature|user-story|bugfix|hotfix|refactor|chore|task|spike)\/[a-zA-Z0-9]+(?:-[a-zA-Z0-9]+)+$/u.test(branch);
 const writePlan = (settings:TrackerSettings,request:Write):Guarded|undefined=>{
   const scope=azureScopeKey(settings);
-  if (request.operation==="commit_checkpoint" && ((request.to==="ready" && (request.from==="backlog"||request.from==="ready")) || (request.to==="in_progress" && request.from==="in_progress"))
-    && request.expectedScope===scope && request.activeKind===READY_CHECKPOINT_KIND && request.checkpoint.kind===READY_CHECKPOINT_KIND
-    && request.evidence.length>0 && request.childIds!==undefined && request.childIds.length>0 && request.title!==undefined
-    && request.parent!==undefined && request.descriptionRevision!==undefined)
-    return {from:request.from,to:request.to,activeKind:READY_CHECKPOINT_KIND,marker:request.checkpoint,evidence:request.evidence,children:request.childIds,
-      title:request.title,parent:request.parent,descriptionRevision:request.descriptionRevision,
-      ...(request.activeRevision===undefined?{}:{revision:request.activeRevision})};
-  if (request.operation==="transition_work_item" && request.state==="in_progress" && (request.expectedState==="ready"||request.expectedState==="in_progress")
-    && request.expectedReady?.expectedScope===scope && validBranch(request.expectedReady.branch)) {
-    const guard=request.expectedReady;
-    return {from:request.expectedState,to:"in_progress",activeKind:READY_CHECKPOINT_KIND,evidence:[...guard.artifacts,guard.receipt],revision:guard.receipt.revision,children:guard.taskIds,
-      title:guard.title,parent:guard.parent,descriptionRevision:guard.descriptionRevision,
-      marker:{kind:START_CHECKPOINT_KIND,title:"UPF implementation start evidence",revision:guard.receipt.revision,
-        content:JSON.stringify({id:request.ref,branch:guard.branch,readyRevision:guard.receipt.revision})}};
-  }
-  if (request.operation==="commit_checkpoint" && request.to==="in_progress"
-    && request.expectedScope===scope && request.checkpoint.kind===ACTIVITY_CHECKPOINT_KIND
-    && request.expectedKind!==undefined && request.expectedProviderRevision!==undefined && request.evidence.length===0
-    && (request.from==="backlog"||request.from==="ready"||request.from==="in_progress")
+  if (request.operation==="commit_checkpoint" && request.expectedScope===scope && text(request.activeKind)
     && request.title!==undefined && request.parent!==undefined && request.descriptionRevision!==undefined)
-    return {from:request.from,to:request.to,kind:request.expectedKind,activeKind:ACTIVITY_CHECKPOINT_KIND,
-      expectedProviderRevision:request.expectedProviderRevision,
-      marker:request.checkpoint,evidence:[],title:request.title,parent:request.parent,descriptionRevision:request.descriptionRevision,
-      ...(request.activeRevision===undefined?{}:{revision:request.activeRevision})};
-  if (request.operation==="commit_checkpoint" && request.from==="in_progress" && request.to==="done"
-    && request.expectedScope===scope && request.activeKind==="requirements-review" && text(request.activeRevision)
-    && request.checkpoint.kind===DELIVERY_CHECKPOINT_KIND && request.evidence.length===2
-    && request.evidence.some(({kind,revision})=>kind==="requirements-review"&&revision===request.activeRevision)
-    && request.evidence.some(({kind})=>kind==="implementation-verification") && request.title!==undefined
-    && request.parent!==undefined && request.descriptionRevision!==undefined)
-    return {from:"in_progress",to:"done",activeKind:request.activeKind,revision:request.activeRevision,marker:request.checkpoint,
-      evidence:request.evidence,title:request.title,parent:request.parent,descriptionRevision:request.descriptionRevision};
+    return {from:request.from,to:request.to,activeKind:request.activeKind,marker:request.checkpoint,evidence:request.evidence,
+      title:request.title,parent:request.parent,descriptionRevision:request.descriptionRevision,
+      ...(request.expectedKind===undefined?{}:{kind:request.expectedKind}),
+      ...(request.expectedProviderRevision===undefined?{}:{expectedProviderRevision:request.expectedProviderRevision}),
+      ...(request.activeRevision===undefined?{}:{revision:request.activeRevision}),
+      ...(request.childIds===undefined?{}:{children:request.childIds}),...(request.childStates===undefined?{}:{childStates:request.childStates}),
+      ...(request.artifactSets===undefined?{}:{artifactSets:request.artifactSets})};
+  if (request.operation==="transition_work_item" && request.state==="in_progress" && (request.expectedState==="ready"||request.expectedState==="in_progress")
+    && request.expectedReady?.expectedScope===scope) {
+    const guard=request.expectedReady;
+    return {from:request.expectedState,to:"in_progress",activeKind:guard.receipt.kind,evidence:[...guard.artifacts,guard.receipt],revision:guard.receipt.revision,children:guard.taskIds,
+      title:guard.title,parent:guard.parent,descriptionRevision:guard.descriptionRevision,
+      marker:guard.marker,artifactSets:guard.artifactSets,...(guard.expectedKind===undefined?{}:{kind:guard.expectedKind})};
+  }
   return undefined;
 };
 const patchState = async(settings:TrackerSettings,target:AzureItem,plan:Guarded,effects:AzureEffects):Promise<Result<WorkItem>>=>{
@@ -165,26 +149,29 @@ const patchState = async(settings:TrackerSettings,target:AzureItem,plan:Guarded,
     flatMap(mappedItem(settings,item.id,updated,fields),next=>fields["System.State"]===nextState && updated.rev===rev+1
       ? ok({...next,state:plan.to}) : failed("invalid-reply","Azure did not confirm the exact next work-item revision and state.")));
 };
-const matchesChildTasks = (parent:string,expected:readonly string[],actual:readonly WorkItem[]):boolean =>
+const matchesChildren = (parent:string,expected:readonly string[],actual:readonly WorkItem[]):boolean =>
   actual.length===expected.length && new Set(actual.map(({id})=>id)).size===actual.length
-    && actual.every(({id,kind,parent:actualParent})=>kind==="task"&&actualParent===parent&&expected.includes(id));
+    && actual.every(({id,parent:actualParent})=>actualParent===parent&&expected.includes(id));
 const guardedWrite = async(settings:TrackerSettings,target:AzureItem,plan:Guarded,effects:AzureEffects):Promise<Result<WorkItem>>=>{
   const item=target.item;
   const conflict=()=>failed("state-conflict","The exact Azure Story, active checkpoint or its prerequisites changed.");
-  if (item.kind!==(plan.kind??"user_story")||item.state!==plan.from||item.title!==plan.title||item.parent!==plan.parent
+  if ((plan.kind!==undefined&&item.kind!==plan.kind)||item.state!==plan.from||item.title!==plan.title||item.parent!==plan.parent
     || (plan.expectedProviderRevision!==undefined && item.providerRevision!==plan.expectedProviderRevision)
     || digestAzureText(item.description)!==plan.descriptionRevision) return conflict();
-  const [children,artifacts]=await Promise.all([plan.children===undefined ? ok(page<WorkItem>([])) : readChildren(settings,target,effects),
-    azureArtifacts(settings,target.item.id,target.raw,effects,plan.activeKind!==ACTIVITY_CHECKPOINT_KIND)]);
+  const [children,artifacts,history]=await Promise.all([plan.children===undefined && plan.childStates===undefined ? ok(page<WorkItem>([])) : readChildren(settings,target,effects),
+    azureArtifacts(settings,target.item.id,target.raw,effects),azureArtifacts(settings,target.item.id,target.raw,effects,true)]);
   if (!children.ok) return children;
   if (!artifacts.ok) return artifacts;
+  if (!history.ok) return history;
   const active=artifacts.value.items.filter(({kind})=>kind===plan.activeKind).at(-1);
-  if (plan.from==="in_progress" && plan.activeKind===READY_CHECKPOINT_KIND
-    && !hasTrackerActivity(artifacts.value.items,item.id)) return conflict();
-  if (active?.revision!==plan.revision || (plan.children!==undefined && !matchesChildTasks(item.id,plan.children,children.value.items))
+  if (active?.revision!==plan.revision || (plan.children!==undefined && !matchesChildren(item.id,plan.children,children.value.items))
+    || (plan.childStates!==undefined && (children.value.items.length!==plan.childStates.length
+      || children.value.items.some((child)=>!plan.childStates?.some((expected)=>expected.id===child.id&&expected.state===child.state))))
+    || (plan.artifactSets!==undefined && plan.artifactSets.some(({kind,artifacts:expected})=>
+      !sameArtifactSet(artifacts.value.items.filter((row)=>row.kind===kind),expected)))
     || plan.evidence.some((expected)=>artifacts.value.items.filter((actual)=>same(actual,expected)).length!==1)) return conflict();
   if (plan.from===plan.to && active!==undefined && same(active,plan.marker)) return ok(item);
-  if (artifacts.value.items.some((entry)=>entry.kind===plan.marker.kind&&entry.revision===plan.marker.revision)) return conflict();
+  if (history.value.items.some((entry)=>entry.kind===plan.marker.kind&&entry.revision===plan.marker.revision)) return conflict();
   return patchState(settings,target,plan,effects);
 };
 const unsupported=(request:Request)=>fail("unsupported-operation",`Azure Boards ${request.operation} is not supported outside the approved Ready, Start and delivery closeout workflow.`,

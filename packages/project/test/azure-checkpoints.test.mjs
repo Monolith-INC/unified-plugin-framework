@@ -22,8 +22,10 @@ const task={id:Number(taskId),rev:2,fields:fields('Task','New','Relevant Task'),
   relations:[relation('System.LinkTypes.Hierarchy-Reverse',org+'/workItems/'+storyId)]};
 const receipt={kind:READY_CHECKPOINT_KIND,title:'Ready',revision:digestAzureText('approved-ready'),content:'{}'};
 const artifact={kind:'requirements',title:'requirements.md',revision:digestAzureText(requirements),content:requirements};
+const startMarker={kind:START_CHECKPOINT_KIND,title:'UPF implementation start evidence',revision:receipt.revision,
+  content:JSON.stringify({id:storyId,branch:'user-story/10012-native-start',readyRevision:receipt.revision})};
 const start={operation:'transition_work_item',ref:storyId,state:'in_progress',expectedState:'ready',expectedReady:{
-  expectedScope:azureScopeKey(settings),receipt,artifacts:[artifact],taskIds:[taskId],
+  expectedScope:azureScopeKey(settings),receipt,marker:startMarker,artifactSets:[],artifacts:[artifact],taskIds:[taskId],
   title:'Original Story',parent:'',descriptionRevision:digestAzureText(''),branch:'user-story/10012-native-start',
 }};
 const event=(rev,marker,state)=>({id:Number(storyId),rev,fields:{
@@ -121,6 +123,57 @@ test('the generic project request parser cannot mint or directly commit a delive
   assert.equal(parseRequest({operation:'publish_artifact',ref:storyId,artifact:delivery}).ok,false);
   assert.equal(parseRequest({operation:'commit_checkpoint',ref:storyId,from:'in_progress',to:'done',checkpoint:delivery,
     expectedScope:azureScopeKey(settings),evidence:[],activeKind:'requirements-review',activeRevision:delivery.revision}).ok,false);
+});
+
+test('delivery guards recheck child states and parent-review evidence before the Azure patch',async(t)=>{
+  const review={kind:'requirements-review',title:'Review',content:'review',revision:digestAzureText('review')};
+  const verified={kind:'implementation-verification',title:'Verification',content:'verified',revision:digestAzureText('verified')};
+  const parent={kind:'parent-acceptance-review',title:'Parent',content:'accepted',revision:digestAzureText('accepted')};
+  const marker={kind:'upf-delivery-checkpoint',title:'Delivery',content:'receipt',revision:digestAzureText('receipt')};
+  const reviewId='00000000-0000-4000-8000-000000000001',verifiedId='00000000-0000-4000-8000-000000000002';
+  const item={...story('Doing'),relations:[
+    relation('AttachedFile',org+'/attachments/'+reviewId,{name:'requirements-review.json'}),
+    relation('AttachedFile',org+'/attachments/'+verifiedId,{name:'implementation-verification.json'}),
+    relation('System.LinkTypes.Hierarchy-Forward',org+'/workItems/'+taskId),
+  ]};
+  const namedReview={...review,title:'requirements-review.json'},namedVerified={...verified,title:'implementation-verification.json'};
+  const history=[event(4,parent,'Doing'),event(6,undefined,'Doing')];
+  const completed={...task,fields:{...task.fields,'System.State':'Closed'}};
+  const request={operation:'commit_checkpoint',ref:storyId,from:'in_progress',to:'done',checkpoint:marker,expectedScope:azureScopeKey(settings),
+    activeKind:'requirements-review',activeRevision:review.revision,evidence:[namedReview,namedVerified],title:'Original Story',parent:'',descriptionRevision:digestAzureText(''),
+    childIds:[taskId],childStates:[{id:taskId,state:'done'}],artifactSets:[{kind:parent.kind,artifacts:[parent]}]};
+  const make=(child,rows,contents={})=>{
+    const writes=[];
+    const effects={read:id=>async()=>ok(id===storyId?item:child),revisions:()=>async()=>ok(rows),
+      attachment:id=>async()=>ok(contents[id]??(id===reviewId?review.content:verified.content)),
+      patch:(_id,changes)=>async()=>{writes.push(changes);return ok({...item,rev:7,fields:{...item.fields,'System.State':'Closed'}});}};
+    return {invoke:value=>azureWorkItem(settings,value,effects)(),patches:()=>writes};
+  };
+  const valid=make(completed,history);
+  const validResult=await valid.invoke(request);
+  assert.equal(valid.patches().length,1,JSON.stringify(validResult));
+  const changedChild=make(task,history);
+  assert.equal((await changedChild.invoke(request)).error.code,'state-conflict');
+  assert.equal(changedChild.patches().length,0);
+  const newer={...parent,content:'new',revision:digestAzureText('new')};
+  const changedReview=make(completed,[...history,event(5,newer,'Doing')]);
+  assert.equal((await changedReview.invoke(request)).error.code,'state-conflict');
+  assert.equal(changedReview.patches().length,0);
+  const deliveryGuard={...request,activeKind:marker.kind,activeRevision:undefined,artifactSets:[
+    {kind:review.kind,artifacts:[namedReview]}, {kind:verified.kind,artifacts:[namedVerified]},
+    {kind:parent.kind,artifacts:[parent]}, {kind:marker.kind,artifacts:[]},
+  ]};
+  const guarded=make(completed,history);
+  assert.equal((await guarded.invoke(deliveryGuard)).ok,true);
+  assert.equal(guarded.patches().length,1);
+  for (const raced of [
+    make(completed,history,{[reviewId]:'new review'}),
+    make(completed,history,{[verifiedId]:'new verification'}),
+    make(completed,[...history,event(5,{...marker,content:'prior receipt',revision:digestAzureText('prior receipt')},'Doing')]),
+  ]) {
+    assert.equal((await raced.invoke(deliveryGuard)).error.code,'state-conflict');
+    assert.equal(raced.patches().length,0);
+  }
 });
 
 test('a board without Approved records Ready on New and discards it after returning to New',async()=>{

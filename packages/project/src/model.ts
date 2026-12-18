@@ -81,8 +81,11 @@ export interface OperationReplies {
 export const page = <A>(items: readonly A[]): Page<A> => ({ items, hasMore: false, cursor: null });
 
 export type ReadyGuard = {
+  readonly expectedKind?:Kind;
   readonly receipt: Artifact;
+  readonly marker: Artifact;
   readonly artifacts: readonly Artifact[];
+  readonly artifactSets:readonly {readonly kind:string;readonly artifacts:readonly Artifact[]}[];
   readonly taskIds: readonly string[];
   readonly title: string;
   readonly parent: string;
@@ -121,6 +124,8 @@ export type CheckpointTransition = {
   readonly activeKind?:string;
   readonly activeRevision?:string;
   readonly childIds?:readonly string[];
+  readonly childStates?:readonly {readonly id:string;readonly state:State}[];
+  readonly artifactSets?:readonly {readonly kind:string;readonly artifacts:readonly Artifact[]}[];
   readonly title?:string;
   readonly parent?:string;
   readonly descriptionRevision?:string;
@@ -137,6 +142,11 @@ export type Request = CheckpointTransition
 export const isKind = (value: unknown): value is Kind => KINDS.some((kind) => kind === value);
 export const isState = (value: unknown): value is State => STATES.some((state) => state === value);
 export const isArtifact = (value: unknown): value is Artifact => object(value) && [value.kind, value.title, value.content, value.revision].every(text);
+const sameArtifactValue = (left:Artifact,right:Artifact):boolean => left.kind===right.kind && left.title===right.title
+  && left.revision===right.revision && left.content===right.content;
+/** Compare an exact artifact multiset without relying on provider ordering. */
+export const sameArtifactSet = (actual:readonly Artifact[],expected:readonly Artifact[]):boolean => actual.length===expected.length
+  && expected.every((item)=>actual.filter((row)=>sameArtifactValue(row,item)).length===expected.filter((row)=>sameArtifactValue(row,item)).length);
 export type Publication = { readonly status: "existing" | "new"; readonly artifact: Artifact };
 /** One revision cannot silently change; both storage adapters share these semantics. */
 export const publication = (artifacts: readonly Artifact[], artifact: Artifact): Result<Publication> => {

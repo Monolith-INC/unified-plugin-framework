@@ -50,6 +50,20 @@ test("skills with several plugin skills list when to use each", () => {
   assert.match(text, /review-story-postflight` — Once the pull request is open/);
 });
 
+test("story review selects the project stage before delegating and preserves posting approval", () => {
+  const result = rendered("review-story");
+  assert.equal(result.ok, true, result.message);
+  const [policy, routes] = result.text.split("Hand the work to the skill that fits:");
+  assert.match(policy, /Select one requirements review stage allowed by the operating project's rules/);
+  assert.match(policy, /authorized scope and reviewed revision still match/);
+  assert.match(policy, /refresh the affected verification and review according to project policy/);
+  assert.match(policy, /For UPF development, use the requirements postflight on the open pull request/);
+  assert.match(policy, /separate Thermos requirement.*Small UPF changes follow the project's self-check/);
+  assert.match(policy, /Get separate user confirmation before posting findings/);
+  assert.match(routes, /review-story-postflight.*confirm before posting/);
+  assert.doesNotMatch(routes, /when the review before the pull request finishes/i);
+});
+
 test("rendering rejects unknown placeholders and unknown operations", () => {
   assert.equal(renderSkill("{{surprise}}", reviewToolkitAdapter, "review-task", committedLock).ok, false);
   assert.equal(renderSkill("{{delegate}}", reviewToolkitAdapter, "review-everything", committedLock).ok, false);

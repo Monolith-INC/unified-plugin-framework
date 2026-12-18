@@ -13,6 +13,7 @@ import {configureKnowledge,configureReview,installedMaks,installedMaksHooks,revi
 import {nodeToolingIO} from '../dist/tooling-node.js';
 import {bmadRuntimeReady,skillDrift,stageDependency} from '../dist/tooling-host.js';
 import {readContentTree} from '../dist/plugin-reader.js';
+import {distributionFiles} from '../dist/distribution.js';
 
 const choices={host:'codex',python:'python3.12',workflows:['continuity'],pluginRoots:[],knowledge:{knowledgeRoot:'knowledge',documentMode:'shared',docsRoot:'docs',vaultRoot:'docs'},steps:['settings','knowledge-settings'],answers:{language:'en',artifactsPath:'docs/work-items',tracker:{adapter:'local',values:{}}}};
 const cli=fileURLToPath(new URL('../dist/index.js',import.meta.url));
@@ -468,4 +469,25 @@ test('native backlog binding refuses linked config or artifacts directories', {s
   await symlink(other,join(project,'.agile-backlog-toolkit'));
   assert.equal((await configureBacklogArtifacts(project,choices.python)).ok,false);
   assert.deepEqual(await readdir(other),[]);
+});
+
+test('dependency staging upgrades an unchanged prior distribution wrapper and preserves edited wrappers',async()=>{
+  const project=await mkdtemp(join(tmpdir(),'upf-stage-upgrade-'));
+  const previous=join(project,'.upf-tools','distributions','0.14.8','dependencies','fixture@1');
+  const next=join(project,'.upf-tools','distributions','candidate','dependencies','fixture@2');
+  const target=join(project,'.upf-tools','plugins','fixture');
+  await mkdir(previous,{recursive:true});await mkdir(next,{recursive:true});await mkdir(join(target,'source'),{recursive:true});
+  await writeFile(join(previous,'value'),'previous');await writeFile(join(next,'value'),'next');await writeFile(join(target,'source','value'),'previous');
+  await writeFile(join(project,'.upf-tools','distributions','0.14.8','distribution.json'),JSON.stringify({format:'upf-distribution/1',plugins:[{plugin:'fixture',version:'1',files:distributionFiles(previous)}]}));
+  await writeFile(join(target,'upf-source.json'),JSON.stringify({source:previous,version:'1'},null,2));
+  await writeFile(join(target,'source','value'),'user edit');
+  const denied=await stageDependency(project,'fixture',next);
+  assert.equal(denied.error.code,'modified-file');
+  assert.equal(await readFile(join(target,'source','value'),'utf8'),'user edit');
+  await writeFile(join(target,'source','value'),'previous');
+  const updated=await stageDependency(project,'fixture',next);
+  assert.equal(updated.ok,true,JSON.stringify(updated));
+  assert.equal(await readFile(join(target,'source','value'),'utf8'),'next');
+  assert.equal(await readFile(join(project,'.upf-tools','retired-dependencies','fixture@1','source','value'),'utf8'),'previous');
+  assert.equal((await stageDependency(project,'fixture',next)).ok,true);
 });

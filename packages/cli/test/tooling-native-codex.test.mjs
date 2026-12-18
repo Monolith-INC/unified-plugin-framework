@@ -75,15 +75,50 @@ test('a pinned native upgrade replaces only the exact previous registration in b
     const {setupClaudeServers}=await import('../dist/tooling-claude-mcp.js');
     const root=await mkdtemp(join(tmpdir(),'upf-native-version-upgrade-'));
     t.after(()=>rm(root,{recursive:true,force:true}));
-    const previous={name:'workflow-integrations',command:'python3',args:['/owned/0.5.29/gateway.py']};
-    const target={...previous,args:['/owned/0.5.30/gateway.py'],previousArgs:previous.args};
+    const previous=[
+      {name:'workflow-integrations',command:'python3',args:['/owned/0.5.30/gateway.py']},
+      {name:'agentic-orchestrator',command:'python3',args:['/owned/0.5.30/orchestrator.py']},
+    ];
+    const target=previous.map(server=>({...server,args:server.args.map(arg=>arg.replace('0.5.30','0.5.31')),previousArgs:server.args}));
     for(const setup of [setupCodexServers,setupClaudeServers]){
-      assert.equal((await setup(root,'python3.12',[previous],true)).value,true);
-      assert.equal((await setup(root,'python3.12',[target],false)).value,false);
-      assert.equal((await setup(root,'python3.12',[target],true)).value,true);
-      assert.equal((await setup(root,'python3.12',[target],true)).value,true);
-      assert.equal((await setup(root,'python3.12',[{...target,args:['/unexpected.py'],previousArgs:['/unrelated.py']}],true)).ok,false);
+      assert.equal((await setup(root,'python3.12',previous,true)).value,true);
+      assert.equal((await setup(root,'python3.12',target,false)).value,false);
+      assert.equal((await setup(root,'python3.12',target,true)).value,true);
+      assert.equal((await setup(root,'python3.12',target,true)).value,true);
+      assert.equal((await setup(root,'python3.12',[{...target[0],args:['/unexpected.py'],previousArgs:['/unrelated.py']}],true)).ok,false);
     }
-    assert.match(await readFile(join(root,'.codex','config.toml'),'utf8'),/owned\/0\.5\.30\/gateway/);
-    assert.deepEqual(JSON.parse(await readFile(join(root,'.mcp.json'),'utf8')).mcpServers['workflow-integrations'].args,target.args);
+    assert.match(await readFile(join(root,'.codex','config.toml'),'utf8'),/owned\/0\.5\.31\/gateway/);
+    const entries=JSON.parse(await readFile(join(root,'.mcp.json'),'utf8')).mcpServers;
+    for(const server of target) assert.deepEqual(entries[server.name].args,server.args);
   });
+
+test('real native registration upgrades 0.5.26, 0.5.30 and 0.5.31 without changing custom settings', {skip:process.platform==='win32'}, async(t)=>{
+  const {nativeCodexServers}=await import('../dist/tooling-native-codex.js');
+  const {setupClaudeServers}=await import('../dist/tooling-claude-mcp.js');
+  for(const version of ['0.5.26','0.5.30','0.5.31']) for(const setup of [setupCodexServers,setupClaudeServers]){
+    const root=await mkdtemp(join(tmpdir(),'upf-native-actual-'));
+    t.after(()=>rm(root,{recursive:true,force:true}));
+    const target=nativeCodexServers(root,'python3');
+    const previous=target.map(({previousArgs,...server})=>({...server,args:server.args.map(arg=>arg.replace('/0.5.32/','/'+version+'/'))}));
+    assert.equal((await setup(root,'python3.12',previous,true)).value,true);
+    assert.equal((await setup(root,'python3.12',target,true)).value,true);
+    assert.equal((await setup(root,'python3.12',target,true)).value,true);
+    const registration=await readFile(join(root,setup===setupCodexServers?'.codex/config.toml':'.mcp.json'),'utf8');
+    assert.match(registration,/\/0\.5\.32\//);
+    assert.doesNotMatch(registration,new RegExp(`/0\\.5\\.${version.split('.').at(-1)}/`));
+    const conflict=target.map((server,index)=>index===0?{...server,args:['/unmanaged/runtime.py']}:server);
+    assert.equal((await setup(root,'python3.12',conflict,true)).ok,false);
+  }
+});
+
+test('Codex removes obsolete credential passthrough while upgrading native paths', {skip:process.platform==='win32'}, async(t)=>{
+  const {nativeCodexServers}=await import('../dist/tooling-native-codex.js');
+  const root=await mkdtemp(join(tmpdir(),'upf-native-old-env-'));t.after(()=>rm(root,{recursive:true,force:true}));
+  const target=nativeCodexServers(root,'python3');
+  const prior=target.map(({previousArgs,...server})=>({...server,args:server.args.map(arg=>arg.replace('/0.5.32/','/0.5.26/'))}));
+  assert.equal((await setupCodexServers(root,'python3.12',prior,true)).value,true);
+  const path=join(root,'.codex','config.toml');const text=await readFile(path,'utf8');
+  await writeFile(path,text.replace('[mcp_servers.workflow-integrations]','[mcp_servers.workflow-integrations]\nenv_vars = ["AZURE_DEVOPS_PAT"]'));
+  assert.equal((await setupCodexServers(root,'python3.12',target,true)).value,true);
+  assert.doesNotMatch(await readFile(path,'utf8'),/AZURE_DEVOPS_PAT/);
+});

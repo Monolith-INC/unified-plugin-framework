@@ -3,9 +3,9 @@ import { resolve } from "node:path";
 import { withProjectTrackerSession, fail, flatMap, nodeProjectIO, object, ok, operate, parseJson, parseRequest, setup, type ProjectIO, type Request, type Result } from "@agent-plugins/project";
 import type { CliIo } from "./index.js";
 import { serveLocalTrackerReads } from "./local-tracker-reader.js";
-import { activationGrantEnv, parseActivationGrant } from "./activation-approval.js";
+import { checkpointGrantEnv, parseCheckpointGrant } from "./checkpoint-capability.js";
 import { activateNativeTicket, startNativeStory } from "./native-start.js";
-import { closeoutDelivery, closeoutLocalDelivery } from "./delivery-closeout.js";
+import { closeoutDelivery, closeoutLocalDelivery, verifyDeliveryReceipt } from "./delivery-closeout.js";
 import { recoverStoryStart, verifyStoryReadiness } from "./story-readiness.js";
 import { checkpointDraftDelivery, discoveryChat, matchesPublicationInput, savePendingPublication } from "./discovery-continuity.js";
 import { draftPublication, verifyNativePublication } from "./draft-publication.js";
@@ -16,7 +16,7 @@ import { isHostName } from "./host-names.js";
 import { readLastInstallLog } from "./install-log.js";
 import { handoffReady, handoffStateRoot, isTaskKind, manageHandoffs, type HandoffAction } from "./tooling-handoffs.js";
 
-const USAGE = "agent-plugin project describe | serve-local-tracker-reads | status | skill-source <codex|claude> <absolute SKILL.md path> | handoffs | draft-tree --input <draft-proposal.json> | draft-publication --input <proposal.json> [--approve-digest <preview-digest>] | publication-receipt --input <proposal.json> --receipt <receipt.json> | story-readiness --input <ready.json> [--approve-digest <preview-digest>] | native-activate --input <activation.json> [--approve-digest <preview-digest>] | native-start --input <start.json> [--approve-digest <preview-digest>] | recover-story-start --input <start.json> | closeout-delivery --input <delivery.json> [--approve-digest <preview-digest>] | request --input <request.json> | setup --input <answers.json> [--resume <request.json>] [--project <directory>]";
+const USAGE = "agent-plugin project describe | serve-local-tracker-reads | status | skill-source <codex|claude> <absolute SKILL.md path> | handoffs | draft-tree --input <draft-proposal.json> | draft-publication --input <proposal.json> [--approve-digest <preview-digest>] | publication-receipt --input <proposal.json> --receipt <receipt.json> | story-readiness --input <ready.json> [--approve-digest <preview-digest>] | native-activate --input <activation.json> [--approve-digest <preview-digest>] | native-start --input <start.json> [--approve-digest <preview-digest>] | recover-story-start --input <start.json> | closeout-delivery --input <delivery.json> [--approve-digest <preview-digest>] | verify-delivery --id <story> | request --input <request.json> | setup --input <answers.json> [--resume <request.json>] [--project <directory>]";
 const option = (args: readonly string[], name: string): string | undefined => args[args.indexOf(name) + 1];
 const argument = (args: readonly string[], name: string): string | undefined => args.includes(name) ? option(args, name) : undefined;
 
@@ -58,10 +58,11 @@ const setupCommand = (root: string, args: readonly string[], runtime: ProjectIO,
     .then(([answers, request]) => setupResult(answers, request, runtime, io));
 
 const validArgs = (args: readonly string[]): boolean => args.slice(1).length % 2 === 0
-  && args.slice(1).every((entry, index) => index % 2 === 0 ? ["--input", "--resume", "--project", "--approve-digest", "--receipt"].includes(entry) : entry !== "" && !entry.startsWith("--"))
+  && args.slice(1).every((entry, index) => index % 2 === 0 ? ["--input", "--resume", "--project", "--approve-digest", "--receipt", "--id"].includes(entry) : entry !== "" && !entry.startsWith("--"))
   && new Set(args.slice(1).filter((_, index) => index % 2 === 0)).size === args.slice(1).length / 2
   && (["draft-publication","story-readiness","closeout-delivery","closeout-local-delivery","native-start","native-activate"].includes(args[0] ?? "") || !args.includes("--approve-digest"))
   && (args.includes("--receipt") === (args[0] === "publication-receipt"))
+  && (args.includes("--id") === (args[0] === "verify-delivery"))
   && (args[0] === "setup" || !args.includes("--resume")) && (args[0] !== "describe" || !args.includes("--input"));
 
 export const runProject = (args: readonly string[], io: CliIo): Promise<number> => args[0] === "bootstrap" ? runTooling(args.slice(1), io)
@@ -100,9 +101,10 @@ const runAction = (args: readonly string[], io: CliIo): Promise<number> => {
   const runtime = nodeProjectIO(root);
   switch (args[0]) {
     case "serve-local-tracker-reads": return serveLocalTrackerReads(root);
-    case "serve-native-activation": {
-      const raw=process.env[activationGrantEnv];
-      const grant=raw===undefined ? ok(undefined) : flatMap(parseJson(raw),parseActivationGrant);
+    case "serve-native-checkpoint": {
+      const raw=process.env[checkpointGrantEnv];
+      const grant=raw===undefined ? fail("checkpoint-conflict","The scoped checkpoint capability is missing.","Preview the selected ticket again.")
+        : flatMap(parseJson(raw),parseCheckpointGrant);
       return grant.ok ? serveLocalTrackerReads(root,grant.value) : Promise.resolve(respond(io,grant));
     }
     case "describe": return operate(runtime, null)().then((reply) => respond(io, reply));
@@ -155,6 +157,7 @@ const runAction = (args: readonly string[], io: CliIo): Promise<number> => {
       respond(io,raw.ok ? await closeoutDelivery(root,raw.value,argument(args,"--approve-digest")) : raw));
     case "closeout-local-delivery": return readInput(root, argument(args, "--input")).then(async (raw) =>
       respond(io, raw.ok ? await closeoutLocalDelivery(root,raw.value,argument(args,"--approve-digest")) : raw));
+    case "verify-delivery": return verifyDeliveryReceipt(root,argument(args,"--id") ?? "").then((result) => respond(io,result));
     case "request": return requestCommand(root, argument(args, "--input"), runtime, io);
     case "setup": return setupCommand(root, args, runtime, io);
     default: return Promise.resolve(respond(io, fail("usage", USAGE, "Choose describe, status, handoffs, request or setup.")));

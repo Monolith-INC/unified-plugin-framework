@@ -204,9 +204,14 @@ print(json.dumps({'ok':True,'revision':'a'*64,'session':session}))
     renameSync(join(root,'moved-proposal.json'),join(root,'proposal.json'));
     assert.equal(next({chat:'fourth',story:'different-id'}).kind,'recovery');
     const selected=next({chat:'fourth',story:ids[0]});
-    assert.equal(selected.workflow.next,'story-readiness');
-    assert.equal(selected.workflow.id,ids[0]);
-    assert.equal(next({chat:'fifth'}).workflow.id,ids[0]);
+    // This fixture has no installed Codex Workflows runtime. The selection is saved,
+    // but UPF must not infer readiness or switch Stories in place of the owning plugin.
+    assert.equal(selected.kind,'recovery');
+    assert.match(selected.instruction,/Rerun UPF setup/);
+    const sameSelection=next({chat:'fifth'});
+    assert.equal(sameSelection.kind,'recovery');
+    assert.equal(sameSelection.instruction,selected.instruction);
+    assert.equal(readFileSync(store,'utf8'),trackerBeforeRecovery);
     const bytes=readFileSync(store,'utf8');
     writeFileSync(join(root,'docs/feature.md'),bodies.feature+'Changed after publication.');
     assert.equal(publish().ok,false);

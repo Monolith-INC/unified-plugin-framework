@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs";
-import { cp, lstat, readdir, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { cp, lstat, readdir, rename, writeFile } from "node:fs/promises";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { codexDiscoveryRegistration } from "@agent-plugins/adapter-codex";
 import { sha256 } from "@agent-plugins/compiler";
@@ -8,7 +8,7 @@ import { fail, object, ok, type Result } from "@agent-plugins/project";
 import { adapterPlugins, checkPluginBinding, findWorkflow, LOCK_FILE, parseLock, pinMatches, projectSkillName, WORKFLOWS, type BindingFacts, type PluginSkillRef } from "@agent-plugins/workflows";
 import { corePluginRoots, rootArg, rootPluginName, selectedPlugins, sourcesFor, verifySource, type DependencySource, type SourceFetcher } from "./dependency-sources.js";
 import { fetchSources, GIT_FETCHER, unfetched, type FetchContext } from "./dependency-fetch.js";
-import { bundledRoots } from "./distribution.js";
+import { bundledRoots, distributionFiles } from "./distribution.js";
 import type { BootstrapInput } from "./tooling-input.js";
 import { gatherBinding, parseRootArgs, type PluginRootArg } from "./plugin-facts.js";
 import { NODE_PLUGIN_FACTS_IO, readContentTree } from "./plugin-reader.js";
@@ -286,13 +286,69 @@ const stageNamed = (project: string, roots: readonly PluginRootArg[], name: stri
 };
 export const stageDependency = async (project: string, name: string, source: string, python = "python3"): Promise<Result<string>> => {
   const target = pluginTarget(project, name);
-  const marker = await readText(join(target, "upf-source.json"));
+  const marker = await readConfinedText(project, join(target, "upf-source.json"), python);
   const manifest = JSON.stringify({ source: resolve(source), version: pinnedVersion(name) }, null, 2);
   return !marker.ok ? marker : marker.value !== null ? marker.value === manifest || markerMatches(marker.value, source) ? ok(target)
     : identicalSource(target, source) ? writeText(project, join(target, "upf-source.json"), manifest, marker.value, python).then((saved) => saved.ok ? ok(target) : saved)
-      : fail("modified-file", `An existing ${name} wrapper has different source settings.`, "Preserve it and reconcile its recorded source.")
+      : upgradeWrapper(project, name, source, target, marker.value, manifest, python)
     : directory(project, dirname(target)).then((dir) => dir.ok ? copySource(project, target, source, name, manifest, python) : dir);
 };
+const wrapperConflict = (name:string) => fail("modified-file",
+  `An existing ${name} wrapper has different source settings.`, "Preserve it and reconcile its recorded source.");
+const retiredWrapper = (project:string,name:string,version:string):string =>
+  join(toolsRoot(project),"retired-dependencies",`${name}@${version}`);
+const versionSegment = (value:unknown):value is string =>
+  typeof value==="string" && /^[0-9][0-9A-Za-z.+-]*$/u.test(value);
+const sameInventory = (left:string,right:string):boolean => {
+  try {
+    const inventory=distributionFiles(left);
+    return inventory.every(({sha256})=>sha256!=="unsupported-link")
+      && JSON.stringify(inventory)===JSON.stringify(distributionFiles(right));
+  } catch { return false; }
+};
+const previousWrapper = async(project:string,name:string,target:string,marker:string):Promise<string|null> => {
+  try {
+    const parsed:unknown=JSON.parse(marker);
+    if (!object(parsed) || !versionSegment(parsed.version) || typeof parsed.source!=="string") return null;
+    const distributions=join(toolsRoot(project),"distributions");
+    const [release,dependencies,dependency,...subpath]=relative(distributions,parsed.source).split(sep);
+    if (!versionSegment(release) || dependencies!=="dependencies" || dependency!==`${name}@${parsed.version}`) return null;
+    const root=join(distributions,release);
+    const previous=join(root,dependencies,dependency,...subpath);
+    if (previous!==parsed.source || !await safePath(project,previous) || !await safePath(project,target)) return null;
+    const verified=bundledRoots(root,[{plugin:name,version:parsed.version,path:subpath.join(sep),repository:"",ref:""}]);
+    const entries=await readdir(target);
+    return verified?.ok && entries.length===2 && entries.includes("source") && entries.includes("upf-source.json")
+      && await safePath(project,join(target,"source")) && sameInventory(previous,join(target,"source"))
+      ? retiredWrapper(project,name,parsed.version) : null;
+  } catch { return null; }
+};
+const upgradeWrapper = async(project:string,name:string,source:string,target:string,oldMarker:string,marker:string,
+  python:string):Promise<Result<string>> => {
+  const backup=await previousWrapper(project,name,target,oldMarker);
+  if (backup===null || !await safePath(project,backup)) return wrapperConflict(name);
+  const parent=await directory(project,dirname(backup));
+  if (!parent.ok) return parent;
+  return withSetupStage(project,python,async (staged)=>{
+    try {
+      await copyDependencyTree(source,staged);
+      const saved=await writeText(project,join(staged,"upf-source.json"),marker,null,python);
+      if (!saved.ok) return saved;
+      const current=await readConfinedText(project,join(target,"upf-source.json"),python);
+      if (!current.ok || current.value!==oldMarker || await previousWrapper(project,name,target,oldMarker)!==backup
+        || await lstat(backup).then(()=>true).catch((error:unknown)=>!object(error)||error.code!=="ENOENT")) return wrapperConflict(name);
+      await rename(target,backup);
+      return rename(staged,target).then(()=>ok(target)).catch(async()=>{
+        await rename(backup,target).catch(()=>undefined);
+        return setupFailure(`Could not replace ${name}; the old wrapper was retained.`);
+      });
+    } catch { return setupFailure(`Could not stage a verified upgrade of ${name}.`); }
+  });
+};
+const copyDependencyTree = (source:string,staged:string) =>
+  cp(source, join(staged, "source"), { recursive: true, dereference: false, verbatimSymlinks: true, errorOnExist: true, force: false,
+    filter: (path) => ![".git", "node_modules", ".venv", "__pycache__"].some((part) => path.split(/[\\/]/).includes(part)) });
+
 const identicalSource = (target: string, source: string): boolean => {
   const staged = readContentTree(join(target, "source"));
   const expected = readContentTree(source);
@@ -309,7 +365,7 @@ const copySource = async (project: string, target: string, source: string, name:
   return !safe ? fail("symlink-escape", `The ${name} wrapper follows a linked path.`, "Preserve the link and reconcile the installation location.")
     : occupied ? fail("unmanaged-file", `An unmanaged ${name} wrapper already exists.`, "Preserve existing files and reconcile ownership before rerunning.")
     : withSetupStage(project, python, (staged) =>
-      cp(source, join(staged, "source"), { recursive: true, dereference: false, verbatimSymlinks: true, errorOnExist: true, force: false, filter: (path) => ![".git", "node_modules", ".venv", "__pycache__"].some((part) => path.split(/[\\/]/).includes(part)) })
+      copyDependencyTree(source,staged)
       .then(() => writeText(project, join(staged, "upf-source.json"), marker, null, python))
       .then((written) => written.ok ? rename(staged, target).then(() => ok(target)) : written))
       .catch(() => fail("partial-step", `Could not stage ${name}.`, "Preserve the existing source and wrapper, then rerun staging."));
@@ -431,8 +487,21 @@ export const materializeSkill = async (project: string, folder: string, spec: Ma
     return fail("modified-file", `Existing skill ${spec.targetName} has different ownership.`, "Preserve the existing skill and reconcile ownership explicitly.");
   }
   if (marker.value !== null && marker.value.startsWith(ownerPrefix)) {
-    // Previously owned by UPF at an earlier pinned version: replace cleanly.
-    await rm(target, { recursive: true, force: true });
+    const version=marker.value.slice(ownerPrefix.length);
+    const previous=join(retiredWrapper(project,spec.plugin,version),"source","skills",spec.sourceSkill);
+    const oldRendering=versionSegment(version) && await safePath(project,previous) ? await skillRendering(previous,spec) : null;
+    const active=readContentTree(target);
+    const old=oldRendering===null ? null : readContentTree(previous,oldRendering.current);
+    const unprojected=oldRendering===null ? null : readContentTree(previous,oldRendering.previous);
+    if (!active.ok || ![old,unprojected].some((entry)=>entry?.ok && entry.value===active.value))
+      return fail("modified-file", `Active skill ${spec.targetName} differs from its previous pinned source.`, "Preserve the edited copy and reconcile it explicitly.");
+    const backups=await directory(project,join(toolsRoot(project),"retired-skills",version,folder.endsWith(join(".claude","skills"))?"claude":"codex"));
+    if (!backups.ok) return backups;
+    const backup=join(backups.value,spec.targetName);
+    if (!await safePath(project,backup) || await lstat(backup).then(()=>true).catch((error:unknown)=>!object(error)||error.code!=="ENOENT"))
+      return setupFailure(`A previous backup for ${spec.targetName} already exists.`);
+    const retired=await rename(target,backup).then(()=>ok(true)).catch(()=>setupFailure(`Could not retain the previous ${spec.targetName} skill.`));
+    if (!retired.ok) return retired;
   }
   const existing = await readText(join(target, "SKILL.md"));
   if (!existing.ok) return existing;

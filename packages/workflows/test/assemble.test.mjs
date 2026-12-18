@@ -69,8 +69,9 @@ test("assemblePluginSource copies the plugin and renders its templates into stag
   readdirSync(join(staging, "skills")).map((skill) => {
     const text = readFileSync(join(staging, "skills", skill, "SKILL.md"), "utf8");
     assert.doesNotMatch(text, /\{\{/);
-    skill.startsWith("project-") || skill === "repair-workflow" || skill === "bmad-design-handoff"
-      ? assert.equal(text, readFileSync(new URL(`skills/${skill}/SKILL.md`, pluginSource), "utf8"))
+    const source = readFileSync(new URL(`skills/${skill}/SKILL.md`, pluginSource), "utf8");
+    !/\{\{[a-z]+\}\}/.test(source)
+      ? assert.equal(text, source)
       : assert.match(text, skill.startsWith("discover-") ? /`brainstorming` throughout/
         : skill.startsWith("knowledge-") ? /`(?:setup-project-knowledge|discover-project-knowledge|query-project-knowledge|refresh-project-knowledge|ingest-docs|publish-docs)`/
           : skill.startsWith("track-") || skill.startsWith("implement-") ? /reviewed content excerpts/
