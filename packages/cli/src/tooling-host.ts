@@ -332,8 +332,7 @@ const upgradeWrapper = async(project:string,name:string,source:string,target:str
   return withSetupStage(project,python,async (staged)=>{
     try {
       await copyDependencyTree(source,staged);
-      const saved=await writeText(project,join(staged,"upf-source.json"),marker,null,python);
-      if (!saved.ok) return saved;
+      await writeFile(join(staged,"upf-source.json"),marker,{encoding:"utf8",flag:"wx"});
       const current=await readConfinedText(project,join(target,"upf-source.json"),python);
       if (!current.ok || current.value!==oldMarker || await previousWrapper(project,name,target,oldMarker)!==backup
         || await lstat(backup).then(()=>true).catch((error:unknown)=>!object(error)||error.code!=="ENOENT")) return wrapperConflict(name);
@@ -458,6 +457,35 @@ const materializeDependencies = async (project: string, input: BootstrapInput, n
   return folder.ok ? sequence(specs, (spec) => materializeSkill(project, folder.value, spec, input.python), "Dependency skills materialized.") : folder;
 };
 
+const recoverRetiredSkill = async (project:string, folder:string, spec:MaterializedSkillSpec, target:string):Promise<Result<boolean>> => {
+  const targetExists=await lstat(target).then(()=>true).catch((error:unknown)=>!object(error)||error.code!=="ENOENT");
+  if (targetExists) return ok(false);
+  const root=join(toolsRoot(project),"retired-skills");
+  const versions=await readdir(root).catch(()=>[] as string[]);
+  const host=folder.endsWith(join(".claude","skills")) ? "claude" : "codex";
+  const candidates=await Promise.all(versions.filter(versionSegment).map(async(version)=>{
+    const backup=join(root,version,host,spec.targetName);
+    const previous=join(retiredWrapper(project,spec.plugin,version),"source","skills",spec.sourceSkill);
+    const exists=await lstat(backup).then(()=>true).catch((error:unknown)=>!object(error)||error.code!=="ENOENT");
+    if (!exists) return null;
+    if (!await safePath(project,backup) || !await safePath(project,previous)) return "";
+    const marker=await readText(join(backup,".upf-source"));
+    const rendering=await skillRendering(previous,spec);
+    const active=readContentTree(backup);
+    const old=rendering===null ? null : readContentTree(previous,rendering.current);
+    const raw=rendering===null ? null : readContentTree(previous,rendering.previous);
+    return marker.ok && marker.value===`${skillOwner(spec)}${version}` && active.ok
+      && [old,raw].some(entry=>entry?.ok && entry.value===active.value) ? backup : "";
+  }));
+  const matches=candidates.filter((entry):entry is string=>entry!==null);
+  if (matches.includes("")) return setupFailure(`A retained ${spec.targetName} backup was modified or cannot be verified; preserve it and reconcile it explicitly.`);
+  if (matches.length===0) return ok(false);
+  if (matches.length!==1) return setupFailure(`Multiple retained backups for ${spec.targetName} need reconciliation.`);
+  const backup=matches[0];
+  if (backup===undefined) return ok(false);
+  return rename(backup,target).then(()=>ok(true)).catch(()=>setupFailure(`Could not restore the retained ${spec.targetName} skill; preserve its backup and retry.`));
+};
+
 export const materializeSkill = async (project: string, folder: string, spec: MaterializedSkillSpec, python: string): Promise<Result<string>> => {
   const source = join(pluginTarget(project, spec.plugin), "source/skills", spec.sourceSkill);
   const target = join(folder, spec.targetName);
@@ -470,6 +498,8 @@ export const materializeSkill = async (project: string, folder: string, spec: Ma
   if (overrides === null) return setupFailure(`The pinned ${spec.plugin}/${spec.sourceSkill} cannot be adapted to the UPF draft contract.`);
   const sourceDigest = readContentTree(source, overrides.current);
   if (!sourceDigest.ok) return setupFailure(`Staged source for ${spec.plugin}/${spec.sourceSkill} is unreadable.`);
+  const recovered = await recoverRetiredSkill(project, folder, spec, target);
+  if (!recovered.ok) return recovered;
   const marker = await readText(join(target, ".upf-source"));
   if (!marker.ok) return marker;
   if (marker.value === expected) {
@@ -500,8 +530,23 @@ export const materializeSkill = async (project: string, folder: string, spec: Ma
     const backup=join(backups.value,spec.targetName);
     if (!await safePath(project,backup) || await lstat(backup).then(()=>true).catch((error:unknown)=>!object(error)||error.code!=="ENOENT"))
       return setupFailure(`A previous backup for ${spec.targetName} already exists.`);
-    const retired=await rename(target,backup).then(()=>ok(true)).catch(()=>setupFailure(`Could not retain the previous ${spec.targetName} skill.`));
-    if (!retired.ok) return retired;
+    return withSetupStage(project,python,async(staged)=>{
+      try {
+        await cp(source,staged,{recursive:true,errorOnExist:false,force:false});
+        if (overrides.current?.has("SKILL.md")) await writeFile(join(staged,"SKILL.md"),overrides.current.get("SKILL.md") ?? "","utf8");
+        await writeFile(join(staged,".upf-source"),expected,"utf8");
+        const currentMarker=await readText(join(target,".upf-source"));
+        const current=readContentTree(target);
+        if (!currentMarker.ok || currentMarker.value!==marker.value || !current.ok || current.value!==active.value)
+          return fail("modified-file", `Active skill ${spec.targetName} changed during staging.`, "Preserve the edited copy and reconcile it explicitly.");
+        if (await lstat(backup).then(()=>true).catch((error:unknown)=>!object(error)||error.code!=="ENOENT")) return setupFailure(`A previous backup for ${spec.targetName} already exists.`);
+        await rename(target,backup);
+        return await rename(staged,target).then(()=>ok(target)).catch(async()=>{
+          const restored=await rename(backup,target).then(()=>true).catch(()=>false);
+          return setupFailure(restored ? `Could not replace ${spec.targetName}; the previous skill was restored.` : `Could not replace ${spec.targetName}; its previous skill remains in ${backup}.`);
+        });
+      } catch { return setupFailure(`Could not stage or retain the previous ${spec.targetName} skill.`); }
+    });
   }
   const existing = await readText(join(target, "SKILL.md"));
   if (!existing.ok) return existing;

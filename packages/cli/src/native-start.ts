@@ -17,6 +17,11 @@ export const nativeStartService=(call:WorkflowCall)=>({
     if (!object(preview.value)||preview.value.status!=="preview"||!text(preview.value.planId)) return denied("The workflow did not return a complete activation plan.");
     if (approved===undefined) return ok({kind:"native-activation-preview",ref:input.ref,approvalDigest:preview.value.planId,activation:preview.value});
     const applied=await call(root,"tracker_activate_work_item",{...args,expectedPlan:approved});
+    if (applied.ok && object(applied.value) && applied.value.status==="incomplete" && applied.value.planId===approved
+      && object(applied.value.error) && text(applied.value.error.code) && text(applied.value.error.message))
+      return fail(applied.value.error.code,applied.value.error.message,
+        "Read back and reconcile this same ticket and its ancestors before retrying. Restore access or authentication if needed.",
+        {failedId:applied.value.failedId,confirmedIds:applied.value.confirmedIds,changedIds:applied.value.changedIds});
     return !applied.ok ? applied : object(applied.value)&&applied.value.status==="activated"&&applied.value.planId===approved
       ? applied : denied("The workflow did not confirm the complete activation plan.");
   },

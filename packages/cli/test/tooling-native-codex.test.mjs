@@ -92,10 +92,10 @@ test('a pinned native upgrade replaces only the exact previous registration in b
     for(const server of target) assert.deepEqual(entries[server.name].args,server.args);
   });
 
-test('real native registration upgrades 0.5.26, 0.5.30 and 0.5.31 without changing custom settings', {skip:process.platform==='win32'}, async(t)=>{
+test('real native registration upgrades 0.5.26, 0.5.29, 0.5.30 and 0.5.31 without changing custom settings', {skip:process.platform==='win32'}, async(t)=>{
   const {nativeCodexServers}=await import('../dist/tooling-native-codex.js');
   const {setupClaudeServers}=await import('../dist/tooling-claude-mcp.js');
-  for(const version of ['0.5.26','0.5.30','0.5.31']) for(const setup of [setupCodexServers,setupClaudeServers]){
+  for(const version of ['0.5.26','0.5.29','0.5.30','0.5.31']) for(const setup of [setupCodexServers,setupClaudeServers]){
     const root=await mkdtemp(join(tmpdir(),'upf-native-actual-'));
     t.after(()=>rm(root,{recursive:true,force:true}));
     const target=nativeCodexServers(root,'python3');

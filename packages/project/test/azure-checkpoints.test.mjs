@@ -144,14 +144,17 @@ test('delivery guards recheck child states and parent-review evidence before the
     childIds:[taskId],childStates:[{id:taskId,state:'done'}],artifactSets:[{kind:parent.kind,artifacts:[parent]}]};
   const make=(child,rows,contents={})=>{
     const writes=[];
-    const effects={read:id=>async()=>ok(id===storyId?item:child),revisions:()=>async()=>ok(rows),
-      attachment:id=>async()=>ok(contents[id]??(id===reviewId?review.content:verified.content)),
+    const reads={history:0,attachments:[]};
+    const effects={read:id=>async()=>ok(id===storyId?item:child),revisions:()=>async()=>{reads.history++;return ok(rows);},
+      attachment:id=>async()=>{reads.attachments.push(id);return ok(contents[id]??(id===reviewId?review.content:verified.content));},
       patch:(_id,changes)=>async()=>{writes.push(changes);return ok({...item,rev:7,fields:{...item.fields,'System.State':'Closed'}});}};
-    return {invoke:value=>azureWorkItem(settings,value,effects)(),patches:()=>writes};
+    return {invoke:value=>azureWorkItem(settings,value,effects)(),patches:()=>writes,reads};
   };
   const valid=make(completed,history);
   const validResult=await valid.invoke(request);
   assert.equal(valid.patches().length,1,JSON.stringify(validResult));
+  assert.equal(valid.reads.history,1);
+  assert.deepEqual(valid.reads.attachments.sort(),[reviewId,verifiedId].sort());
   const changedChild=make(task,history);
   assert.equal((await changedChild.invoke(request)).error.code,'state-conflict');
   assert.equal(changedChild.patches().length,0);

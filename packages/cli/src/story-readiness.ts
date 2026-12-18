@@ -15,6 +15,10 @@ export const readinessService = (call:WorkflowCall) => ({
     if (root===undefined) return rejected("The project is unavailable.");
     const input={ref:raw.id,...(raw.key===undefined?{}:{key:raw.key}),revisions:raw.artifacts,files:raw.files,coverage:raw.coverage};
     if (approved!==undefined) {
+      const selected=await call(root,"tracker_get_work_item",{ref:raw.id});
+      if (!selected.ok) return selected;
+      if (!object(selected.value)||selected.value.id!==raw.id)
+        return rejected("Use the canonical Story ID shown in the Ready preview before applying the approval.");
       const committed=await call(root,"tracker_commit_ready_input",{input,approvalDigest:approved});
       return !committed.ok ? committed : object(committed.value)&&committed.value.kind==="story-ready-confirmed"
         && committed.value.id===raw.id&&committed.value.approvalDigest===approved
@@ -22,9 +26,10 @@ export const readinessService = (call:WorkflowCall) => ({
     }
     const preview=await call(root,"tracker_preview_story_ready",input);
     if (!preview.ok) return preview;
-    if (!object(preview.value) || !object(preview.value.snapshot) || !text(preview.value.approvalDigest)) return rejected("The workflow did not return a complete Ready preview.");
+    if (!object(preview.value) || !object(preview.value.snapshot) || !text(preview.value.snapshot.id) || !text(preview.value.approvalDigest)) return rejected("The workflow did not return a complete Ready preview.");
     const {snapshot,approvalDigest}=preview.value;
     return ok({kind:"story-ready-preview",id:snapshot.id,state:snapshot.state,approvalDigest,files:snapshot.files,
+      ...(snapshot.id===raw.id?{}:{guidance:"Approve and apply this preview using the canonical Story ID shown above."}),
       artifacts:Array.isArray(snapshot.artifacts)?snapshot.artifacts.map((item)=>object(item)?{kind:item.kind,revision:item.revision}:item):snapshot.artifacts,coverage:snapshot.coverage});
   },
   recheck:async(project:string,id:string,revision:string):Promise<Result<unknown>>=>{

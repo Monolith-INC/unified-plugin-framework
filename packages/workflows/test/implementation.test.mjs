@@ -70,4 +70,5 @@ test("rendered verification uses workflow evidence and preserves the project's s
   assert.match(rendered.text,/small UPF change, do the project's self-check/);
   assert.match(rendered.text,/`implementation-verification` and `requirements-review` evidence on the same Story/);
   assert.match(rendered.text,/exact checked Git revision in both records.*saved verification artifact revision/);
+  assert.match(rendered.text,/`supersedes` field to the previous revision of that same kind; link the replacement review to the new verification revision/);
 });

@@ -204,14 +204,19 @@ print(json.dumps({'ok':True,'revision':'a'*64,'session':session}))
     renameSync(join(root,'moved-proposal.json'),join(root,'proposal.json'));
     assert.equal(next({chat:'fourth',story:'different-id'}).kind,'recovery');
     const selected=next({chat:'fourth',story:ids[0]});
-    // This fixture has no installed Codex Workflows runtime. The selection is saved,
-    // but UPF must not infer readiness or switch Stories in place of the owning plugin.
-    assert.equal(selected.kind,'recovery');
-    assert.match(selected.instruction,/Rerun UPF setup/);
+    // Tracking-only setup can read the existing Backlog Story without a workflow runtime.
+    assert.equal(selected.kind,'ready');
+    assert.deepEqual(selected.workflow,{step:'published',next:'story-readiness',id:ids[0]});
     const sameSelection=next({chat:'fifth'});
-    assert.equal(sameSelection.kind,'recovery');
-    assert.equal(sameSelection.instruction,selected.instruction);
+    assert.equal(sameSelection.kind,'ready');
+    assert.deepEqual(sameSelection.workflow,selected.workflow);
     assert.equal(readFileSync(store,'utf8'),trackerBeforeRecovery);
+    const advanced=JSON.parse(trackerBeforeRecovery).map((item)=>item.id===ids[0]?{...item,state:'in_progress'}:item);
+    writeFileSync(store,JSON.stringify(advanced));
+    const withoutOwner=next({chat:'sixth'});
+    assert.equal(withoutOwner.kind,'recovery');
+    assert.notEqual(withoutOwner.workflow?.step,'published');
+    writeFileSync(store,trackerBeforeRecovery);
     const bytes=readFileSync(store,'utf8');
     writeFileSync(join(root,'docs/feature.md'),bodies.feature+'Changed after publication.');
     assert.equal(publish().ok,false);

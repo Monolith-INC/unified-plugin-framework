@@ -1,6 +1,6 @@
 import type { NativePublicationEvidence } from "../../tracker-adapters.js";
 import { ancestor, ancestry, deliveryDenied, deliverySha, fixtureLanding, fixtureRef, type DeliveryGit, type DeliveryInput, type DeliveryLanding } from "../../delivery.js";
-import { azureArtifacts, azureChildIds, azureFailure, azureMarker, azureParent, azureReadyInCurrentState, azureScopeKey, digestAzureText,
+import { azureArtifacts, azureArtifactSnapshot, azureChildIds, azureFailure, azureMarker, azureParent, azureReadyInCurrentState, azureScopeKey, digestAzureText,
   type AzureEffects } from "./azure-evidence.js";
 import { canonicalAzureDiscoveryRef, validAzureItem, validAzureOrganization, validAzureProject } from "./azure-scope.js";
 import { collect, fail, flatMap, isArtifact, parseJson, isKind, isState, object, ok, page, sameArtifactSet, text,
@@ -158,11 +158,10 @@ const guardedWrite = async(settings:TrackerSettings,target:AzureItem,plan:Guarde
   if ((plan.kind!==undefined&&item.kind!==plan.kind)||item.state!==plan.from||item.title!==plan.title||item.parent!==plan.parent
     || (plan.expectedProviderRevision!==undefined && item.providerRevision!==plan.expectedProviderRevision)
     || digestAzureText(item.description)!==plan.descriptionRevision) return conflict();
-  const [children,artifacts,history]=await Promise.all([plan.children===undefined && plan.childStates===undefined ? ok(page<WorkItem>([])) : readChildren(settings,target,effects),
-    azureArtifacts(settings,target.item.id,target.raw,effects),azureArtifacts(settings,target.item.id,target.raw,effects,true)]);
+  const [children,artifacts]=await Promise.all([plan.children===undefined && plan.childStates===undefined ? ok(page<WorkItem>([])) : readChildren(settings,target,effects),
+    azureArtifactSnapshot(settings,target.item.id,target.raw,effects)]);
   if (!children.ok) return children;
   if (!artifacts.ok) return artifacts;
-  if (!history.ok) return history;
   const active=artifacts.value.items.filter(({kind})=>kind===plan.activeKind).at(-1);
   if (active?.revision!==plan.revision || (plan.children!==undefined && !matchesChildren(item.id,plan.children,children.value.items))
     || (plan.childStates!==undefined && (children.value.items.length!==plan.childStates.length
@@ -171,7 +170,7 @@ const guardedWrite = async(settings:TrackerSettings,target:AzureItem,plan:Guarde
       !sameArtifactSet(artifacts.value.items.filter((row)=>row.kind===kind),expected)))
     || plan.evidence.some((expected)=>artifacts.value.items.filter((actual)=>same(actual,expected)).length!==1)) return conflict();
   if (plan.from===plan.to && active!==undefined && same(active,plan.marker)) return ok(item);
-  if (history.value.items.some((entry)=>entry.kind===plan.marker.kind&&entry.revision===plan.marker.revision)) return conflict();
+  if (artifacts.value.historicalMarkers.some((entry)=>entry.kind===plan.marker.kind&&entry.revision===plan.marker.revision)) return conflict();
   return patchState(settings,target,plan,effects);
 };
 const unsupported=(request:Request)=>fail("unsupported-operation",`Azure Boards ${request.operation} is not supported outside the approved Ready, Start and delivery closeout workflow.`,

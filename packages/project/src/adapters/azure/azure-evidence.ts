@@ -129,7 +129,7 @@ export const azureReadyInCurrentState = async (settings:TrackerSettings,ref:stri
     return ok({ready,...(cycle===undefined?{}:{cycle})});
   });
 };
-export const azureArtifacts = async (settings:TrackerSettings,ref:string,raw:JsonObject,effects:AzureEffects,includeHistoricalTransitions=false) => {
+export const azureArtifactSnapshot = async (settings:TrackerSettings,ref:string,raw:JsonObject,effects:AzureEffects,includeHistoricalTransitions=false) => {
   const rev=revisionOf(raw);
   const links=attachmentLinks(raw);
   if (rev===undefined||rev<1) return azureFailure("invalid-reply","Azure did not supply an auditable item revision.");
@@ -138,7 +138,8 @@ export const azureArtifacts = async (settings:TrackerSettings,ref:string,raw:Jso
   if (effects.requireCurrentRevision !== true) {
     const [history,files]=await Promise.all([readRevisions(settings,ref,effects),
       Promise.all(links.map((link)=>readAttachment(settings,link,effects))).then(collect)]);
-    return flatMap(history,rows=>flatMap(files,artifacts=>ok(page([...artifacts,...currentMarkers(rows,rev,includeHistoricalTransitions)]))));
+    return flatMap(history,rows=>flatMap(files,artifacts=>ok({...page([...artifacts,...currentMarkers(rows,rev,includeHistoricalTransitions)]),
+      historicalMarkers:currentMarkers(rows,rev,true)})));
   }
   const history=await readRevisions(settings,ref,effects);
   if (!history.ok) return history;
@@ -150,8 +151,10 @@ export const azureArtifacts = async (settings:TrackerSettings,ref:string,raw:Jso
     if (!saved.ok) return saved;
     return flatMap(await readAttachment(settings,link,effects),file=>ok([...saved.value,file]));
   },Promise.resolve(ok<readonly Artifact[]>([])));
-  return flatMap(files,artifacts=>ok(page([...artifacts,...markers,...designs.value])));
+  return flatMap(files,artifacts=>ok({...page([...artifacts,...markers,...designs.value]),historicalMarkers:currentMarkers(history.value,rev,true)}));
 };
+export const azureArtifacts = async (settings:TrackerSettings,ref:string,raw:JsonObject,effects:AzureEffects,includeHistoricalTransitions=false) =>
+  flatMap(await azureArtifactSnapshot(settings,ref,raw,effects,includeHistoricalTransitions),({historicalMarkers:_,...artifacts})=>ok(artifacts));
 const discoveryDesigns = (history:readonly JsonObject[],rev:number):Result<readonly Artifact[]> => {
   const current=history.filter(row=>(revisionOf(row)??0)<=rev).sort((a,b)=>(revisionOf(a)??0)-(revisionOf(b)??0));
   if (current.length!==rev || current.some((row,index)=>revisionOf(row)!==index+1))

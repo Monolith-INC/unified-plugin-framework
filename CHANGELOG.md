@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Use Codex Workflows for ticket safeguards, branch associations and verified delivery closeout, with recovery guidance when setup or tracker access is interrupted.
 - Upgrade the bundled Codex Workflows runtime to 0.5.32 and preserve existing host configuration during upgrades.
+- When a UPF 0.14.8 Ready, Start, or delivery receipt lacks the newer workflow proposal, Discovery directs the user to reconcile the original evidence without recreating approval or inferring completion.
 
 ### Azure browser sign-in
 
