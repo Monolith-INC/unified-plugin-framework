@@ -211,6 +211,38 @@ print(json.dumps({'ok':True,'revision':'a'*64,'session':session}))
     assert.equal(sameSelection.kind,'ready');
     assert.deepEqual(sameSelection.workflow,selected.workflow);
     assert.equal(readFileSync(store,'utf8'),trackerBeforeRecovery);
+
+    writeFileSync(store,'{}');
+    const unavailable=next({session:proposal.session});
+    assert.equal(unavailable.kind,'recovery');
+    assert.equal(unavailable.reason,'invalid-local-store');
+    assert.match(unavailable.instruction,/The local work items could not be read\./);
+    assert.match(unavailable.instruction,/Restore the local store from a readable copy/);
+    assert.match(unavailable.instruction,/do not publish or start again/);
+    assert.equal(unavailable.workflow,undefined);
+    assert.equal(readFileSync(store,'utf8'),'{}');
+    writeFileSync(store,trackerBeforeRecovery);
+
+    const configPath=join(root,'.unified-plugin-framework.json');
+    const configuration=readFileSync(configPath,'utf8');
+    writeFileSync(configPath,JSON.stringify({...JSON.parse(configuration),artifactsPath:null}));
+    const setup=next({session:proposal.session});
+    assert.equal(setup.kind,'recovery');
+    assert.equal(setup.reason,'setup-needed');
+    assert.match(setup.instruction,/Run project-bootstrap/);
+    assert.match(setup.instruction,/Keep the original publication tracker and scope/);
+    assert.equal(setup.workflow,undefined);
+    assert.equal(readFileSync(store,'utf8'),trackerBeforeRecovery);
+    writeFileSync(configPath,configuration);
+
+    const wrongKind=JSON.stringify(JSON.parse(trackerBeforeRecovery).map((item)=>item.id===ids[0]?{...item,kind:'feature'}:item));
+    writeFileSync(store,wrongKind);
+    const identityMismatch=next({session:proposal.session});
+    assert.equal(identityMismatch.kind,'recovery');
+    assert.match(identityMismatch.instruction,/could not be verified by its existing ID/);
+    assert.equal(identityMismatch.workflow,undefined);
+    assert.equal(readFileSync(store,'utf8'),wrongKind);
+
     const advanced=JSON.parse(trackerBeforeRecovery).map((item)=>item.id===ids[0]?{...item,state:'in_progress'}:item);
     writeFileSync(store,JSON.stringify(advanced));
     const withoutOwner=next({chat:'sixth'});

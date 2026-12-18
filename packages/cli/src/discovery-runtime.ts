@@ -69,14 +69,17 @@ const reply = (root: string, session: string, message: DiscoveryMessage) => {
 };
 
 const resumePublished = async (root: string, original: DiscoveryDelivery, marker: PublicationRef) => {
-  const recovery = (instruction: string): DiscoveryDelivery => ({ ...original, message: { kind: 'recovery', state: original.state, instruction } });
+  const recovery = (instruction: string, reason?: string): DiscoveryDelivery => ({ ...original,
+    message: { kind: 'recovery', state: original.state, instruction, ...(reason === undefined ? {} : { reason }) } });
+  const resumeOnly = 'Resume the same publication after recovery; do not publish or start again.';
   const ids = marker.stories ?? [];
   const runtime = nodeProjectIO(root);
   const raw = await runtime.readSettings();
   const settings = flatMap(raw,parseSettings);
-  if (!settings.ok || (publicationTrackerScope(marker) === undefined
+  if (!settings.ok) return recovery(`${settings.error.message} ${settings.error.recovery} Keep the original publication tracker and scope. ${resumeOnly}`, settings.error.code);
+  if (publicationTrackerScope(marker) === undefined
     ? trackerCapabilities(settings.value.tracker.adapter).directPublication !== true
-    : trackerCapabilities(settings.value.tracker.adapter).checkpointScope?.(settings.value.tracker) !== publicationTrackerScope(marker)))
+    : trackerCapabilities(settings.value.tracker.adapter).checkpointScope?.(settings.value.tracker) !== publicationTrackerScope(marker))
     return recovery('Restore the original publication tracker before reading or continuing these saved IDs.');
   const io = {...runtime,readSettings:async()=>raw};
   if (ids.length === 0) {
@@ -99,8 +102,10 @@ const resumePublished = async (root: string, original: DiscoveryDelivery, marker
     workflow: { step: 'published', next: 'select-published-story', options: ids },
     instruction: 'Select one of the published Stories with story on next. Do not publish again.' } };
   const found = await operate(io, { operation: 'get_work_item', ref })();
-  if (!found.ok || found.value.status !== 'completed' || !object(found.value.value)
-    || found.value.value.id !== ref || found.value.value.kind !== 'user_story')
+  if (!found.ok) return recovery(`${found.error.message} ${found.error.recovery} ${resumeOnly}`, found.error.code);
+  if (found.value.status === 'setup-needed')
+    return recovery(`Run project-bootstrap to complete missing setup for the original publication tracker and scope. ${resumeOnly}`, 'setup-needed');
+  if (!object(found.value.value) || found.value.value.id !== ref || found.value.value.kind !== 'user_story')
     return recovery('The published Story could not be verified by its existing ID. Reconcile the same item; do not publish or start again.');
   if (found.value.value.state === 'backlog') return { ...original, message: { kind: 'ready', state: original.state,
     workflow: { step: 'published', next: 'story-readiness', id: ref } } };
