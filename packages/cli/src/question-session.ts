@@ -4,7 +4,7 @@ import { linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { sha256 } from "@agent-plugins/compiler";
-import { DESIGN_DRAFT_HANDOFF, nextDiscovery, type DiscoveryState } from "@agent-plugins/workflows";
+import { DESIGN_DRAFT_HANDOFF, nextDiscovery, type DiscoveryState, type PendingChoice } from "@agent-plugins/workflows";
 
 import { isDiscoveryEntry, type DiscoveryEntry } from "./discovery-entry-state.js";
 
@@ -12,6 +12,8 @@ type Recovery = { readonly kind: "recovery"; readonly state: DiscoveryState | un
 export type PublicationProof = readonly {
   readonly ref: string; readonly key: string; readonly kind: 'epic' | 'feature' | 'user_story' | 'task' | 'bug';
   readonly parent: string | null; readonly title: string; readonly body: string;
+  readonly review?: string;
+  readonly dependencies?: readonly string[];
   readonly spec: { readonly title: string; readonly revision: string };
 }[];
 export type PublicationRef = {
@@ -19,6 +21,7 @@ export type PublicationRef = {
   readonly proposal: string; readonly digest: string; readonly stories?: readonly string[]; readonly selectedStory?: string; readonly pending?: true; readonly trackerScope?: string; readonly azureScope?: string; readonly proof?: PublicationProof;
   readonly published?: Readonly<Record<string, string>>;
   readonly scope?: readonly { readonly id: string; readonly kind: 'feature' | 'epic' }[];
+  readonly planning?: { readonly identity: string; readonly choice: PendingChoice; readonly selected?: readonly string[] };
 };
 type SessionRecord = { readonly state: DiscoveryState; readonly design?: SavedDesign; readonly entry?: DiscoveryEntry; readonly publication?: PublicationRef };
 export type OpenSession = { readonly path: string; readonly version: number; readonly record: SessionRecord };
@@ -29,7 +32,7 @@ const object = (value: unknown): value is Readonly<Record<string, unknown>> => t
 const missing = (error: unknown): boolean => object(error) && error.code === "ENOENT";
 const fileName = (version: number): string => `${String(version).padStart(12, "0")}.json`;
 const stateOf = (state: DiscoveryState) => state.phase === "paused" ? state.previous : state;
-const initialState = (session: string): DiscoveryState => ({ session, node: "context", occurrence: 0, phase: "active" });
+const initialState = (session: string) => ({ session, node: "context", occurrence: 0, phase: "active" } as const);
 export const discoveryRecovery = (state: DiscoveryState | undefined, instruction: string): Recovery => ({ kind: "recovery", state, instruction });
 const stale = (state: DiscoveryState) =>
   discoveryRecovery(state, "Resume from the recorded Discovery state. Submit a valid event for its current step.");
@@ -51,6 +54,8 @@ const decodeProof = (value: unknown): boolean => Array.isArray(value) && value.l
   object(entry) && typeof entry.ref === 'string' && typeof entry.key === 'string' && /^[a-f0-9]{64}$/u.test(entry.key)
   && ['epic', 'feature', 'user_story', 'task', 'bug'].some((kind) => kind === entry.kind)
   && (entry.parent === null || typeof entry.parent === 'string') && typeof entry.title === 'string' && sha(entry.body)
+  && (entry.review === undefined || sha(entry.review))
+  && (entry.dependencies === undefined || Array.isArray(entry.dependencies) && entry.dependencies.every((ref) => typeof ref === 'string'))
   && object(entry.spec) && typeof entry.spec.title === 'string' && sha(entry.spec.revision));
 const decodePublication = (value: unknown): value is PublicationRef => object(value)
   && typeof value.session === "string" && typeof value.revision === "string" && typeof value.approval === "string"
@@ -62,6 +67,11 @@ const decodePublication = (value: unknown): value is PublicationRef => object(va
   && (value.trackerScope === undefined || value.azureScope === undefined || value.trackerScope === value.azureScope) && (value.proof === undefined || decodeProof(value.proof))
   && (value.scope === undefined || Array.isArray(value.scope) && value.scope.every((item) => object(item)
     && typeof item.id === 'string' && (item.kind === 'feature' || item.kind === 'epic')))
+  && (value.planning === undefined || object(value.planning) && typeof value.planning.identity === 'string'
+    && object(value.planning.choice) && typeof value.planning.choice.instance === 'string'
+    && object(value.planning.choice.question) && object(value.planning.choice.continuation)
+    && Array.isArray(value.planning.choice.displayedKeys) && Array.isArray(value.planning.choice.answerForms)
+    && (value.planning.selected === undefined || Array.isArray(value.planning.selected) && value.planning.selected.every((id) => typeof id === 'string')))
   && (value.selectedStory === undefined || typeof value.selectedStory === "string" && Array.isArray(value.stories) && value.stories.includes(value.selectedStory));
 const readSession = (path: string, decode: DecodeState): OpenSession | undefined => {
   const head = readdirSync(path).filter((name) => /^\d{12}\.json$/.test(name))
@@ -74,6 +84,9 @@ const readSession = (path: string, decode: DecodeState): OpenSession | undefined
       || record.entry !== undefined && !isDiscoveryEntry(record.entry)
       || record.publication !== undefined && !decodePublication(record.publication))
     throw new Error("Discovery record is unreadable.");
+  const visit = stateOf(record.state);
+  if (sha256(visit.session) !== basename(path) || visit.project !== undefined && visit.project !== resolve(path, "../../.."))
+    throw new Error("Discovery record belongs to a different project or session.");
   return { path, version: Number(head.slice(0, 12)), record: { state: record.state, ...(record.design === undefined ? {} : { design: record.design }),
     ...(record.entry === undefined ? {} : { entry: record.entry }),
     ...(record.publication === undefined ? {} : { publication: record.publication }) } };
@@ -102,7 +115,7 @@ export const openDiscovery = (project: string, decode: DecodeState, session: str
     const saved = readSession(path, decode);
     if (saved !== undefined) return supplied === undefined || isDeepStrictEqual(saved.record.state, supplied) ? saved : stale(saved.record.state);
     const initial = initialState(session);
-    return isDeepStrictEqual(supplied, initial) ? { path, version: -1, record: { state: initial } }
+    return isDeepStrictEqual(supplied, initial) ? { path, version: -1, record: { state: { ...initial, project: realpathSync(project) } } }
       : discoveryRecovery(undefined, "Start the Discovery session at context with occurrence 0, or open the existing recorded session by ID.");
   } catch {
     return storageFailure();
@@ -233,11 +246,21 @@ export const localDesignRecords = (project: string, ref: string, decode: DecodeS
   }
 };
 
+/** Verify companion paths and content revisions at every file boundary. */
+export const verifyCompanions = (project: string, companions: Readonly<Record<string, string>> | undefined): boolean =>
+  companions === undefined || Object.entries(companions).every(([path, revision]) => {
+    const saved = isAbsolute(path) ? undefined : savedDesign(project, path);
+    return saved !== undefined && saved.designPath === path && saved.revision === revision;
+  });
+
 export const DESIGN_RECOVERY = "Read the saved project design with question design. Show its link and new revision, then register that revision before requesting approval.";
-export const verifyDesign = (project: string, record: SessionRecord): boolean =>
-  record.design === undefined ? stateOf(record.state).revision === undefined
-    : stateOf(record.state).revision === record.design.revision && stateOf(record.state).material === record.design.material
-      && isDeepStrictEqual(record.design, savedDesign(project, record.design.designPath));
+export const verifyDesign = (project: string, record: SessionRecord): boolean => {
+  const state = stateOf(record.state);
+  return verifyCompanions(project, state.companions) && verifyCompanions(project, state.ideaGroup?.companions)
+    && (record.design === undefined ? state.revision === undefined
+      : state.revision === record.design.revision && state.material === record.design.material
+        && isDeepStrictEqual(record.design, savedDesign(project, record.design.designPath)));
+};
 export const reviewRecord = (state: DiscoveryState, previous: SessionRecord, design = previous.design): SessionRecord =>
   ({ state, ...(design !== undefined && stateOf(state).revision === design.revision ? { design } : {}),
     ...(previous.entry === undefined ? {} : { entry: previous.entry }),

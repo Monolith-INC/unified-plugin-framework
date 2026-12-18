@@ -1,6 +1,12 @@
+import { discoveryTransition } from "./discovery-progress.js";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { sha256 } from "@agent-plugins/compiler";
+import { readyRequirementsView } from "./discovery-ready-requirements.js";
 import { isDiscoveryChoiceScope, isDiscoveryWork, isSelection, isSkillEvidence, nextDiscovery, normalizeQuestionAnswer, prepareQuestion, resolveDraftTree, type DecisionContext, type DiscoveryEvent, type DiscoveryState, type Question, type QuestionCapabilities, type QuestionResponse, type QuestionWording } from "@agent-plugins/workflows";
 
-import { DESIGN_RECOVERY, discoveryRecovery, openDiscovery, previewHandoff, readLocalApproval, readSavedDiscovery, reviewRecord, savedDesign, saveDiscovery, verifyDesign, type OpenSession } from "./question-session.js";
+import { DESIGN_RECOVERY, discoveryRecovery, openDiscovery, previewHandoff, readLocalApproval, readSavedDiscovery, reviewRecord, savedDesign, saveDiscovery, verifyCompanions, verifyDesign, type OpenSession } from "./question-session.js";
 import { FORGE_RECORD_RECOVERY, hasCompletedForgeRecord } from "./question-forge-record.js";
 
 type RecordValue = Readonly<Record<string, unknown>>;
@@ -9,8 +15,12 @@ const strings = (value: unknown): value is readonly string[] => Array.isArray(va
 const optionalStrings = (value: unknown): boolean => value === undefined || strings(value);
 const optionalString = (value: unknown): boolean => value === undefined || typeof value === "string";
 const optionalBoolean = (value: unknown): boolean => value === undefined || typeof value === "boolean";
+const stringMap = (value: unknown): boolean => record(value) && Object.values(value).every((item) => typeof item === 'string');
+const nonempty = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '';
+const nonemptyStringMap = (value: unknown): boolean => record(value) && Object.values(value).every(nonempty);
 const channel = (value: unknown): boolean => value === "native" || value === "canvas" || value === "text" || value === "needs-input";
-const option = (value: unknown): boolean => record(value) && typeof value.label === "string" && optionalString(value.key);
+const option = (value: unknown): boolean => record(value) && typeof value.label === "string" && optionalString(value.key)
+  && optionalString(value.description) && optionalString(value.group) && optionalBoolean(value.recommended);
 const question = (value: unknown): value is Question => record(value) && typeof value.explanation === "string" && optionalString(value.language) && (
   value.kind === "confirm"
     ? typeof value.acceptLabel === "string" && typeof value.declineLabel === "string" && value.safeDefault === "decline"
@@ -35,28 +45,64 @@ const decisionAnswer = (value: unknown): boolean => value === undefined || recor
   && value.answer.kind === "answer" && typeof value.answer.instance === "string" && strings(value.answer.keys)
   && (value.answer.custom === null || typeof value.answer.custom === "string")
   && (value.answer.consent === null || value.answer.consent === "accepted" || value.answer.consent === "declined");
+const ideaGroup = (value: unknown): boolean => record(value) && typeof value.id === 'string' && value.id.trim() !== ''
+  && typeof value.designRevision === 'string' && value.designRevision.trim() !== '' && nonemptyStringMap(value.companions)
+  && record(value.dependencies) && Object.values(value.dependencies).every((items) => strings(items) && items.every(nonempty));
+const recordedDecision = (value: unknown, session: string): boolean => record(value) && value.session === session
+  && optionalString(value.project) && typeof value.node === 'string' && optionalString(value.revision) && typeof value.instance === 'string'
+  && question(value.question) && strings(value.displayedKeys) && channel(value.channel) && questionResponse(value.response)
+  && value.response.instance === value.instance && value.response.channel === value.channel && record(value.answer)
+  && value.answer.kind === 'answer' && value.answer.instance === value.instance && strings(value.answer.keys)
+  && (value.answer.custom === null || typeof value.answer.custom === 'string')
+  && (value.answer.consent === null || value.answer.consent === 'accepted' || value.answer.consent === 'declined')
+  && (value.ideaGroup === undefined || ideaGroup(value.ideaGroup)) && (value.comments === undefined || stringMap(value.comments))
+  && optionalStrings(value.selectedIdeas) && optionalStrings(value.rejectedIdeas);
+const researchState = (value: unknown): boolean => record(value) && researchPlan(value) && Number.isSafeInteger(value.spent)
+  && typeof value.spent === 'number' && value.spent >= 0 && typeof value.budget === 'number' && value.spent <= value.budget
+  && Array.isArray(value.passes) && value.passes.every((pass: unknown) => record(pass) && Number.isSafeInteger(pass.cost)
+    && typeof pass.cost === 'number' && pass.cost > 0 && typeof pass.verification === 'boolean')
+  && value.passes.reduce((total: number, pass: { readonly cost: number }) => total + pass.cost, 0) === value.spent;
 const activeState = (value: RecordValue): boolean => typeof value.session === "string" && Number.isSafeInteger(value.occurrence)
-  && (value.work === undefined || isDiscoveryWork(value.work)) && typeof value.node === "string" && optionalString(value.revision) && optionalString(value.material) && optionalString(value.approvedInstance) && elicitationState(value.elicitation) && optionalStrings(value.elicitationEvents) && decisionAnswer(value.decisionAnswer);
+  && (value.work === undefined || isDiscoveryWork(value.work)) && typeof value.node === "string" && optionalString(value.revision) && optionalString(value.material) && optionalString(value.approvedInstance) && elicitationState(value.elicitation) && optionalStrings(value.elicitationEvents) && decisionAnswer(value.decisionAnswer)
+  && optionalString(value.project) && (value.approvedOccurrence === undefined || Number.isSafeInteger(value.approvedOccurrence))
+  && (value.decisions === undefined || Array.isArray(value.decisions) && value.decisions.every((item: unknown) => recordedDecision(item, value.session as string)))
+  && (value.ideaGroup === undefined || ideaGroup(value.ideaGroup)) && optionalStrings(value.staleGroups) && optionalStrings(value.selectedIdeaIds)
+  && (value.companions === undefined || stringMap(value.companions)) && (value.research === undefined || researchState(value.research))
+  && (value.evidence === undefined || Array.isArray(value.evidence) && value.evidence.every(researchEvidence));
 const pending = (value: unknown): boolean => record(value) && channel(value.kind) && typeof value.instance === "string"
   && question(value.question) && strings(value.displayedKeys) && strings(value.answerForms) && context(value.continuation)
-  && value.instance === value.continuation.instance && value.kind === value.continuation.channel;
+  && value.instance === value.continuation.instance && value.kind === value.continuation.channel
+  && isDeepStrictEqual(value.question, value.continuation.question) && isDeepStrictEqual(value.displayedKeys, value.continuation.displayedKeys);
 export const questionWording = (value: unknown): value is QuestionWording => record(value) && typeof value.explanation === "string"
   && record(value.labels) && Object.values(value.labels).every((item) => typeof item === "string");
 const facts = (value: unknown): boolean => record(value) && Object.entries(value).every(([key, item]) => ["clear", "discuss", "small", "design"].includes(key) && typeof item === "boolean");
+const reviewStage = (value: RecordValue): boolean => [value.step, value.revision, value.material, value.checkerVersion, value.scope, value.evidence].every((item) => typeof item === 'string' && item.trim() !== '')
+  && strings(value.sources) && Array.isArray(value.claims) && value.claims.every((claim: unknown) => record(claim)
+    && typeof claim.claim === 'string' && typeof claim.source === 'string' && ['supported', 'contradicted', 'unknown-freshness', 'unverified'].includes(String(claim.assessment)))
+  && record(value.companions) && Object.values(value.companions).every((item) => typeof item === 'string');
+const researchPlan = (value: unknown): boolean => record(value) && strings(value.sources) && value.sources.length > 0
+  && value.sources.every(nonempty) && [value.method, value.workspace, value.decisionRecord].every(nonempty)
+  && Number.isSafeInteger(value.budget) && typeof value.budget === 'number' && value.budget >= 0;
+const researchEvidence = (value: unknown): boolean => record(value) && [value.id, value.finding, value.source].every(nonempty)
+  && ['supported', 'provisional', 'contradicted'].includes(String(value.status));
 export const discoveryState = (value: unknown): value is DiscoveryState => record(value) && (
   value.phase === "paused" ? record(value.previous) && value.previous.phase !== "paused" && discoveryState(value.previous)
     : activeState(value) && (value.phase === "active" || value.phase === "waiting" && optionalString(value.clarification)
       && (value.choiceScope === undefined || isDiscoveryChoiceScope(value.choiceScope)) && pending(value.pending)));
 const discoveryEvent = (value: unknown): value is DiscoveryEvent => record(value) && (
   (value.kind === "ask" || value.kind === "connect") && capabilities(value.capabilities) && optionalString(value.language) && (value.wording === undefined || questionWording(value.wording))
-  || value.kind === "ask-choice" && capabilities(value.capabilities) && question(value.question) && isDiscoveryChoiceScope(value.scope) && optionalString(value.acceptKey)
+  || value.kind === "ask-choice" && capabilities(value.capabilities) && question(value.question) && isDiscoveryChoiceScope(value.scope) && optionalString(value.acceptKey) && optionalStrings(value.requiresEvidence) && (value.ideaGroup === undefined || ideaGroup(value.ideaGroup))
   || value.kind === "select-skills" && isSelection(value)
   || value.kind === "skill-result" && isSkillEvidence(value)
-  || value.kind === "answer" && questionResponse(value.response) && optionalString(value.revision)
+  || value.kind === "stage-review" && reviewStage(value)
+  || value.kind === "research-plan" && researchPlan(value.plan) && typeof value.approvalInstance === 'string'
+  || value.kind === "research-pass" && typeof value.cost === 'number' && typeof value.verification === 'boolean'
+  || value.kind === "research-evidence" && researchEvidence(value.evidence)
+  || value.kind === "answer" && questionResponse(value.response) && optionalString(value.revision) && (value.comments === undefined || stringMap(value.comments))
   || value.kind === "recover-input" && typeof value.instance === "string" && typeof value.reply === "boolean"
   || value.kind === "facts" && facts(value.facts) && optionalString(value.context)
-  || value.kind === "advance" && optionalString(value.revision) && optionalString(value.material) && optionalString(value.designPath)
-  || value.kind === "review-revision" && typeof value.revision === "string" && typeof value.material === "string" && optionalString(value.designPath)
+  || value.kind === "advance" && optionalString(value.revision) && optionalString(value.material) && optionalString(value.designPath) && optionalStrings(value.selectedIdeaIds) && (value.companions === undefined || stringMap(value.companions))
+  || value.kind === "review-revision" && typeof value.revision === "string" && typeof value.material === "string" && optionalString(value.designPath) && optionalStrings(value.changedDependencies) && optionalStrings(value.selectedIdeaIds) && (value.companions === undefined || stringMap(value.companions))
   || value.kind === "elicitation" && typeof value.session === "string" && Number.isSafeInteger(value.occurrence) && typeof value.eventId === "string" && elicitationAction(value.action)
   || value.kind === "pause" || value.kind === "resume" || value.kind === "retry");
 
@@ -76,7 +122,7 @@ const designEvent = (state: DiscoveryState, event: DiscoveryEvent | undefined) =
     : event?.kind === "advance" && state.phase === "active" && state.node === "design" ? event : undefined;
 type DiscoveryVisit = Exclude<DiscoveryState, { readonly phase: "paused" }>;
 const invalidateApproval = (visit: DiscoveryVisit): DiscoveryVisit => {
-  if (visit.phase !== "waiting" || visit.node !== "review") return visit;
+  if (visit.phase !== "waiting") return visit;
   const retry = nextDiscovery(visit, { kind: "retry" }).state;
   return discoveryState(retry) && retry.phase === "active" ? retry : visit;
 };
@@ -98,17 +144,22 @@ const nextFromDisk = (root: string, session: string | undefined, supplied: Disco
   if (!verifiedState(root, state)) return discoveryRecovery(state, FORGE_RECORD_RECOVERY);
   const proposal = designEvent(state, event);
   const design = proposal?.designPath === undefined ? undefined : savedDesign(root, proposal.designPath);
-  if (proposal !== undefined && (design === undefined || proposal.revision !== design.revision || proposal.material !== design.material))
+  if (proposal !== undefined && (design === undefined || proposal.revision !== design.revision || proposal.material !== design.material
+    || !verifyCompanions(root, proposal.companions)))
     return verifyDesign(root, opened.record) ? discoveryRecovery(state, DESIGN_RECOVERY) : recoverDesign(opened);
   if (proposal === undefined && !verifyDesign(root, opened.record)) return recoverDesign(opened, event?.kind === "resume");
+  if (event?.kind === "ask-choice" && !verifyCompanions(root, event.ideaGroup?.companions)) return discoveryRecovery(state, DESIGN_RECOVERY);
   const result = nextDiscovery(state, verifiedEvent(root, event));
   const next = discoveryState(result.state) ? reviewRecord(result.state, opened.record, design ?? opened.record.design) : opened.record;
   if (!verifyDesign(root, next)) return recoverDesign(opened);
   const saved = saveDiscovery(opened, next, discoveryState);
   if (saved !== undefined) return saved;
-  if (result.kind !== "ready" || next.state.phase !== "active" || next.state.node !== "complete" || next.design === undefined) return result;
+  const progress = result.kind === "invalid-event" || result.kind === "interaction-failure" || result.kind === "recovery"
+    ? null : discoveryTransition(state, next.state);
+  const delivered = progress === null ? result : { ...result, progress };
+  if (result.kind !== "ready" || next.state.phase !== "active" || next.state.node !== "complete" || next.design === undefined) return delivered;
   const approved = readLocalApproval(root, next);
-  return approved === undefined ? discoveryRecovery(next.state, DESIGN_RECOVERY) : { ...result, ...previewHandoff(approved) };
+  return approved === undefined ? discoveryRecovery(next.state, DESIGN_RECOVERY) : { ...delivered, ...previewHandoff(approved) };
 };
 
 /** Parse one recorded-runtime request with capabilities selected by the host adapter. */
@@ -146,7 +197,7 @@ const parse = (text: string): Input => {
   catch { return { ok: false }; }
 };
 type Io = { readonly out: (line: string) => void; readonly err: (line: string) => void; readonly cwd: () => string };
-const HELP = `Usage: agent-plugin question prepare|answer|entry|next|design <json>
+const HELP = `Usage: agent-plugin question prepare|answer|entry|next|design|requirements <json>
 
 Pass JSON as one argument with safe shell quoting; never interpolate user text into a shell command.
 
@@ -179,7 +230,7 @@ Explicit facts can resolve context ({clear, discuss}) and sizing ({small, design
 Pass the project's saved language in the ask event. English uses the authored wording; for another language, supply wording {explanation, labels: {<direction key>: <localized label>}} without changing the stable direction keys.
 The project record owns the current state. Continue with the returned state or read it by session ID. Do not construct replacement nodes or occurrences. Use pending.question, pending.numbered and pending.continuation.
 For needs-input, reconnect with {"kind":"connect","capabilities":...}; then send
-{"kind":"answer","response":...,"revision":...} with the matching decision instance and reviewed revision.
+{"kind":"answer","response":...,"revision":...} with the matching decision instance and reviewed revision. For an idea group, include optional comments as {"<idea key>": "<comment>"} in the answer event; keep the same keys in numbered fallback.
 If native input fails, send {"kind":"recover-input","instance":<pending instance>,"reply":true|false}.
 Use the returned replacement decision for text or unattended recovery; the old instance cannot answer it.
 Use advance for a single available direction. For design review, call question design with {"path":<saved project file>}.
@@ -193,6 +244,17 @@ const invalid = (io: Io): number => (io.err(JSON.stringify({ kind: "invalid-inpu
 const output = (io: Io, value: unknown): number => (io.out(JSON.stringify(value)), 0);
 const executeRecord = (io: Io, operation: string | undefined, value: RecordValue): number => {
   switch (true) {
+    case operation === "requirements" && typeof value.path === "string" && strings(value.ids): {
+      const source = savedDesign(io.cwd(), value.path);
+      if (source === undefined) return output(io, discoveryRecovery(undefined, "Read a confined, regular requirements file inside the project."));
+      try {
+        const bytes = readFileSync(join(io.cwd(), source.designPath));
+        const body = bytes.toString("utf8");
+        return bytes.equals(Buffer.from(body, "utf8")) && source.revision === `sha256:${sha256(bytes)}`
+          ? output(io, { ...readyRequirementsView(body, value.ids), sourcePath: source.designPath })
+          : output(io, discoveryRecovery(undefined, "The requirements source changed or is not UTF-8. Reopen it before rendering."));
+      } catch { return output(io, discoveryRecovery(undefined, "The requirements source could not be read. Preserve it and retry.")); }
+    }
     case operation === "prepare" && context(value.context) && capabilities(value.capabilities) && typeof value.required === "boolean":
       return output(io, prepareQuestion(value.context, value.capabilities, value.required));
     case operation === "answer" && context(value.context) && questionResponse(value.response):

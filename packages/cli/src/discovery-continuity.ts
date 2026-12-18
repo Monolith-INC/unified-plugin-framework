@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { object, parseJson, text } from '@agent-plugins/project';
-import type { DiscoveryDelivery, DiscoveryState } from '@agent-plugins/workflows';
+import type { DiscoveryDelivery, DiscoveryState, DiscoveryDecision } from '@agent-plugins/workflows';
 import { isDeepStrictEqual } from 'node:util';
 import { readLocalApproval, readSavedDiscovery, saveDiscovery, type PublicationProof, type PublicationRef } from './question-session.js';
 import { discoveryState } from './question-command.js';
@@ -106,7 +106,7 @@ export const verifiedPublicationRef = (project: string, session: string): Public
 
 const publicationStage = (ref: PublicationRef) => ref.stories === undefined
   ? { ...ref, node: 'drafts-validated', next: publicationTrackerScope(ref) !== undefined ? 'publication-receipt' : 'publication-approval' }
-  : { ...ref, published: true, node: 'published', next: 'story-readiness' };
+  : { ...ref, published: true, node: 'published', next: ref.stories.length === 0 ? 'track-decompose' : 'select-published-stories' };
 
 const publicationBase = async (project: string, input: unknown, file: string, digest: string) => {
   if (!object(input) || !identity(input.session) || !text(input.instance) || !text(input.revision)) return null;
@@ -137,14 +137,23 @@ export const savePendingPublication = async (project: string, input: unknown, fi
   const { verified, ref } = source;
   const last = verified.record.publication;
   if (last?.approval === ref.approval && (last.stories !== undefined || last.pending === true)) {
-    if (last.digest !== digest || trackerScope !== undefined) return false;
-    return storePublicationRef(verified, { ...last, proposal: ref.proposal, ...(last.pending === true ? { proof } : {}) });
+    if (last.digest === digest) return publicationTrackerScope(last) === trackerScope
+      && storePublicationRef(verified, { ...last, proposal: ref.proposal });
+    const prior = last.proof;
+    const feature = prior?.find((row) => row.kind === 'feature' && row.parent === null);
+    const added = proof.at(-1);
+    if (last.pending === true || last.revision !== ref.revision || publicationTrackerScope(last) !== trackerScope
+      || prior === undefined || feature === undefined || proof.length !== prior.length + 1 || proof.some((row) => row.review === undefined)
+      || !isDeepStrictEqual(proof.slice(0, -1), prior) || added?.kind !== 'user_story' || added.parent !== feature.ref
+      || last.published === undefined || !prior.every((row) => text(last.published?.[row.ref]))) return false;
+    const { planning: _planning, selectedStory: _selectedStory, ...previous } = last;
+    return storePublicationRef(verified, { ...previous, ...ref, pending: true, proof });
   }
   return storePublicationRef(verified, { ...ref, pending: true, ...(trackerScope === undefined ? {} : { trackerScope }), proof });
 };
 
 export const finishedPublication = (ref: PublicationRef, items: readonly unknown[]): PublicationRef => {
-  const { pending: _pending, proof: _proof, ...base } = ref;
+  const { pending: _pending, planning: _planning, selectedStory: _selectedStory, ...base } = ref;
   return { ...base, published: Object.fromEntries(items.flatMap((item)=>object(item)&&text(item.ref)&&identity(item.id)?[[item.ref,item.id]]:[])), stories: items.flatMap((item) => object(item) && item.kind === 'user_story' && identity(item.id) ? [item.id] : []),
     scope: items.flatMap((item) => object(item) && (item.kind === 'feature' || item.kind === 'epic') && identity(item.id) ? [{ id: item.id, kind: item.kind }] : []) };
 };
@@ -158,7 +167,9 @@ export const checkpointDraftDelivery = async (project: string, chat: string | un
   const { verified, ref } = source;
   const last = verified.record.publication;
   const matching = last?.approval === ref.approval ? last : undefined;
-  if (matching?.stories !== undefined) {
+  if (matching?.stories !== undefined && matching.pending !== true) {
+    // A cumulative preview is read-only; keep the last verified receipt until the new proof is bound before writes.
+    if (result.kind === 'publication-preview' && matching.revision === ref.revision) return { recorded: true, continuity: 'not-saved' };
     const sameReceipt = result.kind !== 'publication-read-back' || (Array.isArray(result.items)
       && isDeepStrictEqual(matching.published,finishedPublication(ref,result.items).published));
     return { recorded: matching.digest === ref.digest && sameReceipt, continuity: 'not-saved' };
@@ -167,7 +178,7 @@ export const checkpointDraftDelivery = async (project: string, chat: string | un
     return { recorded: matching.digest === ref.digest, continuity: 'not-saved' };
   if (result.kind === 'publication-read-back' && (matching?.pending !== true || matching.digest !== ref.digest)) return failure;
   const trackerScope=matching===undefined?undefined:publicationTrackerScope(matching);
-  const saved = result.kind === 'publication-read-back' && Array.isArray(result.items) ? finishedPublication({ ...ref, ...(trackerScope === undefined ? {} : {trackerScope}) }, result.items) : ref;
+  const saved = result.kind === 'publication-read-back' && Array.isArray(result.items) ? finishedPublication({ ...ref, ...(matching?.proof === undefined ? {} : { proof: matching.proof }), ...(trackerScope === undefined ? {} : {trackerScope}) }, result.items) : ref;
   if (!storePublicationRef(verified, saved)) return failure;
   if (chat === undefined) return { recorded: true, continuity: 'not-saved' };
   const journal = await openJournal(project, chat);
@@ -205,4 +216,15 @@ export const choosePublishedStory = (project: string, previous: PublicationRef, 
   if (saved === undefined || !isDeepStrictEqual(saved.record.publication, previous)) return undefined;
   const publication = { ...previous, selectedStory: id };
   return saveDiscovery(saved, { ...saved.record, publication }, discoveryState) === undefined ? publication : undefined;
+};
+
+/** Update a planning decision only against the exact saved publication snapshot. */
+export const savePlanningSelection = (project: string, previous: PublicationRef, planning: NonNullable<PublicationRef['planning']>, receipt?: DiscoveryDecision): PublicationRef | undefined => {
+  const saved = readSavedDiscovery(project, previous.session, discoveryState);
+  if (saved === undefined || !isDeepStrictEqual(saved.record.publication, previous)) return undefined;
+  const publication = { ...previous, planning };
+  const state = saved.record.state;
+  if (state.phase === 'paused') return undefined;
+  const next = receipt === undefined ? state : { ...state, decisions: [...(state.decisions ?? []), receipt] };
+  return saveDiscovery(saved, { ...saved.record, state: next, publication }, discoveryState) === undefined ? publication : undefined;
 };

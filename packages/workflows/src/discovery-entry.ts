@@ -19,11 +19,12 @@ const approachesPtBr = {
 
 export const isDiscoveryOperation = (value: unknown): value is DiscoveryOperation => DISCOVERY_OPERATIONS.some((mode) => value === mode);
 const approachOption = (key: DiscoveryOperation, ptBr: boolean) => ({ key, ...approaches[key], ...(ptBr ? approachesPtBr[key] : {}) });
-export const modeQuestion = (ref: string, title: string, language = 'en'): Question => {
+const sourceExcerpt = (description: string): string => description.replace(/\s+/gu, ' ').trim().slice(0, 400);
+export const modeQuestion = (ref: string, title: string, language = 'en', source?: { readonly kind: string; readonly state: string; readonly description: string }): Question => {
   const ptBr = brazilianPortuguese(language);
   const [first, ...rest] = DISCOVERY_OPERATIONS;
   const prompt = ptBr ? 'Como você quer explorar este item?' : 'How would you like to explore this item?';
-  return { kind: 'single', language: ptBr ? 'pt-BR' : 'en', explanation: `${ref} — ${title}. ${prompt}`, allowOther: true,
+  return { kind: 'single', language: ptBr ? 'pt-BR' : 'en', explanation: `${ref} — ${title}. ${source === undefined ? '' : `${source.kind} / ${source.state}: ${sourceExcerpt(source.description)} `}${ptBr ? 'A exploração esclarece decisões e produz um projeto para revisão. Recomendo a exploração rápida para organizar as decisões em aberto em um projeto curto.' : 'Discovery resolves open decisions and produces a design for review. Quick Discovery is recommended to organize the open decisions into a short design.'} ${prompt}`, allowOther: true,
     options: [approachOption(first, ptBr), ...rest.map((key) => approachOption(key, ptBr))] };
 };
 

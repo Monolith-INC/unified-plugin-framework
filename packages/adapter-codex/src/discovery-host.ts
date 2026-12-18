@@ -17,7 +17,7 @@ const tool = {
   description: 'Route Discovery entry, recorded events, questions, answers and design receipts for the active project.',
   inputSchema: {
     type: 'object', required: ['project'], properties: {
-      project: { type: 'string' }, operation: { enum: ['entry', 'next', 'design'] }, ref: { type: 'string' }, title: { type: 'string' }, mode: { type: 'string' },
+      project: { type: 'string' }, operation: { enum: ['entry', 'next', 'design'] }, ref: { type: 'string' }, title: { type: 'string' }, mode: { type: 'string' }, draftPath: { type: 'string' }, comments: { type: 'object', additionalProperties: { type: 'string' } },
       session: { type: 'string' }, chat: { type: 'string' }, story: { type: 'string' }, state: { type: 'object' }, event: { type: 'object' }, path: { type: 'string' }, language: { type: 'string' },
       approvedRevision: { type: 'string' }, fallback: { type: 'string' }, response: { type: 'object' },
       hostRead: { type: 'object', properties: { id: { type: 'string' }, result: { type: 'object' }, failure: { enum: ['timeout', 'unavailable'] } }, required: ['id'] },
@@ -28,7 +28,7 @@ const tool = {
 const submit = {
   name: submitTool, description: 'Submit the displayed decision through the Discovery adapter.',
   _meta: { ui: { visibility: ['app'] } }, inputSchema: { type: 'object', required: ['session', 'instance', 'keys'],
-    properties: { session: { type: 'string' }, chat: { type: 'string' }, instance: { type: 'string' }, keys: { type: 'array', items: { type: 'string' } }, custom: { type: 'string' } } },
+    properties: { session: { type: 'string' }, chat: { type: 'string' }, instance: { type: 'string' }, keys: { type: 'array', items: { type: 'string' } }, custom: { type: 'string' }, comments: { type: 'object', additionalProperties: { type: 'string' } } } },
 } satisfies Tool;
 const showChoice = {
   name: showChoiceTool, description: 'Show a pending Discovery decision. Call only with showChoice from the latest UPF result.',
@@ -88,7 +88,11 @@ const presentationFor = (decision: NonNullable<DiscoveryDelivery['decision']>, h
   }
 };
 const envelope = ({ message, decision, state }: DiscoveryDelivery, submitted = false, chat?: string) => {
-  const view = decision?.kind === 'canvas' ? bindChoice(decision) : null;
+  const bound = decision?.kind === 'canvas' ? bindChoice(decision) : null;
+  const question = decision?.question;
+  const view = bound === null || question === undefined || question.kind === 'confirm' ? bound : { ...bound,
+    options: bound.options.map((option) => ({ ...option,
+      group: question.options.find((row) => row.key === option.key)?.group })) };
   const accepted = submitted && (message.kind === 'selected' || message.kind === 'ready' || message.kind === 'needs-clarification');
   const reviewing = state?.phase === 'waiting' && state.node === 'review' && state.choiceScope === undefined
     && state.material !== undefined && state.revision !== undefined && view?.title.startsWith(reviewHeading(state));
@@ -97,7 +101,7 @@ const envelope = ({ message, decision, state }: DiscoveryDelivery, submitted = f
     : state?.phase === 'waiting' && state.choiceScope === 'elicitation-methods' ? { ...view, continueLabel: 'Run selected methods' } : view;
   return { content: [{ type: 'text' as const, text: JSON.stringify(message) }],
     structuredContent: { ...message, ...(display === null ? {} : {
-      ...choiceApp.present(choiceBlueprint, { ...display, ...(chat === undefined ? {} : { chat }) }),
+      ...choiceApp.present(choiceBlueprint, { ...display, ...(state?.phase === 'waiting' && state.ideaGroup !== undefined ? { ideaGroup: true } : {}), ...(chat === undefined ? {} : { chat }) }),
       ...(state === undefined ? {} : { showChoice: { tool: showChoiceTool, session: sessionId(state), instance: display.instance } }),
     }), ...(accepted ? { answerRecorded: true } : {}) } };
 };
@@ -197,9 +201,11 @@ export const serveCodexDiscovery = async (runtime: DiscoveryRuntime, project: st
       }
       case submitTool: {
         if (!supportsUi(server.getClientCapabilities()) || !text(args.session) || !text(args.instance) || !strings(args.keys)
-          || args.custom !== undefined && !text(args.custom)) return invalid();
+          || args.custom !== undefined && !text(args.custom)
+          || args.comments !== undefined && (!object(args.comments) || !Object.values(args.comments).every(text))) return invalid();
         return envelope(await forwarded({ project, chat: args.chat, session: args.session, response: { channel: 'canvas', instance: args.instance,
-          keys: args.keys, ...(args.custom === undefined ? {} : { custom: args.custom }) } }), true, text(args.chat) ? args.chat : undefined);
+          keys: args.keys, ...(args.custom === undefined ? {} : { custom: args.custom }) },
+          ...(args.comments === undefined ? {} : { comments: args.comments }) }), true, text(args.chat) ? args.chat : undefined);
       }
       default: return invalid();
     }

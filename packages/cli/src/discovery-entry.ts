@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { sha256 } from '@agent-plugins/compiler';
-import { fail, isArtifact, nodeProjectIO, object, operate, readDiscoverySubject, text, trackerCapabilities, withProjectTrackerSession, type Artifact, type ProjectIO } from '@agent-plugins/project';
-import { entryChoice, extrasQuestion, isDiscoveryOperation, modeQuestion, nextDiscovery, normalizeQuestionAnswer,
+import { fail, isArtifact, nodeProjectIO, object, operate, parseSettings, readDiscoverySubject, text, trackerCapabilities, withProjectTrackerSession, type Artifact, type ProjectIO } from '@agent-plugins/project';
+import { entryChoice, extrasQuestion, isDiscoveryOperation, modeQuestion, nextDiscovery, normalizeQuestionAnswer, recordDecision,
   type DiscoveryOperation, type DiscoveryState, type QuestionCapabilities, type QuestionResponse } from '@agent-plugins/workflows';
 import { discoveryState, questionResponse } from './question-command.js';
 import { DESIGN_RECOVERY, localDesignRecords, openDiscovery, previewHandoff, saveDiscovery, type LocalDesignApproval, type OpenSession } from './question-session.js';
 import type { DiscoveryEntry, EntrySource } from './discovery-entry-state.js';
+import { findDraftSources, verifyDraftSource } from './discovery-draft-source.js';
 
 export const textEntry: QuestionCapabilities = { native: null, canvas: null, reply: true };
 export const canvasEntry: QuestionCapabilities = { ...textEntry, canvas: { single: true, several: true, custom: true, consent: false } };
@@ -65,7 +66,7 @@ const openMode = (opened: OpenSession, item: { readonly id: string; readonly tit
   const base = { ref: item.id, title: item.title, language, ordinal: 0, ...(item.source === undefined ? {} : { source: item.source }) };
   const state = opened.record.state;
   if (mode !== undefined) return extras(opened, base, mode, capabilities);
-  const decision = state.phase === 'paused' ? null : entryChoice(modeQuestion(item.id, item.title, language), entryInstance(state.session, 0), capabilities);
+  const decision = state.phase === 'paused' ? null : entryChoice(modeQuestion(item.id, item.title, language, item.source), entryInstance(state.session, 0), capabilities);
   return decision === null ? recover('The Discovery approach decision could not be prepared.') : save(opened, { ...base, step: 'mode', decision });
 };
 const openNew = (root: string, item: { readonly id: string; readonly title: string; readonly source?: EntrySource }, language: string, mode: DiscoveryOperation | undefined, capabilities: QuestionCapabilities) => {
@@ -73,11 +74,33 @@ const openNew = (root: string, item: { readonly id: string; readonly title: stri
   const opened = openDiscovery(root, discoveryState, session, { session, occurrence: 0, phase: 'active', node: 'context' });
   return 'kind' in opened ? opened : openMode(opened, item, language, mode, capabilities);
 };
-export const startEntry = (root: string, ref: string, mode: DiscoveryOperation | undefined, capabilities: QuestionCapabilities, approvedRevision?: string, supplied?: ProjectIO) =>
+export const startEntry = (root: string, ref: string, mode: DiscoveryOperation | undefined, capabilities: QuestionCapabilities, approvedRevision?: string, supplied?: ProjectIO, draftPath?: string) =>
   (supplied === undefined ? (run:()=>Promise<unknown>) => withProjectTrackerSession(root,run) : (run:()=>Promise<unknown>) => run())(async () => {
   const project = supplied ?? nodeProjectIO(root);
   const reply = await readDiscoverySubject(project, ref)();
-  if (!reply.ok) return recover(reply.error.recovery, reply.error.code);
+  if (!reply.ok) {
+    if (reply.error.code === 'setup-needed') {
+      const setup = await operate(project, { operation: 'get_work_item', ref })();
+      return setup.ok ? setup.value : recover(setup.error.recovery, setup.error.code);
+    }
+    if (reply.error.code !== 'not-found') return recover(reply.error.recovery, reply.error.code);
+    const drafts = findDraftSources(root, ref);
+    if (drafts.kind === 'incomplete') return recover(`Draft search incomplete: ${drafts.reason}`, 'draft-search-incomplete');
+    if (drafts.candidates.length === 0) return recover('No tracker item or matching draft was found. Check the reference or create the item through the normal workflow.', 'not-found');
+    if (drafts.candidates.length > 1 && draftPath === undefined) return { ...recover('More than one draft matches this key. Select the intended source before continuing.', 'draft-ambiguous'),
+      candidates: drafts.candidates.map(({ title, draft }) => ({ title, ...draft })) };
+    const candidate = draftPath === undefined ? drafts.candidates[0] : drafts.candidates.find(({ draft }) => draft.path === draftPath);
+    if (candidate === undefined) return recover('The selected draft is no longer available. Retry the search.', 'draft-selection-stale');
+    const settings = await operate(project, null)();
+    if (!settings.ok || settings.value.status !== 'completed') return recover('Restore the configured project before continuing.', 'setup-needed');
+    const parsed = parseSettings(settings.value.value);
+    if (!parsed.ok) return recover(parsed.error.recovery, parsed.error.code);
+    const tracker = parsed.value.tracker;
+    const trackerScope = trackerCapabilities(tracker.adapter).checkpointScope?.(tracker);
+    const source: EntrySource = { provider: tracker.adapter, kind: 'draft', state: 'unpublished',
+      description: candidate.description, requestedRef: ref, draft: candidate.draft, ...(trackerScope === undefined ? {} : { trackerScope }) };
+    return openNew(root, { id: ref, title: candidate.title, source }, settings.value.language, mode, capabilities);
+  }
   const item = reply.value.subject;
   const trackerScope=trackerCapabilities(reply.value.tracker.adapter).checkpointScope?.(reply.value.tracker);
   const source = { ...(trackerScope === undefined ? {} : { trackerScope }), provider: item.provider, kind: item.sourceKind, state: item.sourceState, description: item.description, requestedRef: ref,
@@ -142,11 +165,16 @@ const progress = (opened: OpenSession, entry: Exclude<DiscoveryEntry, { readonly
     }
   }
 };
-const answered = (opened: OpenSession, entry: DiscoveryEntry, response: QuestionResponse) => {
-  if (entry.step === 'selected') return { kind: 'ignored', state: opened.record.state } as const;
+const answered = (project: string, opened: OpenSession, entry: DiscoveryEntry, response: QuestionResponse) => {
+  const state = opened.record.state;
+  if (entry.step === 'selected' || state.phase === 'paused') return { kind: 'ignored', state } as const;
   const answer = normalizeQuestionAnswer(entry.decision.continuation, response);
   switch (answer.kind) {
-    case 'answer': return progress(opened, entry, answer);
+    case 'answer': {
+      const receipt = recordDecision({ project, session: state.session, node: entry.step, pending: entry.decision }, response, answer);
+      const updated = { ...state, decisions: [...(state.decisions ?? []), receipt] };
+      return progress({ ...opened, record: { ...opened.record, state: updated } }, entry, answer);
+    }
     case 'needs-custom': return customFollowup(opened, entry, answer.keys);
     default: return { kind: answer.kind, state: opened.record.state, entry } as const;
   }
@@ -163,7 +191,8 @@ export const continueEntry = (root: string, session: string, action?: { readonly
   if ('kind' in opened) return opened;
   const { state, entry } = opened.record;
   if (entry === undefined) return recover('Use question entry to start a work item from the current project.');
-  return action === undefined ? viewEntry(state, entry) : 'response' in action ? answered(opened, entry, action.response) : fallback(opened, entry, action.fallback);
+  if (entry.source?.draft !== undefined && !verifyDraftSource(root, entry.ref, entry.source.draft)) return recover('The draft source or project changed. Start intake again and review the current source.', 'draft-source-changed');
+  return action === undefined ? viewEntry(state, entry) : 'response' in action ? answered(root, opened, entry, action.response) : fallback(opened, entry, action.fallback);
 };
 const projectLanguage = (root: string, fallback: string): Promise<string> =>
   operate(nodeProjectIO(root), null)().then((reply) =>
@@ -172,8 +201,8 @@ const projectLanguage = (root: string, fallback: string): Promise<string> =>
 export const entryRequest = (root: string, input: unknown, capabilities = textEntry, project?: ProjectIO) => {
   if (!object(input)) return invalid();
   if (text(input.ref) && input.session === undefined && (input.mode === undefined || isDiscoveryOperation(input.mode))
-    && (input.approvedRevision === undefined || text(input.approvedRevision)))
-    return startEntry(root, input.ref, input.mode, capabilities, input.approvedRevision, project);
+    && (input.approvedRevision === undefined || text(input.approvedRevision)) && (input.draftPath === undefined || text(input.draftPath)))
+    return startEntry(root, input.ref, input.mode, capabilities, input.approvedRevision, project, input.draftPath);
   if (input.ref === undefined && input.session === undefined && text(input.title) && (input.mode === undefined || isDiscoveryOperation(input.mode))) {
     const { title, mode, language } = input;
     return projectLanguage(root, text(language) ? language : 'en').then((selected) =>

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
@@ -23,6 +23,44 @@ const textAnswer = (root, result, value) => entry(root, { session: result.state.
 const position = (result, row) => String(result.entry.decision.numbered.find(row).number);
 const appMime = 'text/html;profile=mcp-app';
 const appExtension = { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: [appMime] } } };
+test('tracker miss opens an exact unpublished draft and refuses a changed source on resume', (t) => {
+  const { root } = fixture(t);
+  mkdirSync(join(root, 'backlog'));
+  const file = join(root, 'backlog', 'DAY-003-due-dates.md');
+  writeFileSync(file, '# DAY-003 — Due dates\nOpen decision: choose a reminder.');
+  const begun = entry(root, { ref: 'DAY-003' });
+  assert.equal(begun.kind, 'entry-choice');
+  assert.equal(begun.entry.title, 'Due dates');
+  assert.equal(begun.entry.source.draft.status, 'unpublished');
+  assert.match(begun.entry.decision.question.explanation, /Open decision/);
+  assert.match(begun.entry.decision.question.explanation, /Quick Discovery is recommended/);
+  writeFileSync(file, '# DAY-003 — Changed');
+  assert.equal(entry(root, { session: begun.state.session }).reason, 'draft-source-changed');
+});
+test('mode prompt bounds source excerpt while preserving the full source', (t) => {
+  const { root } = fixture(t, {...item, description: 'A'.repeat(10000)});
+  const begun = entry(root, { ref: item.id });
+  assert.equal(begun.entry.source.description.length, 10000);
+  assert.ok(begun.entry.decision.question.explanation.length < 800);
+  assert.equal(begun.entry.step, 'mode');
+});
+test('first named entry preserves the setup handoff and suspended reference', (t) => {
+  const { root } = discoveryTestProject(t, 'upf-entry-setup-');
+  const result = entry(root, { ref: 'DAY-002' });
+  assert.equal(result.status, 'setup-needed');
+  assert.deepEqual(result.request, { operation: 'get_work_item', ref: 'DAY-002' });
+});
+test('duplicate draft keys require an explicit returned path', (t) => {
+  const { root } = fixture(t);
+  mkdirSync(join(root, 'backlog'));
+  writeFileSync(join(root, 'backlog', 'DAY-003-one.md'), '# One');
+  writeFileSync(join(root, 'backlog', 'DAY-003-two.md'), '# Two');
+  const ambiguous = entry(root, { ref: 'DAY-003' });
+  assert.equal(ambiguous.reason, 'draft-ambiguous');
+  const selected = entry(root, { ref: 'DAY-003', draftPath: 'backlog/DAY-003-two.md' });
+  assert.equal(selected.entry.title, 'Two');
+  assert.equal(entry(root, { session: selected.state.session }).kind, 'entry-choice');
+});
 const call = async (client, name, args) => (await client.callTool({ name, arguments: args })).structuredContent;
 const submit = (client, current, keys) => call(client, 'upf_submit_discovery_choice', { session: current.state.session,
   instance: current.choice.instance, keys });
@@ -37,6 +75,15 @@ test('the host entry accepts free-form input without requiring a tracker item', 
     assert.equal(result.entry.title, title);
     assert.deepEqual(readFileSync(tracker), baseline);
   }
+});
+test('an entry copied into another project cannot authorize a response', (t) => {
+  const {root} = fixture(t);
+  const {root:other} = fixture(t);
+  const started = entry(root,{ref:item.id});
+  const sessions = '.upf-tools/discovery-sessions';
+  cpSync(join(root,sessions),join(other,sessions),{recursive:true});
+  assert.equal(textAnswer(other,started,'1').kind,'recovery');
+  assert.equal(entry(root,{session:started.state.session}).entry.step,'mode');
 });
 test('the current tracker owns the entry and Quick remains a recommendation until selected', (t) => {
   const content = '# Approved in another checkout';
@@ -57,6 +104,10 @@ test('the current tracker owns the entry and Quick remains a recommendation unti
   assert.equal(extras.entry.mode, 'discover-quick');
   const skip = position(extras, ({ kind }) => kind === 'none');
   const accepted = textAnswer(current, extras, skip);
+  assert.deepEqual(accepted.state.decisions.map(({node, project, channel}) => [node, project, channel]),
+    [['mode', current, 'text'], ['extras', current, 'text']]);
+  assert.deepEqual(accepted.state.decisions[0].question, begun.entry.decision.question);
+  assert.equal(accepted.state.decisions[1].response.value, skip);
   assert.deepEqual(accepted.state.work, { mode: 'discover-quick', selected: [], results: [] });
   assert.equal(textAnswer(current, extras, skip).kind, 'ignored');
   assert.deepEqual(question(current, 'next', { session: begun.state.session }).state, accepted.state);
@@ -295,7 +346,7 @@ test('canvas approval separates its prompt from its revision-bound material', as
   assert.equal(approved.handoff.revision, receipt.revision);
   assert.equal(approved.handoff.content, '# Due dates');
   assert.match(approved.handoff.instruction, /project-local generate-work-item skill/);
-  assert.match(approved.handoff.instruction, /Enrich the returned drafts with track-enrich and run track-validate before asking for publication approval/);
+  assert.match(approved.handoff.instruction, /Show the complete raw Feature and complete refined Feature.*Verify the published Feature.*wait for its approval before drafting Stories.*own publication approval/);
   assert.deepEqual(approved.handoff.nextAction, { plugin: 'agile-backlog-toolkit', skill: 'generate-work-item' });
   assert.deepEqual(approved.handoff.approval, { session, instance: approval.choice.instance });
 

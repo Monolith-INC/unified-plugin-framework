@@ -1,10 +1,14 @@
+import { LOCK_FILE, parseLock } from "@agent-plugins/workflows";
+import { FRAMEWORK_ROOT } from "./tooling-host.js";
+import { NODE_PLUGIN_FACTS_IO } from "./plugin-reader.js";
+import { inspectCodexWorkflowPublication } from "./codex-workflow-publication.js";
 import { isDeepStrictEqual } from "node:util";
 import { realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { sha256 } from "@agent-plugins/compiler";
 import { trackerCapabilities, route, collect, fail, flatMap, isArtifact, keyedCreationDigest, matchesLocalCreation, nodeProjectIO, object, ok, parseJson, parseSettings, readLocalCreates, text,
   type Artifact, type Kind, type ProjectIO, type PublicationDestination, type Request, type Result, type Settings, type WorkItem } from "@agent-plugins/project";
-import { readSavedDiscovery, type PublicationProof, publicationTrackerScope } from "./question-session.js";
+import { readSavedDiscovery, type PublicationProof, type PublicationRef, publicationTrackerScope } from "./question-session.js";
 import { discoveryState, draftTreeRequest } from "./question-command.js";
 import { command, selectEnvironment } from "./tooling-process.js";
 import { readConfinedText, safePath } from "./tooling-files.js";
@@ -20,12 +24,15 @@ type PlannedItem = {
   readonly body: string;
   readonly artifact: Artifact;
   readonly files: Source;
+  readonly rawBody: string;
+  readonly evidence: Readonly<Record<string, unknown>>;
 };
 type Plan = {
   readonly destination: PublicationDestination;
   readonly approval: { readonly session: string; readonly instance: string };
   readonly revision: string;
   readonly items: readonly PlannedItem[];
+  readonly split?: { readonly material: string; readonly approvalInstance: string };
   readonly instruction?:string;
 };
 type Bound = { readonly ref: string; readonly id: string; readonly kind: Kind; readonly parent: string };
@@ -59,19 +66,26 @@ const verifyDraft = (body: string, node: DraftNode): boolean => {
     && !fields.some((line) => /^(?:provider_id|parent_id)\s*:/u.test(line) && line.split(":").slice(1).join(":").trim().replace(/^(['"])\1$/u,"") !== "")
     && body.split(/\r?\n/u).find((line) => line.startsWith("# ")) === `# ${node.title}`;
 };
-const readNode = async (project: string, artifacts: string, revision: string, node: DraftNode, source: unknown): Promise<Result<PlannedItem>> => {
+const readNode = async (project: string, artifacts: string, revision: string, node: DraftNode, source: unknown, review: unknown, legacy = false): Promise<Result<PlannedItem>> => {
+  if (!legacy && (!object(review) || !text(review.rawBody) || !object(review.evidence) || !object(review.evidence.validation)
+    || !text(review.evidence.validation.checker) || !text(review.evidence.validation.version)
+    || !text(review.evidence.validation.input) || typeof review.evidence.validation.output !== 'string'
+    || node.kind === 'story' && (!text(review.evidence.sizing) || !text(review.evidence.coverage))))
+    return invalid("Supply the full raw draft and distinct validation, sizing and coverage evidence for review.");
+  const rawBody = object(review) && text(review.rawBody) ? review.rawBody : '';
+  const evidence = object(review) && object(review.evidence) ? structuredClone(review.evidence) : {};
   const pair = paths(source);
   if (!pair.ok) return pair;
   const reads = collect(await Promise.all([readArtifact(project, artifacts, pair.value.draft), readArtifact(project, artifacts, pair.value.spec)]));
   return flatMap(reads, ([body, spec]) => body !== undefined && spec !== undefined && verifyDraft(body, node) && spec.includes(revision)
     ? ok({ ref: node.ref, parent: node.parent?.ref ?? null, kind: workKind(node.kind), title: node.title, body,
-      artifact: { kind: "draft-spec", title: pair.value.spec, revision: digest(spec), content: spec }, files: pair.value })
+      artifact: { kind: "draft-spec", title: pair.value.spec, revision: digest(spec), content: spec }, files: pair.value, rawBody, evidence })
     : invalid("A draft title or specification’s Discovery revision differs from the checked proposal."));
 };
 
-const prepare = async (io: ProjectIO, project: string, raw: unknown): Promise<Result<Plan>> => {
+const prepare = async (io: ProjectIO, project: string, raw: unknown, legacy = false): Promise<Result<Plan>> => {
   const tree = draftTreeRequest(project, raw);
-  if (tree.kind !== "draft-tree-checked" || tree.nodes === undefined || tree.approval === undefined || tree.revision === undefined || !object(raw) || !object(raw.files))
+  if (tree.kind !== "draft-tree-checked" || tree.nodes === undefined || tree.approval === undefined || tree.revision === undefined || !object(raw) || !object(raw.files) || !legacy && !object(raw.review))
     return invalid("A verified Discovery approval, checked draft tree and draft/spec files are required.");
   const rawSettings = await io.readSettings();
   const settings = flatMap(rawSettings, parseSettings);
@@ -84,26 +98,125 @@ const prepare = async (io: ProjectIO, project: string, raw: unknown): Promise<Re
   const artifacts = resolve(project, settings.value.artifactsPath);
   if (artifacts !== project && !contained(project, artifacts)) return invalid("The accepted artifacts folder must be inside the project.");
   const files = raw.files;
+  const review = object(raw.review) ? raw.review : {};
   const { nodes,revision,approval } = tree;
   if (Object.keys(files).length !== nodes.length) return invalid("Each checked draft needs exactly one draft/spec file pair.");
-  const items = collect(await Promise.all(nodes.map((node) => readNode(project, artifacts, revision, node, files[node.ref]))));
+  const items = collect(await Promise.all(nodes.map((node) => readNode(project, artifacts, revision, node, files[node.ref], review[node.ref], legacy))));
+  const references = new Set(nodes.map((node) => node.ref));
+  if (!legacy && Object.entries(review).some(([ref, entry]) => object(entry) && object(entry.evidence) && entry.evidence.dependencies !== undefined
+    && (!Array.isArray(entry.evidence.dependencies) || new Set(entry.evidence.dependencies).size !== entry.evidence.dependencies.length
+      || entry.evidence.dependencies.some((dependency: unknown) => typeof dependency !== 'string' || dependency === ref || !references.has(dependency as `draft:${string}`)))))
+    return invalid('Story dependencies must name distinct existing draft references.');
+  if (!legacy && Object.keys(review).length !== nodes.length) return invalid("Each checked draft needs its own complete review evidence.");
+  const split = raw.split;
+  const decision = readSavedDiscovery(project, approval.session, discoveryState)?.record.state;
+  const visit = decision?.phase === 'paused' ? decision.previous : decision;
+  const splitValid = object(split) && text(split.material) && text(split.approvalInstance)
+    && visit?.decisions?.some((entry) => entry.instance === split.approvalInstance && entry.question.kind === 'confirm'
+      && entry.question.explanation === `Approve Story split:\n${split.material as string}` && entry.answer.consent === 'accepted');
+  if (!legacy && nodes.some((node) => node.kind === 'story') && !splitValid) return invalid("Show and obtain approval for the complete Story split before Story publication.");
   return flatMap(items, (items) => new Set(items.flatMap(({files}) => [resolve(project,files.draft),resolve(project,files.spec)])).size === items.length * 2
-    ? ok({ destination, approval, revision, items, ...(capability.publicationInstruction===undefined?{}:{instruction:capability.publicationInstruction}) })
+    ? ok({ destination, approval, revision, items, ...(splitValid && object(split) ? { split: { material: split.material as string, approvalInstance: split.approvalInstance as string } } : {}), ...(capability.publicationInstruction===undefined?{}:{instruction:capability.publicationInstruction}) })
     : invalid("A draft or spec file was reused across multiple proposal items."));
 };
 const planDigest = ({instruction:_instruction,...plan}: Plan): string => digest(JSON.stringify(plan));
+const legacyPlanDigest = ({ instruction: _instruction, split: _split, items, ...plan }: Plan): string =>
+  digest(JSON.stringify({ ...plan, items: items.map(({ rawBody: _raw, evidence: _evidence, ...item }) => item) }));
+const priorPlan = (plan: Plan, prior: PublicationRef | undefined, replay = false): Result<readonly Bound[]> => {
+  const ids = prior?.published ?? {};
+  const proofs = prior?.proof?.filter((row) => ids[row.ref] !== undefined) ?? [];
+  const prefix = publicationProof(plan).slice(0, proofs.length);
+  const added = plan.items.slice(proofs.length);
+  const feature = plan.items[0];
+  const parsedSplit = plan.split === undefined ? undefined : parseJson(plan.split.material);
+  const splitBody = parsedSplit?.ok && object(parsedSplit.value) ? parsedSplit.value : undefined;
+  const stories = Array.isArray(splitBody?.stories) ? splitBody.stories : [];
+  const generic = plan.items.length === 2 && feature?.kind === 'epic' && feature.parent === null
+    && plan.items[1]?.kind === 'feature' && plan.items[1].parent === feature.ref && (proofs.length === 0 || replay && added.length === 0);
+  const safe = (generic || feature?.kind === 'feature' && feature.parent === null && (replay && added.length === 0 || added.length === 1
+    && (proofs.length === 0 ? added[0]?.ref === feature.ref : added[0]?.kind === 'user_story' && added[0].parent === feature.ref))
+    && (replay || proofs.length === 0 || splitBody !== undefined && splitBody.featureId === ids[feature.ref]
+      && stories.length > 0 && stories.every((story: unknown) => object(story) && text(story.ref) && text(story.title))
+      && new Set(stories.map((story: unknown) => object(story) ? story.ref : null)).size === stories.length
+      && proofs.filter((row) => row.kind === 'user_story').every((row) => stories.some((story: unknown) => object(story) && story.ref === row.ref && story.title === row.title))
+      && stories.some((story: unknown) => object(story) && story.ref === added[0]?.ref && story.title === added[0]?.title)))
+    && Object.keys(ids).length === proofs.length && proofs.every((row) => text(row.review)) && isDeepStrictEqual(prefix, proofs)
+    && (prior === undefined || publicationTrackerScope(prior) === plan.destination.scope);
+  return !safe ? conflict('The proposal must retain the verified Feature and Stories unchanged and add exactly one approved item.')
+    : ok(proofs.map((row) => ({ ref: row.ref, id: ids[row.ref] as string, kind: row.kind,
+      parent: row.parent === null ? '' : ids[row.parent] as string })));
+};
+const verifyPrior = async (io: ProjectIO, plan: Plan, prior: readonly Bound[]): Promise<Result<true>> => {
+  const checks = await Promise.all(prior.map(async (bound) => {
+    const node = plan.items.find((item) => item.ref === bound.ref);
+    if (node === undefined) return false;
+    const actual = await operateExact(io, { operation: 'get_work_item', ref: bound.id });
+    const artifacts = await operateExact(io, { operation: 'list_artifacts', ref: bound.id });
+    return actual.ok && identity(actual.value, node, bound.parent) && artifacts.ok && object(artifacts.value)
+      && Array.isArray(artifacts.value.items) && artifacts.value.items.some((item: unknown) => isArtifact(item)
+        && item.kind === node.artifact.kind && item.title === node.artifact.title && item.revision === node.artifact.revision && item.content === node.artifact.content);
+  }));
+  return checks.every(Boolean) ? ok(true) : conflict('A previously published item or its specification no longer matches the verified receipt.');
+};
+const pendingCreates = async (project: string, plan: Plan, prior: PublicationRef | undefined, bound: readonly Bound[]): Promise<Result<Readonly<Record<string, string>>>> => {
+  if (prior?.pending !== true) return ok({});
+  if (prior.digest !== planDigest(plan) || prior.approval !== plan.approval.instance || prior.revision !== plan.revision
+    || !isDeepStrictEqual(prior.proof, publicationProof(plan))) return conflict('The pending publication no longer matches its saved approval and proof.');
+  const nodes = plan.items.slice(bound.length);
+  const found = await readLocalCreates(project, nodes.map((node) => creationKey(plan, node)));
+  if (!found.ok) return found;
+  return nodes.reduce<Result<Readonly<Record<string, string>>>>((previous, node) => flatMap(previous, (ids) => {
+    const matches = found.value.filter((item) => item.creation?.key === creationKey(plan, node));
+    if (matches.length === 0) return ok(ids);
+    const parent = node.parent === null ? '' : bound.find((entry) => entry.ref === node.parent)?.id ?? ids[node.parent];
+    const [item] = matches;
+    if (matches.length !== 1 || item === undefined || parent === undefined) return conflict('The pending create or parent cannot be reconciled.');
+    const request = keyedCreate(plan, node, parent);
+    const keyDigest = keyedCreationDigest(request);
+    return keyDigest !== undefined && matchesLocalCreation(item, request, keyDigest) && identity(item, node, parent)
+      ? ok({ ...ids, [node.ref]: item.id }) : conflict('The pending create key does not match the approved item. Reconcile the existing record.');
+  }), ok({}));
+};
+const duplicateSearch = async (io: ProjectIO, settings: Settings, node: PlannedItem, prior: readonly Bound[], pendingId?: string): Promise<Result<true>> => {
+  const walk = async (cursor?: string, seen: readonly string[] = []): Promise<Result<true>> => {
+    const result = await route(io, settings, { operation: 'search_work_items', query: node.title, ...(cursor === undefined ? {} : { cursor }) })();
+    if (!result.ok) return result;
+    if (!object(result.value) || !Array.isArray(result.value.items) || typeof result.value.hasMore !== 'boolean'
+      || result.value.items.some((item: unknown) => !object(item) || !text(item.id) || !text(item.title))) return conflict('Duplicate search returned an incomplete page.');
+    if (result.value.items.some((item: unknown) => object(item) && typeof item.title === 'string' && item.title.trim().toLowerCase() === node.title.trim().toLowerCase()
+      && item.id !== pendingId && !prior.some((entry) => entry.id === item.id))) return conflict('A possible duplicate exists. Resolve it before publishing.');
+    if (!result.value.hasMore) return ok(true);
+    const next = result.value.cursor;
+    if (!text(next) || seen.includes(next)) return conflict('Duplicate search did not complete or repeated a cursor.');
+    return walk(next, [...seen, next]);
+  };
+  return walk();
+};
 // The verified destination is local. Keep these reads and writes bound to it even if settings change mid-call.
 const operateExact = (io: ProjectIO, request: Request): Promise<Result<unknown>> => io.local(request)();
 
 const verifyNative = async (project: string, plan: Plan): Promise<Result<true>> => {
-  const launcher = resolve(project, ".upf-tools/plugins/agile-backlog-toolkit/source/bin/agile-backlog-toolkit");
+  const base = resolve(project, ".upf-tools/plugins/agile-backlog-toolkit");
+  const launcher = resolve(base, "source/bin/agile-backlog-toolkit");
+  const lockRaw = NODE_PLUGIN_FACTS_IO.readJson(resolve(FRAMEWORK_ROOT, LOCK_FILE));
+  const lock = lockRaw.kind === 'value' ? parseLock(lockRaw.value) : undefined;
+  const version = lock?.ok ? lock.lock.plugins.find((pin) => pin.plugin === 'agile-backlog-toolkit')?.version : undefined;
+  const markerText = await readConfinedText(project, resolve(base, 'upf-source.json'), 'python3');
+  const manifestText = await readConfinedText(project, resolve(base, 'source/.plugin/plugin.json'), 'python3');
+  const marker = markerText.ok && markerText.value !== null ? parseJson(markerText.value) : undefined;
+  const manifest = manifestText.ok && manifestText.value !== null ? parseJson(manifestText.value) : undefined;
+  if (!text(version) || !marker?.ok || !object(marker.value) || marker.value.version !== version
+    || !manifest?.ok || !object(manifest.value) || manifest.value.name !== 'agile-backlog-toolkit' || manifest.value.version !== version
+    || plan.items.some((item) => !object(item.evidence.validation) || item.evidence.validation.checker !== 'agile-backlog-toolkit' || item.evidence.validation.version !== version))
+    return invalid('The staged Agile Backlog Toolkit and review evidence must match the framework pin.');
   if (!await safePath(project, launcher)) return invalid("The native backlog validator is unavailable or follows a symbolic link.");
   const env = selectEnvironment(process.env, ["PATH","HOME","SYSTEMROOT","WINDIR","TMP","TEMP","TMPDIR"]);
   const checked = await plan.items.reduce<Promise<Result<true>>>((pending,item) => pending.then(async (result) => {
     if (!result.ok) return result;
     const native = await command(launcher,["validate","--file",item.files.draft],project,30_000,
       { ...env, PYTHONDONTWRITEBYTECODE:"1" });
-    return native.ok ? ok(true) : invalid(`Native draft validation failed for ${item.ref}. No tracker items were written.`);
+    return native.ok && object(item.evidence.validation) && item.evidence.validation.input === digest(item.body) && item.evidence.validation.output === native.value
+      ? ok(true) : invalid(`Native draft validation or its exact recorded input/output failed for ${item.ref}. No tracker items were written.`);
   }),Promise.resolve(ok(true)));
   return checked;
 };
@@ -125,6 +238,13 @@ const finishItem = async (io: ProjectIO, node: PlannedItem, parent: string, plan
   if (!actual.ok) return actual;
   if (!identity(actual.value,node,parent) || actual.value.id !== id) return conflict("The published item could not be verified by its real ID.");
   if (!await approvedNow()) return conflict("The approved proposal changed before spec attachment. Reconcile the existing item.");
+  const existing = await operateExact(io,{ operation:"list_artifacts", ref:id });
+  if (!existing.ok) return existing;
+  if (!object(existing.value) || !Array.isArray(existing.value.items)) return conflict('The existing specifications could not be read.');
+  const specs = existing.value.items.filter((artifact: unknown) => isArtifact(artifact) && artifact.kind === node.artifact.kind && artifact.title === node.artifact.title);
+  if (specs.some((artifact: Artifact) => artifact.revision !== node.artifact.revision || artifact.content !== node.artifact.content))
+    return conflict('The existing specification differs from the approved specification.');
+  if (specs.length > 0) return ok({ref:node.ref,id,kind:node.kind,parent});
   const attached = await operateExact(io,{ operation:"publish_artifact", ref:id, artifact:node.artifact });
   if (!attached.ok) return attached;
   const checked = await operateExact(io,{ operation:"list_artifacts", ref:id });
@@ -138,8 +258,8 @@ const partial = (failure:Result<unknown>,confirmed:readonly Bound[],failedRef:st
   failure.ok ? conflict("The publication stopped without a failure diagnostic.")
     : {ok:false,error:{...failure.error, details:{kind:"publication-incomplete",confirmed,failedRef,needsReconciliation}}};
 
-const applyPlan = (io: ProjectIO, project: string, raw: unknown, plan: Plan, accepted: string, liveInput: () => Promise<boolean>): Promise<Result<readonly Bound[]>> =>
-  plan.items.reduce<Promise<Result<readonly Bound[]>>>((pending,node) => pending.then(async (result) => {
+const applyPlan = (io: ProjectIO, project: string, raw: unknown, plan: Plan, accepted: string, liveInput: () => Promise<boolean>, prior: readonly Bound[], pendingIds: Readonly<Record<string, string>>): Promise<Result<readonly Bound[]>> =>
+  plan.items.slice(prior.length).reduce<Promise<Result<readonly Bound[]>>>((pending,node) => pending.then(async (result) => {
     if (!result.ok) return result;
     const parent = node.parent === null ? "" : result.value.find((entry)=>entry.ref === node.parent)?.id;
     if (parent === undefined)
@@ -148,9 +268,13 @@ const applyPlan = (io: ProjectIO, project: string, raw: unknown, plan: Plan, acc
       const verified = await prepare(io,project,raw);
       return verified.ok && planDigest(verified.value) === accepted && await liveInput();
     };
+    const currentSettings = flatMap(await io.readSettings(), parseSettings);
+    if (!currentSettings.ok) return partial(currentSettings,result.value,node.ref,false);
+    const searched = await duplicateSearch(io,currentSettings.value,node,prior,pendingIds[node.ref]);
+    if (!searched.ok) return partial(searched,result.value,node.ref,false);
     const next=await finishItem(io,node,parent,plan,approvedNow);
     return next.ok ? ok([...result.value,next.value]) : partial(next,result.value,node.ref,true);
-  }),Promise.resolve(ok([])));
+  }),Promise.resolve(ok(prior)));
 
 /** Dry run by default; effects use the existing scoped project adapter and durable create keys. */
 export const draftPublication = async (project: string, raw: unknown, accepted?: string,
@@ -163,28 +287,45 @@ export const draftPublication = async (project: string, raw: unknown, accepted?:
   const plan = prepared.value;
   const approvalDigest = planDigest(plan);
   const prior = readSavedDiscovery(root, plan.approval.session, discoveryState)?.record.publication;
-  if ((prior?.stories !== undefined || prior?.pending === true) && prior.revision === plan.revision && prior.approval === plan.approval.instance && prior.digest !== approvalDigest)
-    return conflict("This design already has verified publication. Reconcile the existing items instead of publishing a changed batch.");
+  const replay = prior?.pending !== true && prior?.stories !== undefined && prior.digest === approvalDigest;
+  const previous = priorPlan(plan, prior, replay);
+  if (!previous.ok) return previous;
+  if (prior?.pending === true && prior.digest !== approvalDigest) return conflict('Reconcile the pending publication before preparing another item.');
+  const settings = flatMap(await io.readSettings(), parseSettings);
+  if (!settings.ok) return settings;
+  if (plan.destination.scope !== undefined) return fail('unsupported-operation', 'The configured destination has no qualified duplicate search for publication.', 'Use a supported scoped search before publication.');
+  const priorVerified = await verifyPrior(io, plan, previous.value);
+  if (!priorVerified.ok) return priorVerified;
+  if (replay) return accepted === approvalDigest ? ok({ kind: 'publication-read-back', approvalDigest, items: previous.value })
+    : conflict('This exact proposal was already published. Resume its verified receipt.');
+  const pending = await pendingCreates(root, plan, prior, previous.value);
+  if (!pending.ok) return pending;
+  const searched = await plan.items.slice(previous.value.length).reduce<Promise<Result<true>>>((ongoing, node) =>
+    ongoing.then((result) => result.ok ? duplicateSearch(io, settings.value, node, previous.value, pending.value[node.ref]) : result), Promise.resolve(ok(true)));
+  if (!searched.ok) return searched;
   if (accepted !== undefined && accepted !== approvalDigest) return invalid("Publication approval does not match this exact proposal and destination.");
   const native = await verifyNative(root,plan);
   if (!native.ok) return native;
   const verified = await prepare(io,root,raw);
   if (!verified.ok || planDigest(verified.value) !== approvalDigest) return conflict("The proposal changed during native verification.");
   if (accepted === undefined) return ok({kind:"publication-preview",approvalDigest,destination:plan.destination,revision:plan.revision,
-    items:plan.items.map(({body,artifact,...node})=>({...node,draftRevision:digest(body),specRevision:artifact.revision}))});
+    items:plan.items.map(({body,artifact,...node})=>({...node,refinedBody:body,spec:artifact.content,draftRevision:digest(body),specRevision:artifact.revision})), ...(plan.split === undefined ? {} : { split: plan.split }), codexWorkflowQualification: await inspectCodexWorkflowPublication(root, plan.destination.adapter)});
+  const session = readSavedDiscovery(root, plan.approval.session, discoveryState)?.record.state;
+  const active = session?.phase === 'paused' ? session.previous : session;
+  const authority = object(raw) && text(raw.publicationApprovalInstance) && active?.decisions?.some((decision) =>
+    decision.instance === raw.publicationApprovalInstance && decision.question.kind === 'confirm'
+    && decision.question.explanation === `Approve publication:\n${approvalDigest}` && decision.answer.consent === 'accepted');
+  if (!authority) return conflict('Show the exact publication preview and record its separate matched approval before writing.');
   if (beforeApply === undefined || liveInput === undefined || !await beforeApply(accepted, publicationProof(plan), plan.destination.scope))
     return conflict("The exact publication recovery reference could not be saved. No tracker writes were made.");
-  if (plan.destination.scope !== undefined) return ok({
-    kind: "publication-native-handoff", approvalDigest, destination: plan.destination, items: plan.items.map(({body,artifact,...node}) =>
-      ({...node, draftRevision: digest(body), specRevision: artifact.revision, attachmentName: "draft-spec.md", publicationRef: creationKey(plan,node)})),
-    instruction: verified.value.instruction,
-  });
-  return flatMap(await applyPlan(io,root,raw,plan,accepted,liveInput),(items)=>ok({kind:"publication-read-back",approvalDigest,items}));
+  return flatMap(await applyPlan(io,root,raw,plan,accepted,liveInput,previous.value,pending.value),(items)=>ok({kind:"publication-read-back",approvalDigest,items}));
 };
 
 const publicationProof = (plan: Plan): PublicationProof => plan.items.map((node) => ({
   ref: node.ref, key: creationKey(plan, node), kind: node.kind, parent: node.parent, title: node.title,
   body: digest(node.body), spec: { title: node.artifact.title, revision: node.artifact.revision },
+  review: digest(JSON.stringify({ rawBody: node.rawBody, evidence: node.evidence })),
+  ...(Array.isArray(node.evidence.dependencies) ? { dependencies: node.evidence.dependencies as readonly string[] } : {}),
 }));
 
 const checkNativeItem = async (io:ProjectIO,settings:Settings,node:PlannedItem,id:string,parent:string,publicationRef:string,recorded:boolean):Promise<Result<Bound>>=>{
@@ -201,10 +342,12 @@ const checkNativeItem = async (io:ProjectIO,settings:Settings,node:PlannedItem,i
 /** Verify IDs returned by the existing project connector; this command never creates a work item. */
 export const verifyNativePublication = async (root: string, raw: unknown, receipt: unknown,
     io: ProjectIO = nodeProjectIO(root)): Promise<Result<unknown>> => {
-  const prepared = await prepare(io,root,raw);
+  const modern = await prepare(io,root,raw);
+  const prepared = modern.ok ? modern : await prepare(io,root,raw,true);
   if (!prepared.ok) return prepared;
   const plan = prepared.value;
-  const approvalDigest = planDigest(plan);
+  const legacy = !modern.ok;
+  const approvalDigest = legacy ? legacyPlanDigest(plan) : planDigest(plan);
   const saved = readSavedDiscovery(root, plan.approval.session, discoveryState)?.record.publication;
   if (plan.destination.scope === undefined || saved === undefined || publicationTrackerScope(saved) !== plan.destination.scope || saved.digest !== approvalDigest
     || !object(receipt) || !object(receipt.items) || receipt.approvalDigest !== approvalDigest)
@@ -231,8 +374,8 @@ export const verifyNativePublication = async (root: string, raw: unknown, receip
     return next.ok ? ok([...result.value,next.value]) : next;
   }),Promise.resolve(ok([])));
   if (!verified.ok) return verified;
-  const confirmed = await prepare(io,root,raw);
-  return confirmed.ok && planDigest(confirmed.value) === approvalDigest
+  const confirmed = await prepare(io,root,raw,legacy);
+  return confirmed.ok && (legacy ? legacyPlanDigest(confirmed.value) : planDigest(confirmed.value)) === approvalDigest
     ? ok({kind:"publication-read-back",approvalDigest,items:verified.value})
     : conflict("The approved proposal or tracker destination changed while reading back the receipt.");
 };
@@ -243,8 +386,11 @@ export const recoverDraftPublication = async (root: string, raw: unknown, expect
   const io = nodeProjectIO(root);
   const settings = flatMap(await io.readSettings(), parseSettings);
   if (!settings.ok || trackerCapabilities(settings.value.tracker.adapter).directPublication !== true) return conflict("Recover publication on the originally approved local tracker.");
-  const proof = captured ?? await prepare(io, root, raw).then((prepared) =>
-    prepared.ok && planDigest(prepared.value) === expected ? publicationProof(prepared.value) : undefined);
+  const proof = captured ?? await prepare(io, root, raw).then(async (prepared) => {
+    if (prepared.ok && planDigest(prepared.value) === expected) return publicationProof(prepared.value);
+    const legacy = await prepare(io, root, raw, true);
+    return legacy.ok && legacyPlanDigest(legacy.value) === expected ? publicationProof(legacy.value) : undefined;
+  });
   if (proof === undefined) return conflict("The original publication proposal changed.");
   const found = await readLocalCreates(root, proof.map(({ key }) => key));
   if (!found.ok) return found;

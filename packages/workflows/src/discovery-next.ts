@@ -1,3 +1,4 @@
+import { recordDecision, type DiscoveryDecision, type IdeaGroup } from './discovery-decisions.js';
 import { sha256 } from '@agent-plugins/compiler';
 import { resolveDiscoveryStep, type DiscoveryNode } from './discovery-storyboard.js';
 import { normalizeQuestionAnswer, prepareRenderedQuestion, type DecisionContext, type PreparedQuestion, type QuestionAnswer, type QuestionCapabilities, type QuestionResponse } from './question-channel.js';
@@ -9,16 +10,27 @@ import { invalidateWrittenResults, missingDiscoveryWork, recordDiscoveryWork, ty
 
 interface DiscoveryVisit {
   readonly work?: DiscoveryWork;
+  readonly project?: string;
+  readonly decisions?: readonly DiscoveryDecision[];
+  readonly staleGroups?: readonly string[];
+  readonly evidence?: readonly DiscoveryEvidence[];
+  readonly research?: DiscoveryResearch;
   readonly session: string;
   readonly occurrence: number;
   readonly node: string;
   readonly revision?: string;
   readonly material?: string;
+  readonly companions?: Readonly<Record<string, string>>;
+  readonly selectedIdeaIds?: readonly string[];
   readonly approvedInstance?: string;
+  readonly approvedOccurrence?: number;
   readonly elicitation?: ElicitationState;
   readonly elicitationEvents?: readonly string[];
   readonly decisionAnswer?: DiscoveryChoiceAnswer;
+  readonly ideaGroup?: IdeaGroup;
 }
+export interface DiscoveryResearch { readonly sources: readonly string[]; readonly method: string; readonly workspace: string; readonly decisionRecord: string; readonly budget: number; readonly spent: number; readonly passes: readonly { readonly cost: number; readonly verification: boolean }[] }
+export interface DiscoveryEvidence { readonly id: string; readonly finding: string; readonly source: string; readonly status: 'supported' | 'provisional' | 'contradicted' }
 export type DiscoveryChoiceScope = 'delegated' | 'elicitation-methods' | 'elicitation-review';
 export interface DiscoveryChoiceAnswer {
   readonly scope: DiscoveryChoiceScope;
@@ -34,13 +46,16 @@ export interface DiscoveryWaiting extends DiscoveryVisit {
 export interface DiscoveryPaused { readonly phase: 'paused'; readonly previous: DiscoveryActive | DiscoveryWaiting }
 export type DiscoveryState = DiscoveryActive | DiscoveryWaiting | DiscoveryPaused;
 export type DiscoveryEvent = { readonly kind: 'ask' | 'connect'; readonly capabilities: QuestionCapabilities; readonly language?: string; readonly wording?: QuestionWording }
-  | { readonly kind: 'ask-choice'; readonly capabilities: QuestionCapabilities; readonly question: Question; readonly scope: DiscoveryChoiceScope; readonly acceptKey?: string }
+  | { readonly kind: 'ask-choice'; readonly capabilities: QuestionCapabilities; readonly question: Question; readonly scope: DiscoveryChoiceScope; readonly acceptKey?: string; readonly ideaGroup?: IdeaGroup; readonly requiresEvidence?: readonly string[] }
+  | { readonly kind: 'research-plan'; readonly plan: Omit<DiscoveryResearch, 'spent' | 'passes'>; readonly approvalInstance: string }
+  | { readonly kind: 'research-pass'; readonly cost: number; readonly verification: boolean }
+  | { readonly kind: 'research-evidence'; readonly evidence: DiscoveryEvidence }
   | WorkEvent
-  | { readonly kind: 'answer'; readonly response: QuestionResponse; readonly revision?: string }
+  | { readonly kind: 'answer'; readonly response: QuestionResponse; readonly revision?: string; readonly comments?: Readonly<Record<string, string>> }
   | { readonly kind: 'recover-input'; readonly instance: string; readonly reply: boolean }
   | { readonly kind: 'facts'; readonly facts: Readonly<{ clear?: boolean; discuss?: boolean; small?: boolean; design?: boolean }>; readonly context?: string }
-  | { readonly kind: 'advance'; readonly revision?: string; readonly material?: string; readonly designPath?: string }
-  | { readonly kind: 'review-revision'; readonly revision: string; readonly material: string; readonly designPath?: string }
+  | { readonly kind: 'advance'; readonly revision?: string; readonly material?: string; readonly designPath?: string; readonly companions?: Readonly<Record<string, string>>; readonly selectedIdeaIds?: readonly string[] }
+  | { readonly kind: 'review-revision'; readonly revision: string; readonly material: string; readonly designPath?: string; readonly companions?: Readonly<Record<string, string>>; readonly selectedIdeaIds?: readonly string[]; readonly changedDependencies?: readonly string[] }
   | { readonly kind: 'retry' }
   | { readonly kind: 'elicitation'; readonly session: string; readonly occurrence: number; readonly eventId: string; readonly action: ElicitationAction }
   | { readonly kind: 'pause' | 'resume' };
@@ -61,12 +76,22 @@ const guidance = (node: DiscoveryNode): DiscoveryGuidance => ({ node: node.id, i
 const instance = (state: DiscoveryVisit): string => JSON.stringify([
   state.session, state.occurrence, state.revision ?? null,
   ...(state.material === undefined ? [] : [sha256(state.material)]),
+  ...(state.companions === undefined ? [] : [sha256(JSON.stringify(Object.entries(state.companions).sort(([a], [b]) => a.localeCompare(b))))]),
 ]);
-const hasMaterial = (visit: { readonly revision?: string; readonly material?: string }): visit is { readonly revision: string; readonly material: string } =>
+const hasMaterial = <T extends { readonly revision?: string; readonly material?: string }>(visit: T): visit is T & { readonly revision: string; readonly material: string } =>
   Boolean(visit.revision?.trim() && visit.material?.trim());
-const savedWork = (visit: DiscoveryVisit): Pick<DiscoveryVisit, 'work'> => visit.work === undefined ? {} : { work: visit.work };
-const savedMaterial = (visit: Pick<DiscoveryVisit, 'revision' | 'material'>): Pick<DiscoveryVisit, 'revision' | 'material'> =>
-  hasMaterial(visit) ? { revision: visit.revision, material: visit.material } : {};
+const savedWork = (visit: DiscoveryVisit): Pick<DiscoveryVisit, 'work' | 'project' | 'decisions' | 'staleGroups' | 'evidence' | 'research'> => ({
+  ...(visit.work === undefined ? {} : { work: visit.work }),
+  ...(visit.project === undefined ? {} : { project: visit.project }),
+  ...(visit.decisions === undefined ? {} : { decisions: visit.decisions }),
+  ...(visit.staleGroups === undefined ? {} : { staleGroups: visit.staleGroups }),
+  ...(visit.evidence === undefined ? {} : { evidence: visit.evidence }),
+  ...(visit.research === undefined ? {} : { research: visit.research }),
+});
+const changedCompanions = (before: Readonly<Record<string, string>> = {}, after: Readonly<Record<string, string>> = {}): readonly string[] =>
+  [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((path) => before[path] !== after[path]);
+const savedMaterial = (visit: Pick<DiscoveryVisit, 'revision' | 'material' | 'companions' | 'selectedIdeaIds'>): Pick<DiscoveryVisit, 'revision' | 'material' | 'companions' | 'selectedIdeaIds'> =>
+  hasMaterial(visit) ? { revision: visit.revision, material: visit.material, ...(visit.companions === undefined ? {} : { companions: structuredClone(visit.companions) }), ...(visit.selectedIdeaIds === undefined ? {} : { selectedIdeaIds: [...visit.selectedIdeaIds] }) } : {};
 export const reviewHeading = (visit: DiscoveryVisit): string => `${visit.material} (\`${visit.revision}\`)\n\n`;
 const reviewRecovery = 'Show the saved design or its accessible link and revision. Provide both material and revision to review it.';
 const equalStrings = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((value, index) => value === b[index]);
@@ -89,14 +114,23 @@ const validDirection = (state: DiscoveryWaiting, node: DiscoveryNode): boolean =
 };
 export const isDiscoveryChoiceScope = (value: unknown): value is DiscoveryChoiceScope =>
   value === 'delegated' || value === 'elicitation-methods' || value === 'elicitation-review';
-const validChoiceScope = (node: string, scope: DiscoveryChoiceScope): boolean => scope === 'delegated' ? node !== 'complete' : node === 'elicitation';
+const validChoiceScope = (node: string, scope: DiscoveryChoiceScope): boolean => scope === 'delegated' ? true : node === 'elicitation';
 const validPending = (state: DiscoveryWaiting, node: DiscoveryNode): boolean => state.choiceScope === undefined
   ? validDirection(state, node)
   : validChoiceScope(node.id, state.choiceScope) && state.pending.instance === instance(state)
     && state.pending.continuation.instance === state.pending.instance && state.pending.kind === state.pending.continuation.channel
     && !state.pending.continuation.answered;
+const selectedIdeasMatch = (state: DiscoveryVisit): boolean => {
+  const groups = (state.decisions ?? []).filter((decision) => decision.ideaGroup !== undefined);
+  const latest = groups.filter((decision, index) => !groups.slice(index + 1).some((later) => later.ideaGroup?.id === decision.ideaGroup?.id));
+  const selected = latest.flatMap((decision) => decision.selectedIdeas ?? []);
+  return latest.length === 0 || state.selectedIdeaIds !== undefined && new Set(state.selectedIdeaIds).size === state.selectedIdeaIds.length
+    && selected.length === state.selectedIdeaIds.length && selected.every((id) => state.selectedIdeaIds?.includes(id));
+};
 const prepare = (state: DiscoveryActive, node: DiscoveryNode, event: Extract<DiscoveryEvent, { kind: 'ask' | 'connect' }>): DiscoveryNext => {
-  const missing = node.id === 'review' ? missingDiscoveryWork(state.work, state) : undefined;
+  const missing = node.id === 'review' && !selectedIdeasMatch(state) ? 'Record the selected idea IDs included in this design.'
+    : node.id === 'review' && (state.staleGroups?.length ?? 0) > 0 ? 'Review the changed idea groups before approving the design.'
+    : node.id === 'review' ? missingDiscoveryWork(state.work, state) : undefined;
   const item = resolveQuestion('discovery.direction', { language: event.language ?? 'en', instruction: INSTRUCTIONS[node.id] ?? '', directions: node.directions, ...(event.wording === undefined ? {} : { wording: event.wording }) });
   switch (true) {
     case !item.ok: return { kind: 'recovery', state, instruction: `Resolve question wording: ${item.reason}.` };
@@ -123,8 +157,15 @@ const offeredMethods = (state: DiscoveryActive, scope: DiscoveryChoiceScope, que
         key === undefined || methodActions.includes(key) ? [] : [key]) }) : { ok: false as const };
   }
 };
+const validGroup = (group: IdeaGroup, keys: readonly string[]): boolean => group !== null && typeof group === 'object' && typeof group.id === 'string' && group.id.trim().length > 0
+  && typeof group.designRevision === 'string' && group.designRevision.trim().length > 0
+  && typeof group.companions === 'object' && group.companions !== null && Object.values(group.companions).every((value) => typeof value === 'string' && value.trim().length > 0)
+  && typeof group.dependencies === 'object' && group.dependencies !== null && keys.every((key) => Array.isArray(group.dependencies[key])
+    && group.dependencies[key]?.every((value) => typeof value === 'string' && value.trim().length > 0));
 const prepareChoice = (state: DiscoveryActive, node: DiscoveryNode, event: Extract<DiscoveryEvent, { kind: 'ask-choice' }>): DiscoveryNext => {
   const { scope, acceptKey } = event;
+  const missingEvidence = event.requiresEvidence?.find((id) => [...(state.evidence ?? [])].reverse().find((item) => item.id === id)?.status !== 'supported');
+  if (missingEvidence !== undefined) return { kind: 'recovery', state, instruction: `Gather supported evidence for ${missingEvidence} before this choice.` };
   const question = scope === 'elicitation-methods' && event.question.kind === 'several'
     ? { ...event.question, continueLabel: 'Proceed without selecting methods' } : event.question;
   const displayedKeys = question.kind === 'confirm' ? [acceptKey ?? 'apply', 'reject'] : question.options.flatMap(({ key }) => key === undefined ? [] : [key]);
@@ -132,9 +173,13 @@ const prepareChoice = (state: DiscoveryActive, node: DiscoveryNode, event: Extra
     channel: 'needs-input', ...(question.kind === 'confirm' ? { acceptKey: acceptKey ?? 'apply' } : {}) };
   const offered = offeredMethods(state, scope, question);
   const pending = prepareRenderedQuestion(continuation, event.capabilities, true);
-  return !validChoiceScope(node.id, scope) || !offered.ok || pending.kind === 'invalid'
+  return !validChoiceScope(node.id, scope) || node.id === 'complete' && (scope !== 'delegated' || question.kind !== 'confirm') || !offered.ok || pending.kind === 'invalid'
+    || event.ideaGroup !== undefined && (scope !== 'delegated' || question.kind !== 'several' || displayedKeys.length > 4
+      || !validGroup(event.ideaGroup, displayedKeys) || state.revision !== undefined && event.ideaGroup?.designRevision !== state.revision)
     ? unchanged(state, node, 'invalid-event')
     : unchanged({ ...state, phase: 'waiting', choiceScope: scope, pending,
+      ...(state.node === 'complete' ? { approvedOccurrence: state.approvedOccurrence ?? state.occurrence - 1 } : {}),
+      ...(event.ideaGroup === undefined ? {} : { ideaGroup: structuredClone(event.ideaGroup) }),
       ...(offered.value === undefined ? {} : { elicitation: offered.value }) }, node, pending.kind === 'needs-input' ? 'needs-input' : 'waiting');
 };
 const recoverInput = (state: DiscoveryWaiting, node: DiscoveryNode, event: Extract<DiscoveryEvent, { kind: 'recover-input' }>): DiscoveryNext => {
@@ -163,15 +208,16 @@ const choiceAction = ({ scope, answer }: DiscoveryChoiceAnswer): ElicitationActi
     case 'elicitation-review': return answer.consent === null ? undefined : { kind: answer.consent === 'accepted' ? 'apply' : 'reject' };
   }
 };
-const answerChoice = (state: DiscoveryWaiting, node: DiscoveryNode, choice: DiscoveryChoiceAnswer): DiscoveryNext => {
-  const { pending, choiceScope, clarification, ...visit } = state;
+const answerChoice = (state: DiscoveryWaiting, node: DiscoveryNode, choice: DiscoveryChoiceAnswer, response: QuestionResponse, comments?: Readonly<Record<string, string>>): DiscoveryNext => {
+  const { pending, choiceScope, clarification, ideaGroup, ...visit } = state;
   const action = choiceAction(choice);
   const change = action === undefined ? { ok: true as const, value: state.elicitation } : reduceElicitation(state.elicitation, action);
   const mixedAction = choice.scope === 'elicitation-methods' && (choice.answer.keys.length > 1 || choice.answer.custom !== null)
     && choice.answer.keys.some((key) => methodActions.includes(key));
   return !change.ok || mixedAction
     ? unchanged(state, node, 'invalid-event')
-    : unchanged({ ...visit, phase: 'active', occurrence: state.occurrence + 1, decisionAnswer: choice,
+    : unchanged({ ...visit, phase: 'active', occurrence: state.occurrence + 1, decisionAnswer: choice, decisions: [...(state.decisions ?? []), recordDecision(state, response, choice.answer, comments)],
+      ...(ideaGroup === undefined ? {} : { staleGroups: (state.staleGroups ?? []).filter((id) => id !== ideaGroup.id) }),
       ...(change.value === undefined ? {} : { elicitation: change.value }) }, node, 'ready');
 };
 const customFollowup = (state: DiscoveryWaiting, node: DiscoveryNode, keys: readonly string[]): DiscoveryNext => {
@@ -196,13 +242,16 @@ const respond = (state: DiscoveryWaiting, node: DiscoveryNode, event: Extract<Di
     : answer.custom === null ? answer.keys.length === 1 ? answer.keys[0] : undefined
       : acceptsDesignText(state, event.response, answer.custom) ? 'complete' : undefined;
   const valid = event.revision === state.revision && target !== undefined && node.directions.some((item) => item.target === target);
+  const validComments = event.comments === undefined || state.ideaGroup !== undefined && typeof event.comments === 'object' && event.comments !== null && !Array.isArray(event.comments)
+    && Object.entries(event.comments).every(([key, value]) => state.pending.displayedKeys.includes(key) && typeof value === 'string' && value.trim().length > 0);
   switch (true) {
+    case !validComments: return unchanged(state, node, 'invalid-event');
     case event.revision !== state.revision: return unchanged(state, node, 'invalid-event');
     case answer.kind === 'needs-custom': return customFollowup(state, node, answer.keys);
-    case state.choiceScope !== undefined && answer.kind === 'answer': return answerChoice(state, node, { scope: state.choiceScope, answer });
-    case valid: return nextDiscovery({ ...savedWork(state), session: state.session, occurrence: state.occurrence + 1, node: target, phase: 'active',
+    case state.choiceScope !== undefined && answer.kind === 'answer': return answerChoice(state, node, { scope: state.choiceScope, answer }, event.response, event.comments);
+    case valid && answer.kind === 'answer': return nextDiscovery({ ...savedWork(state), decisions: [...(state.decisions ?? []), recordDecision(state, event.response, answer)], session: state.session, occurrence: state.occurrence + 1, node: target, phase: 'active',
       ...(node.id === 'review' && target === 'design' && state.work !== undefined ? { work: invalidateWrittenResults(state.work) } : {}),
-      ...(target === 'complete' ? { ...savedMaterial(state), approvedInstance: state.pending.instance } : {}) });
+      ...(target === 'complete' ? { ...savedMaterial(state), approvedInstance: state.pending.instance, approvedOccurrence: state.occurrence } : {}) });
     case answer.kind === 'answer' && answer.custom !== null: return { kind: 'needs-clarification', state: { ...state, clarification: answer.custom }, guidance: guidance(node), custom: answer.custom };
     default: return unchanged(state, node, 'invalid-event');
   }
@@ -249,18 +298,21 @@ export const nextDiscovery = (state: DiscoveryState | undefined, event?: Discove
   const result = resolveDiscoveryStep(state.node);
   if (result.kind === 'invalid-state') return { kind: 'recovery', state, instruction: 'Restore a valid discovery step.' };
   if (!state.session || !Number.isSafeInteger(state.occurrence) || state.occurrence < 0) return { kind: 'recovery', state, instruction: 'Restore the session and step occurrence.' };
-  if (state.node === 'complete' && (!hasMaterial(state) || missingDiscoveryWork(state.work, state) !== undefined || state.approvedInstance !== instance({ ...state, occurrence: state.occurrence - 1 })))
+  if (state.node === 'complete' && (!selectedIdeasMatch(state) || (state.staleGroups?.length ?? 0) > 0 || !hasMaterial(state) || missingDiscoveryWork(state.work, state) !== undefined || state.approvedInstance !== instance({ ...state, occurrence: state.approvedOccurrence ?? state.occurrence - 1 })))
     return { kind: 'recovery', state, instruction: 'Restore the matching design and its approval, or show the saved design for review.' };
   if (state.phase === 'waiting' && (!validPending(state, result.node)
     || state.choiceScope === undefined && state.node === 'review' && missingDiscoveryWork(state.work, state) !== undefined))
     return { kind: 'recovery', state, instruction: 'Restore the decision shown for this session and revision.' };
   if (event?.kind === 'pause') return unchanged({ phase: 'paused', previous: state }, result.node, 'paused');
-  if (event?.kind === 'review-revision' && (state.node === 'review' || state.node === 'complete') && hasMaterial(event) && (event.revision !== state.revision || event.material !== state.material))
-    return nextDiscovery({ ...savedWork(state), session: state.session, occurrence: state.occurrence + 1, node: 'review', phase: 'active', revision: event.revision, material: event.material,
+  if (event?.kind === 'review-revision' && (state.node === 'review' || state.node === 'complete') && hasMaterial(event) && (event.revision !== state.revision || event.material !== state.material || JSON.stringify(event.companions ?? {}) !== JSON.stringify(state.companions ?? {})))
+    return nextDiscovery({ ...savedWork(state), session: state.session, occurrence: state.occurrence + 1, node: 'review', phase: 'active', revision: event.revision, material: event.material, ...(event.companions === undefined ? {} : { companions: structuredClone(event.companions) }), ...(event.selectedIdeaIds === undefined ? {} : { selectedIdeaIds: [...event.selectedIdeaIds] }),
+      staleGroups: [...new Set([...(state.staleGroups ?? []), ...(state.decisions ?? []).flatMap((decision) => decision.ideaGroup === undefined ? []
+        : event.revision !== state.revision || event.material !== state.material || decision.displayedKeys.some((key) =>
+          decision.ideaGroup?.dependencies[key]?.some((dependency) => changedCompanions(state.companions, event.companions).includes(dependency))) ? [decision.ideaGroup.id] : [])])],
       ...(state.work === undefined ? {} : { work: invalidateWrittenResults(state.work) }) });
   if (state.phase === 'waiting') {
     if (event?.kind === 'retry') {
-      const { pending, clarification, choiceScope, ...visit } = state;
+      const { pending, clarification, choiceScope, ideaGroup, ...visit } = state;
       return nextDiscovery({ ...visit, occurrence: state.occurrence + 1, phase: 'active' });
     }
     if (state.clarification !== undefined) return event === undefined ? { kind: 'needs-clarification', state, guidance: guidance(result.node), custom: state.clarification } : unchanged(state, result.node, 'invalid-event');
@@ -273,7 +325,33 @@ export const nextDiscovery = (state: DiscoveryState | undefined, event?: Discove
     }
     return unchanged(state, result.node, event === undefined ? state.pending.continuation.pendingCustomKeys !== undefined ? 'needs-custom' : state.pending.kind === 'needs-input' ? 'needs-input' : 'waiting' : 'invalid-event');
   }
-  if ((event?.kind === 'select-skills' || event?.kind === 'skill-result') && state.node !== 'complete') {
+  if (event?.kind === 'research-plan') {
+    const plan = event.plan;
+    return plan !== null && typeof plan === 'object' && Array.isArray(plan.sources) && plan.sources.length > 0
+      && plan.sources.every((value) => typeof value === 'string' && value.trim().length > 0)
+      && [plan.method, plan.workspace, plan.decisionRecord].every((value) => typeof value === 'string' && value.trim().length > 0)
+      && Number.isSafeInteger(plan.budget) && plan.budget >= (state.research?.spent ?? 0)
+      && (state.decisions ?? []).some((decision) => decision.instance === event.approvalInstance && decision.question.kind === 'confirm'
+        && decision.question.explanation === `Approve research plan ${JSON.stringify(plan)}` && decision.answer.consent === 'accepted')
+      ? unchanged({ ...state, research: { ...structuredClone(plan), spent: state.research?.spent ?? 0, passes: state.research?.passes ?? [] } }, result.node, 'ready')
+      : unchanged(state, result.node, 'invalid-event');
+  }
+  if (event?.kind === 'research-pass') {
+    const research = state.research;
+    return research !== undefined && Number.isSafeInteger(event.cost) && event.cost > 0 && typeof event.verification === 'boolean'
+      && research.spent + event.cost <= research.budget
+      ? unchanged({ ...state, research: { ...research, spent: research.spent + event.cost, passes: [...research.passes, { cost: event.cost, verification: event.verification }] } }, result.node, 'ready')
+      : { kind: 'recovery', state, instruction: 'Record a research plan and an authorized budget before this pass.' };
+  }
+  if (event?.kind === 'research-evidence') {
+    const value = event.evidence;
+    return value !== null && typeof value === 'object' && typeof value.id === 'string' && value.id.trim().length > 0
+      && typeof value.finding === 'string' && value.finding.trim().length > 0 && typeof value.source === 'string' && value.source.trim().length > 0
+      && ['supported', 'provisional', 'contradicted'].includes(value.status)
+      ? unchanged({ ...state, evidence: [...(state.evidence ?? []), structuredClone(value)] }, result.node, 'ready')
+      : unchanged(state, result.node, 'invalid-event');
+  }
+  if ((event?.kind === 'select-skills' || event?.kind === 'skill-result' || event?.kind === 'stage-review') && state.node !== 'complete') {
     const change = recordDiscoveryWork(state.work, event, state.node === 'review' ? state : {});
     if (!change.ok) return { kind: 'recovery', state, instruction: change.instruction };
     const updated = { ...state, work: change.work };
