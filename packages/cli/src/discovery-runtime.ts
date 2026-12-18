@@ -1,17 +1,16 @@
 import { publicationTrackerScope } from "./question-session.js";
-import { sha256 } from '@agent-plugins/compiler';
 import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { isAbsolute, resolve, relative, sep } from 'node:path';
 import { dispatchCodexClientMessage, dispatchCodexDiscovery, serveCodexDiscovery } from '@agent-plugins/adapter-codex';
-import { hasTrackerActivity, knownTrackerAdapter, trackerCapabilities, flatMap, isArtifact, parseSettings, matchesDiscoveryReference, matchesDiscoveryTracker, nodeProjectIO, object, operate, parseJson, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, text } from '@agent-plugins/project';
+import { knownTrackerAdapter, trackerCapabilities, flatMap, isArtifact, parseSettings, matchesDiscoveryReference, matchesDiscoveryTracker, nodeProjectIO, object, operate, parseJson, text, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, DELIVERY_CHECKPOINT_KIND } from '@agent-plugins/project';
 import type { DiscoveryDelivery, DiscoveryMessage, DiscoveryRuntime, QuestionCapabilities, QuestionRecoveryLookup } from '@agent-plugins/workflows';
 import { checkpointDiscovery, checkpointPublishedStage, choosePublishedStory, discoveryChat, saveRecoveredPublication, verifiedPublicationRef, workflowFromContinuity } from './discovery-continuity.js';
-import { verifyClosedDelivery } from './delivery-closeout.js';
 import { draftPublication, recoverDraftPublication } from './draft-publication.js';
 import { safePath } from './tooling-files.js';
 import { command } from './tooling-process.js';
-import { recoverStoryStart, recheckStoryReadyForStart } from './story-readiness.js';
+import { callNativeWorkflow } from './native-workflow-client.js';
+import { discoveryProgress } from './discovery-progress.js';
 import { continueEntry, entryRequest } from './discovery-entry.js';
 import { hostDiscoveryReads } from './discovery-host-read.js';
 import { isDiscoveryEntry } from './discovery-entry-state.js';
@@ -22,6 +21,25 @@ const scoped = (root: string, project: unknown): boolean => {
   if (!text(project) || !isAbsolute(project)) return false;
   try { return realpathSync(root) === realpathSync(project); }
   catch { return false; }
+};
+
+/** Recognize old receipt shapes only to offer reconciliation guidance, never as proof. */
+export const legacyCheckpointGuidance = (state: string, ref: string, code: string, rows: unknown): string | undefined => {
+  const kind = state === 'ready' && code === 'readiness_changed' ? READY_CHECKPOINT_KIND
+    : state === 'in_progress' && code === 'start_unconfirmed' ? START_CHECKPOINT_KIND
+    : state === 'done' && code === 'delivery_unconfirmed' ? DELIVERY_CHECKPOINT_KIND : undefined;
+  if (kind === undefined || !Array.isArray(rows) || !rows.every(isArtifact)) return undefined;
+  const matches = rows.filter((row) => row.kind === kind);
+  if (matches.length !== 1) return undefined;
+  const artifact = matches[0];
+  if (artifact === undefined) return undefined;
+  const decoded = parseJson(artifact.content);
+  if (!decoded.ok || !object(decoded.value) || decoded.value.id !== ref) return undefined;
+  const value = decoded.value;
+  const legacy = state === 'ready' ? !('proposal' in value) && Array.isArray(value.files) && Array.isArray(value.coverage) && Array.isArray(value.artifacts)
+    : state === 'in_progress' ? !('plan' in value) && text(value.branch) && value.readyRevision === artifact.revision
+    : !('proposal' in value) && text(value.review) && text(value.verification) && text(value.reviewedSha) && text(value.landedSha) && text(value.destination) && text(value.baseSha);
+  return legacy ? `This may be a UPF 0.14.8 ${state} receipt (${artifact.revision}). Preserve the original tracker, receipt, branch and evidence. Reconcile the same Story, receipt revision, tracker scope and ${state === 'done' ? 'GitHub delivery' : 'Ready and Start evidence'} with the workflow owner before continuing; do not recreate approval, repeat Start or infer delivery.` : undefined;
 };
 
 const deliver = (value: unknown): DiscoveryDelivery => {
@@ -50,27 +68,18 @@ const reply = (root: string, session: string, message: DiscoveryMessage) => {
   return recordedRequest(root, { session, state, event });
 };
 
-const deliveryArtifacts = async (io: ReturnType<typeof nodeProjectIO>, ref: string) => {
-  const listed = await operate(io, { operation: 'list_artifacts', ref })();
-  return listed.ok && listed.value.status === 'completed' && object(listed.value.value) &&
-    Array.isArray(listed.value.value.items) && listed.value.value.hasMore === false ? listed.value.value.items.filter(isArtifact) : null;
-};
-const savedEvidence = (artifacts: NonNullable<Awaited<ReturnType<typeof deliveryArtifacts>>>, kind: string, ref: string) => {
-  const artifact = artifacts.filter((entry) => entry.kind === kind).at(-1);
-  if (artifact === undefined || artifact.revision !== `sha256:${sha256(artifact.content)}`) return null;
-  const data = parseJson(artifact.content);
-  return data.ok && object(data.value) && data.value.id === ref ? { proof: artifact.revision, data: data.value } : null;
-};
-
 const resumePublished = async (root: string, original: DiscoveryDelivery, marker: PublicationRef) => {
-  const recovery = (instruction: string): DiscoveryDelivery => ({ ...original, message: { kind: 'recovery', state: original.state, instruction } });
+  const recovery = (instruction: string, reason?: string): DiscoveryDelivery => ({ ...original,
+    message: { kind: 'recovery', state: original.state, instruction, ...(reason === undefined ? {} : { reason }) } });
+  const resumeOnly = 'Resume the same publication after recovery; do not publish or start again.';
   const ids = marker.stories ?? [];
   const runtime = nodeProjectIO(root);
   const raw = await runtime.readSettings();
   const settings = flatMap(raw,parseSettings);
-  if (!settings.ok || (publicationTrackerScope(marker) === undefined
+  if (!settings.ok) return recovery(`${settings.error.message} ${settings.error.recovery} Keep the original publication tracker and scope. ${resumeOnly}`, settings.error.code);
+  if (publicationTrackerScope(marker) === undefined
     ? trackerCapabilities(settings.value.tracker.adapter).directPublication !== true
-    : trackerCapabilities(settings.value.tracker.adapter).checkpointScope?.(settings.value.tracker) !== publicationTrackerScope(marker)))
+    : trackerCapabilities(settings.value.tracker.adapter).checkpointScope?.(settings.value.tracker) !== publicationTrackerScope(marker))
     return recovery('Restore the original publication tracker before reading or continuing these saved IDs.');
   const io = {...runtime,readSettings:async()=>raw};
   if (ids.length === 0) {
@@ -93,57 +102,28 @@ const resumePublished = async (root: string, original: DiscoveryDelivery, marker
     workflow: { step: 'published', next: 'select-published-story', options: ids },
     instruction: 'Select one of the published Stories with story on next. Do not publish again.' } };
   const found = await operate(io, { operation: 'get_work_item', ref })();
-  if (!found.ok || found.value.status !== 'completed' || !object(found.value.value) || found.value.value.id !== ref ||
-      found.value.value.kind !== 'user_story') return recovery('The published Story could not be verified by its existing ID. Reconcile the same item; do not publish or start again.');
-  const item = found.value.value;
-  const base = { kind: 'ready', state: original.state };
-  switch (item.state) {
-    case 'backlog': return { ...original, message: { ...base, workflow: { step: 'published', next: 'story-readiness', id: ref } } };
-    case 'ready': {
-      const artifacts = await deliveryArtifacts(io, ref);
-      const evidence = artifacts?.filter((item) => item.kind === READY_CHECKPOINT_KIND).at(-1);
-      return evidence === undefined || !(await recheckStoryReadyForStart(root, ref, evidence.revision)).ok ? recovery('Verify the Ready prerequisites for the same Story before requesting Start.')
-        : { ...original, message: { ...base, workflow: { step: 'ready', next: 'start-ticket', id: ref,
-          evidence: evidence.revision, authorization: 'implementation-start-required' } } };
-    }
-    case 'in_progress': {
-      const artifacts = await deliveryArtifacts(io, ref);
-      if (artifacts === null) return recovery('The current Story evidence could not be read. Reconcile it before repeating work.');
-      const evidence=artifacts.filter((artifact)=>artifact.kind===READY_CHECKPOINT_KIND).at(-1);
-      const start = artifacts.filter((artifact) => artifact.kind === START_CHECKPOINT_KIND && artifact.revision===evidence?.revision).at(-1);
-      const receipt = start === undefined ? null : parseJson(start.content);
-      if (start === undefined && hasTrackerActivity(artifacts,ref)) {
-        const ready=evidence!==undefined && (await recheckStoryReadyForStart(root,ref,evidence.revision)).ok;
-        return { ...original, message: { ...base, workflow: ready
-          ? { step:'ready',next:'start-ticket',id:ref,evidence:evidence.revision,authorization:'implementation-start-required' }
-          : { step:'published',next:'story-readiness',id:ref } } };
-      }
-      if (start === undefined || !receipt?.ok || !object(receipt.value) ||
-          !(await recoverStoryStart(root, { id: ref, readyDigest: start.revision, branch: receipt.value.branch })).ok)
-        return recovery('The active branch and the same Story’s Start receipt could not be verified. Do not start it again.');
-      const verification = savedEvidence(artifacts, 'implementation-verification', ref);
-      if (verification?.data.result !== 'passed') return { ...original, message: { ...base,
-        workflow: { step: 'in-progress', next: 'implement-work', id: ref } } };
-      const reviewed = savedEvidence(artifacts, 'requirements-review', ref);
-      const head = await command('git', ['rev-parse', 'HEAD'], root, 5_000);
-      if (!head.ok || verification.data.revision !== head.value.trim()) return recovery(
-        'The verification belongs to a different revision. Reconcile the current branch before continuing the same Story.');
-      if (reviewed?.data.revision !== verification.data.revision || reviewed?.data.verification !== verification.proof)
-        return { ...original, message: { ...base, workflow: { step: 'implementation-verified',
-          next: 'review-story-postflight', id: ref, evidence: verification.proof } } };
-      return reviewed?.data.decision === 'accepted' ? { ...original, message: { ...base, workflow: {
-        step: 'reviewed', next: 'delivery', id: ref, evidence: reviewed.proof, authorization: 'delivery-required' } } }
-        : recovery('The current requirements review is not accepted. Address its findings on the same Story before delivery.');
-    }
-    case 'done': {
-      const artifacts = await deliveryArtifacts(io, ref);
-      const evidence = artifacts?.filter((artifact) => artifact.kind === 'upf-delivery-checkpoint').at(-1);
-      return evidence === undefined || !await verifyClosedDelivery(root, ref, evidence)
-        ? recovery('The tracker reports Done but delivery could not be verified. Do not repeat delivery.')
-        : { ...original, message: { ...base, workflow: { step: 'done', id: ref, evidence: evidence.revision } } };
-    }
-    default: return recovery('Review the recorded item’s tracker state before proceeding.');
+  if (!found.ok) return recovery(`${found.error.message} ${found.error.recovery} ${resumeOnly}`, found.error.code);
+  if (found.value.status === 'setup-needed')
+    return recovery(`Run project-bootstrap to complete missing setup for the original publication tracker and scope. ${resumeOnly}`, 'setup-needed');
+  if (!object(found.value.value) || found.value.value.id !== ref || found.value.value.kind !== 'user_story')
+    return recovery('The published Story could not be verified by its existing ID. Reconcile the same item; do not publish or start again.');
+  if (found.value.value.state === 'backlog') return { ...original, message: { kind: 'ready', state: original.state,
+    workflow: { step: 'published', next: 'story-readiness', id: ref } } };
+  const head = await command('git', ['rev-parse', 'HEAD'], root, 5_000);
+  const progress = await callNativeWorkflow(root, 'tracker_resume_story', { ref, head: head.ok ? head.value.trim() : null });
+  if (!progress.ok) {
+    if (!['readiness_changed', 'start_unconfirmed', 'delivery_unconfirmed'].includes(progress.error.code))
+      return { ...original, message: { kind: 'recovery', state: original.state, reason: progress.error.code, instruction: progress.error.message } };
+    const artifacts = await operate(io, { operation: 'list_artifacts', ref })();
+    const value = artifacts.ok && artifacts.value.status === 'completed' ? artifacts.value.value : undefined;
+    const guidance = object(value) && value.hasMore === false
+      ? legacyCheckpointGuidance(String(found.value.value.state), ref, progress.error.code, value.items) : undefined;
+    return { ...original, message: { kind: 'recovery', state: original.state, reason: progress.error.code,
+      instruction: guidance === undefined ? progress.error.message : `${progress.error.message} ${guidance}` } };
   }
+  const workflow = discoveryProgress(progress.value, ref);
+  return workflow === null ? recovery('The workflow could not confirm Story progress. Reconcile the same Story before continuing.')
+    : { ...original, message: { kind: 'ready', state: original.state, workflow } };
 };
 
 const resumeValidatedDraft = async (root: string, original: DiscoveryDelivery, marker: PublicationRef | undefined) => {

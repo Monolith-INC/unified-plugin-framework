@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,20 +36,32 @@ test('the hook reads canonical guidance on startup and resume, not compaction, f
   const project=await mkdtemp(join(tmpdir(),'upf-orientation-event-'));
   t.after(()=>rm(project,{recursive:true,force:true}));
   const script=fileURLToPath(new URL('../scripts/codex-orientation.py',import.meta.url));
-  const invoke=(event,source,cwd=project)=>JSON.parse(execFileSync('python3',['-I',script,project],{encoding:'utf8',
-    input:JSON.stringify({hook_event_name:event,source,cwd})}));
-  const start=invoke('SessionStart','startup').hookSpecificOutput;
+  const request=join(project,'orientation-request.json');
+  const invoke=async(event,source,cwd=project)=>{
+    await writeFile(request,JSON.stringify({hook_event_name:event,source,cwd}));
+    const input=await open(request,'r');
+    try {
+      return JSON.parse(execFileSync('python3',['-I',script,project],{
+        encoding:'utf8',stdio:[input.fd,'pipe','pipe'],timeout:5000,
+      }));
+    } finally {
+      await input.close();
+    }
+  };
+  const start=(await invoke('SessionStart','startup')).hookSpecificOutput;
   assert.equal(start.hookEventName,'SessionStart');
-  for (const skill of ['project-bootstrap','generate-work-item','enrich-work-item','start-ticket','implement-verify','review-story-postflight','closeout'])
+  for (const skill of ['project-bootstrap','project-operations','start-ticket','implement-work'])
     assert.ok(start.additionalContext.includes(skill),skill);
+  assert.match(start.additionalContext,/verified `workflow`, follow its `next` step for the same item/);
+  assert.doesNotMatch(start.additionalContext,/\| If the work is here/);
   assert.match(start.additionalContext,/not the hook/);
   assert.equal(start.additionalContext,(await readFile(new URL('../../../skills/using-upf/SKILL.md',import.meta.url),'utf8')).trim());
   assert.match(start.additionalContext,/Fresh work with a reference/);
   assert.match(start.additionalContext,/before choosing another workflow/);
-  assert.deepEqual(invoke('SessionStart','resume').hookSpecificOutput,start);
-  for (const source of ['compact','fork','clear','unknown']) assert.deepEqual(invoke('SessionStart',source),{});
-  assert.deepEqual(invoke('PreToolUse','startup'),{});
-  assert.deepEqual(invoke('SessionStart','startup',tmpdir()),{});
+  assert.deepEqual((await invoke('SessionStart','resume')).hookSpecificOutput,start);
+  for (const source of ['compact','fork','clear','unknown']) assert.deepEqual(await invoke('SessionStart',source),{});
+  assert.deepEqual(await invoke('PreToolUse','startup'),{});
+  assert.deepEqual(await invoke('SessionStart','startup',tmpdir()),{});
 });
 
 test('TOML hooks block a competing JSON registry without writing either file', {skip:process.platform==='win32'}, async(t)=>{

@@ -184,14 +184,14 @@ def registration(content, requested):
             prior = servers[name]
             args = target['args']
             known_discovery = name == 'upf_discovery' and len(args) == 7 and args[-2] == '--python' and prior.get('args') == args[:-2]
-            known_native = isinstance(requested.get('previousArgs'), list) and prior.get('args') == requested['previousArgs']
+            known_native = prior.get('args') is not None and prior['args'] in [requested.get('previousArgs'), *requested.get('legacyArgs', [])]
             if prior.get('command') != target['command'] or not (known_discovery or known_native):
                 raise ValueError('conflicting project server registration')
             expected = {**current, 'mcp_servers': {**servers, name: {**prior, 'args': args}}}
             rows = content.splitlines(keepends=True)
             candidates = (''.join(rows[:i] + ['args = ' + json.dumps(args, ensure_ascii=False) + newline] + rows[i+1:])
                           for i, row in enumerate(rows) if row.strip().startswith('args'))
-            return choose(candidates, expected)
+            return registration(choose(candidates, expected), requested)
         # Remove only the exact installer-owned environment line from the v0.14.0 gateway.
         # Check the entire parsed TOML to preserve unrelated server configuration.
         if name == 'workflow-integrations' and servers[name].get('env_vars') == ['AZURE_DEVOPS_PAT']:

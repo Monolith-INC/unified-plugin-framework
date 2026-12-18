@@ -55,6 +55,13 @@ test("all entry points use provider-free reviewed content and the same project l
   assert.match(gate, /operation: "next"/);
   assert.match(gate, /prepare-work-item-preview/);
   assert.doesNotMatch(gate, /source\/skills\/generate-work-item/);
+  const [publication, readiness] = gate.split("### Hand off Ready to Codex Workflows");
+  assert.match(publication, /project draft-publication.*separate publication approval/);
+  assert.match(publication, /project publication-receipt/);
+  assert.doesNotMatch(publication, /project story-readiness/);
+  assert.match(readiness, /After publication readback succeeds, use Discovery `next`/);
+  assert.match(readiness, /project story-readiness.*Codex Workflows can determine Ready eligibility/);
+  assert.match(readiness, /Start requires separate implementation authorization through `implement-work`/);
   const full = template("track-from-design");
   ["track-enrich", "track-validate", "track-decompose", "track-split", "track-breakdown"].map((op) => assert.ok(full.includes(op)));
   assert.match(template("track-breakdown"), /Never declare the plan ready for review or ask for implementation approval while the plan exists only in chat/);

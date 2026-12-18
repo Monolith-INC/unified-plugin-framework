@@ -42,3 +42,33 @@ test("the public contract preserves project authority and evidence-based resume/
   assert.match(verify,/Reuse an already completed review of the same unchanged scope/);
   assert.match(verify,/publication.*merged|merged.*ticket done/);
 });
+
+test("the rendered protected Start uses one action and recovers on the same Story",()=>{
+  const rendered=renderSkill(template("implement-work"),adapter,"implement-work",lock);
+  assert.equal(rendered.ok,true,rendered.message);
+  const start=rendered.text.split("## Establish the authorized scope")[0];
+  assert.equal([...start.matchAll(/project native-start/g)].length,1);
+  assert.doesNotMatch(start,/native-activate|orchestrator tool/);
+  assert.match(start,/ticket-flow procedure.*before previewing Start/);
+  assert.match(start,/implementation authorization if the exact action still needs it/);
+  assert.match(start,/matching saved Discovery session.*recover-story-start/);
+  assert.match(start,/inputs changed, show the new preview/);
+  const operations=template("project-operations");
+  assert.match(operations,/matching saved Discovery session.*tracker_resume_story.*exact `ref` and current Git `head`/);
+  assert.match(operations,/protected `start-ticket` step to `implement-work` with the same Story ID and Ready evidence/);
+  assert.match(operations,/requested status-only activation.*project native-activate/);
+});
+
+test("rendered verification uses workflow evidence and preserves the project's safeguards",()=>{
+  const rendered=renderSkill(template("implement-verify"),adapter,"implement-verify",lock);
+  assert.equal(rendered.ok,true,rendered.message);
+  assert.match(rendered.text,/inventory-guard\.py review --branch <current-branch>/);
+  assert.match(rendered.text,/`outside` paths and follow the project's selected warn or block policy/);
+  assert.match(rendered.text,/For UPF development, keep its existing inventory guard in force/);
+  assert.match(rendered.text,/UPF's separate checkout and one-ticket rules/);
+  assert.match(rendered.text,/review-story-postflight` on the open pull request.*separate Thermos/);
+  assert.match(rendered.text,/small UPF change, do the project's self-check/);
+  assert.match(rendered.text,/`implementation-verification` and `requirements-review` evidence on the same Story/);
+  assert.match(rendered.text,/exact checked Git revision in both records.*saved verification artifact revision/);
+  assert.match(rendered.text,/`supersedes` field to the previous revision of that same kind; link the replacement review to the new verification revision/);
+});

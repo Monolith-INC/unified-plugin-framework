@@ -23,8 +23,8 @@ export const setupClaudeServers = async (
   const expected = Object.fromEntries(servers.map(({ name, command, args }) => [name, { type: "stdio", command, args }]));
   const exactPrevious = (name:string):boolean => {
     const server=servers.find((entry)=>entry.name===name);
-    return server?.previousArgs!==undefined
-      && isDeepStrictEqual(current[name],{type:"stdio",command:server.command,args:server.previousArgs});
+    return server!==undefined && [server.previousArgs,...(server.legacyArgs??[])].some((args)=>
+      args!==undefined && isDeepStrictEqual(current[name],{type:"stdio",command:server.command,args}));
   };
   if (Object.entries(expected).some(([name, entry]) =>
     Object.hasOwn(current, name) && !isDeepStrictEqual(current[name],entry) && !exactPrevious(name))) return conflict();

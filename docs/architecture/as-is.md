@@ -2,6 +2,8 @@
 
 > Architecture reference. Source baseline: `d844975a1c20ff6a6842a0c4159c0d4c84b799d3` (main after AGE-239).
 
+> **Tracker ownership update:** The baseline below remains historical. The current source still has a UPF-owned local bridge; [ADR-012](../adr/ADR-012-codex-workflows-tracker-ownership.md) records the intended Codex Workflows ownership and the conditions for replacing it.
+
 ## 1. Context and ownership
 
 UPF is a local-first companion for AI coding agents, forked from Agent Plugins Toolkit. Its own public skills describe stable workflow operations; adapters compose specialist plugins while the host and human execute and approve work. UPF is not a resident general-purpose workflow engine. Six workflows are named by the contract, not six necessarily distinct plugins.

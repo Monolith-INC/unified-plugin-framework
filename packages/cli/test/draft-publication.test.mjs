@@ -204,9 +204,51 @@ print(json.dumps({'ok':True,'revision':'a'*64,'session':session}))
     renameSync(join(root,'moved-proposal.json'),join(root,'proposal.json'));
     assert.equal(next({chat:'fourth',story:'different-id'}).kind,'recovery');
     const selected=next({chat:'fourth',story:ids[0]});
-    assert.equal(selected.workflow.next,'story-readiness');
-    assert.equal(selected.workflow.id,ids[0]);
-    assert.equal(next({chat:'fifth'}).workflow.id,ids[0]);
+    // Tracking-only setup can read the existing Backlog Story without a workflow runtime.
+    assert.equal(selected.kind,'ready');
+    assert.deepEqual(selected.workflow,{step:'published',next:'story-readiness',id:ids[0]});
+    const sameSelection=next({chat:'fifth'});
+    assert.equal(sameSelection.kind,'ready');
+    assert.deepEqual(sameSelection.workflow,selected.workflow);
+    assert.equal(readFileSync(store,'utf8'),trackerBeforeRecovery);
+
+    writeFileSync(store,'{}');
+    const unavailable=next({session:proposal.session});
+    assert.equal(unavailable.kind,'recovery');
+    assert.equal(unavailable.reason,'invalid-local-store');
+    assert.match(unavailable.instruction,/The local work items could not be read\./);
+    assert.match(unavailable.instruction,/Restore the local store from a readable copy/);
+    assert.match(unavailable.instruction,/do not publish or start again/);
+    assert.equal(unavailable.workflow,undefined);
+    assert.equal(readFileSync(store,'utf8'),'{}');
+    writeFileSync(store,trackerBeforeRecovery);
+
+    const configPath=join(root,'.unified-plugin-framework.json');
+    const configuration=readFileSync(configPath,'utf8');
+    writeFileSync(configPath,JSON.stringify({...JSON.parse(configuration),artifactsPath:null}));
+    const setup=next({session:proposal.session});
+    assert.equal(setup.kind,'recovery');
+    assert.equal(setup.reason,'setup-needed');
+    assert.match(setup.instruction,/Run project-bootstrap/);
+    assert.match(setup.instruction,/Keep the original publication tracker and scope/);
+    assert.equal(setup.workflow,undefined);
+    assert.equal(readFileSync(store,'utf8'),trackerBeforeRecovery);
+    writeFileSync(configPath,configuration);
+
+    const wrongKind=JSON.stringify(JSON.parse(trackerBeforeRecovery).map((item)=>item.id===ids[0]?{...item,kind:'feature'}:item));
+    writeFileSync(store,wrongKind);
+    const identityMismatch=next({session:proposal.session});
+    assert.equal(identityMismatch.kind,'recovery');
+    assert.match(identityMismatch.instruction,/could not be verified by its existing ID/);
+    assert.equal(identityMismatch.workflow,undefined);
+    assert.equal(readFileSync(store,'utf8'),wrongKind);
+
+    const advanced=JSON.parse(trackerBeforeRecovery).map((item)=>item.id===ids[0]?{...item,state:'in_progress'}:item);
+    writeFileSync(store,JSON.stringify(advanced));
+    const withoutOwner=next({chat:'sixth'});
+    assert.equal(withoutOwner.kind,'recovery');
+    assert.notEqual(withoutOwner.workflow?.step,'published');
+    writeFileSync(store,trackerBeforeRecovery);
     const bytes=readFileSync(store,'utf8');
     writeFileSync(join(root,'docs/feature.md'),bodies.feature+'Changed after publication.');
     assert.equal(publish().ok,false);

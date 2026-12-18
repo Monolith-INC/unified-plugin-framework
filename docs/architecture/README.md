@@ -12,6 +12,7 @@
 - [Implementation roadmap](implementation-roadmap.md) and [verification strategy](verification-strategy.md).
 - [Baseline inventory](generated/baseline-inventory.md) — exact manifest/lock/contract snapshot.
 - [User guide](../guides/user-guide.md), [developer guide](../guides/developer-guide.md), [AI agent reference](../guides/agent-reference.md).
+- [Tracker ownership](../adr/ADR-012-codex-workflows-tracker-ownership.md) — current installed bridge, intended gateway boundary and qualification before replacement.
 - [ADR-001](../adr/ADR-001-workflow-adapter-interface.md) remains authoritative for typed adapter boundaries. [ADR-009](../adr/ADR-009-checkpointed-native-delivery.md) governs native workflow composition, including the [main-session delivery checkpoints](delivery-checkpoints.md) and the limits of transparent plugin substitution.
 
 ## Evidence vocabulary

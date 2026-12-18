@@ -23,7 +23,7 @@ export const azureScopeKey = (settings:TrackerSettings):string => JSON.stringify
   Object.entries(settings.values).filter(([key])=>key.startsWith("kind.")||key.startsWith("state.")).sort(([a],[b])=>a.localeCompare(b)),
 ]);
 
-const named = Object.freeze({"draft-spec.md":"draft-spec","upf-publication.json":"upf-publication","requirements.md":"requirements","implementation-plan.md":"implementation-plan","tech-spec.md":"tech-spec","implementation-verification.json":"implementation-verification","requirements-review.json":"requirements-review"} as const);
+const named = Object.freeze({"draft-spec.md":"draft-spec","upf-publication.json":"upf-publication","requirements.md":"requirements","implementation-plan.md":"implementation-plan","tech-spec.md":"tech-spec","implementation-verification.json":"implementation-verification","requirements-review.json":"requirements-review","parent-acceptance-review.json":"parent-acceptance-review"} as const);
 const rels = (raw:JsonObject):readonly JsonObject[] => Array.isArray(raw.relations) ? raw.relations.filter(object) : [];
 const urlOf = (value:unknown):URL|undefined => typeof value==="string" ? URL.parse(value) ?? undefined : undefined;
 const suffix = (settings:TrackerSettings,rel:JsonObject,path:RegExp):string|undefined =>{
@@ -67,7 +67,8 @@ const updatedArtifact = (value:unknown):readonly Artifact[] => {
   const match=/^(?:<(div|p)>)?UPF-CHECKPOINT-1:([A-Za-z0-9_-]+)(?:<\/\1>)?$/u.exec(candidate);
   if (match?.[2]===undefined) return [];
   const artifact=parseJson(Buffer.from(match[2],"base64url").toString("utf8"));
-  return artifact.ok&&isArtifact(artifact.value)&&[ACTIVITY_CHECKPOINT_KIND,READY_CHECKPOINT_KIND,START_CHECKPOINT_KIND,DELIVERY_CHECKPOINT_KIND].includes(artifact.value.kind)
+  return artifact.ok&&isArtifact(artifact.value)&&([ACTIVITY_CHECKPOINT_KIND,READY_CHECKPOINT_KIND,START_CHECKPOINT_KIND,DELIVERY_CHECKPOINT_KIND].includes(artifact.value.kind)
+    || artifact.value.kind.replaceAll("_","-")==="parent-acceptance-review"&&artifact.value.revision===digestAzureText(artifact.value.content))
     ? [artifact.value] : [];
 };
 const revisionOf = (value:unknown):number|undefined => object(value)&&typeof value.rev==="number"&&Number.isSafeInteger(value.rev) ? value.rev : undefined;
@@ -108,6 +109,7 @@ const currentMarkers = (rows:readonly JsonObject[],rev:number,includeHistoricalT
   const lastStateChange=changed.at(-1);
   return ordered.flatMap((row,index)=>history(row)===history(ordered[index-1])?[]
     :updatedArtifact(row).filter(artifact=>includeHistoricalTransitions||artifact.kind===READY_CHECKPOINT_KIND
+      || artifact.kind.replaceAll("_","-")==="parent-acceptance-review"
       || (revisionOf(row)??0)>=(revisionOf(lastStateChange)??Infinity)));
 };
 /** A board without a dedicated Ready state can use an approved marker in its current Backlog state. */
@@ -127,7 +129,7 @@ export const azureReadyInCurrentState = async (settings:TrackerSettings,ref:stri
     return ok({ready,...(cycle===undefined?{}:{cycle})});
   });
 };
-export const azureArtifacts = async (settings:TrackerSettings,ref:string,raw:JsonObject,effects:AzureEffects,includeHistoricalTransitions=false) => {
+export const azureArtifactSnapshot = async (settings:TrackerSettings,ref:string,raw:JsonObject,effects:AzureEffects,includeHistoricalTransitions=false) => {
   const rev=revisionOf(raw);
   const links=attachmentLinks(raw);
   if (rev===undefined||rev<1) return azureFailure("invalid-reply","Azure did not supply an auditable item revision.");
@@ -136,7 +138,8 @@ export const azureArtifacts = async (settings:TrackerSettings,ref:string,raw:Jso
   if (effects.requireCurrentRevision !== true) {
     const [history,files]=await Promise.all([readRevisions(settings,ref,effects),
       Promise.all(links.map((link)=>readAttachment(settings,link,effects))).then(collect)]);
-    return flatMap(history,rows=>flatMap(files,artifacts=>ok(page([...artifacts,...currentMarkers(rows,rev,includeHistoricalTransitions)]))));
+    return flatMap(history,rows=>flatMap(files,artifacts=>ok({...page([...artifacts,...currentMarkers(rows,rev,includeHistoricalTransitions)]),
+      historicalMarkers:currentMarkers(rows,rev,true)})));
   }
   const history=await readRevisions(settings,ref,effects);
   if (!history.ok) return history;
@@ -148,8 +151,10 @@ export const azureArtifacts = async (settings:TrackerSettings,ref:string,raw:Jso
     if (!saved.ok) return saved;
     return flatMap(await readAttachment(settings,link,effects),file=>ok([...saved.value,file]));
   },Promise.resolve(ok<readonly Artifact[]>([])));
-  return flatMap(files,artifacts=>ok(page([...artifacts,...markers,...designs.value])));
+  return flatMap(files,artifacts=>ok({...page([...artifacts,...markers,...designs.value]),historicalMarkers:currentMarkers(history.value,rev,true)}));
 };
+export const azureArtifacts = async (settings:TrackerSettings,ref:string,raw:JsonObject,effects:AzureEffects,includeHistoricalTransitions=false) =>
+  flatMap(await azureArtifactSnapshot(settings,ref,raw,effects,includeHistoricalTransitions),({historicalMarkers:_,...artifacts})=>ok(artifacts));
 const discoveryDesigns = (history:readonly JsonObject[],rev:number):Result<readonly Artifact[]> => {
   const current=history.filter(row=>(revisionOf(row)??0)<=rev).sort((a,b)=>(revisionOf(a)??0)-(revisionOf(b)??0));
   if (current.length!==rev || current.some((row,index)=>revisionOf(row)!==index+1))

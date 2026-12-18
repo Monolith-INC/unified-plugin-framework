@@ -12,16 +12,7 @@ For a request to work on an idea, card, backlog item, or project change, use UPF
 - **Continue existing work:** use `next` with the saved session, or the current host chat for Continuity recovery, and verify that it belongs to the same work. If there is no checkpoint and the current request identifies fresh work, use the fresh entry above. Never resume a different item.
 - **Blocked lookup or missing capability:** keep the same request. Report the precise blocker and follow the returned recovery; do not substitute a project refinement skill, tracker or synthetic work record. When the user explicitly requests a different workflow, honor that choice without bypassing prerequisites.
 
-| If the work is here | Invoke next |
-| --- | --- |
-| Required project setup is missing | UPF `project-bootstrap`; verify readiness before continuing. |
-| New work needs design, or Discovery is unfinished | The appropriate UPF Discovery skill; resume the saved storyboard when present. |
-| The design is approved and its draft tree is incomplete | Agile Backlog Toolkit `generate-work-item`, using that exact design revision. |
-| The draft tree exists but is not ready | Agile Backlog Toolkit `enrich-work-item` from parent to child, then native validation. Publish through the configured tracker only after separate approval; read back the Ready item. |
-| The same ticket is Ready and start prerequisites are met | Use `implement-work` for the protected Codex Workflows `start-ticket` handoff. |
-| The ticket is In Progress and implementation is not verified | Use `implement-work` to check its Start evidence. Resume approved work and use `implement-verify` for evidence. If the Story only has tracker activity, prepare a separate Start. |
-| Implementation is verified but the target revision is not accepted | Invoke the configured requirements review, such as `review-story-postflight` for an open PR. Fix blocking findings on the same ticket. |
-| The reviewed revision is accepted and delivery is authorized | Use the configured delivery and closeout operations. Verify delivery before closing the same tracker item; read back its final state. |
+When Discovery returns a verified `workflow`, follow its `next` step for the same item. Codex Workflows decides ticket progression. Use `project-operations` when intake returns only the selected item and its tracker state. For a protected `start-ticket` handoff, use `implement-work` to carry out the returned decision. Missing setup follows `project-bootstrap`.
 
 If intake reports a delivery capability limit, state it before planning an end-to-end run. Continue allowed Discovery or drafting without swapping trackers or promising unsupported delivery.
 

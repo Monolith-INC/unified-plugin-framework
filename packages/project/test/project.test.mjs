@@ -161,7 +161,7 @@ test('the local transaction compares the active Ready generation instead of just
   const spec={kind:'tech-spec',title:'Native spec',content:'Verified bytes',revision:'spec-rev'};
   const story={id:'story',title:'One approved item',description:'Description',url:'',kind:'user_story',parent:'',state:'ready',artifacts:[spec,receipt('a')]};
   const task={...story,id:'task',kind:'task',parent:'story',artifacts:[]};
-  const scope={receipt:receipt('a'),artifacts:[spec],taskIds:['task'],title:story.title,parent:'',descriptionRevision:'sha256:story'};
+  const scope={receipt:receipt('a'),marker:{kind:'start',title:'Start',content:'proof',revision:'a'},artifactSets:[],artifacts:[spec],taskIds:['task'],title:story.title,parent:'',descriptionRevision:'sha256:story'};
   const request={operation:'transition_work_item',ref:'story',state:'in_progress',expectedState:'ready',expectedReady:scope};
   assert.equal(parseRequest({...request,expectedReady:{...scope,branch:'user-story/STORY-work'}}).ok,false);
   assert.equal(applyLocal([story,task],request,'unused',undefined,scope.descriptionRevision).value.reply.state,'in_progress');
@@ -180,7 +180,7 @@ test('the local transaction cannot record the same approved Start twice for a St
   const story={id:'story',title:'Story',description:'Description',url:'',kind:'user_story',parent:'',state:'in_progress',artifacts:[spec,receipt,activity]};
   const task={...story,id:'task',kind:'task',parent:'story',artifacts:[]};
   const request={operation:'transition_work_item',ref:'story',state:'in_progress',expectedState:'in_progress',
-    expectedReady:{receipt,artifacts:[spec],taskIds:['task'],title:story.title,parent:'',descriptionRevision:'sha256:story',branch:'user-story/STORY-work'}};
+    expectedReady:{receipt,marker:{kind:'start',title:'Start',content:'proof',revision:receipt.revision},artifactSets:[],artifacts:[spec],taskIds:['task'],title:story.title,parent:'',descriptionRevision:'sha256:story',branch:'user-story/STORY-work'}};
   const started=applyLocal([story,task],request,'unused',undefined,'sha256:story');
   assert.equal(started.ok,true);
   assert.equal(applyLocal(started.value.items,request,'unused',undefined,'sha256:story').error.code,'state-conflict');
@@ -214,4 +214,22 @@ test('internal checkpoints reject stale evidence without side effects and commit
   assert.equal(accepted.value.items[0].state,'done');
   assert.deepEqual(accepted.value.items[0].artifacts,[verified,current,receipt]);
   assert.equal(story.state,'in_progress');
+  const child={id:'task',kind:'task',state:'done',parent:'story',title:'Task',description:'',url:'',artifacts:[]};
+  const guarded={...input,childIds:['task'],childStates:[{id:'task',state:'done'}]};
+  assert.equal(applyLocal([story,child],guarded,'unused').ok,true);
+  assert.equal(applyLocal([story,{...child,state:'in_progress'}],guarded,'unused').error.code,'state-conflict');
+  const parentReview=artifact('parent-acceptance-review','parent-A');
+  const parentGuard={...guarded,artifactSets:[{kind:parentReview.kind,artifacts:[parentReview]}]};
+  assert.equal(applyLocal([{...story,artifacts:[...story.artifacts,parentReview]},child],parentGuard,'unused').ok,true);
+  const changedParent=artifact('parent-acceptance-review','parent-B');
+  assert.equal(applyLocal([{...story,artifacts:[...story.artifacts,parentReview,changedParent]},child],parentGuard,'unused').error.code,'state-conflict');
+  const deliveryGuard={...guarded,activeKind:receipt.kind,activeRevision:undefined,artifactSets:[
+    {kind:current.kind,artifacts:[current]}, {kind:verified.kind,artifacts:[verified]}, {kind:receipt.kind,artifacts:[]},
+  ]};
+  assert.equal(applyLocal([story,child],deliveryGuard,'unused').ok,true);
+  for (const added of [superseding,artifact(verified.kind,'v2'),artifact(receipt.kind,'prior')]) {
+    const racedStory={...story,artifacts:[...story.artifacts,added]};
+    assert.equal(applyLocal([racedStory,child],deliveryGuard,'unused').error.code,'state-conflict');
+    assert.equal(racedStory.state,'in_progress');
+  }
 });
