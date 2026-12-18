@@ -32,14 +32,15 @@ const readBounded = (path: string): Result<string> => {
 };
 const readCandidate = (project: string, name: string, key: string): Result<Omit<DraftCandidate, 'draft'> & { readonly draft: Omit<DraftSource, 'candidateSet'> }> => {
   const path = join(project, 'backlog', name);
-    const content = readBounded(path);
-    if (!content.ok) return content;
-    const description = content.value;
-    const heading = description.match(/^#\s+(.+)$/mu)?.[1]?.trim();
-    const headingKey = heading?.match(/^([A-Za-z]+-[0-9]+)(?:\s|[:—–-]|$)/u)?.[1];
-    if (headingKey !== undefined && headingKey !== key) return invalid('Draft heading names a different key.');
-    const title = heading?.replace(new RegExp(`^${key}\\s*[:—–-]\\s*`, 'u'), '').trim();
-    return !title ? invalid('Draft has no readable title.') : ok({ key, title, description, draft: { project, path: `backlog/${name}`, revision: digest(description), status: 'unpublished' } });
+  const content = readBounded(path);
+  if (!content.ok) return content;
+  const description = content.value;
+  const heading = description.match(/^#[ \t]+(.+)$/mu)?.[1]?.trim();
+  const headingKey = heading?.match(/^([A-Za-z0-9]+(?:-[A-Za-z0-9]+)+)(?=\s|[:—–]|$)/u)?.[1];
+  if ((name !== key + '.md' || headingKey !== undefined) && headingKey !== key)
+    return invalid('A suffixed draft filename needs a heading with the exact indexed key.');
+  const title = heading?.replace(new RegExp('^' + key + '\\s*[:—–-]\\s*', 'u'), '').trim();
+  return !title ? invalid('Draft has no readable title.') : ok({ key, title, description, draft: { project, path: 'backlog/' + name, revision: digest(description), status: 'unpublished' } });
 };
 const indexKeys = (content: string): Result<readonly string[]> => {
   const rows = content.split(/\r?\n/u).filter((line) => /^\s*\|/u.test(line));
@@ -66,12 +67,13 @@ export const findDraftSources = (root: string, key: string): DraftResult => {
       if (!index.ok) return { kind: 'incomplete', reason: index.reason };
       const indexed = index.value === null ? ok(null) : indexKeys(index.value);
       if (!indexed.ok) return { kind: 'incomplete', reason: indexed.reason };
+      if (selected.value.length === 0 && !indexed.value?.includes(key)) return { kind: 'complete', candidates: [] };
+      if (indexed.value === null || indexed.value.filter(item => item === key).length !== 1)
+        return { kind: 'incomplete', reason: 'Confirm the exact key once in backlog/README.md before opening the draft.' };
+      if (selected.value.length === 0) return { kind: 'incomplete', reason: 'Indexed draft has no matching file.' };
       const candidates = selected.value.map((name) => readCandidate(project, name, key));
       const failed = candidates.find((candidate) => !candidate.ok);
       if (failed !== undefined && !failed.ok) return { kind: 'incomplete', reason: failed.reason };
-      if (indexed.value !== null && indexed.value.filter((item) => item === key).length > 1) return { kind: 'incomplete', reason: 'Draft index repeats the key.' };
-      if (indexed.value !== null && !indexed.value.includes(key) && candidates.length > 0) return { kind: 'incomplete', reason: 'Draft index and matching files disagree.' };
-      if (indexed.value?.includes(key) && candidates.length === 0) return { kind: 'incomplete', reason: 'Indexed draft has no matching file.' };
       const verified = candidates.flatMap((candidate) => candidate.ok ? [candidate.value] : []);
       const candidateSet = digest(JSON.stringify([index.value, verified.map(({ draft }) => [draft.path, draft.revision]).sort()]));
       return { kind: 'complete', candidates: verified.map((candidate) => ({ ...candidate, draft: { ...candidate.draft, candidateSet } })) };

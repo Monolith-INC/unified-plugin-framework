@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { resolve } from 'node:path';
 import { assessCodexPublication, inspectCodexWorkflowPublication } from '../dist/codex-workflow-publication.js';
 
 test('read bindings and checkpoint configuration never qualify keyed publication', () => {
-  const project = '/example';
+  const project = resolve('example');
   const config = { tracker: { adapter: 'local_tracker', root: '.unified-plugin-framework',
-    connection: { command: '/example/.upf-tools/bin/agent-plugin', args: ['project', 'serve-local-tracker-reads', '--project', project] },
+    connection: { command: resolve(project, '.upf-tools', 'bin', 'agent-plugin'), args: ['project', 'serve-local-tracker-reads', '--project', project] },
     bindings: { get_work_item: 'get_work_item', list_artifacts: 'list_artifacts', checkpoint_scope: 'checkpoint_scope' } } };
   const result = assessCodexPublication(project, 'local', config);
   assert.equal(result.configuration, 'verified');

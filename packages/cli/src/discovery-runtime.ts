@@ -1,5 +1,6 @@
 import { publicationTrackerScope } from "./question-session.js";
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { sha256 } from '@agent-plugins/compiler';
 import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -8,8 +9,8 @@ import { dispatchCodexClientMessage, dispatchCodexDiscovery, serveCodexDiscovery
 import { knownTrackerAdapter, trackerCapabilities, flatMap, isArtifact, parseSettings, matchesDiscoveryReference, matchesDiscoveryTracker, nodeProjectIO, object, operate, parseJson, text, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, DELIVERY_CHECKPOINT_KIND } from '@agent-plugins/project';
 import { verifyDraftSource } from './discovery-draft-source.js';
 import { recordDecision, entryChoice, normalizeQuestionAnswer, type DiscoveryDelivery, type DiscoveryMessage, type DiscoveryRuntime, type QuestionCapabilities, type QuestionRecoveryLookup, type QuestionResponse } from '@agent-plugins/workflows';
-import { checkpointDiscovery, checkpointPublishedStage, discoveryChat, savePlanningSelection, saveRecoveredPublication, verifiedPublicationRef, workflowFromContinuity } from './discovery-continuity.js';
-import { draftPublication, recoverDraftPublication } from './draft-publication.js';
+import { checkpointDiscovery, checkpointPublishedStage, discoveryChat, savePlanningSelection, saveRecoveredProof, saveRecoveredPublication, verifiedPublicationRef, workflowFromContinuity } from './discovery-continuity.js';
+import { draftPublication, recoverDraftPublication, restorePublicationProof, verifyNativePublication } from './draft-publication.js';
 import { safePath } from './tooling-files.js';
 import { command } from './tooling-process.js';
 import { callNativeWorkflow } from './native-workflow-client.js';
@@ -79,7 +80,7 @@ const isMatchingChildren = (items: readonly unknown[], expected: readonly string
 };
 
 export const resumePublished = async (root: string, original: DiscoveryDelivery, marker: PublicationRef,
-  capabilities: QuestionCapabilities, response?: QuestionResponse, requestedStory?: string, fallback?: string) => {
+  capabilities: QuestionCapabilities, response?: QuestionResponse, requestedStory?: string, fallback?: string, previous?: PublicationRef): Promise<DiscoveryDelivery> => {
   const recovery = (instruction: string, reason?: string): DiscoveryDelivery => ({ ...original,
     message: { kind: 'recovery', state: original.state, instruction, ...(reason === undefined ? {} : { reason }) } });
   const resumeOnly = 'Resume the same publication after recovery; do not publish or start again.';
@@ -88,15 +89,32 @@ export const resumePublished = async (root: string, original: DiscoveryDelivery,
   const raw = await runtime.readSettings();
   const settings = flatMap(raw,parseSettings);
   if (!settings.ok) return recovery(`${settings.error.message} ${settings.error.recovery} Keep the original publication tracker and scope. ${resumeOnly}`, settings.error.code);
-  if (trackerCapabilities(settings.value.tracker.adapter).storage !== 'local')
-    return recovery('Published batch verification through the selected host connector is unavailable. Restore that connector and reconcile the existing receipt; do not substitute another connection.', 'unsupported-operation');
+  const remote = trackerCapabilities(settings.value.tracker.adapter).storage !== 'local';
   if (publicationTrackerScope(marker) === undefined
     ? trackerCapabilities(settings.value.tracker.adapter).directPublication !== true
     : trackerCapabilities(settings.value.tracker.adapter).checkpointScope?.(settings.value.tracker) !== publicationTrackerScope(marker))
     return recovery('Restore the original publication tracker before reading or continuing these saved IDs.');
   const io = {...runtime,readSettings:async()=>raw};
+  if (remote || marker.proof === undefined) {
+    const path = resolve(root, marker.proposal);
+    const child = relative(root, path);
+    const within = child !== '' && child !== '..' && !child.startsWith(`..${sep}`) && !isAbsolute(child);
+    const file = within && await safePath(root, path) ? await readFile(path, 'utf8').catch(() => null) : null;
+    const proposal = file === null ? null : parseJson(file);
+    if (!proposal?.ok || marker.published === undefined) return recovery('Restore the original proposal and reconcile the existing IDs before continuing. Do not create replacements.');
+    const proof = await restorePublicationProof(root, proposal.value, marker.digest);
+    if (proof === undefined || marker.proof !== undefined && !isDeepStrictEqual(marker.proof, proof))
+      return recovery('The original publication proposal no longer matches its approved digest and evidence. Reconcile the existing IDs.');
+    if (remote) {
+      const verified = await verifyNativePublication(root, proposal.value, { approvalDigest: marker.digest, items: marker.published }, io);
+      if (!verified.ok) return recovery(`${verified.error.message} ${verified.error.recovery} Restore the original tracker connection and reconcile the existing receipt.`, verified.error.code);
+    }
+    if (marker.proof === undefined) return resumePublished(root, original, { ...marker, proof }, capabilities, response, requestedStory, fallback, marker);
+  }
   if (marker.proof === undefined || marker.published === undefined || marker.proof.length !== Object.keys(marker.published).length
-    || new Set(Object.values(marker.published)).size !== marker.proof.length)
+    || new Set(Object.values(marker.published)).size !== marker.proof.length
+    || new Set(marker.proof.map(({ ref }) => ref)).size !== marker.proof.length
+    || marker.proof.some(({ ref }) => !Object.hasOwn(marker.published ?? {}, ref)))
     return recovery('The publication receipt lacks complete item evidence. Reconcile the existing publication before continuing.');
   const pages = async (operation: 'list_artifacts' | 'list_children', id: string, cursor?: string, seen: readonly string[] = []): Promise<readonly unknown[] | null> => {
     const reply = await operate(io, { operation, ref: id, ...(cursor === undefined ? {} : { cursor }) })();
@@ -112,13 +130,13 @@ export const resumePublished = async (root: string, original: DiscoveryDelivery,
     const id = marker.published?.[proof.ref];
     const parent = proof.parent === null ? '' : marker.published?.[proof.parent];
     if (!text(id) || parent === undefined) return null;
-    const [found, specs] = await Promise.all([operate(io, { operation: 'get_work_item', ref: id })(), pages('list_artifacts', id)]);
+    const [found, specs] = await Promise.all([operate(io, { operation: 'get_work_item', ref: id })(), remote ? Promise.resolve([]) : pages('list_artifacts', id)]);
     if (!found.ok || found.value.status !== 'completed' || !object(found.value.value) || specs === null) return null;
     const item = found.value.value;
     return item.id === id && item.kind === proof.kind && item.parent === parent && item.title === proof.title
-      && typeof item.description === 'string' && `sha256:${sha256(item.description)}` === proof.body
+      && (remote || typeof item.description === 'string' && `sha256:${sha256(item.description)}` === proof.body
       && specs.some((artifact) => isArtifact(artifact) && artifact.kind === 'draft-spec' && artifact.title === proof.spec.title
-        && artifact.revision === proof.spec.revision && `sha256:${sha256(artifact.content)}` === proof.spec.revision)
+        && artifact.revision === proof.spec.revision && `sha256:${sha256(artifact.content)}` === proof.spec.revision))
       ? { id, kind: proof.kind, title: proof.title, parent, state: item.state,
         dependencies: proof.dependencies === undefined ? null : proof.dependencies.map((ref) => marker.published?.[ref] ?? null) } : null;
   }));
@@ -126,11 +144,20 @@ export const resumePublished = async (root: string, original: DiscoveryDelivery,
   if (checked.some((item) => item?.dependencies?.some((id) => id === null))) return recovery('An approved dependency is absent from the verified publication. Reconcile the same batch.');
   const storyRows = checked.flatMap((item) => item !== null && item.kind === 'user_story' ? [item] : []);
   if (storyRows.length !== ids.length || storyRows.some(({ id }) => !ids.includes(id))) return recovery('The saved Story set does not match its publication evidence. Reconcile the existing batch.');
+  const scopeRows = checked.flatMap((item) => item !== null && (item.kind === 'feature' || item.kind === 'epic') ? [item] : []);
+  if (marker.scope !== undefined && (marker.scope.length !== scopeRows.length || new Set(marker.scope.map(({ id }) => id)).size !== marker.scope.length
+    || marker.scope.some(({ id, kind }) => !scopeRows.some((row) => row.id === id && row.kind === kind))))
+    return recovery('The saved scope does not match its publication evidence. Reconcile the existing batch.');
   const parents = checked.flatMap((item) => item !== null && item.kind === 'feature' ? [item] : []);
   const children = await Promise.all(parents.map(async ({ id }) => ({ id, items: await pages('list_children', id) })));
   if (children.some(({ id, items }) => items === null || !items.every(object)
     || !isMatchingChildren(items, storyRows.filter((row) => row.parent === id).map((row) => row.id))))
     return recovery('The Feature child set changed or could not be fully read. Reconcile the published batch before choosing Stories.');
+  if (previous !== undefined) {
+    const saved = saveRecoveredProof(root, previous, marker.proof);
+    return saved === undefined ? recovery('The publication receipt changed before its evidence could be saved. Reconcile the same IDs.')
+      : resumePublished(root, original, saved, capabilities, response, requestedStory, fallback);
+  }
   if (ids.length === 0) {
     const verified = await Promise.all((marker.scope ?? []).map(async ({ id, kind }) => {
       const item = await operate(io, { operation: 'get_work_item', ref: id })();
@@ -174,7 +201,7 @@ export const resumePublished = async (root: string, original: DiscoveryDelivery,
     if (existing === undefined && savePlanningSelection(root, marker, planning) === undefined) return recovery('The Story selection could not be saved. Retry the same publication.');
     if (fallback !== undefined) {
       if (existing === undefined || decision.instance !== fallback || decision.kind === 'text') return { ...original, message: { kind: 'ignored', state: original.state } };
-      const replacement = entryChoice(decision.question, randomUUID(), { native: null, canvas: null, reply: true });
+      const replacement = entryChoice(decision.question, decision.instance, { native: null, canvas: null, reply: true });
       const saved = replacement === null ? undefined : savePlanningSelection(root, marker, { identity, choice: replacement });
       return saved === undefined || replacement === null ? recovery('The text selection could not be saved.')
         : { ...original, decision: replacement, message: { kind: 'waiting', state: original.state, workflow: { step: 'published', next: 'select-published-stories', options: storyRows } } };

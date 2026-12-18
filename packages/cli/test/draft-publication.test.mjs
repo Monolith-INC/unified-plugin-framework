@@ -106,6 +106,32 @@ test('local publication pins approved inputs, resolves real parents, verifies sp
   assert.equal(readFileSync(store,'utf8'),first);
 });
 
+test('finalized legacy local receipt rebuilds proof only after exact readback', {skip:process.platform==='win32'}, (t) => {
+  const f=makeFixture(t); const proposal=featureProposal(f); saveProposal(f,proposal);
+  const digest=f.publish().value.approvalDigest;
+  approve(f,proposal,digest);
+  assert.equal(f.publish(digest).ok,true);
+  const opened=readSavedDiscovery(f.root,proposal.session,discoveryState);
+  const {proof, ...legacy}=opened.record.publication;
+  assert.ok(proof);
+  assert.equal(saveDiscovery(opened,{...opened.record,publication:legacy},discoveryState),undefined);
+  const next=()=>f.question('next',{session:proposal.session});
+  const original=readFileSync(f.store,'utf8');
+  writeFileSync(f.store,JSON.stringify(JSON.parse(original).map(item=>({...item,title:'Changed'}))));
+  assert.equal(next().kind,'recovery');
+  assert.equal(readSavedDiscovery(f.root,proposal.session,discoveryState).record.publication.proof,undefined);
+  writeFileSync(f.store,original);
+  const draft=join(f.root,'docs/feature.md');
+  const body=readFileSync(draft,'utf8');
+  writeFileSync(draft,body+'changed');
+  assert.equal(next().kind,'recovery');
+  assert.equal(readSavedDiscovery(f.root,proposal.session,discoveryState).record.publication.proof,undefined);
+  writeFileSync(draft,body);
+  assert.equal(next().workflow.next,'track-decompose');
+  assert.deepEqual(readSavedDiscovery(f.root,proposal.session,discoveryState).record.publication.proof,proof);
+  assert.equal(readFileSync(f.store,'utf8'),original);
+});
+
 test('native validation cannot be skipped to get an approval preview',{skip:process.platform==='win32'},(t)=>{
   const f=makeFixture(t); const {root,bodies,publish,store}=f;
   writeFileSync(join(root,'docs/feature.md'),bodies.feature+'FAIL_NATIVE\n');

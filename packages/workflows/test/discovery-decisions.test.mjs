@@ -53,12 +53,16 @@ test('a changed dependency reopens only its group and blocks final approval', ()
   const review = { ...state, node: 'review', revision: 'r1', material: 'first', companions: { theme: 'before', copy: 'unchanged' }, decisions,
     work: { mode: 'discover-quick', selected: [], results: [{ step: 'brainstorming', status: 'completed', evidence: 'done' }] } };
   const revised = nextDiscovery(review, { kind: 'review-revision', revision: 'r1', material: 'first', companions: { theme: 'after', copy: 'unchanged' }, selectedIdeaIds: ['header', 'footer'], changedDependencies: ['copy'] }).state;
-  assert.deepEqual(revised.staleGroups, ['header']);
+  assert.deepEqual(revised.staleGroups, ['header', 'footer']);
   const changedDesign = nextDiscovery(review, { kind: 'review-revision', revision: 'r2', material: 'second', companions: review.companions, changedDependencies: [] }).state;
-  assert.deepEqual(changedDesign.staleGroups, ['header', 'footer']);
+  assert.deepEqual(changedDesign.staleGroups, []);
+  const selectedChange = nextDiscovery({ ...review, selectedIdeaIds: ['header', 'footer'] }, { kind: 'review-revision', revision: 'r1', material: 'first', companions: review.companions, selectedIdeaIds: ['footer'] }).state;
+  assert.deepEqual(selectedChange.staleGroups, ['header']);
+  const companionOnly = nextDiscovery(review, { kind: 'review-revision', revision: 'r1', material: 'first', companions: { theme: 'after', copy: 'unchanged' } }).state;
+  assert.deepEqual(companionOnly.staleGroups, ['header']);
   assert.equal(nextDiscovery(revised, { kind: 'ask', capabilities }).kind, 'recovery');
   assert.equal(nextDiscovery({ ...revised, staleGroups: [], selectedIdeaIds: ['header'] }, { kind: 'ask', capabilities }).kind, 'recovery');
-  const settled = askGroup(revised, 'header', 'theme');
+  const settled = askGroup(companionOnly, 'header', 'theme');
   assert.deepEqual(settled.staleGroups, []);
   assert.equal(settled.decisions.filter((decision) => decision.ideaGroup?.id === 'footer').length, 1);
 });

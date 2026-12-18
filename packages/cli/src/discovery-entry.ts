@@ -182,9 +182,8 @@ const answered = (project: string, opened: OpenSession, entry: DiscoveryEntry, r
 const fallback = (opened: OpenSession, entry: DiscoveryEntry, instance: string) => {
   const state = opened.record.state;
   if (entry.step === 'selected' || entry.decision.kind === 'text' || entry.decision.instance !== instance || state.phase === 'paused') return { kind: 'ignored', state } as const;
-  const ordinal = entry.ordinal + 1;
-  const decision = entryChoice(entry.decision.question, entryInstance(state.session, ordinal), textEntry);
-  return decision === null ? recover('The numbered fallback could not be prepared.') : save(opened, { ...entry, ordinal, decision });
+  const decision = entryChoice(entry.decision.question, entry.decision.instance, textEntry);
+  return decision === null ? recover('The numbered fallback could not be prepared.') : save(opened, { ...entry, decision });
 };
 export const continueEntry = (root: string, session: string, action?: { readonly response: QuestionResponse } | { readonly fallback: string }) => {
   const opened = openDiscovery(root, discoveryState, session);

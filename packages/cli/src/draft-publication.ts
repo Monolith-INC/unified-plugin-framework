@@ -328,6 +328,15 @@ const publicationProof = (plan: Plan): PublicationProof => plan.items.map((node)
   ...(Array.isArray(node.evidence.dependencies) ? { dependencies: node.evidence.dependencies as readonly string[] } : {}),
 }));
 
+/** Reconstruct evidence only when the original proposal still has the recorded digest. */
+export const restorePublicationProof = async (root: string, raw: unknown, expected: string): Promise<PublicationProof | undefined> => {
+  const io = nodeProjectIO(root);
+  const modern = await prepare(io, root, raw);
+  if (modern.ok && planDigest(modern.value) === expected) return publicationProof(modern.value);
+  const legacy = await prepare(io, root, raw, true);
+  return legacy.ok && legacyPlanDigest(legacy.value) === expected ? publicationProof(legacy.value) : undefined;
+};
+
 const checkNativeItem = async (io:ProjectIO,settings:Settings,node:PlannedItem,id:string,parent:string,publicationRef:string,recorded:boolean):Promise<Result<Bound>>=>{
   const verify=trackerCapabilities(settings.tracker.adapter).publicationReceipt;
   if (verify===undefined) return conflict("The configured adapter cannot verify a publication receipt.");
@@ -343,10 +352,11 @@ const checkNativeItem = async (io:ProjectIO,settings:Settings,node:PlannedItem,i
 export const verifyNativePublication = async (root: string, raw: unknown, receipt: unknown,
     io: ProjectIO = nodeProjectIO(root)): Promise<Result<unknown>> => {
   const modern = await prepare(io,root,raw);
-  const prepared = modern.ok ? modern : await prepare(io,root,raw,true);
+  const expected = object(receipt) && text(receipt.approvalDigest) ? receipt.approvalDigest : undefined;
+  const legacy = !modern.ok || planDigest(modern.value) !== expected;
+  const prepared = legacy ? await prepare(io,root,raw,true) : modern;
   if (!prepared.ok) return prepared;
   const plan = prepared.value;
-  const legacy = !modern.ok;
   const approvalDigest = legacy ? legacyPlanDigest(plan) : planDigest(plan);
   const saved = readSavedDiscovery(root, plan.approval.session, discoveryState)?.record.publication;
   if (plan.destination.scope === undefined || saved === undefined || publicationTrackerScope(saved) !== plan.destination.scope || saved.digest !== approvalDigest

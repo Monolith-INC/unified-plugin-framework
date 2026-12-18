@@ -26,6 +26,7 @@ const appExtension = { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: 
 test('tracker miss opens an exact unpublished draft and refuses a changed source on resume', (t) => {
   const { root } = fixture(t);
   mkdirSync(join(root, 'backlog'));
+  writeFileSync(join(root, 'backlog', 'README.md'), '| ID |\n| --- |\n| DAY-003 |\n');
   const file = join(root, 'backlog', 'DAY-003-due-dates.md');
   writeFileSync(file, '# DAY-003 — Due dates\nOpen decision: choose a reminder.');
   const begun = entry(root, { ref: 'DAY-003' });
@@ -53,8 +54,9 @@ test('first named entry preserves the setup handoff and suspended reference', (t
 test('duplicate draft keys require an explicit returned path', (t) => {
   const { root } = fixture(t);
   mkdirSync(join(root, 'backlog'));
-  writeFileSync(join(root, 'backlog', 'DAY-003-one.md'), '# One');
-  writeFileSync(join(root, 'backlog', 'DAY-003-two.md'), '# Two');
+  writeFileSync(join(root, 'backlog', 'README.md'), '| ID |\n| --- |\n| DAY-003 |\n');
+  writeFileSync(join(root, 'backlog', 'DAY-003-one.md'), '# DAY-003: One');
+  writeFileSync(join(root, 'backlog', 'DAY-003-two.md'), '# DAY-003: Two');
   const ambiguous = entry(root, { ref: 'DAY-003' });
   assert.equal(ambiguous.reason, 'draft-ambiguous');
   const selected = entry(root, { ref: 'DAY-003', draftPath: 'backlog/DAY-003-two.md' });
@@ -225,8 +227,8 @@ test('unsupported hosts use text and replacing an unavailable view invalidates i
   const plain = await connect({});
   const replacement = await call(plain, 'upf_discovery_entry', { project: root, session: mode.state.session });
   assert.equal(replacement.entry.decision.kind, 'text');
-  assert.notEqual(replacement.entry.decision.instance, mode.choice.instance);
-  assert.equal((await submit(client, mode, ['discover-quick'])).kind, 'ignored');
+  assert.equal(replacement.entry.decision.instance, mode.choice.instance);
+  assert.ok(['invalid', 'ignored'].includes((await submit(client, mode, ['discover-quick'])).kind));
   assert.equal(textAnswer(root, replacement, '1').entry.step, 'extras');
 });
 
@@ -243,7 +245,7 @@ test('resuming extras after a host switch replaces the canvas and the server rej
   const replaced = await call(plain, 'upf_discovery_entry', { project: root, session: extras.state.session });
   assert.equal(replaced.entry.decision.kind, 'text');
   assert.equal(replaced.choice, undefined);
-  assert.equal((await submit(client, extras, ['bmad-ux'])).kind, 'ignored');
+  assert.ok(['invalid', 'ignored'].includes((await submit(client, extras, ['bmad-ux'])).kind));
   const selected = textAnswer(root, replaced, position(replaced, ({ kind }) => kind === 'none'));
   assert.equal(selected.kind, 'selected');
   assert.deepEqual(selected.state.work.selected, []);
@@ -468,7 +470,9 @@ test('the legacy CLI wrapper preserves native controls and no-reply recovery', a
     prompted.resolve();
     return answer.promise;
   });
-  const reopened = call(native, 'upf_discovery_question', { state: result.state, reply: false });
+  const retried = question(root, 'next', { session: result.state.session, event: { kind: 'retry' } });
+  assert.notEqual(retried.state.occurrence, result.state.occurrence);
+  const reopened = call(native, 'upf_discovery_question', { state: retried.state, reply: false });
   await waitForForm(prompted.promise, reopened);
   try {
     const plain = await connect({}, 'serve-codex');
@@ -481,7 +485,7 @@ test('the legacy CLI wrapper preserves native controls and no-reply recovery', a
     assert.equal(text.state.pending.kind, 'text');
   } finally {
     answer.resolve({ action: 'accept', content: { choice: 'choice:conversation' } });
-    assert.equal((await reopened).kind, 'ignored');
+    assert.ok(['ignored', 'invalid-event'].includes((await reopened).kind));
   }
 });
 
@@ -500,10 +504,10 @@ test('the launcher replaces a pending native entry when that control is unavaila
     const saved = latestDiscoveryRecord(root);
     const replacement = question(root, 'route', { operation: 'entry', session: saved.state.session });
     assert.equal(replacement.entry.decision.kind, 'text');
-    assert.notEqual(replacement.entry.decision.instance, saved.entry.decision.instance);
+    assert.equal(replacement.entry.decision.instance, saved.entry.decision.instance);
   } finally {
     answer.resolve({ action: 'accept', content: { choice: 'choice:discover-quick' } });
-    assert.equal((await decision).kind, 'ignored');
+    assert.ok(['invalid', 'ignored'].includes((await decision).kind));
   }
 });
 

@@ -193,6 +193,14 @@ export const saveRecoveredPublication = (project: string, previous: PublicationR
   return storePublicationRef(saved, final) ? final : undefined;
 };
 
+/** Persist reconstructed proof only if the original receipt has not changed. */
+export const saveRecoveredProof = (project: string, previous: PublicationRef, proof: PublicationProof): PublicationRef | undefined => {
+  const saved = readSavedDiscovery(project, previous.session, discoveryState);
+  if (saved === undefined || !isDeepStrictEqual(saved.record.publication, previous) || previous.proof !== undefined) return undefined;
+  const next = { ...previous, proof };
+  return storePublicationRef(saved, next) ? next : undefined;
+};
+
 export const workflowFromContinuity = async (project: string, chat: string) => stageOf(await openJournal(project, chat));
 
 /** Record a stage derived by `next` only while the same published checkpoint is current. */

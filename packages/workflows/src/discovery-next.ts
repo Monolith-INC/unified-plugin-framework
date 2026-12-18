@@ -40,6 +40,7 @@ export interface DiscoveryActive extends DiscoveryVisit { readonly phase: 'activ
 export interface DiscoveryWaiting extends DiscoveryVisit {
   readonly phase: 'waiting';
   readonly clarification?: string;
+  readonly textFallback?: boolean;
   readonly choiceScope?: DiscoveryChoiceScope;
   readonly pending: Extract<PreparedQuestion, { readonly continuation: DecisionContext }>;
 }
@@ -183,14 +184,13 @@ const prepareChoice = (state: DiscoveryActive, node: DiscoveryNode, event: Extra
       ...(offered.value === undefined ? {} : { elicitation: offered.value }) }, node, pending.kind === 'needs-input' ? 'needs-input' : 'waiting');
 };
 const recoverInput = (state: DiscoveryWaiting, node: DiscoveryNode, event: Extract<DiscoveryEvent, { kind: 'recover-input' }>): DiscoveryNext => {
-  const replacement = { ...state, occurrence: state.occurrence + 1 };
-  const pending = prepareRenderedQuestion({ ...state.pending.continuation, instance: instance(replacement) },
+  const pending = prepareRenderedQuestion(state.pending.continuation,
     { native: null, canvas: null, reply: event.reply }, true);
   switch (true) {
-    case (state.pending.kind !== 'native' && state.pending.kind !== 'canvas') || event.instance !== state.pending.instance || !Number.isSafeInteger(replacement.occurrence):
+    case (state.pending.kind !== 'native' && state.pending.kind !== 'canvas') || event.instance !== state.pending.instance:
       return unchanged(state, node, 'invalid-event');
     case pending.kind === 'invalid': return unchanged(state, node, 'invalid-event');
-    default: return unchanged({ ...replacement, pending }, node, pending.kind === 'needs-input' ? 'needs-input' : 'waiting');
+    default: return unchanged({ ...state, pending, textFallback: true }, node, pending.kind === 'needs-input' ? 'needs-input' : 'waiting');
   }
 };
 const chosenMethod = (answer: DiscoveryChoiceAnswer['answer']): ElicitationAction | undefined => {
@@ -304,22 +304,23 @@ export const nextDiscovery = (state: DiscoveryState | undefined, event?: Discove
     || state.choiceScope === undefined && state.node === 'review' && missingDiscoveryWork(state.work, state) !== undefined))
     return { kind: 'recovery', state, instruction: 'Restore the decision shown for this session and revision.' };
   if (event?.kind === 'pause') return unchanged({ phase: 'paused', previous: state }, result.node, 'paused');
-  if (event?.kind === 'review-revision' && (state.node === 'review' || state.node === 'complete') && hasMaterial(event) && (event.revision !== state.revision || event.material !== state.material || JSON.stringify(event.companions ?? {}) !== JSON.stringify(state.companions ?? {})))
-    return nextDiscovery({ ...savedWork(state), session: state.session, occurrence: state.occurrence + 1, node: 'review', phase: 'active', revision: event.revision, material: event.material, ...(event.companions === undefined ? {} : { companions: structuredClone(event.companions) }), ...(event.selectedIdeaIds === undefined ? {} : { selectedIdeaIds: [...event.selectedIdeaIds] }),
-      staleGroups: [...new Set([...(state.staleGroups ?? []), ...(state.decisions ?? []).flatMap((decision) => decision.ideaGroup === undefined ? []
-        : event.revision !== state.revision || event.material !== state.material || decision.displayedKeys.some((key) =>
-          decision.ideaGroup?.dependencies[key]?.some((dependency) => changedCompanions(state.companions, event.companions).includes(dependency))) ? [decision.ideaGroup.id] : [])])],
+  if (event?.kind === 'review-revision' && (state.node === 'review' || state.node === 'complete') && hasMaterial(event) && (event.revision !== state.revision || event.material !== state.material || changedCompanions(state.companions, event.companions).length > 0 || (event.changedDependencies?.length ?? 0) > 0 || event.selectedIdeaIds !== undefined && !equalStrings(event.selectedIdeaIds, state.selectedIdeaIds ?? [])))
+    return nextDiscovery({ ...savedWork(state), session: state.session, occurrence: state.occurrence + 1, node: 'review', phase: 'active', revision: event.revision, material: event.material, ...(event.companions === undefined ? {} : { companions: structuredClone(event.companions) }), ...((event.selectedIdeaIds ?? state.selectedIdeaIds) === undefined ? {} : { selectedIdeaIds: [...(event.selectedIdeaIds ?? state.selectedIdeaIds ?? [])] }),
+      staleGroups: [...new Set([...(state.staleGroups ?? []), ...(state.decisions ?? []).flatMap((decision, index, decisions) => decision.ideaGroup === undefined || decisions.slice(index + 1).some((later) => later.ideaGroup?.id === decision.ideaGroup?.id) ? []
+        : decision.displayedKeys.some((key) => (event.selectedIdeaIds !== undefined && event.selectedIdeaIds.includes(key) !== (decision.selectedIdeas ?? []).includes(key)) ||
+          decision.ideaGroup?.dependencies[key]?.some((dependency) => [...changedCompanions(state.companions, event.companions), ...(event.changedDependencies ?? [])].includes(dependency))) ? [decision.ideaGroup.id] : [])])],
       ...(state.work === undefined ? {} : { work: invalidateWrittenResults(state.work) }) });
   if (state.phase === 'waiting') {
     if (event?.kind === 'retry') {
-      const { pending, clarification, choiceScope, ideaGroup, ...visit } = state;
+      const { pending, clarification, choiceScope, ideaGroup, textFallback, ...visit } = state;
       return nextDiscovery({ ...visit, occurrence: state.occurrence + 1, phase: 'active' });
     }
     if (state.clarification !== undefined) return event === undefined ? { kind: 'needs-clarification', state, guidance: guidance(result.node), custom: state.clarification } : unchanged(state, result.node, 'invalid-event');
     if (event?.kind === 'recover-input') return recoverInput(state, result.node, event);
     if (event?.kind === 'answer') return respond(state, result.node, event);
     if (event?.kind === 'connect' && state.pending.kind === 'needs-input') {
-      const pending = prepareRenderedQuestion(state.pending.continuation, event.capabilities, true);
+      const pending = prepareRenderedQuestion(state.pending.continuation, state.textFallback === true
+        ? { native: null, canvas: null, reply: event.capabilities.reply } : event.capabilities, true);
       return pending.kind === 'invalid' ? unchanged(state, result.node, 'invalid-event') :
         { kind: pending.kind === 'needs-input' ? 'needs-input' : 'waiting', state: { ...state, pending }, guidance: guidance(result.node) };
     }

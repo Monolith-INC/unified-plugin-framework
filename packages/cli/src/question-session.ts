@@ -113,9 +113,11 @@ export const openDiscovery = (project: string, decode: DecodeState, session: str
   try {
     const path = sessionDirectory(project, session);
     const saved = readSession(path, decode);
-    if (saved !== undefined) return supplied === undefined || isDeepStrictEqual(saved.record.state, supplied) ? saved : stale(saved.record.state);
     const initial = initialState(session);
-    return isDeepStrictEqual(supplied, initial) ? { path, version: -1, record: { state: { ...initial, project: realpathSync(project) } } }
+    const bound = { ...initial, project: realpathSync(project) };
+    const retry = isDeepStrictEqual(supplied, initial) && isDeepStrictEqual(saved?.record.state, bound);
+    if (saved !== undefined) return supplied === undefined || retry || isDeepStrictEqual(saved.record.state, supplied) ? saved : stale(saved.record.state);
+    return isDeepStrictEqual(supplied, initial) ? { path, version: -1, record: { state: bound } }
       : discoveryRecovery(undefined, "Start the Discovery session at context with occurrence 0, or open the existing recorded session by ID.");
   } catch {
     return storageFailure();
