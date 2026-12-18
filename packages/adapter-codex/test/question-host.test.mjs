@@ -110,7 +110,9 @@ test('a stalled native form times out while an independent session completes', a
   assert.equal(recovered.recoveryUnit, '3-mechanics/question-timeout');
   assert.equal(recovered.state.pending.kind, 'needs-input');
   late.resolve(answer('choice:conversation'));
-  assert.equal((await ask({ state: initial })).kind, 'recovery');
+  const stale = await ask({ state: initial });
+  assert.equal(stale.kind, 'invalid-event');
+  assert.deepEqual(stale.state, recovered.state);
 });
 
 test('the primary adapter carries localized wording and preserves literal custom responses', async (t) => {
