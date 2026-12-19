@@ -28,3 +28,5 @@ The later managed-execution and workflow-handoff stories remain outside this sto
 ## Original description
 
 The local tracker item is the source of the outcome, acceptance criteria and technical guidance above. Its title is “MAMT 1/3 — Define portable roles and resolve permissions and models.”
+
+After changing the canonical management policy, refresh the committed policy and agent defaults with `pnpm --filter @agent-plugins/workflows build && node scripts/management/generate-policy.mjs`. The management test checks both for drift.

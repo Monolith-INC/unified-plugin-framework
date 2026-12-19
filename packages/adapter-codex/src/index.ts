@@ -273,3 +273,4 @@ function pluginName(name: string): string { const slash = name.lastIndexOf("/");
 function fail(code: string, message: string, path?: string): Result<never> { return failure(diagnostic(code, message, path)); }
 function diagnostic(code: string, message: string, path?: string): Diagnostic { return { severity: "error", code, message, ...(path === undefined ? {} : { path }) }; }
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> { return typeof value === "object" && value !== null && !Array.isArray(value); }
+export { codexManagementObservation, codexManagementSettings } from "./management.js";

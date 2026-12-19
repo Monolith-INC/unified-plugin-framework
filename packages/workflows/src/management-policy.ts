@@ -2,7 +2,7 @@
 export type ManagementTier = "fast" | "balanced" | "deep";
 export type ManagementEffort = "low" | "medium" | "high";
 export type ManagementRoleId = "upf-discovery" | "upf-implementer" | "upf-reviewer" | "upf-knowledge";
-export type ManagementOperation = "read" | "write" | "knowledge" | "agent-management";
+export type ManagementOperation = string;
 export type ManagementAccess = "read-only" | "read-write";
 
 export interface ManagementRolePolicy {
@@ -19,11 +19,11 @@ export interface ManagementRolePolicy {
 }
 
 /** The single source for extension defaults, role bounds and operating rules. */
-export const MANAGEMENT_POLICY: { readonly version: string; readonly rules: readonly string[]; readonly roles: readonly ManagementRolePolicy[] } = {
+const policy: { readonly version: string; readonly rules: readonly string[]; readonly roles: readonly ManagementRolePolicy[] } = {
   version: "1.0.0",
   rules: [
     "The manager assigns and supervises delegated work; it does not perform delegated production work.",
-    "Select the least costly qualified binding within role limits and record tier, effort and rationale.",
+    "Prefer balanced for implementation; otherwise select the least costly qualified binding within role limits and record tier, effort and rationale.",
     "Grant only required capabilities; knowledge has all available tools except agent management. Children cannot delegate.",
     "Use a fresh context per assignment; retain an unfinished context only for clarification or correction within unchanged scope and permissions.",
     "Provide an objective, inputs, permissions, exclusions, acceptance criteria, limits and reporting contract before dispatch.",
@@ -42,6 +42,12 @@ export const MANAGEMENT_POLICY: { readonly version: string; readonly rules: read
     { id: "upf-knowledge", role: "Knowledge", template: "./io.github.monolith-inc.agents/templates/upf-knowledge.template.md", modelTier: "deep", reasoningEffort: "medium", access: "read-write", minimumTier: "deep", maximumTier: "deep", minimumEffort: "medium", grants: ["read", "write", "knowledge"] },
   ],
 };
+
+export const MANAGEMENT_POLICY = Object.freeze({
+  ...policy,
+  rules: Object.freeze([...policy.rules]),
+  roles: Object.freeze(policy.roles.map((role) => Object.freeze({ ...role, grants: Object.freeze([...role.grants]) }))),
+});
 
 export type ExtensionRole = Pick<ManagementRolePolicy, "id" | "role" | "template" | "modelTier" | "reasoningEffort" | "access">;
 export const extensionRoleDefaults = (): readonly ExtensionRole[] => MANAGEMENT_POLICY.roles.map(

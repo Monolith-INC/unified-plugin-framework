@@ -2,7 +2,7 @@
   "version": "1.0.0",
   "rules": [
     "The manager assigns and supervises delegated work; it does not perform delegated production work.",
-    "Select the least costly qualified binding within role limits and record tier, effort and rationale.",
+    "Prefer balanced for implementation; otherwise select the least costly qualified binding within role limits and record tier, effort and rationale.",
     "Grant only required capabilities; knowledge has all available tools except agent management. Children cannot delegate.",
     "Use a fresh context per assignment; retain an unfinished context only for clarification or correction within unchanged scope and permissions.",
     "Provide an objective, inputs, permissions, exclusions, acceptance criteria, limits and reporting contract before dispatch.",
