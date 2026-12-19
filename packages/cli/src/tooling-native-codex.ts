@@ -48,8 +48,8 @@ const previousGatewayArgs = (root:string,project:string):readonly string[] =>
 
 /** Migrate only exact registrations written by known UPF installations. */
 export const nativeCodexServers = (project:string,python:string):readonly ProjectServer[] => {
-  const legacy=["0.5.26","0.5.29","0.5.30"].map(version=>join(nativeCodexRuntimeRoot(project),version));
-  const previous=join(nativeCodexRuntimeRoot(project),"0.5.31");
+  const legacy=["0.5.26","0.5.29","0.5.30","0.5.31"].map(version=>join(nativeCodexRuntimeRoot(project),version));
+  const previous=join(nativeCodexRuntimeRoot(project),"0.5.32");
   return [
     {name:"agentic-orchestrator",command:python,args:orchestratorArgs(runtime(project)),
       previousArgs:orchestratorArgs(previous),legacyArgs:legacy.map(orchestratorArgs)},

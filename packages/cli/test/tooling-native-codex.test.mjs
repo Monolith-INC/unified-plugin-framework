@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { setupCodexServers } from '../dist/host-table.js';
 import { needsNativeCodex } from '../dist/tooling-native-codex.js';
+import { NATIVE_CODEX_RELEASE } from '../dist/native-codex-pin.js';
 
 test('the native path is selected for Linux Codex and Claude Code tracking plus implementation',()=>{
   assert.equal(needsNativeCodex({host:'codex',workflows:['project-tracking','implementation']}),process.platform==='linux');
@@ -92,19 +93,19 @@ test('a pinned native upgrade replaces only the exact previous registration in b
     for(const server of target) assert.deepEqual(entries[server.name].args,server.args);
   });
 
-test('real native registration upgrades 0.5.26, 0.5.29, 0.5.30 and 0.5.31 without changing custom settings', {skip:process.platform==='win32'}, async(t)=>{
+test('real native registration upgrades known previous versions without changing custom settings', {skip:process.platform==='win32'}, async(t)=>{
   const {nativeCodexServers}=await import('../dist/tooling-native-codex.js');
   const {setupClaudeServers}=await import('../dist/tooling-claude-mcp.js');
-  for(const version of ['0.5.26','0.5.29','0.5.30','0.5.31']) for(const setup of [setupCodexServers,setupClaudeServers]){
+  for(const version of ['0.5.26','0.5.29','0.5.30','0.5.31','0.5.32']) for(const setup of [setupCodexServers,setupClaudeServers]){
     const root=await mkdtemp(join(tmpdir(),'upf-native-actual-'));
     t.after(()=>rm(root,{recursive:true,force:true}));
     const target=nativeCodexServers(root,'python3');
-    const previous=target.map(({previousArgs,...server})=>({...server,args:server.args.map(arg=>arg.replace('/0.5.32/','/'+version+'/'))}));
+    const previous=target.map(({previousArgs,...server})=>({...server,args:server.args.map(arg=>arg.replace(`/${NATIVE_CODEX_RELEASE.version}/`,`/${version}/`))}));
     assert.equal((await setup(root,'python3.12',previous,true)).value,true);
     assert.equal((await setup(root,'python3.12',target,true)).value,true);
     assert.equal((await setup(root,'python3.12',target,true)).value,true);
     const registration=await readFile(join(root,setup===setupCodexServers?'.codex/config.toml':'.mcp.json'),'utf8');
-    assert.match(registration,/\/0\.5\.32\//);
+    assert.ok(registration.includes(`/${NATIVE_CODEX_RELEASE.version}/`));
     assert.doesNotMatch(registration,new RegExp(`/0\\.5\\.${version.split('.').at(-1)}/`));
     const conflict=target.map((server,index)=>index===0?{...server,args:['/unmanaged/runtime.py']}:server);
     assert.equal((await setup(root,'python3.12',conflict,true)).ok,false);
@@ -115,7 +116,7 @@ test('Codex removes obsolete credential passthrough while upgrading native paths
   const {nativeCodexServers}=await import('../dist/tooling-native-codex.js');
   const root=await mkdtemp(join(tmpdir(),'upf-native-old-env-'));t.after(()=>rm(root,{recursive:true,force:true}));
   const target=nativeCodexServers(root,'python3');
-  const prior=target.map(({previousArgs,...server})=>({...server,args:server.args.map(arg=>arg.replace('/0.5.32/','/0.5.26/'))}));
+  const prior=target.map(({previousArgs,...server})=>({...server,args:server.args.map(arg=>arg.replace(`/${NATIVE_CODEX_RELEASE.version}/`,'/0.5.26/'))}));
   assert.equal((await setupCodexServers(root,'python3.12',prior,true)).value,true);
   const path=join(root,'.codex','config.toml');const text=await readFile(path,'utf8');
   await writeFile(path,text.replace('[mcp_servers.workflow-integrations]','[mcp_servers.workflow-integrations]\nenv_vars = ["AZURE_DEVOPS_PAT"]'));
