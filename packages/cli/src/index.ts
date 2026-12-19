@@ -33,6 +33,7 @@ import { questionKnowledge, recoveryLauncher } from "./question-knowledge.js";
 import { dispatchDiscoveryCommand, serveEntryHost } from "./discovery-runtime.js";
 import { parseJson } from "@agent-plugins/project";
 import type { DiscoveryDelivery } from "@agent-plugins/workflows";
+import { runManagement } from "./management-command.js";
 
 const USAGE = `Usage: agent-plugin <command> [options]
 
@@ -59,6 +60,7 @@ Commands:
                                     Save the walkthrough decision for a reviewed pull request
   design-handoff record|inspect|select|finish
                                     Save and resume a BMAD visual design handoff
+  management prepare <json>         Prepare a role assignment without dispatch
   question route <json>             Dispatch a Discovery operation through the host adapter
   question prepare|answer|entry|next|design <json> Compatibility commands
   question serve-codex [--knowledge-launcher <absolute-path>]
@@ -97,6 +99,7 @@ export function run(argv: readonly string[], io: CliIo = NODE_CLI_IO): number | 
   const [command, ...rest] = argv;
 
   switch (command) {
+    case "management": return runManagement(rest, io);
     case "reconcile": return runReconciliation(rest, io);
     case "question": {
       const launcher = recoveryLauncher(rest);

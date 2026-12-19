@@ -1,0 +1,78 @@
+{
+  "version": "1.0.0",
+  "rules": [
+    "The manager assigns and supervises delegated work; it does not perform delegated production work.",
+    "Prefer balanced for implementation; otherwise select the least costly qualified binding within role limits and record tier, effort and rationale.",
+    "Grant only required capabilities; knowledge has all available tools except agent management. Children cannot delegate.",
+    "Use a fresh context per assignment; retain an unfinished context only for clarification or correction within unchanged scope and permissions.",
+    "Provide an objective, inputs, permissions, exclusions, acceptance criteria, limits and reporting contract before dispatch.",
+    "Reserve each mutable resource for one writer and serialize uncertain overlaps.",
+    "Require reports with status, evidence, effects, checks, uncertainty and next action.",
+    "Review independently against original requirements and evidence; withhold implementer conclusions until the first assessment.",
+    "Report blockers without expanding scope or bypassing constraints; retry or escalate within budget.",
+    "Apply the strictest concurrency, quota, time and retry limits; stop obsolete work and reconcile effects.",
+    "Preserve scope-bound approvals and all implementation, deletion, publication and communication gates.",
+    "Link decisions to evidence and revisions; record significant outcomes and unresolved issues without secrets or raw private transcripts."
+  ],
+  "roles": [
+    {
+      "id": "upf-discovery",
+      "role": "Discovery",
+      "template": "./io.github.monolith-inc.agents/templates/upf-discovery.template.md",
+      "modelTier": "fast",
+      "reasoningEffort": "medium",
+      "access": "read-only",
+      "minimumTier": "fast",
+      "maximumTier": "fast",
+      "minimumEffort": "medium",
+      "grants": [
+        "read"
+      ]
+    },
+    {
+      "id": "upf-implementer",
+      "role": "Implementer",
+      "template": "./io.github.monolith-inc.agents/templates/upf-implementer.template.md",
+      "modelTier": "balanced",
+      "reasoningEffort": "medium",
+      "access": "read-write",
+      "minimumTier": "fast",
+      "maximumTier": "balanced",
+      "minimumEffort": "low",
+      "grants": [
+        "read",
+        "write"
+      ]
+    },
+    {
+      "id": "upf-reviewer",
+      "role": "Reviewer",
+      "template": "./io.github.monolith-inc.agents/templates/upf-reviewer.template.md",
+      "modelTier": "deep",
+      "reasoningEffort": "medium",
+      "access": "read-only",
+      "minimumTier": "fast",
+      "maximumTier": "deep",
+      "minimumEffort": "medium",
+      "grants": [
+        "read"
+      ]
+    },
+    {
+      "id": "upf-knowledge",
+      "role": "Knowledge",
+      "template": "./io.github.monolith-inc.agents/templates/upf-knowledge.template.md",
+      "modelTier": "deep",
+      "reasoningEffort": "medium",
+      "access": "read-write",
+      "minimumTier": "deep",
+      "maximumTier": "deep",
+      "minimumEffort": "medium",
+      "grants": [
+        "read",
+        "write",
+        "knowledge"
+      ]
+    }
+  ]
+}

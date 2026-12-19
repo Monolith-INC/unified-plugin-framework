@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { assemblePluginSource, assembleSkills, reviewToolkitAdapter } from "../dist/index.js";
+import { assemblePluginSource, assembleSkills, reviewToolkitAdapter, MANAGEMENT_POLICY } from "../dist/index.js";
 
 const template = (name) => `---\nname: ${name}\ndescription: Test.\n---\n{{generated}}\n\n{{readiness}}\n\n{{delegate}}\n`;
 
@@ -72,13 +72,15 @@ test("assemblePluginSource copies the plugin and renders its templates into stag
     const source = readFileSync(new URL(`skills/${skill}/SKILL.md`, pluginSource), "utf8");
     !/\{\{[a-z]+\}\}/.test(source)
       ? assert.equal(text, source)
-      : assert.match(text, skill.startsWith("discover-") ? /`brainstorming` throughout/
+      : assert.match(text, skill === "agent-management" ? /## Management policy/ : skill.startsWith("discover-") ? /`brainstorming` throughout/
         : skill.startsWith("knowledge-") ? /`(?:setup-project-knowledge|discover-project-knowledge|query-project-knowledge|refresh-project-knowledge|ingest-docs|publish-docs)`/
           : skill.startsWith("track-") || skill.startsWith("implement-") ? /reviewed content excerpts/
             : skill.startsWith("continuity-") ? /`session-/ : /`(?:monolithic-code-review-toolkit-review-|review-story-)/);
     return skill;
   });
   assert.match(readFileSync(new URL("skills/review-task/SKILL.md", pluginSource), "utf8"), /\{\{delegate\}\}/);
+  const management = readFileSync(join(staging, "skills", "agent-management", "SKILL.md"), "utf8");
+  assert.deepEqual(JSON.parse(management.match(/```json\n([\s\S]*?)\n```/)[1]), MANAGEMENT_POLICY);
 });
 
 test("assemblePluginSource refuses a staging directory that already exists", () => {

@@ -57,6 +57,44 @@
           "adapter": "knowledge"
         }
       ]
+    },
+    "io.github.monolith-inc.agents": {
+      "schemaVersion": "1.0.0",
+      "hostProfiles": "./io.github.monolith-inc.agents/host-profiles.json",
+      "agents": [
+        {
+          "id": "upf-discovery",
+          "role": "Discovery",
+          "template": "./io.github.monolith-inc.agents/templates/upf-discovery.template.md",
+          "modelTier": "fast",
+          "reasoningEffort": "medium",
+          "access": "read-only"
+        },
+        {
+          "id": "upf-implementer",
+          "role": "Implementer",
+          "template": "./io.github.monolith-inc.agents/templates/upf-implementer.template.md",
+          "modelTier": "balanced",
+          "reasoningEffort": "medium",
+          "access": "read-write"
+        },
+        {
+          "id": "upf-reviewer",
+          "role": "Reviewer",
+          "template": "./io.github.monolith-inc.agents/templates/upf-reviewer.template.md",
+          "modelTier": "deep",
+          "reasoningEffort": "medium",
+          "access": "read-only"
+        },
+        {
+          "id": "upf-knowledge",
+          "role": "Knowledge",
+          "template": "./io.github.monolith-inc.agents/templates/upf-knowledge.template.md",
+          "modelTier": "deep",
+          "reasoningEffort": "medium",
+          "access": "read-write"
+        }
+      ]
     }
   }
 }

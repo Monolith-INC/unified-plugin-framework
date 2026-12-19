@@ -11,6 +11,7 @@ import {fetchSources, GIT_FETCHER} from '../dist/dependency-fetch.js';
 import {NODE_PLUGIN_FACTS_IO} from '../dist/plugin-reader.js';
 import {distributionFiles} from '../dist/distribution.js';
 import {copyReleaseDocuments} from './release-documentation.mjs';
+import {copyAssembledAgentResources} from './release-plugin-source.mjs';
 import {readNativeCodexRelease} from './native-codex-release.mjs';
 import {command, sequence} from '../dist/tooling-process.js';
 
@@ -49,7 +50,7 @@ const copyContents=async(root,scratch,sources)=>{
  await mkdir(join(root,'native-dependencies'),{recursive:true});
  await writeFile(join(root,'native-dependencies',NATIVE_CODEX_RELEASE.file),native.value);
  await copyReleaseDocuments(repository,root);
- await cp(join(assembledDir,'skills'),join(root,'skills'),{recursive:true});
+ await copyAssembledAgentResources(assembledDir,root);
  const manifest=JSON.parse(await readFile(join(assembledDir,'plugin.json'),'utf8'));
  await writeFile(join(root,'plugin.json'),`${JSON.stringify({...manifest,version},null,2)}\n`);
  const copied=await sequence(sources,source=>cp(join(scratch,'fetched',`${source.plugin}@${source.version}`),join(root,'dependencies',`${source.plugin}@${source.version}`),{recursive:true,verbatimSymlinks:true})

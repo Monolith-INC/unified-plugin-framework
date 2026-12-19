@@ -6,7 +6,7 @@ import test from "node:test";
 
 import { runInstallCommand } from "../dist/index.js";
 import { codexAdapter } from "@agent-plugins/adapter-codex";
-import { assemblePluginSource, buildVendorBundle } from "@agent-plugins/workflows";
+import { assemblePluginSource, buildVendorBundle, MANAGEMENT_POLICY } from "@agent-plugins/workflows";
 
 const repo = resolve(import.meta.dirname, "../../..");
 const framework = repo;
@@ -37,6 +37,7 @@ test("the framework plugin installs each host's assembled skills, naming the onb
     const { target, code, stderr } = await install(framework, vendor);
     assert.equal(code, 0, stderr);
     assert.deepEqual(readdirSync(join(target, "skills")).toSorted(), [
+      "agent-management",
       "bmad-design-handoff",
       "continuity-checkpoint",
       "continuity-continue",
@@ -72,6 +73,7 @@ test("the framework plugin installs each host's assembled skills, naming the onb
     readdirSync(join(target, "skills")).map((skill) => {
       const text = readFileSync(join(target, "skills", skill, "SKILL.md"), "utf8");
       assert.match(text, skill === "using-upf" ? /Fresh work with a reference/
+        : skill === "agent-management" ? /## Management policy/
         : skill === "bmad-design-handoff" ? /agent-plugin design-handoff inspect/
         : skill.startsWith("discover-") ? /`brainstorming` throughout/
         : skill.startsWith("knowledge-") ? /`(?:setup-project-knowledge|discover-project-knowledge|query-project-knowledge|refresh-project-knowledge|ingest-docs|publish-docs)`/
@@ -80,6 +82,12 @@ test("the framework plugin installs each host's assembled skills, naming the onb
               : skill.startsWith("track-") || skill.startsWith("implement-") ? /reviewed content excerpts/
                 : skill.startsWith("continuity-") ? /`session-/ : /`(?:monolithic-code-review-toolkit-review-|review-story-)/);
       assert.doesNotMatch(text, /\{\{/);
+      if (skill === "agent-management") {
+        assert.equal([...text.matchAll(/## Management policy/g)].length, 1);
+        const policy = text.match(/```json\n([\s\S]*?)\n```/);
+        assert.ok(policy);
+        assert.deepEqual(JSON.parse(policy[1]), MANAGEMENT_POLICY);
+      }
       if (skill.startsWith("discover-")) {
         assert.match(text, /## Reusable presentation blueprints/);
         assert.match(text, /Artifact blueprint/);
