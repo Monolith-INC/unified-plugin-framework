@@ -21,6 +21,8 @@ export const choiceHtml = `<!doctype html>
   main { max-width: 42rem; padding: .8rem 1rem; margin: auto; }
   h1 { margin: 0 0 .5rem; font-size: 1.24rem; }
   fieldset { border: 0; padding: 0; display: grid; gap: .15rem; }
+  fieldset fieldset { margin: .3rem 0; }
+  fieldset fieldset legend { font-weight: 600; }
   .option { display: grid; grid-template-columns: auto 1fr; gap: .65rem; padding: .42rem; align-items: start; }
   .option small { display: block; opacity: .79; }
   .option input { margin-top: .27rem; accent-color: AccentColor; }
@@ -62,8 +64,9 @@ export const choiceHtml = `<!doctype html>
     legend.className = 'sr';
     list.append(legend);
     const option = ({ key, label, description, recommended, customOption }) => {
-      const row = node('label');
-      row.className = 'option';
+      const row = node('div');
+      const labelNode = node('label');
+      labelNode.className = 'option';
       const input = node('input');
       input.type = choice.multiple ? 'checkbox' : 'radio';
       input.name = customOption && choice.multiple ? 'customChoice' : 'choice';
@@ -72,10 +75,34 @@ export const choiceHtml = `<!doctype html>
       const texts = node('span');
       texts.append(node('strong', label + (recommended ? ' · ' + (choice.recommendedLabel || 'Recommended') : '')));
       if (description) texts.append(node('small', description));
-      row.append(input, texts);
+      labelNode.append(input, texts);
+      row.append(labelNode);
+      if (choice.ideaGroup && !customOption) {
+        const comment = node('input');
+        comment.type = 'text';
+        comment.dataset.ideaComment = key;
+        comment.setAttribute('aria-label', (choice.recommendedLabel === 'Recomendado' ? 'Comentário sobre ' : 'Comment on ') + label);
+        comment.placeholder = choice.recommendedLabel === 'Recomendado' ? 'Comentário opcional' : 'Optional comment';
+        row.append(comment);
+      }
       return row;
     };
-    list.append(...choice.options.map(option));
+    const grouped = choice.multiple && choice.options.length > 4;
+    if (grouped) {
+      const groups = [];
+      choice.options.forEach((item) => {
+        const previous = groups[groups.length - 1];
+        if (!previous || previous.name !== item.group || previous.options.length === 4)
+          groups.push({ name: item.group, options: [item] });
+        else previous.options.push(item);
+      });
+      groups.forEach((group, index) => {
+        const section = node('fieldset');
+        section.append(node('legend', group.name || 'Options ' + (index + 1)));
+        section.append(...group.options.map(option));
+        list.append(section);
+      });
+    } else list.append(...choice.options.map(option));
     const custom = node('input');
     custom.type = 'text';
     custom.setAttribute('aria-label', choice.customLabel || 'Custom answer');
@@ -118,18 +145,20 @@ export const choiceHtml = `<!doctype html>
     const enable = () => {
       list.disabled = false;
       custom.disabled = false;
-      skip.disabled = false;
+      actions.querySelectorAll('button').forEach(button => { button.disabled = false; });
       update();
     };
     const save = async inputs => {
       list.disabled = true;
       custom.disabled = true;
       submit.disabled = true;
-      skip.disabled = true;
+      actions.querySelectorAll('button').forEach(button => { button.disabled = true; });
       try {
         const result = await call('tools/call', { name: '${submitTool}', arguments: {
           session: state.session, instance: choice.instance, ...(choice.chat ? { chat: choice.chat } : {}), keys: inputs.filter(input => input.dataset.customOption !== 'true').map(input => input.value),
           ...(hasCustom(inputs) ? { custom: custom.value } : {}),
+          ...(choice.ideaGroup ? { comments: Object.fromEntries([...list.querySelectorAll('[data-idea-comment]')]
+            .filter(input => input.value.trim()).map(input => [input.dataset.ideaComment, input.value])) } : {}),
         } });
         if (result.isError) throw new Error('The host reported a failed submission');
         await finish(result.structuredContent || {});
@@ -143,6 +172,22 @@ export const choiceHtml = `<!doctype html>
     submit.addEventListener('click', submitAnswer);
     form.addEventListener('submit', submitAnswer);
     skip.addEventListener('click', () => { if (!skip.disabled) void save([]); });
+    if (choice.multiple) {
+      const all = node('button', choice.recommendedLabel === 'Recomendado' ? 'Selecionar tudo' : 'Select all');
+      all.type = 'button';
+      all.addEventListener('click', () => {
+        list.querySelectorAll('input[name=choice]').forEach(input => { input.checked = true; });
+        update();
+      });
+      const clear = node('button', choice.recommendedLabel === 'Recomendado' ? 'Limpar seleção' : 'Clear selection');
+      clear.type = 'button';
+      clear.addEventListener('click', () => {
+        list.querySelectorAll('input').forEach(input => { input.checked = false; });
+        custom.value = '';
+        update();
+      });
+      actions.append(all, clear);
+    }
     actions.append(submit, skip);
     form.append(list, custom, actions);
     const review = choice.review;

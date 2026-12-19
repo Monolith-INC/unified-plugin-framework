@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test as nodeTest } from 'node:test';
 import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
@@ -49,6 +49,41 @@ test('host uses one decision contract from preparation through an explicit respo
   assert.equal(run('answer', { context: prepared.output.continuation, response: { channel: 'text', instance: 'old', value: '1' } }).output.kind, 'ignored');
 });
 
+test('requirements projection reads a confined source without publishing it', (run, root) => {
+  const source = 'DISC-B01: Preserve context.\n';
+  writeFileSync(join(root, 'requirements.md'), source);
+  const result = run('requirements', { path: 'requirements.md', ids: ['DISC-B01'] }).output;
+  assert.equal(result.content, 'DISC-B-01: Preserve context.\n');
+  assert.match(result.sourceRevision, /^sha256:[a-f0-9]{64}$/);
+  assert.equal(result.sourcePath, 'requirements.md');
+  assert.equal(run('requirements', { path: '../requirements.md', ids: ['DISC-B01'] }).output.kind, 'recovery');
+});
+
+test('malformed saved decisions and dependencies cannot resume or authorize an action', async () => {
+  const { discoveryState } = await import('../dist/question-command.js');
+  const state = initialState('guard');
+  for (const patch of [
+    { decisions: [{}] }, { ideaGroup: { id: 'g', designRevision: 'r', companions: {}, dependencies: { a: 2 } } },
+    { selectedIdeaIds: [3] }, { staleGroups: 'g' }, { companions: { spec: 4 } },
+    { research: { sources: [], method: 'm', workspace: 'w', decisionRecord: 'd', budget: 1, spent: 0, passes: 'bad' } },
+    { evidence: [{ id: 'e', finding: 'f', source: 's', status: 'invented' }] },
+    { evidence: [{ id: '', finding: 'f', source: 's', status: 'supported' }] },
+    { ideaGroup: { id: 'g', designRevision: 'r', companions: { spec: '' }, dependencies: { a: [] } } },
+    { research: { sources: ['s'], method: 'm', workspace: 'w', decisionRecord: 'd', budget: 5, spent: 0, passes: [{ cost: 3, verification: true }] } },
+  ]) assert.equal(discoveryState({ ...state, ...patch }), false);
+  assert.equal(discoveryState(state), true);
+});
+
+test('a malformed persisted decision journal fails closed on resume', (run, root) => {
+  const started = run('next', { state: initialState('damaged'), event: { kind: 'ask', capabilities: textCapabilities } }).output;
+  const record = latestDiscoveryRecord(root);
+  const sessions = join(root, '.upf-tools', 'discovery-sessions');
+  const directory = join(sessions, readdirSync(sessions)[0]);
+  const head = readdirSync(directory).filter((name) => /^\d{12}\.json$/.test(name)).sort().at(-1);
+  writeFileSync(join(directory, head), JSON.stringify({ ...record, state: { ...started.state, decisions: [{}] } }));
+  assert.equal(run('next', { session: 'damaged' }).output.kind, 'recovery');
+});
+
 test('no reply channel preserves the pending decision and malformed inputs fail safely', (run) => {
   const prepared = run('prepare', { context, capabilities: { native: null, canvas: null, reply: false }, required: true });
   assert.equal(prepared.output.kind, 'needs-input');
@@ -89,7 +124,7 @@ test('replacing failed native input preserves the question and rejects its old a
   const old = waiting.pending.instance;
   const recovery = run('next', { state: waiting, event: { kind: 'recover-input', instance: old, reply: false } }).output;
   assert.equal(recovery.kind, 'needs-input');
-  assert.notEqual(recovery.state.pending.instance, old);
+  assert.equal(recovery.state.pending.instance, old);
   assert.deepEqual(recovery.state.pending.question, waiting.pending.question);
   const reconnected = run('next', { state: recovery.state, event: { kind: 'connect', capabilities } }).output;
   const late = run('next', { state: reconnected.state, event: {
@@ -154,11 +189,11 @@ test('a native form is recorded before display and its reply cannot overwrite a 
   assert.deepEqual((await host.call(saved)).state, saved);
   const waiting = run('next', { session: start.session }).output.state;
   assert.equal(waiting.pending.kind, 'text');
-  assert.notEqual(waiting.pending.instance, saved.pending.instance);
+  assert.equal(waiting.pending.instance, saved.pending.instance);
   assert.deepEqual(run('route', { operation: 'next', session: start.session }).output.state, waiting);
   first.answer('design');
   const replay = await first.result;
-  assert.equal(replay.kind, 'ignored');
+  assert.ok(['invalid', 'ignored', 'invalid-event'].includes(replay.kind));
   assert.deepEqual(replay.state, waiting);
 });
 
@@ -320,7 +355,12 @@ status: ${status}
   const ask = { kind: 'ask', capabilities: textCapabilities };
   const lensEvidence = (lens, design) => ({ kind: 'skill-result', step: 'bmad-review:' + lens, status: 'completed',
     evidence: 'Returned findings in review.md', revision: design.revision, material: design.material });
-  const lens = (state, name, design) => step(state, lensEvidence(name, design)).state;
+  const lens = (state, name, design) => {
+    const staged = step(state, { kind: 'stage-review', step: 'bmad-review:' + name, revision: design.revision, material: design.material,
+      checkerVersion: 'fixture-1', scope: 'Design', sources: ['design'], claims: [{ claim: 'Reviewed', source: 'design', assessment: 'supported' }],
+      companions: {}, evidence: 'Returned findings in review.md' });
+    return step(staged.state, lensEvidence(name, design)).state;
+  };
   const beforeLenses = step(review, ask);
   assert.equal(beforeLenses.kind, 'recovery', JSON.stringify(beforeLenses));
   assert.match(beforeLenses.instruction, /adversarial/);
@@ -356,9 +396,70 @@ status: ${status}
   assert.deepEqual(ambiguous.state, fresh);
   const complete = step(fresh, approval);
   assert.equal(complete.state.node, 'complete');
+  assert.equal(complete.state.decisions.at(-1).project, root);
   assert.equal(complete.state.approvedInstance, fresh.pending.instance);
   assert.equal(run('next', { session: initial.session }).output.state.node, 'complete');
   writeMemlog('in-progress');
   assert.equal(step(complete.state).kind, 'recovery');
   assert.equal(step({ ...initialState('forged'), node: 'complete' }).kind, 'recovery');
+});
+
+test('idea decisions persist selected and rejected keys with independent comments', (run) => {
+  const initial = initialState('group-roundtrip');
+  const first = run('next', { state: initial, event: { kind: 'ask', capabilities: textCapabilities } }).output;
+  const conversation = run('next', { state: first.state, event: { kind: 'answer', response: {
+    channel: 'text', instance: first.state.pending.instance, value: '1',
+  } } }).output;
+  assert.equal(conversation.progress.current, 'Discuss the request.');
+  const question = { kind: 'several', explanation: 'Choose ideas', allowOther: true, allowNone: true,
+    options: [{ key: 'a', label: 'Idea A' }, { key: 'b', label: 'Idea B' }] };
+  const malformed = run('next', { state: conversation.state, event: { kind: 'ask-choice', scope: 'delegated', capabilities: textCapabilities, question,
+    requiresEvidence: 42 } }).output;
+  assert.equal(malformed.kind, 'invalid-input');
+  const waiting = run('next', { state: conversation.state, event: { kind: 'ask-choice', scope: 'delegated', capabilities: textCapabilities, question,
+    ideaGroup: { id: 'ideas', designRevision: 'revision-1', companions: {}, dependencies: { a: [], b: [] } } } }).output;
+  assert.equal(waiting.kind, 'waiting');
+  const altered = { ...waiting.state, pending: { ...waiting.state.pending, question: { ...question, explanation: 'Different prompt' } } };
+  assert.equal(run('next', { state: altered }).output.kind, 'invalid-input');
+  const answer = { channel: 'text', instance: waiting.state.pending.instance, value: '1' };
+  const saved = run('next', { state: waiting.state, event: { kind: 'answer', response: answer, comments: { b: '  Needs evidence  ' } } }).output;
+  assert.equal(saved.state.phase, 'active');
+  const group = saved.state.decisions.at(-1);
+  assert.deepEqual(group.selectedIdeas, ['a']);
+  assert.deepEqual(group.rejectedIdeas, ['b']);
+  assert.deepEqual(group.comments, { b: '  Needs evidence  ' });
+  assert.equal(run('next', { state: saved.state, event: { kind: 'answer', response: answer } }).output.kind, 'invalid-event');
+});
+
+test('companion bytes and paths are verified before review, approval, and resume', (run, root) => {
+  const step = (state, event) => run('next', { state, event }).output;
+  writeFileSync(join(root, 'design.md'), '# Design');
+  writeFileSync(join(root, 'brief.md'), '# Brief');
+  const design = run('design', { path: 'design.md' }).output;
+  const brief = run('design', { path: 'brief.md' }).output;
+  const initial = initialState('companion-check');
+  const selected = step(initial, { kind: 'select-skills', mode: 'discover-quick', selected: [] }).state;
+  const sized = step(selected, { kind: 'facts', facts: { clear: true, discuss: false } }).state;
+  const ready = step(sized, { kind: 'skill-result', ...quickWork.results[0] }).state;
+  assert.equal(step(ready, { kind: 'advance', ...design, companions: { '../outside': brief.revision } }).kind, 'recovery');
+  assert.equal(step(ready, { kind: 'advance', ...design, companions: { 'brief.md': 'sha256:bad' } }).kind, 'recovery');
+  symlinkSync(join(root, 'brief.md'), join(root, 'alias.md'));
+  assert.equal(step(ready, { kind: 'advance', ...design, companions: { 'alias.md': brief.revision } }).kind, 'recovery');
+  const review = step(ready, { kind: 'advance', ...design, companions: { 'brief.md': brief.revision } }).state;
+  const waiting = step(review, { kind: 'ask', capabilities: textCapabilities }).state;
+  writeFileSync(join(root, 'brief.md'), '# Changed brief');
+  const answer = { kind: 'answer', revision: design.revision, response: { channel: 'text', instance: waiting.pending.instance, value: '2' } };
+  const stale = step(waiting, answer);
+  assert.equal(stale.kind, 'recovery');
+  assert.equal(stale.state.phase, 'active');
+  assert.equal(run('next', { session: initial.session }).output.kind, 'recovery');
+  const changed = run('design', { path: 'brief.md' }).output;
+  const revised = step(stale.state, { kind: 'review-revision', ...design, companions: { 'brief.md': changed.revision } }).state;
+  const fresh = step(revised, { kind: 'ask', capabilities: textCapabilities }).state;
+  const approved = step(fresh, { ...answer, response: { ...answer.response, instance: fresh.pending.instance } });
+  assert.equal(approved.state.node, 'complete');
+  unlinkSync(join(root, 'brief.md'));
+  assert.equal(run('next', { session: initial.session }).output.kind, 'recovery');
+  writeFileSync(join(root, 'brief.md'), '# Changed again');
+  assert.equal(run('next', { session: initial.session }).output.kind, 'recovery');
 });

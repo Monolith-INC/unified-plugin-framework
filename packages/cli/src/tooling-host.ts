@@ -16,7 +16,7 @@ import { command, scaled, sequence } from "./tooling-process.js";
 import { HOSTS, type DiscoveredSkill, type HostContext, type HostEnvironment } from "./host-table.js";
 import type { HostName } from "./host-names.js";
 import { rewriteSkillFrontmatterName } from "./host-specs.js";
-import { projectBacklogDraftSkill } from "./tooling-backlog-projection.js";
+import { previousBacklogDraftSkill, projectBacklogDraftSkill } from "./tooling-backlog-projection.js";
 import { KNOWLEDGE_PLUGIN, projectKnowledgeSkill } from "./tooling-knowledge-command.js";
 import { resolveSourceBundle } from "./bundle-source.js";
 import { directory, readConfinedText, readText, safePath, setupFailure, withSetupStage, writeText } from "./tooling-files.js";
@@ -96,11 +96,12 @@ const checkedBindings = (bindings: readonly BindingFacts[]): Result<readonly Bin
 
 interface SkillProjection {
   readonly render: (markdown: string) => string | null;
+  readonly prior?: readonly ((markdown: string) => string | null)[];
 }
 const projections = (ref: PluginSkillRef): SkillProjection | undefined => {
   switch (ref.plugin) {
     case KNOWLEDGE_PLUGIN: return { render: projectKnowledgeSkill };
-    case "agile-backlog-toolkit": return ref.skill === "generate-work-item" ? { render: projectBacklogDraftSkill } : undefined;
+    case "agile-backlog-toolkit": return ref.skill === "generate-work-item" ? { render: projectBacklogDraftSkill, prior: [previousBacklogDraftSkill] } : undefined;
     default: return undefined;
   }
 };
@@ -155,27 +156,32 @@ export const selectActiveMatches = (
 };
 
 interface SkillRendering {
-  readonly previous: ReadonlyMap<string, string> | undefined;
+  readonly previous: readonly (ReadonlyMap<string, string> | undefined)[];
   readonly current: ReadonlyMap<string, string> | undefined;
-  readonly migration: { readonly before: string; readonly after: string } | null;
+  readonly migration: { readonly before: readonly string[]; readonly after: string } | null;
 }
 const markdownOverride = (source: string, target: string): ReadonlyMap<string, string> | undefined =>
   target === source ? undefined : new Map([["SKILL.md", target]]);
 const skillRendering = async (source: string, spec: MaterializedSkillSpec): Promise<SkillRendering | null> => {
   const read = await readText(join(source, "SKILL.md"));
-  if (!read.ok || read.value === null) return { previous: undefined, current: undefined, migration: null };
+  if (!read.ok || read.value === null) return { previous: [], current: undefined, migration: null };
+  const original = read.value;
   const before = spec.sourceSkill === spec.targetName ? read.value : rewriteSkillFrontmatterName(read.value, spec.targetName);
   const after = spec.projection === undefined ? before : spec.projection.render(before);
   if (after === null) return null;
-  return { previous: markdownOverride(read.value, before), current: markdownOverride(read.value, after),
-    migration: before === after ? null : { before, after } };
+  const previous = [before, ...(spec.projection?.prior ?? []).map(render => render(before)).filter((value): value is string => value !== null)];
+  const migratable = previous.filter(value => value !== after);
+  return { previous: previous.map(value => markdownOverride(original, value)), current: markdownOverride(read.value, after),
+    migration: migratable.length === 0 ? null : { before: migratable, after } };
 };
 const skillOwner = (spec: MaterializedSkillSpec): string => `${spec.plugin}/${spec.sourceSkill}@`;
 const priorSkillMatches = async (source: string, target: string, rendering: SkillRendering): Promise<boolean> => {
   if (rendering.migration === null) return false;
-  const preceding = readContentTree(source, rendering.previous);
   const active = readContentTree(target);
-  return preceding.ok && active.ok && preceding.value === active.value;
+  return active.ok && rendering.previous.some(override => {
+    const preceding = readContentTree(source, override);
+    return preceding.ok && preceding.value === active.value;
+  });
 };
 const canUpgradeSkill = async (project: string, source: string, target: string, spec: MaterializedSkillSpec,
   rendering: SkillRendering, python: string): Promise<boolean> => {
@@ -493,9 +499,9 @@ const verifiedRetiredSkill = async(project:string,spec:MaterializedSkillSpec,bac
   const rendering=await skillRendering(previous,spec);
   const active=readContentTree(backup);
   const old=rendering===null ? null : readContentTree(previous,rendering.current);
-  const raw=rendering===null ? null : readContentTree(previous,rendering.previous);
+  const prior=rendering?.previous.map(override => readContentTree(previous,override)) ?? [];
   return marker.ok && marker.value===`${skillOwner(spec)}${version}` && active.ok
-    && [old,raw].some(entry=>entry?.ok && entry.value===active.value) ? active.value : undefined;
+    && [old,...prior].some(entry=>entry?.ok && entry.value===active.value) ? active.value : undefined;
 };
 const recoverRetiredSkill = async (project:string,folder:string,spec:MaterializedSkillSpec,target:string,record:SkillUpgradeRecord,python:string):Promise<Result<boolean>> => {
   if (!await absent(target)) return ok(false);
@@ -571,9 +577,9 @@ export const materializeSkill = async (project: string, folder: string, spec: Ma
     const migration = overrides.migration;
     const targetFile = join(target, "SKILL.md");
     const old = migration === null ? null : await readConfinedText(project, targetFile, python);
-    return migration !== null && old?.ok && old.value === migration.before
+    return migration !== null && old?.ok && migration.before.includes(old.value ?? "")
       && await canUpgradeSkill(project, source, target, spec, overrides, python)
-      ? writeText(project, targetFile, migration.after, migration.before, python, true).then(saved => saved.ok ? ok(target) : saved)
+      ? writeText(project, targetFile, migration.after, old.value, python, true).then(saved => saved.ok ? ok(target) : saved)
       : fail("modified-file", `Active skill ${spec.targetName} differs from its pinned source.`, "Preserve the edited copy and reconcile it explicitly.");
   }
   if (marker.value !== null && !marker.value.startsWith(ownerPrefix)) {
@@ -585,8 +591,8 @@ export const materializeSkill = async (project: string, folder: string, spec: Ma
     const oldRendering=versionSegment(version) && await safePath(project,previous) ? await skillRendering(previous,spec) : null;
     const active=readContentTree(target);
     const old=oldRendering===null ? null : readContentTree(previous,oldRendering.current);
-    const unprojected=oldRendering===null ? null : readContentTree(previous,oldRendering.previous);
-    if (!active.ok || ![old,unprojected].some((entry)=>entry?.ok && entry.value===active.value))
+    const prior=oldRendering?.previous.map(override => readContentTree(previous,override)) ?? [];
+    if (!active.ok || ![old,...prior].some((entry)=>entry?.ok && entry.value===active.value))
       return fail("modified-file", `Active skill ${spec.targetName} differs from its previous pinned source.`, "Preserve the edited copy and reconcile it explicitly.");
     const backup=skillBackup(project,folder,spec,version);
     const backups=await directory(project,dirname(backup));

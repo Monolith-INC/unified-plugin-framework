@@ -27,13 +27,14 @@ interface Manifest {
   readonly tasks: readonly TaskKind[];
   readonly identity: string;
 }
-type Claim = { readonly status: "active"; readonly token: string; readonly expires: number } | { readonly status: "done" };
+type Claim = { readonly status: "active"; readonly token: string; readonly expires: number }
+  | { readonly status: "done"; readonly reason?: "no-evidence" | "handled" };
 export type HandoffAction = { readonly kind: "list" } | { readonly kind: "claim"; readonly task: TaskKind }
   | { readonly kind: "finish"; readonly task: TaskKind; readonly token: string };
 type HandoffReply = { readonly status: "pending"; readonly tasks: readonly TaskKind[]; readonly requiredSetup: readonly string[] }
   | { readonly status: "claimed"; readonly token: string; readonly hosts: AcceptedPlan["hosts"] }
   | { readonly status: "ignored"; readonly message: string }
-  | { readonly status: "ready" | "busy" | "done" | "not-claimed" | "not-ready" };
+  | { readonly status: "ready" | "busy" | "done" | "not-claimed" | "not-ready"; readonly reason?: "no-evidence" | "handled" };
 type Ready = (task: TaskKind, plan: AcceptedPlan) => Promise<boolean>;
 
 export const isTaskKind = (value: unknown): value is TaskKind => TASK_KINDS.some((task) => task === value);
@@ -144,7 +145,7 @@ const readClaim = (text: string | null): Claim | null => {
   const parsed = parseJson(text ?? "");
   if (!parsed.ok || !object(parsed.value)) return null;
   switch (parsed.value.status) {
-    case "done": return { status: "done" };
+    case "done": return { status: "done", ...(parsed.value.reason === "no-evidence" || parsed.value.reason === "handled" ? { reason: parsed.value.reason } : {}) };
     case "active": return typeof parsed.value.token === "string" && typeof parsed.value.expires === "number"
       ? { status: "active", token: parsed.value.token, expires: parsed.value.expires } : null;
     default: return null;
@@ -171,14 +172,22 @@ const perform = async (project: string, manifest: Manifest, action: Exclude<Hand
   if (action.kind === "finish") {
     if (!active(claim, now) || claim.token !== action.token) return ok({ status: "not-claimed" });
     return action.task === "reconciliation-offer" || await ready(action.task, manifest.plan)
-      ? updateClaim(project, manifest, action.task, { status: "done" }, previous.value, { status: "done" })
+      ? updateClaim(project, manifest, action.task, { status: "done", ...(action.task === "reconciliation-offer" ? { reason: "handled" as const } : {}) }, previous.value,
+        { status: "done", ...(action.task === "reconciliation-offer" ? { reason: "handled" as const } : {}) })
       : ok({ status: "not-ready" });
   }
-  if (claim?.status === "done") return ok({ status: "ready" });
+  if (claim?.status === "done") return ok({ status: "ready", ...(claim.reason === undefined ? {} : { reason: claim.reason }) });
   if (active(claim, now)) return ok({ status: "busy" });
+  if (action.task === "reconciliation-offer" && manifest.tasks.includes("review-setup")) {
+    const review = await checkedClaim(project, manifest, "review-setup");
+    if (!review.ok) return review;
+    if (readClaim(review.value)?.status !== "done") return ok({ status: "not-ready" });
+  }
   if (action.task === "reconciliation-offer" && !await ready("knowledge-discovery", manifest.plan)) return ok({ status: "not-ready" });
   if (await ready(action.task, manifest.plan)) {
-    return updateClaim(project, manifest, action.task, { status: "done" }, previous.value, { status: "ready" });
+    const reason = action.task === "reconciliation-offer" ? "no-evidence" as const : undefined;
+    return updateClaim(project, manifest, action.task, { status: "done", ...(reason === undefined ? {} : { reason }) }, previous.value,
+      { status: "ready", ...(reason === undefined ? {} : { reason }) });
   }
   const token = randomUUID();
   return updateClaim(project, manifest, action.task, { status: "active", token, expires: now + LEASE_MS },
@@ -209,12 +218,15 @@ export const manageHandoffs = async (directoryPath: string, state: string, actio
 };
 
 /** Inspect only the accepted project's configured reconciliation sources. */
-export const reconciliationEvidenceAvailable = async (project: string, python: string): Promise<boolean> => {
+const reconciliationEvidence = async (project: string, python: string): Promise<"present" | "empty" | "unavailable"> => {
   const settings = await nodePreviewRuntime(project).settings(project);
-  if (settings === null) return false;
+  if (settings === null) return "unavailable";
   const sources = await collectReconciliationSources({ checkout: project, ...settings, python });
-  return extractReconciliationEvidence(sources, project).evidence.length > 0;
+  return extractReconciliationEvidence(sources, project).evidence.length > 0 ? "present"
+    : sources.notes.some((note) => note.reason !== "missing journal root") ? "unavailable" : "empty";
 };
+export const reconciliationEvidenceAvailable = async (project: string, python: string): Promise<boolean> =>
+  await reconciliationEvidence(project, python) === "present";
 
 const PROBES: Readonly<Record<TaskKind, readonly ToolingStep[]>> = {
   "knowledge-discovery": ["knowledge-runtime", "knowledge-content", "knowledge-server"],
@@ -225,7 +237,7 @@ const PROBES: Readonly<Record<TaskKind, readonly ToolingStep[]>> = {
 };
 export const handoffReady = (project: string, environment: HostEnvironment): Ready => async (task, plan) => {
   if (task === "continuity-setup") return continuityJournalReady(project, plan.python);
-  if (task === "reconciliation-offer") return !await reconciliationEvidenceAvailable(project, plan.python);
+  if (task === "reconciliation-offer") return await reconciliationEvidence(project, plan.python) === "empty";
   const steps = PROBES[task];
   const programs = new Map(task === "review-setup" ? [] : await Promise.all(plan.hosts.map(async (host) =>
     [host, await prepareHostCli(project, host, plan.python, false)] as const)));

@@ -123,8 +123,18 @@ const inspectKnowledgeContent = async (project: string, input: BootstrapInput): 
   const [manifest, marker, catalog] = await Promise.all([readText(join(root, "manifest.md")), readText(join(root, DISCOVERY_MARKER)), readText(join(root, "catalog.tsv"))]);
   return ((manifest.ok && manifest.value !== null) || (marker.ok && marker.value === "verified\n"))
     && catalog.ok && (catalog.value?.trim().split("\n").length ?? 0) > 1
-    ? ready("Knowledge manifest and a nonempty catalog are present; server verification checks retrieval.")
+    ? ready(`Knowledge manifest and a nonempty catalog are present; server verification checks retrieval. ${await knowledgeGitVisibility(project, join(input.knowledge.knowledgeRoot, "catalog.tsv"))}`)
     : missing("Run discover-project-knowledge to derive source-backed indexed units, then rerun bootstrap.");
+};
+
+/** A local shared root is not evidence that the catalog is distributed through Git. */
+export const knowledgeGitVisibility = async (project: string, catalog: string): Promise<string> => {
+  const tracked = await command("git", ["ls-files", "--", catalog], project, 10_000);
+  if (!tracked.ok) return "Catalog Git visibility is unverified.";
+  if (tracked.value.trim() !== "") return "Catalog is tracked by Git; publication to a remote is unverified.";
+  const ignored = await command("git", ["check-ignore", "--", catalog], project, 10_000);
+  return ignored.ok && ignored.value.trim() !== "" ? "Catalog is ignored by Git and is not tracked."
+    : "Catalog is not tracked by Git; ignore status and team distribution are unverified.";
 };
 const configureMaks = async (project: string, input: BootstrapInput): Promise<Result<string>> => {
   const hooks = await installedMaksHooks(project, input.host, input.python);
@@ -173,7 +183,7 @@ const inspectReview = async (project: string, input: BootstrapInput): Promise<Re
   const raw = await nodeProjectFiles.read(join(project, ".monolithic-code-review/sources.json"))();
   return raw.ok && reviewBindingsValid(raw.value) && object(raw.value.knowledge)
     && raw.value.knowledge.root === input.knowledge.knowledgeRoot
-    ? ready("Review settings point to the project's single knowledge root.") : missing("Run review-setup for provider bindings if absent, then point review knowledge to the accepted project root.");
+    ? ready("Review bindings are configured for the project's knowledge root. Live work-item and repository reads are not verified by this check.") : missing("Run review-setup for provider bindings if absent, then point review knowledge to the accepted project root.");
 };
 const formatDrift = (drifted: readonly { readonly name: string; readonly paths: readonly string[] }[]): string =>
   drifted.map(({ name, paths }) => paths.length > 0 ? `${name} (${paths.join(", ")})` : name).join("; ");
@@ -194,7 +204,7 @@ const inspectDiscovery = async (project: string, input: BootstrapInput, environm
   }
   const drifted = await driftedSkills(project, input, result.value);
   if (drifted.length > 0 && drifted.every(entry => entry.status === "upgradeable")) {
-    return missing("Refresh the unchanged preceding knowledge skill projection to use the verified UPF launcher.");
+    return missing("Refresh the unchanged preceding dependency skill projection to use the current UPF guidance.");
   }
   return !stagedBindings(project, input).ok || drifted.length > 0
     ? fail("active-skill-drift",

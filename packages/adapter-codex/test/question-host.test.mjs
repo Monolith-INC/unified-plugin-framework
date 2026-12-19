@@ -110,7 +110,9 @@ test('a stalled native form times out while an independent session completes', a
   assert.equal(recovered.recoveryUnit, '3-mechanics/question-timeout');
   assert.equal(recovered.state.pending.kind, 'needs-input');
   late.resolve(answer('choice:conversation'));
-  assert.equal((await ask({ state: initial })).kind, 'recovery');
+  const stale = await ask({ state: initial });
+  assert.equal(stale.kind, 'invalid-event');
+  assert.deepEqual(stale.state, recovered.state);
 });
 
 test('the primary adapter carries localized wording and preserves literal custom responses', async (t) => {
@@ -136,4 +138,44 @@ test('the primary adapter carries localized wording and preserves literal custom
   assert.equal(requests[1].requestedSchema.properties.answer.title, 'Sua resposta');
   assert.equal(result.kind, 'needs-clarification');
   assert.equal(result.custom, literal);
+});
+
+test('native choices show each option benefit in the default language', async () => {
+  const { codexQuestionPort } = await import('../dist/question-host.js');
+  const forms = [];
+  const pending = { instance: 'decision-1', displayedKeys: ['quick', 'thorough'], question: {
+    kind: 'single', explanation: 'How should we proceed?', allowOther: true,
+    options: [{ key: 'quick', label: 'Quick', description: 'Produce a short design' },
+      { key: 'thorough', label: 'Thorough', description: 'Review edge cases' }],
+  } };
+  const response = await codexQuestionPort(async (form) => { forms.push(form); return answer('choice:quick'); }).ask(pending, new AbortController().signal)();
+  assert.deepEqual(forms[0].requestedSchema.properties.choice.oneOf.slice(0, 2), [
+    { const: 'choice:quick', title: 'Quick — Produce a short design' },
+    { const: 'choice:thorough', title: 'Thorough — Review edge cases' },
+  ]);
+  assert.deepEqual(response, { instance: 'decision-1', channel: 'native', keys: ['quick'] });
+});
+
+test('canvas submits idea comments with the exact decision and selection', async (t) => {
+  const requests = [];
+  const question = { kind: 'several', explanation: 'Choose ideas', allowOther: true, allowNone: true,
+    options: [{ key: 'idea-a', label: 'Idea A', group: 'Ideas' }, { key: 'idea-b', label: 'Idea B', group: 'Ideas' }] };
+  const decision = { kind: 'canvas', instance: 'group-1', question, displayedKeys: ['idea-a', 'idea-b'],
+    answerForms: [], continuation: { instance: 'group-1', question, displayedKeys: ['idea-a', 'idea-b'], answered: false, channel: 'canvas', allowNone: true } };
+  const state = { ...initial, phase: 'waiting', pending: decision, ideaGroup: { id: 'ideas', designRevision: 'rev', companions: {}, dependencies: {} } };
+  const mock = { dispatch(message) { requests.push(message); return message.response
+    ? { message: { kind: 'selected' }, state: { ...initial, occurrence: 1 } }
+    : { message: { kind: 'waiting', state }, state, decision }; } };
+  const client = new Client({ name: 'canvas-test', version: '1' }, { capabilities: { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } } } });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const server = serveCodexDiscovery(mock, project, serverTransport);
+  t.after(async () => { await client.close(); await server; });
+  await client.connect(clientTransport);
+  const shown = await client.callTool({ name: 'upf_show_discovery_choice', arguments: { project, session: initial.session, instance: 'group-1' } });
+  assert.equal(shown.structuredContent.choice.ideaGroup, true);
+  assert.equal(shown.structuredContent.choice.options[0].group, 'Ideas');
+  const result = await client.callTool({ name: 'upf_submit_discovery_choice', arguments: { session: initial.session, instance: 'group-1', keys: ['idea-a'], comments: { 'idea-b': 'Needs more evidence' } } });
+  assert.equal(result.structuredContent.answerRecorded, true);
+  assert.deepEqual(requests.at(-1).response, { channel: 'canvas', instance: 'group-1', keys: ['idea-a'] });
+  assert.deepEqual(requests.at(-1).comments, { 'idea-b': 'Needs more evidence' });
 });

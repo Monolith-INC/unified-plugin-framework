@@ -54,6 +54,10 @@ test("all entry points use provider-free reviewed content and the same project l
   assert.match(gate, /upf_discovery_entry/);
   assert.match(gate, /operation: "next"/);
   assert.match(gate, /prepare-work-item-preview/);
+  assert.match(gate, /complete raw Feature and complete refined Feature/);
+  assert.match(gate, /wait for an explicit approval of that exact split before drafting Stories/);
+  assert.match(gate, /each complete refined Story.*own publication approval/);
+  assert.match(gate, /search is incomplete, missing or ambiguous/);
   assert.doesNotMatch(gate, /source\/skills\/generate-work-item/);
   const [publication, readiness] = gate.split("### Hand off Ready to Codex Workflows");
   assert.match(publication, /project draft-publication.*separate publication approval/);

@@ -1,12 +1,16 @@
 import { publicationTrackerScope } from "./question-session.js";
+import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import { sha256 } from '@agent-plugins/compiler';
 import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { isAbsolute, resolve, relative, sep } from 'node:path';
 import { dispatchCodexClientMessage, dispatchCodexDiscovery, serveCodexDiscovery } from '@agent-plugins/adapter-codex';
 import { knownTrackerAdapter, trackerCapabilities, flatMap, isArtifact, parseSettings, matchesDiscoveryReference, matchesDiscoveryTracker, nodeProjectIO, object, operate, parseJson, text, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, DELIVERY_CHECKPOINT_KIND } from '@agent-plugins/project';
-import type { DiscoveryDelivery, DiscoveryMessage, DiscoveryRuntime, QuestionCapabilities, QuestionRecoveryLookup } from '@agent-plugins/workflows';
-import { checkpointDiscovery, checkpointPublishedStage, choosePublishedStory, discoveryChat, saveRecoveredPublication, verifiedPublicationRef, workflowFromContinuity } from './discovery-continuity.js';
-import { draftPublication, recoverDraftPublication } from './draft-publication.js';
+import { verifyDraftSource } from './discovery-draft-source.js';
+import { recordDecision, entryChoice, normalizeQuestionAnswer, type DiscoveryDelivery, type DiscoveryMessage, type DiscoveryRuntime, type QuestionCapabilities, type QuestionRecoveryLookup, type QuestionResponse } from '@agent-plugins/workflows';
+import { checkpointDiscovery, checkpointPublishedStage, discoveryChat, savePlanningSelection, saveRecoveredProof, saveRecoveredPublication, verifiedPublicationRef, workflowFromContinuity } from './discovery-continuity.js';
+import { draftPublication, recoverDraftPublication, restorePublicationProof, verifyNativePublication } from './draft-publication.js';
 import { safePath } from './tooling-files.js';
 import { command } from './tooling-process.js';
 import { callNativeWorkflow } from './native-workflow-client.js';
@@ -64,11 +68,19 @@ const reply = (root: string, session: string, message: DiscoveryMessage) => {
   }
   if (state.phase !== 'waiting' || (response?.instance ?? fallback) !== state.pending.instance) return { kind: 'ignored', state };
   const event = response === undefined ? { kind: 'recover-input', instance: fallback, reply: message.reply !== false }
-    : { kind: 'answer', response, ...(state.revision === undefined ? {} : { revision: state.revision }) };
+    : { kind: 'answer', response, ...(state.revision === undefined ? {} : { revision: state.revision }),
+      ...(message.comments === undefined ? {} : { comments: message.comments }) };
   return recordedRequest(root, { session, state, event });
 };
 
-const resumePublished = async (root: string, original: DiscoveryDelivery, marker: PublicationRef) => {
+const isMatchingChildren = (items: readonly unknown[], expected: readonly string[]): boolean => {
+  if (!items.every((item) => object(item) && text(item.id) && text(item.kind))) return false;
+  const stories = items.flatMap((item) => object(item) && item.kind === 'user_story' && text(item.id) ? [item.id] : []);
+  return stories.length === expected.length && new Set(stories).size === stories.length && stories.every((id) => expected.includes(id));
+};
+
+export const resumePublished = async (root: string, original: DiscoveryDelivery, marker: PublicationRef,
+  capabilities: QuestionCapabilities, response?: QuestionResponse, requestedStory?: string, fallback?: string, previous?: PublicationRef): Promise<DiscoveryDelivery> => {
   const recovery = (instruction: string, reason?: string): DiscoveryDelivery => ({ ...original,
     message: { kind: 'recovery', state: original.state, instruction, ...(reason === undefined ? {} : { reason }) } });
   const resumeOnly = 'Resume the same publication after recovery; do not publish or start again.';
@@ -77,11 +89,75 @@ const resumePublished = async (root: string, original: DiscoveryDelivery, marker
   const raw = await runtime.readSettings();
   const settings = flatMap(raw,parseSettings);
   if (!settings.ok) return recovery(`${settings.error.message} ${settings.error.recovery} Keep the original publication tracker and scope. ${resumeOnly}`, settings.error.code);
+  const remote = trackerCapabilities(settings.value.tracker.adapter).storage !== 'local';
   if (publicationTrackerScope(marker) === undefined
     ? trackerCapabilities(settings.value.tracker.adapter).directPublication !== true
     : trackerCapabilities(settings.value.tracker.adapter).checkpointScope?.(settings.value.tracker) !== publicationTrackerScope(marker))
     return recovery('Restore the original publication tracker before reading or continuing these saved IDs.');
   const io = {...runtime,readSettings:async()=>raw};
+  if (remote || marker.proof === undefined) {
+    const path = resolve(root, marker.proposal);
+    const child = relative(root, path);
+    const within = child !== '' && child !== '..' && !child.startsWith(`..${sep}`) && !isAbsolute(child);
+    const file = within && await safePath(root, path) ? await readFile(path, 'utf8').catch(() => null) : null;
+    const proposal = file === null ? null : parseJson(file);
+    if (!proposal?.ok || marker.published === undefined) return recovery('Restore the original proposal and reconcile the existing IDs before continuing. Do not create replacements.');
+    const proof = await restorePublicationProof(root, proposal.value, marker.digest);
+    if (proof === undefined || marker.proof !== undefined && !isDeepStrictEqual(marker.proof, proof))
+      return recovery('The original publication proposal no longer matches its approved digest and evidence. Reconcile the existing IDs.');
+    if (remote) {
+      const verified = await verifyNativePublication(root, proposal.value, { approvalDigest: marker.digest, items: marker.published }, io);
+      if (!verified.ok) return recovery(`${verified.error.message} ${verified.error.recovery} Restore the original tracker connection and reconcile the existing receipt.`, verified.error.code);
+    }
+    if (marker.proof === undefined) return resumePublished(root, original, { ...marker, proof }, capabilities, response, requestedStory, fallback, marker);
+  }
+  if (marker.proof === undefined || marker.published === undefined || marker.proof.length !== Object.keys(marker.published).length
+    || new Set(Object.values(marker.published)).size !== marker.proof.length
+    || new Set(marker.proof.map(({ ref }) => ref)).size !== marker.proof.length
+    || marker.proof.some(({ ref }) => !Object.hasOwn(marker.published ?? {}, ref)))
+    return recovery('The publication receipt lacks complete item evidence. Reconcile the existing publication before continuing.');
+  const pages = async (operation: 'list_artifacts' | 'list_children', id: string, cursor?: string, seen: readonly string[] = []): Promise<readonly unknown[] | null> => {
+    const reply = await operate(io, { operation, ref: id, ...(cursor === undefined ? {} : { cursor }) })();
+    if (!reply.ok || reply.value.status !== 'completed' || !object(reply.value.value) || !Array.isArray(reply.value.value.items)) return null;
+    const page = reply.value.value;
+    const items = page.items as readonly unknown[];
+    if (page.hasMore === false) return items.length <= 1000 ? items : null;
+    if (page.hasMore !== true || !text(page.cursor) || seen.includes(page.cursor) || seen.length >= 100) return null;
+    const later = await pages(operation, id, page.cursor, [...seen, page.cursor]);
+    return later === null || items.length + later.length > 1000 ? null : [...items, ...later];
+  };
+  const checked = await Promise.all(marker.proof.map(async (proof) => {
+    const id = marker.published?.[proof.ref];
+    const parent = proof.parent === null ? '' : marker.published?.[proof.parent];
+    if (!text(id) || parent === undefined) return null;
+    const [found, specs] = await Promise.all([operate(io, { operation: 'get_work_item', ref: id })(), remote ? Promise.resolve([]) : pages('list_artifacts', id)]);
+    if (!found.ok || found.value.status !== 'completed' || !object(found.value.value) || specs === null) return null;
+    const item = found.value.value;
+    return item.id === id && item.kind === proof.kind && item.parent === parent && item.title === proof.title
+      && (remote || typeof item.description === 'string' && `sha256:${sha256(item.description)}` === proof.body
+      && specs.some((artifact) => isArtifact(artifact) && artifact.kind === 'draft-spec' && artifact.title === proof.spec.title
+        && artifact.revision === proof.spec.revision && `sha256:${sha256(artifact.content)}` === proof.spec.revision))
+      ? { id, kind: proof.kind, title: proof.title, parent, state: item.state,
+        dependencies: proof.dependencies === undefined ? null : proof.dependencies.map((ref) => marker.published?.[ref] ?? null) } : null;
+  }));
+  if (checked.some((item) => item === null)) return recovery('The saved publication no longer matches its items, parents, titles, bodies or specifications. Reconcile the same IDs; do not publish again.');
+  if (checked.some((item) => item?.dependencies?.some((id) => id === null))) return recovery('An approved dependency is absent from the verified publication. Reconcile the same batch.');
+  const storyRows = checked.flatMap((item) => item !== null && item.kind === 'user_story' ? [item] : []);
+  if (storyRows.length !== ids.length || storyRows.some(({ id }) => !ids.includes(id))) return recovery('The saved Story set does not match its publication evidence. Reconcile the existing batch.');
+  const scopeRows = checked.flatMap((item) => item !== null && (item.kind === 'feature' || item.kind === 'epic') ? [item] : []);
+  if (marker.scope !== undefined && (marker.scope.length !== scopeRows.length || new Set(marker.scope.map(({ id }) => id)).size !== marker.scope.length
+    || marker.scope.some(({ id, kind }) => !scopeRows.some((row) => row.id === id && row.kind === kind))))
+    return recovery('The saved scope does not match its publication evidence. Reconcile the existing batch.');
+  const parents = checked.flatMap((item) => item !== null && item.kind === 'feature' ? [item] : []);
+  const children = await Promise.all(parents.map(async ({ id }) => ({ id, items: await pages('list_children', id) })));
+  if (children.some(({ id, items }) => items === null || !items.every(object)
+    || !isMatchingChildren(items, storyRows.filter((row) => row.parent === id).map((row) => row.id))))
+    return recovery('The Feature child set changed or could not be fully read. Reconcile the published batch before choosing Stories.');
+  if (previous !== undefined) {
+    const saved = saveRecoveredProof(root, previous, marker.proof);
+    return saved === undefined ? recovery('The publication receipt changed before its evidence could be saved. Reconcile the same IDs.')
+      : resumePublished(root, original, saved, capabilities, response, requestedStory, fallback);
+  }
   if (ids.length === 0) {
     const verified = await Promise.all((marker.scope ?? []).map(async ({ id, kind }) => {
       const item = await operate(io, { operation: 'get_work_item', ref: id })();
@@ -97,18 +173,58 @@ const resumePublished = async (root: string, original: DiscoveryDelivery, marker
         workflow: { step: 'published', next: 'track-decompose', options: verified },
         instruction: 'Choose the existing scope to decompose. Do not publish it again.' } };
   }
-  const ref = marker.selectedStory ?? (ids.length === 1 ? ids[0] : undefined);
-  if (ref === undefined || !ids.includes(ref)) return { ...original, message: { kind: 'waiting', state: original.state,
-    workflow: { step: 'published', next: 'select-published-story', options: ids },
-    instruction: 'Select one of the published Stories with story on next. Do not publish again.' } };
+  const active = requestedStory ?? marker.selectedStory;
+  if (requestedStory !== undefined && !ids.includes(requestedStory)) return recovery('The requested Story is not in this verified publication. Choose from the current batch.');
+  const ref = storyRows.find((row) => row.id === active && row.state !== 'backlog')?.id;
+  if (ref === undefined) {
+    const identity = `sha256:${sha256(JSON.stringify([root, marker.revision, marker.approval, marker.digest, marker.published, marker.proof, storyRows]))}`;
+    const existing = marker.planning?.identity === identity ? marker.planning : undefined;
+    const selected = existing?.selected;
+    if (selected !== undefined && (new Set(selected).size !== selected.length || selected.some(id => !ids.includes(id))))
+      return recovery('The saved selection contains an invalid Story. Reconcile the published batch before planning.');
+    const [first, ...rest] = storyRows;
+    if (first === undefined) return recovery('No published Story is available for planning.');
+    const suggested = storyRows.find(row => row.dependencies?.length === 0)
+      ?? storyRows.find(row => row.dependencies === null);
+    const reason = suggested?.dependencies === null ? 'first Story with no known blocker, confirm dependencies' : 'no declared dependencies';
+    const storyOption = ({id,title,parent,dependencies}: typeof first, index: number) => ({ key: id, label: title,
+        description: `${id}; parent ${parent}; ${dependencies === null ? 'dependencies unknown' : `dependencies: ${dependencies.join(', ') || 'none'}`}${id === suggested?.id ? `; suggested starting point: ${reason}` : ''}`,
+        group: `Group ${Math.floor(index / 4) + 1}`, ...(id === suggested?.id ? { recommended: true } : {}) });
+    const decision = existing?.choice ?? entryChoice({ kind: 'several', explanation: 'Select Stories to plan. Selection authorizes planning only; Ready and Start require separate approval. Dependencies are shown from approved review evidence when available; tracker dependency links are not verified.',
+      allowNone: true, allowOther: true, continueLabel: 'Plan no Stories', options: [storyOption(first, 0), ...rest.map((row, index) => storyOption(row, index + 1))] }, randomUUID(), capabilities);
+    if (decision === null) return recovery('The Story selection could not be prepared.');
+    if (existing?.selected !== undefined) return response !== undefined || fallback !== undefined
+      ? { ...original, message: { kind: 'ignored', state: original.state } }
+      : { ...original, message: { kind: 'ready', state: original.state,
+        workflow: { step: 'published', next: 'plan-selected-stories', ids: existing.selected, authorization: 'planning-only' } } };
+    const planning = existing ?? { identity, choice: decision };
+    if (existing === undefined && savePlanningSelection(root, marker, planning) === undefined) return recovery('The Story selection could not be saved. Retry the same publication.');
+    if (fallback !== undefined) {
+      if (existing === undefined || decision.instance !== fallback || decision.kind === 'text') return { ...original, message: { kind: 'ignored', state: original.state } };
+      const replacement = entryChoice(decision.question, decision.instance, { native: null, canvas: null, reply: true });
+      const saved = replacement === null ? undefined : savePlanningSelection(root, marker, { identity, choice: replacement });
+      return saved === undefined || replacement === null ? recovery('The text selection could not be saved.')
+        : { ...original, decision: replacement, message: { kind: 'waiting', state: original.state, workflow: { step: 'published', next: 'select-published-stories', options: storyRows } } };
+    }
+    if (response !== undefined) {
+      const answer = normalizeQuestionAnswer(decision.continuation, response);
+      if (answer.kind !== 'answer' || answer.custom !== null) return { ...original, decision, message: { kind: answer.kind, state: original.state } };
+      const current = existing === undefined ? verifiedPublicationRef(root, marker.session) : marker;
+      const receipt = recordDecision({ project: root, session: marker.session, node: 'planning', revision: identity, pending: decision }, response, answer);
+      const saved = current === undefined ? undefined : savePlanningSelection(root, current, { ...planning, selected: answer.keys }, receipt);
+      return saved === undefined ? recovery('The Story selection changed before it could be saved.') : { ...original, message: { kind: 'ready', state: original.state,
+        workflow: { step: 'published', next: 'plan-selected-stories', ids: answer.keys, authorization: 'planning-only' } } };
+    }
+    return { ...original, decision, message: { kind: 'waiting', state: original.state,
+      workflow: { step: 'published', next: 'select-published-stories', options: storyRows },
+      instruction: 'Choose the published Stories to plan; no lifecycle transition is authorized.' } };
+  }
   const found = await operate(io, { operation: 'get_work_item', ref })();
   if (!found.ok) return recovery(`${found.error.message} ${found.error.recovery} ${resumeOnly}`, found.error.code);
   if (found.value.status === 'setup-needed')
     return recovery(`Run project-bootstrap to complete missing setup for the original publication tracker and scope. ${resumeOnly}`, 'setup-needed');
   if (!object(found.value.value) || found.value.value.id !== ref || found.value.value.kind !== 'user_story')
     return recovery('The published Story could not be verified by its existing ID. Reconcile the same item; do not publish or start again.');
-  if (found.value.value.state === 'backlog') return { ...original, message: { kind: 'ready', state: original.state,
-    workflow: { step: 'published', next: 'story-readiness', id: ref } } };
   const head = await command('git', ['rev-parse', 'HEAD'], root, 5_000);
   const progress = await callNativeWorkflow(root, 'tracker_resume_story', { ref, head: head.ok ? head.value.trim() : null });
   if (!progress.ok) {
@@ -126,13 +242,14 @@ const resumePublished = async (root: string, original: DiscoveryDelivery, marker
     : { ...original, message: { kind: 'ready', state: original.state, workflow } };
 };
 
-const resumeValidatedDraft = async (root: string, original: DiscoveryDelivery, marker: PublicationRef | undefined) => {
+const resumeValidatedDraft = async (root: string, original: DiscoveryDelivery, marker: PublicationRef | undefined,
+  capabilities: QuestionCapabilities, response?: QuestionResponse, story?: string, fallback?: string) => {
   const handoff = original.message.handoff;
   if (!object(handoff) || !object(handoff.approval) || marker === undefined ||
       marker.session !== handoff.approval.session || marker.revision !== handoff.revision ||
       marker.approval !== handoff.approval.instance || !text(marker.proposal) || !text(marker.digest)) return original;
   const missingScope = marker.stories?.length === 0 && marker.scope === undefined;
-  if (marker.stories !== undefined && !missingScope) return resumePublished(root, original, marker);
+  if (marker.stories !== undefined && !missingScope && marker.pending !== true) return resumePublished(root, original, marker, capabilities, response, story, fallback);
   const path = resolve(root, marker.proposal);
   const child = relative(root, path);
   const within = child !== '' && child !== '..' && !child.startsWith(`..${sep}`) && !isAbsolute(child);
@@ -145,8 +262,11 @@ const resumeValidatedDraft = async (root: string, original: DiscoveryDelivery, m
     const confirmed = await recoverDraftPublication(root, decoded?.ok ? decoded.value : null, marker.digest, marker.proof);
     const reconciled = confirmed?.ok ? saveRecoveredPublication(root, marker, confirmed.value) : undefined;
     return reconciled === undefined ? { ...original, message: { kind: 'recovery', state: original.state,
-      instruction: 'Publication was approved and may be incomplete. Reconcile the original proposal and exact digest; do not request new approval or write new items.' } }
-      : resumePublished(root, original, reconciled);
+      ...(marker.pending === true && within && decoded?.ok ? {
+        workflow: { step: 'publication-pending', next: 'reconcile-publication', proposal: child, approvalDigest: marker.digest },
+        instruction: 'Check the saved proposal against the approved digest. Resume only that publication through draft-publication with its original approval. Stop on any conflict and keep the existing IDs.',
+      } : { instruction: 'Restore the original proposal and reconcile the existing IDs before continuing. Do not create replacements.' }) } }
+      : resumePublished(root, original, reconciled, capabilities, response, story);
   }
   const preview = decoded?.ok ? await draftPublication(root, decoded.value) : null;
   if (!preview?.ok || !object(preview.value) || preview.value.approvalDigest !== marker.digest) {
@@ -157,12 +277,16 @@ const resumeValidatedDraft = async (root: string, original: DiscoveryDelivery, m
     workflow: { step: 'drafts-validated', next: 'publication-approval', proposal: child, preview: preview.value } } };
 };
 
-const resolveRecordedDelivery = (root: string, result: DiscoveryDelivery, chat?: string, story?: unknown, read = true) => {
+const resolveRecordedDelivery = (root: string, result: DiscoveryDelivery, chat?: string, story?: unknown, read = true,
+  capabilities: QuestionCapabilities = { native: null, canvas: null, reply: true }, response?: QuestionResponse, fallback?: string) => {
   const handoff = result.message.handoff;
   const session = object(handoff) && object(handoff.approval) ? handoff.approval.session : undefined;
   const marker = read && text(session) ? verifiedPublicationRef(root, session) : undefined;
+  const savedPublication = read && text(session) ? readSavedDiscovery(root, session, discoveryState)?.record.publication : undefined;
+  if (savedPublication !== undefined && marker === undefined) return deliver({ ...discoveryRecovery(result.state,
+    'The saved publication no longer matches its approved design. Reconcile its original approval and receipt before continuing.'), reason: 'publication-approval-stale' });
   const verify = async (marker: PublicationRef | undefined) => {
-    const recovered = await resumeValidatedDraft(root, result, marker);
+    const recovered = await resumeValidatedDraft(root, result, marker, capabilities, response, text(story) ? story : undefined, fallback);
     if (chat === undefined) return recovered;
     if (recovered === result) return checkpointDiscovery(root, chat, result);
     const current = marker === undefined ? undefined : verifiedPublicationRef(root, marker.session);
@@ -170,16 +294,13 @@ const resolveRecordedDelivery = (root: string, result: DiscoveryDelivery, chat?:
     const savedStage = await checkpointPublishedStage(root, chat, current, recovered.message.workflow);
     return { ...recovered, message: { ...recovered.message, continuity: { status: savedStage ? 'saved' : 'not-saved' } } };
   };
-  if (story !== undefined) {
-    const selected = text(story) && marker !== undefined ? choosePublishedStory(root, marker, story) : undefined;
-    return selected === undefined ? deliver(discoveryRecovery(result.state, 'Select an existing Story ID from the verified publication.')) : verify(selected);
-  }
   return chat === undefined && marker === undefined ? result : verify(marker);
 };
 
 const mismatchedReference = (root: string, request: DiscoveryMessage, session: unknown): boolean|Promise<boolean> => {
   const entry = text(session) ? readSavedDiscovery(root, session, discoveryState)?.record.entry : undefined;
   if (entry === undefined) return text(request.ref);
+  if (entry.source?.draft !== undefined && !verifyDraftSource(root, entry.ref, entry.source.draft)) return true;
   const provider=entry.source?.provider;
   if (!text(request.ref) && (provider===undefined || !knownTrackerAdapter(provider)
     || trackerCapabilities(provider).checkpointScope===undefined)) return false;
@@ -198,11 +319,20 @@ const referenceMismatch = () => deliver({
   ...discoveryRecovery(undefined, 'The saved Discovery checkpoint is not for this reference. Use fresh entry with the requested ref.'),
   reason: 'discovery-reference-mismatch',
 });
+const sourceMismatch = (root: string, session: unknown) => {
+  const entry = text(session) ? readSavedDiscovery(root, session, discoveryState)?.record.entry : undefined;
+  return entry?.source?.draft !== undefined && !verifyDraftSource(root, entry.ref, entry.source.draft)
+    ? deliver({ ...discoveryRecovery(undefined, 'The saved draft source or project changed. Start intake again and review the current source.'), reason: 'draft-source-changed' })
+    : referenceMismatch();
+};
 
 const continueRecorded = (root: string, message: DiscoveryMessage, capabilities: QuestionCapabilities, chat?: string) => {
   const read = message.event === undefined || object(message.event) && message.event.kind === 'resume';
-  const next = (request: DiscoveryMessage) => resolveRecordedDelivery(root, deliver(recordedRequest(root, request, capabilities)), chat, request.story, read);
+  const next = (request: DiscoveryMessage) => resolveRecordedDelivery(root, deliver(recordedRequest(root, request, capabilities)), chat, request.story, read, capabilities);
   const restore = (session: string, request: DiscoveryMessage) => {
+    const savedEntry = readSavedDiscovery(root, session, discoveryState)?.record.entry;
+    if (savedEntry?.source?.draft !== undefined && !verifyDraftSource(root, savedEntry.ref, savedEntry.source.draft))
+      return deliver({ ...discoveryRecovery(undefined, 'The saved draft source or project changed. Start intake again and review the current source.'), reason: 'draft-source-changed' });
     const proceed = () => {
     const entry = read ? readSavedDiscovery(root, session, discoveryState)?.record.entry : undefined;
     return entry !== undefined && entry.step !== 'selected'
@@ -235,8 +365,12 @@ const projectRuntime = (root: string, hostChat?: string, useHostReads = false, p
       ? deliver(discoveryRecovery(undefined, 'Restore the original chat before continuing the tracker read.'))
       : hostReads.resume(message, chat, capabilities).then((value) => resolveRecordedDelivery(root, deliver(value), chat));
     if (!checked && text(message.session)) return guardReference(mismatchedReference(root,message,message.session),
-      ()=>checkedDispatch({...message,ref:undefined},capabilities,true),referenceMismatch);
+      ()=>checkedDispatch({...message,ref:undefined},capabilities,true),()=>sourceMismatch(root,message.session));
     if (text(message.session) && (message.response !== undefined || message.fallback !== undefined)) {
+      const publication = verifiedPublicationRef(root, message.session);
+      if (publication?.planning !== undefined && (questionResponse(message.response) || text(message.fallback)))
+        return resolveRecordedDelivery(root, deliver(recordedRequest(root, { session: message.session }, capabilities)), chat, undefined, true, capabilities,
+          questionResponse(message.response) ? message.response : undefined, text(message.fallback) ? message.fallback : undefined);
       const result = deliver(reply(root, message.session, message));
       return chat === undefined ? result : checkpointDiscovery(root, chat, result);
     }

@@ -67,6 +67,19 @@ test("restricted planning never runs host effects or recovery for omitted steps"
   assert.deepEqual(value.events, []);
 });
 
+test("setup retains separate network, authentication and optional capability outcomes", async () => {
+  const seen = [];
+  const io = record(seen, (_host, step) => step === 'cli' ? fail('network-unavailable')
+    : step === 'tracker' ? fail('authentication-needed')
+    : step === 'knowledge-server' ? fail('unsupported-operation') : ready);
+  const { value } = await bootstrapHosts(io, false, { hosts: ['codex'], steps: ['cli', 'tracker', 'knowledge-server'] })();
+  assert.deepEqual(value.project.steps.map(({ step, failure }) => [step, failure?.code]),
+    [['cli', 'network-unavailable'], ['tracker', 'authentication-needed']]);
+  assert.deepEqual(value.hosts[0].tooling.steps.map(({ step, failure }) => [step, failure?.code]),
+    [['knowledge-server', 'unsupported-operation']]);
+  assert.equal(seen.some(([, effect]) => effect === 'configure'), false);
+});
+
 test("all-ready combines readiness associatively and has a two-sided identity", () => {
   const statuses = ["ready", "action-required"];
   statuses.forEach((left) => {
@@ -132,4 +145,21 @@ test("Claude-only review waits for the shared native runtime", async () => {
     ["claude","inspect","review"],
   ]);
   assert.equal(value.project.status,"ready");
+});
+
+test('knowledge Git visibility distinguishes ignored, tracked and unavailable repositories', async () => {
+  const { mkdtemp, mkdir, writeFile } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { execFileSync } = await import('node:child_process');
+  const { knowledgeGitVisibility } = await import('../dist/tooling-node.js');
+  const root = await mkdtemp(join(tmpdir(), 'upf-git-visibility-'));
+  assert.match(await knowledgeGitVisibility(root, 'knowledge/catalog.tsv'), /unverified/);
+  execFileSync('git', ['init', '-q', root]);
+  await mkdir(join(root, 'knowledge'));
+  await writeFile(join(root, 'knowledge', 'catalog.tsv'), 'id\tlabel\na\tA\n');
+  await writeFile(join(root, '.gitignore'), 'knowledge/\n');
+  assert.match(await knowledgeGitVisibility(root, 'knowledge/catalog.tsv'), /ignored by Git and is not tracked/);
+  execFileSync('git', ['add', '-f', 'knowledge/catalog.tsv'], { cwd: root });
+  assert.match(await knowledgeGitVisibility(root, 'knowledge/catalog.tsv'), /tracked by Git; publication to a remote is unverified/);
 });

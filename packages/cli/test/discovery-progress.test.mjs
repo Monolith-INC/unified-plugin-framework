@@ -14,3 +14,13 @@ test('Discovery accepts only the selected Story and valid workflow stages', () =
   assert.equal(discoveryProgress({ ...base, step: 'ready', next: 'start-ticket', evidence: 'r', authorization: 'implementation-start-required' }, 'S-1').next, 'start-ticket');
   assert.equal(discoveryProgress({ ...base, step: 'done', evidence: 'r' }, 'S-1').step, 'done');
 });
+
+test('Discovery reports a concise transition only when the stage changes', async () => {
+  const { discoveryTransition } = await import('../dist/discovery-progress.js');
+  const previous = { session: 's', node: 'context', phase: 'waiting', occurrence: 0 };
+  const current = { session: 's', node: 'conversation', phase: 'active', occurrence: 1 };
+  assert.deepEqual(discoveryTransition(previous, current), {
+    completed: 'Context step completed.', current: 'Discuss the request.', next: 'Choose the next focused question or play back understanding.',
+  });
+  assert.equal(discoveryTransition(current, current), null);
+});
