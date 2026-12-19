@@ -4,6 +4,8 @@
 
 ## Start here
 
+- [MAMT design draft](mamt.md) — managing sub-agents across the six UPF workflows, role policies and adapter compliance.
+
 - [Approved specification](../work-items/SPEC-001-unified-plugin-framework.md) — background, MoSCoW requirements, method, implementation, milestones, results.
 - [AS-IS architecture](as-is.md) — source-backed components, contracts, storage and trust boundaries.
 - [Gap analysis](gap-analysis.md) — known issues, proposed priorities and evidence.

@@ -210,3 +210,6 @@ export { projectDiscoveryRequirementIds, type RequirementProjection } from './di
 
 export { DESIGN_DRAFT_HANDOFF } from "./tracking-protocol.js";
 export { recordDecision, type DiscoveryDecision } from './discovery-decisions.js';
+
+export { MANAGEMENT_POLICY, extensionRoleDefaults, type ExtensionRole, type ManagementAccess, type ManagementEffort, type ManagementOperation, type ManagementRoleId, type ManagementRolePolicy, type ManagementTier } from "./management-policy.js";
+export { resolveManagementAssignment, type ManagementAssignment, type ManagementProfile, type ManagementProfileAdapter, type ManagementResolution } from "./management-resolution.js";

@@ -5,6 +5,7 @@ import type { Monoid, WorkflowAdapter } from "./adapter.js";
 import { EMPTY_LOCK, LEGACY_LOCK_FILE, LOCK_FILE, parseLock, type OnboardedLock, type ParsedLock } from "./lock.js";
 import { concatAll } from "./questions.js";
 import { renderSkill } from "./render.js";
+import { MANAGEMENT_POLICY } from "./management-policy.js";
 
 /** Assembled skills (skill directory name → SKILL.md text), or every problem found. */
 export type Assembled =
@@ -38,10 +39,13 @@ type SkillResult = { readonly ok: true; readonly name: string; readonly text: st
 
 const assembleOne = (index: ReadonlyMap<string, readonly WorkflowAdapter<string>[]>, lock: OnboardedLock) =>
   ([name, text]: readonly [string, string]): SkillResult => {
+    const input = name === "agent-management"
+      ? text.replace("{{policy}}", `\`\`\`json\n${JSON.stringify(MANAGEMENT_POLICY, null, 2)}\n\`\`\``)
+      : text;
     const [adapter, ...others] = index.get(name) ?? [];
-    const rendered = adapter === undefined ? undefined : renderSkill(text, adapter, name, lock);
-    return !PLACEHOLDER.test(text)
-      ? { ok: true, name, text }
+    const rendered = adapter === undefined ? undefined : renderSkill(input, adapter, name, lock);
+    return !PLACEHOLDER.test(input)
+      ? { ok: true, name, text: input }
       : adapter === undefined
         ? { ok: false, problem: `Skill ${name} has placeholders but is no workflow's contract operation.` }
         : others.length > 0
