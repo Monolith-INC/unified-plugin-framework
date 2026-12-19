@@ -14,11 +14,11 @@ Ship one management skill and four portable roles with UPF. The skill is shared 
 
 | Observed in UPF | Required change |
 |---|---|
-| The [manifest](../../plugin.json) and [workflow registry](../../packages/core/src/onboarded.ts) expose UPF-owned skills backed by plugins. | Add a common management entry point. Preserve the owning workflow and its operation identifiers. |
-| [Workflow contracts](../../packages/workflows/src/adapter.ts) describe immutable plugin bindings. | Resolve role capabilities against the selected operation and locked bindings. Runtime effects stay outside these declarations. |
-| [Implementation content](../../packages/workflows/src/implementation-content.ts) selects inline execution from an upstream release. | Keep that selection for inline mode only. Select compatible managed instructions at assembly time. Never inject both instructions or edit generated content or upstream sources by hand. |
+| The manifest (`plugin.json`) and workflow registry (`packages/core/src/onboarded.ts`) expose UPF-owned skills backed by plugins. | Add a common management entry point. Preserve the owning workflow and its operation identifiers. |
+| Workflow contracts (`packages/workflows/src/adapter.ts`) describe immutable plugin bindings. | Resolve role capabilities against the selected operation and locked bindings. Runtime effects stay outside these declarations. |
+| Implementation content (`packages/workflows/src/implementation-content.ts`) selects inline execution from an upstream release. | Keep that selection for inline mode only. Select compatible managed instructions at assembly time. Never inject both instructions or edit generated content or upstream sources by hand. |
 | [Native delivery checkpoints](delivery-checkpoints.md) resolve facts from their owners. | Manager checks evidence and advances the same checkpoints. A worker's report alone cannot complete a stage. |
-| [Project instructions](../../AGENTS.md) apply a general mid-tier rule and limit review repetition. | Reconcile the blanket tier instruction with role bounds before activation. Preserve review budgets, one-checkout rules and authorization gates. |
+| Project instructions (`AGENTS.md`) apply a general mid-tier rule and limit review repetition. | Reconcile the blanket tier instruction with role bounds before activation. Preserve review budgets, one-checkout rules and authorization gates. |
 
 ## Mandatory architecture compliance
 
@@ -93,7 +93,7 @@ Use the extension fields id, role, template, modelTier, reasoningEffort and acce
 
 Use the host's native read-only mode, tool selection and delegation limits where available. Omit agent management from every child definition. State all restrictions in the brief. Distinguish host-enforced controls from instruction-only rules in the adapter profile. Missing fine-grained controls alone do not block a run. If a project explicitly requires enforced isolation, respect that requirement. Stop and report observed violations. Do not build a second sandbox or attempt to prove that bypass is impossible.
 
-Knowledge has full access except agent management. Its remit covers discovery, query, links, add, patch, put, ingestion, curation, publication, reconciliation, refresh, validation, checkpointing and recovery. Use [Knowledge](../../packages/workflows/src/knowledge.ts) and [Continuity](../../packages/workflows/src/continuity.ts) bindings. Resolve semantically equivalent operations through adapters. Never assume a tool with a similar name targets the same store. Verify project identity, store locator and revision first. Keep source passages and provenance, preserve external edits, and stop on conflicts. Publication and deletion retain their own approval gates.
+Knowledge has full access except agent management. Its remit covers discovery, query, links, add, patch, put, ingestion, curation, publication, reconciliation, refresh, validation, checkpointing and recovery. Use Knowledge (`packages/workflows/src/knowledge.ts`) and Continuity (`packages/workflows/src/continuity.ts`) bindings. Resolve semantically equivalent operations through adapters. Never assume a tool with a similar name targets the same store. Verify project identity, store locator and revision first. Keep source passages and provenance, preserve external edits, and stop on conflicts. Publication and deletion retain their own approval gates.
 
 Knowledge owns generated knowledge regions. Implementer owns surrounding project prose and source. Serialize edits to the same document. Discovery may use verified read-only retrieval directly. Delegate broad synthesis, ingestion or any lookup with bookkeeping writes to Knowledge. The manager passes results between roles.
 
