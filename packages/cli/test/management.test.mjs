@@ -56,3 +56,73 @@ test("semantic operations and management exclusions pass through the CLI boundar
   assert.equal(prepared.code, 0);
   assert.equal(prepared.value.nativeSettings.tools, undefined);
 });
+
+const next = (input) => {
+  const output = []; const errors = [];
+  const code = run(['management', 'next', JSON.stringify(input)], { out: (x) => output.push(x), err: (x) => errors.push(x), cwd: () => '.', claudeState: () => '.' });
+  return { code, value: output.length ? JSON.parse(output[0]) : undefined, errors };
+};
+const writeRequest = {
+  ...request,
+  profiles: [{ ...request.profiles[0], tier: 'balanced' }],
+  availableOperations: ['read', 'write'],
+  assignment: { ...request.assignment, role: 'upf-implementer', allowedTiers: ['balanced'], operations: ['read', 'write'], ownedResources: ['a', 'b'], approvedGrants: [{ operation: 'write', resource: 'a' }, { operation: 'write', resource: 'b' }] },
+};
+const authorization = { revision: 'rev-1', grants: writeRequest.assignment.approvedGrants };
+const execution = { action: 'dispatch', id: 'task-1', revision: 'rev-1', authorization, active: [], concurrencyLimit: 2 };
+
+test('managed dispatch derives preparation and returns native handoff; authority and ownership are checked', () => {
+  const result = next({ ...writeRequest, execution });
+  assert.equal(result.value.request.kind, 'fresh-assignment');
+  assert.equal(result.value.handoff.tool, 'collaboration.spawn_agent');
+  assert.equal(result.value.handoff.arguments.task_name, 'upf_task_1');
+  assert.equal(result.value.handoff.arguments.fork_turns, 'none');
+  assert.equal(result.value.handoff.arguments.model, 'profile-a');
+  assert.equal(result.value.handoff.arguments.reasoning_effort, 'medium');
+  assert.match(result.value.handoff.arguments.message, /Do not delegate/);
+  assert.equal(result.value.nativeSettings.model, 'profile-a');
+  assert.equal(next({ ...writeRequest, execution: { ...execution, authorization: { ...authorization, revision: 'old' } } }).value.reason, 'permission');
+  assert.equal(next({ ...writeRequest, execution: { ...execution, active: [{ id: 'other', resources: ['a'] }] } }).value.reason, 'ownership');
+  assert.equal(next({ ...writeRequest, profiles: [], execution }).value.reason, 'profile');
+});
+
+test('retry uses owner readback, fresh id and the remaining approved scope', () => {
+  const effects = [{ id: 'one', operation: 'write', resource: 'a' }, { id: 'two', operation: 'write', resource: 'b' }];
+  const observations = effects.map((item, index) => ({ assignmentId: 'task-1', revision: 'rev-1', effectId: item.id, state: index ? 'missing' : 'complete', owner: 'owner', reference: 'receipt' }));
+  const resume = { ...execution, action: 'resume', interrupted: true, retryAssignmentId: 'task-2', effects, observations };
+  const result = next({ ...writeRequest, host: 'claude', execution: resume });
+  assert.equal(result.value.handoff.tool, 'Agent');
+  assert.equal(result.value.handoff.arguments.subagent_type, 'upf-implementer');
+  assert.match(result.value.handoff.arguments.prompt, /write.*b/);
+  assert.deepEqual(result.value.request.effects, [effects[1]]);
+  assert.deepEqual(result.value.request.assignment.prepared.brief.assignment.ownedResources, ['b']);
+  assert.equal(next({ ...writeRequest, execution: { ...resume, observations: observations.slice(0, 1) } }).value.reason, 'readback');
+  assert.equal(next({ ...writeRequest, execution: { ...resume, retryAssignmentId: 'task-1' } }).value.reason, 'assignment');
+});
+
+test('assessment requires a passing independent review and accepted evidence', () => {
+  const report = { assignmentId: 'task-1', revision: 'rev-1', status: 'complete', sources: ['plan'], effects: ['a'], checks: ['test'], uncertainty: ['none'], nextAction: 'review' };
+  const review = { assignmentId: 'task-1', reviewerAssignmentId: 'review-1', revision: 'rev-1', status: 'complete', verdict: 'pass', reference: 'review' };
+  const evidence = [{ assignmentId: 'task-1', revision: 'rev-1', criterion: 'cite evidence', accepted: true, owner: 'checkpoint', reference: 'receipt' }];
+  const assess = { ...execution, action: 'assess', report, review, evidence };
+  assert.equal(next({ ...writeRequest, execution: assess }).value.status, 'advance');
+  assert.equal(next({ ...writeRequest, execution: { ...assess, review: { ...review, verdict: 'fail' } } }).value.reason, 'review');
+  assert.equal(next({ ...writeRequest, execution: { ...assess, evidence: [] } }).value.reason, 'acceptance');
+});
+
+test('clarification targets only an unchanged unfinished assignment', () => {
+  const clarify = { ...execution, action: 'clarify', original: { id: execution.id, revision: execution.revision, authorization, preparation: writeRequest }, sessionId: 'agent-1', unfinished: true, reason: 'Clarify scope' };
+  const result = next({ ...writeRequest, execution: clarify });
+  assert.equal(result.value.handoff.tool, 'collaboration.followup_task');
+  assert.equal(result.value.handoff.arguments.target, 'agent-1');
+  assert.equal(next({ ...writeRequest, execution: { ...clarify, original: { ...clarify.original, revision: 'old' } } }).value.reason, 'scope-changed');
+});
+
+test('mode defaults to inline and selects managed guidance explicitly', () => {
+  const output = [];
+  const io = { out: (x) => output.push(x), err: () => {}, cwd: () => '.', claudeState: () => '.' };
+  assert.equal(run(['management', 'mode'], io), 0);
+  assert.equal(JSON.parse(output.pop()).mode, 'inline');
+  assert.equal(run(['management', 'mode', 'managed'], io), 0);
+  assert.equal(JSON.parse(output.pop()).mode, 'managed');
+});

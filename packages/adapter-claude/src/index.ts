@@ -301,4 +301,4 @@ function fail(code: string, message: string, path?: string): Result<never> {
 function diagnostic(code: string, message: string, path?: string): Diagnostic {
   return { severity: "error", code, message, ...(path === undefined ? {} : { path }) };
 }
-export { claudeManagementObservation, claudeManagementSettings } from "./management.js";
+export { claudeManagementObservation, claudeManagementSettings, claudeManagementHandoff } from "./management.js";

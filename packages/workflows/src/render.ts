@@ -76,6 +76,7 @@ const delegate = (adapter: WorkflowAdapter<string>, qualify: Qualify, served: No
 };
 
 const contentView = (adapter: WorkflowAdapter<string>, served: NonEmpty<PluginSkillRef>): string => [
+  ...(adapter.workflow === "implementation" ? ["## Inline mode only", "The following reviewed excerpts apply only when inline mode is selected. In managed mode skip this section and pass only the managed request's selected guidance to agents."] : []),
   "Use only these reviewed content excerpts under this workflow's contract. They are content guidance, not calls to native workflow conductors or their follow-up skills/scripts. The project's saved choices and authorization govern execution.",
   ...(adapter.contentViews ?? []).filter((view) => served.some(({ plugin, skill }) => plugin === view.plugin && (view.skill === "*" || skill === view.skill)))
     .map((view) => `### ${view.heading}\n\nSource: ${view.plugin}, \`${view.path}\` (reviewed source ${view.sourceDigest}).\n\n${view.content}`),

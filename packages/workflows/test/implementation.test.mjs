@@ -1,11 +1,25 @@
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import test from "node:test";
-import {IMPLEMENTATION_OPERATIONS, superpowersImplementationAdapter as adapter, renderSkill, pinFor} from "../dist/index.js";
+import {IMPLEMENTATION_OPERATIONS, superpowersImplementationAdapter as adapter, renderSkill, renderImplementationMode, pinFor} from "../dist/index.js";
 
 const source=new URL("../../../",import.meta.url);
 const lock=JSON.parse(readFileSync(new URL("io.github.monolith-inc.upf/onboarded.lock.json",source),"utf8"));
 const template=(op)=>readFileSync(new URL(`skills/${op}/SKILL.md`,source),"utf8");
+
+test("request-time assembly selects a single execution mode and retains reviewed inline content",()=>{
+  const inline=renderImplementationMode("inline");
+  const managed=renderImplementationMode("managed");
+  assert.match(inline,/Execute the plan yourself/);
+  assert.match(inline,/reviewed source f38e8f2ddcf079f65493adc713c1fed78421dfaf5f4dbf6b3a6b2b1d95466e71/);
+  assert.doesNotMatch(inline,/Use agent-management/);
+  assert.match(managed,/Use agent-management/);
+  assert.doesNotMatch(managed,/Execute the plan yourself|no implementer\s+subagent per task/);
+  const rendered=renderSkill(template("implement-work"),adapter,"implement-work",lock);
+  assert.equal(rendered.ok,true,rendered.message);
+  assert.ok(rendered.text.indexOf("## Select execution mode") < rendered.text.indexOf("## Inline mode only"));
+  assert.match(rendered.text,/never the inline section below or this entire skill/);
+});
 
 test("implementation assembles reviewed guidance without invoking native conductors",()=>{
   assert.equal(Object.isFrozen(adapter),true);

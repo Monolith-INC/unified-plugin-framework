@@ -10,3 +10,14 @@ export const claudeManagementSettings = (selection: { readonly binding: string; 
   disallowedTools: ["Agent"],
   ...(selection.access === "read-only" ? { tools: ["Read", "Grep", "Glob"] } : {}),
 });
+
+type HandoffRequest = {
+  readonly assignment: { readonly prepared: { readonly brief: { readonly assignment: { readonly role: string } } } };
+} & ({ readonly kind: "clarification"; readonly sessionId: string } | { readonly kind: "fresh-assignment" | "retry-remaining" });
+/** Native host tool guidance; the manager invokes the tool and collects its report. */
+export const claudeManagementHandoff = (request: HandoffRequest) => ({
+  tool: "Agent",
+  arguments: { description: "Execute managed assignment", prompt: `Execute only this bounded assignment. Do not delegate. Report the required structured evidence.\n${JSON.stringify(request)}`, subagent_type: request.assignment.prepared.brief.assignment.role, ...(request.kind === "clarification" ? { resume: request.sessionId } : {}) },
+  context: request.kind === "clarification" ? "Resume only the identified unfinished agent." : "Start a fresh agent with the supplied assignment and report contract. Verify the native role definition applies the selected settings before dispatch.",
+  report: "Collect the structured report from the agent and submit it with independently verified checkpoint evidence to management next.",
+});
