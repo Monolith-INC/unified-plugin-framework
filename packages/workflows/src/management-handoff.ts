@@ -9,7 +9,14 @@ const ROUTING: Readonly<Record<string, string>> = Object.freeze({
   knowledge: "Assign this operation to upf-knowledge. Verify project identity, store locator and revision before access. Preserve provenance and manual edits; report sources, affected records, versions, conflicts and publication status. Publication and deletion require their existing approvals.",
 });
 
-export type ManagedHandoff = { readonly ok: true; readonly guidance: string } | { readonly ok: false; readonly message: string };
+export type ManagedHandoff = { readonly ok: true; readonly guidance: string; readonly workerGuidance: Readonly<Record<string, string>> } | { readonly ok: false; readonly message: string };
+
+const WORKER_GUIDANCE: Readonly<Record<string, string>> = Object.freeze({
+  "upf-discovery": "Perform only the assigned read-only discovery within the bounded brief. Return sources, observations and gaps. Do not delegate or run a native conductor.",
+  "upf-implementer": "Perform only the authorized bounded work and checks in the brief. Use the supplied approved scope and reviewed content; report changes, evidence and unresolved gaps. Do not delegate or run a native conductor.",
+  "upf-reviewer": "Independently assess only the assigned scope against the original criteria. Return findings and evidence; do not publish, delegate or run a native conductor.",
+  "upf-knowledge": "Perform only the assigned authorized knowledge or continuity operation. Preserve identity and provenance; return the observed receipt or recovery. Do not delegate or run a native conductor.",
+});
 
 /** Build a bounded managed handoff from the owning workflow's existing binding. */
 export const managedHandoff = (operation: string, adapters: readonly WorkflowAdapter<string>[]): ManagedHandoff => {
@@ -21,9 +28,10 @@ export const managedHandoff = (operation: string, adapters: readonly WorkflowAda
     ? { ok: false, message: `No unique managed workflow binding for ${operation}.` }
     : { ok: true, guidance: [
       `Managed operation: ${operation}; workflow: ${adapter.workflow}.`,
-      `Adapter binding candidates (verify the lock): ${refs.map((ref) => `${ref.plugin}/${ref.skill} (project skill ${projectSkillName(ref, new Set(Object.keys(adapter.fulfil)))})${ref.use === undefined ? "" : ` — ${ref.use}`}`).join("; ")}.`,
-      "Check the existing workflow adapter's readiness and pinned binding before use. Invoke its supported individual operation through the adapter. A child must never run an orchestrator that spawns or manages agents; if no individual operation is supported, stop and report the limitation.",
+      ...(adapter.composition === "one-of" ? [`Adapter binding candidates (verify the lock): ${refs.map((ref) => `${ref.plugin}/${ref.skill} (project skill ${projectSkillName(ref, new Set(Object.keys(adapter.fulfil)))})${ref.use === undefined ? "" : ` — ${ref.use}`}`).join("; ")}.`] : ["Use the owning workflow's reviewed content and entry contract; its source skills are not callable worker operations."]),
+      "Check the existing workflow adapter's readiness and pinned binding before use. A child must never run an orchestrator that spawns or manages agents; if no bounded individual operation is supported, stop and report the limitation.",
       route,
-      "Use agent-management to prepare and supervise bounded fresh assignments. The manager does not perform delegated production work. Preserve existing mode, approvals, ownership, checkpoint and completed effects. Resolve uncertain writes with their owning adapter before retrying; never create a duplicate. Verify results and checkpoint evidence with the owner, not solely from an agent report.",
-    ].join("\n\n") };
+      "Follow the operation's shared entry, readiness, approval, provider, checkpoint and recovery instructions in the main session. Complete each prerequisite before dispatching work that depends on it. In Discovery, retain the storyboard and user decisions in the main session; do not delegate brainstorming or Party Mode. For implementation, complete the protected Ready-to-Start preview, exact authorization and confirmed receipt or recovery before dispatching implementation. For tracking, preserve the approved Discovery receipt and draft-publication digest, provider and reconciliation protocol.",
+      "Use agent-management to prepare and supervise bounded fresh assignments. Give each agent only workerGuidance for its role and its bounded brief, never this manager guidance. Preserve existing mode, approvals, ownership, checkpoint and completed effects. Resolve uncertain writes with their owning adapter before retrying; never create a duplicate. Verify results and checkpoint evidence with the owner, not solely from an agent report.",
+    ].join("\n\n"), workerGuidance: WORKER_GUIDANCE };
 };

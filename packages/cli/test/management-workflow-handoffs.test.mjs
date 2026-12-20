@@ -32,7 +32,7 @@ test('six workflow routes reach the CLI and both host adapters with their bounde
         host, profiles: [{ id: 'qualified-profile', tier, available: true, qualified: true, efforts: ['medium'], cost: 1, preference: 0 }],
         availableOperations: [operation], readOperations: writes ? [] : [operation], managementOperations: [],
         assignment: { role, effort: 'medium', trivial: false, allowedTiers: [tier], maximumCost: 1, operations: [operation], requiredEnforcedControls: [], ownedResources: grants.map(({ resource }) => resource), approvedGrants: grants },
-        brief: { objective: `Carry out ${operation}`, inputs: ['verified project binding'], exclusions: ['unapproved effects'], acceptanceCriteria: ['owner evidence'], limits: ['no delegation'], reportingContract: ['report evidence'] },
+        brief: { objective: `Carry out ${operation}`, inputs: ['verified project binding', routing.value.workerGuidance[role]], exclusions: ['unapproved effects'], acceptanceCriteria: ['owner evidence'], limits: ['no delegation'], reportingContract: ['report evidence'] },
         execution: { action: 'dispatch', id: `${workflow}-1`, revision: 'approved-revision', authorization: { revision: 'approved-revision', grants }, active: [], concurrencyLimit: 1 },
       };
       const result = invoke('next', JSON.stringify(input));
@@ -40,6 +40,9 @@ test('six workflow routes reach the CLI and both host adapters with their bounde
       assert.equal(result.value.handoff.tool, host === 'codex' ? 'collaboration.spawn_agent' : 'Agent');
       assert.equal(result.value.request.assignment.prepared.brief.assignment.role, role);
       assert.match(JSON.stringify(result.value.handoff.arguments), /Do not delegate/);
+      const worker = host === 'codex' ? result.value.handoff.arguments.message : result.value.handoff.arguments.prompt;
+      assert.ok(worker.includes(routing.value.workerGuidance[role]));
+      assert.doesNotMatch(worker, /prepare and supervise|Adapter binding candidates|executing-plans|decompose-backlog|brainstorming|party-mode/i);
     });
   });
   const missing = invoke('handoff', 'unknown-workflow-operation');
