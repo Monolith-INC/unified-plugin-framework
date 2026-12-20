@@ -64,19 +64,20 @@ const leadAndLayers = (adapter: WorkflowAdapter<string>, qualify: Qualify, [lead
     ...(adapter.workflow === "discovery" ? DISCOVERY_FACILITATION_RULES : []),
   ].join("\n");
 
-const delegate = (adapter: WorkflowAdapter<string>, qualify: Qualify, served: NonEmpty<PluginSkillRef>): string => {
+const delegate = (adapter: WorkflowAdapter<string>, qualify: Qualify, served: NonEmpty<PluginSkillRef>, operation: string): string => {
   switch (adapter.composition) {
     case "one-of":
       return oneOf(qualify, served);
     case "lead-and-layers":
       return leadAndLayers(adapter, qualify, served);
     case "content-view":
-      return contentView(adapter, served);
+      return adapter.workflow === "implementation" && operation === "implement-work"
+        ? "Execution guidance is selected at request time by the mode selector above."
+        : contentView(adapter, served);
   }
 };
 
 const contentView = (adapter: WorkflowAdapter<string>, served: NonEmpty<PluginSkillRef>): string => [
-  ...(adapter.workflow === "implementation" ? ["## Inline mode only", "The following reviewed excerpts apply only when inline mode is selected. In managed mode skip this section and pass only the managed request's selected guidance to agents."] : []),
   "Use only these reviewed content excerpts under this workflow's contract. They are content guidance, not calls to native workflow conductors or their follow-up skills/scripts. The project's saved choices and authorization govern execution.",
   ...(adapter.contentViews ?? []).filter((view) => served.some(({ plugin, skill }) => plugin === view.plugin && (view.skill === "*" || skill === view.skill)))
     .map((view) => `### ${view.heading}\n\nSource: ${view.plugin}, \`${view.path}\` (reviewed source ${view.sourceDigest}).\n\n${view.content}`),
@@ -233,7 +234,7 @@ const sections = ({ adapter, operation, served, offered, pins }: Inputs): Readon
   return new Map([
     ["generated", generated(adapter, operation)],
     ["readiness", readiness(adapter, qualify, checked, pins.filter(({ plugin }) => readinessPlugins.includes(plugin)))],
-    ["delegate", delegate(adapter, qualify, served)],
+    ["delegate", delegate(adapter, qualify, served, operation)],
     ["catalog", catalogBlock(qualify, offered, adapter.workflow === "discovery")],
     ...(adapter.protocol === undefined ? [] : [["protocol", adapter.protocol] as const]),
   ]);

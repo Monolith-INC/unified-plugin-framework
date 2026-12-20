@@ -12,9 +12,9 @@ export type ImplementationMode = "inline" | "managed";
 /** Assemble exactly one request's execution instructions without altering upstream content. */
 export const renderImplementationMode = (mode: ImplementationMode): string => {
   switch (mode) {
-    case "inline": return IMPLEMENTATION_CONTENT
+    case "inline": return ["The excerpts are bounded guidance, not authorization for native conductors, extra workspaces, ledgers or full tests after each task. Follow project requirements and use proportionate checks. On failure preserve completed work, find the cause and rerun the affected check. Resolve routine choices within scope; ask when a change exceeds it or requires the user.", ...IMPLEMENTATION_CONTENT
       .filter((view) => view.skill !== "*")
-      .map((view) => `### ${view.heading}\n\nSource: ${view.plugin}, \`${view.path}\` (reviewed source ${view.sourceDigest}).\n\n${view.content}`)
+      .map((view) => `### ${view.heading}\n\nSource: ${view.plugin}, \`${view.path}\` (reviewed source ${view.sourceDigest}).\n\n${view.content}`)]
       .join("\n\n");
     case "managed": return [
       "Use agent-management for this approved implementation. The main session only briefs, supervises, resolves blockers, evaluates reports and consolidates evidence.",
