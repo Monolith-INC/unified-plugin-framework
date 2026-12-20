@@ -8,6 +8,16 @@ description: Execute or resume approved story/task work, verify focused changes 
 
 Use the project's selected language, document paths, coding rules, branch policy, review depth and permissions. Reuse established capabilities; the readiness steps below apply when a required capability is missing, not as a repeated setup interview.
 
+## Select execution mode
+
+Select inline unless the user explicitly requests delegation or the project workflow authorizes managed execution. On resume restore the recorded mode before tracker, checkout or knowledge work. Preserve the selected mode and existing journal pointer with the session and checkpoint. For managed work also record the structured assignment, ownership, current status, completed effects, interruption evidence and remaining recovery in that existing journal; do not create another persistence mechanism. Do not silently switch after failure. An explicit change of mode must respect existing approvals and reconcile running work first.
+
+Load the selected instructions with `node .upf-tools/bin/agent-plugin management mode <inline|managed>` and follow only the returned mode. For managed mode, load `agent-management` once and follow its assignment and review handoff. Direct preflight tracker, checkout and knowledge reads to Discovery, and checkpoint and continuity recovery to Knowledge. Pass the returned managed guidance and the bounded assignment to agents, not this entire skill. The manager does not implement, research or review delegated production work. After the managed handoff, continue at the existing checkpoint only when its evidence is verified.
+
+If the CLI is unavailable and inline mode is selected, work through the plan in this session without a separate implementer or reviewer per task. Continue between tasks, use proportionate checks and investigate failures. Resolve routine choices within scope; ask when a change exceeds it or needs the user. Match claims to evidence before the final review. Do not run native conductors or create extra workspaces or ledgers unless project requirements call for them.
+
+{{delegate}}
+
 ## Start a ready ticket in a project configured for Codex Workflows
 
 Use `project-operations` to verify the selected ticket's stable ID and linked requirements in the configured tracker. Follow Codex Workflows for the branch association. Reuse the active branch and work session for that ticket. When preparing or resuming a branch still requires action, use the configured ticket-flow procedure under the project's existing authorization before previewing Start. Stop for an unresolved association or scope mismatch.
@@ -31,12 +41,6 @@ Proceed within existing implementation authorization. Ask only for missing decis
 Use `continuity-continue` to restore progress when it is available, then verify recorded completion against current commits, files and check evidence. Resume the first unfinished authorized task. If Continuity is missing, follow its workflow readiness/tooling setup; failed journal persistence reports degraded continuity and lets coding proceed with the existing plan and available evidence. Do not create another ledger engine.
 
 At task start and completion, call `continuity-checkpoint` with stable event identities, observed outcomes and unfinished work. Reuse the same event payload on a retry. Work-item reads, updates and artifacts use `project-operations`; resolve an uncertain write before replaying it. Missing project setup resumes through existing bootstrap, without selecting a tracker in this skill.
-
-{{delegate}}
-
-Execute inline by default. The excerpts supply bounded guidance; they do not authorize native helper scripts, extra workspaces, a second ledger, mandatory full tests after every task or native review/finishing conductors. Project requirements govern those choices. Use meaningful test-first work when appropriate and the narrow check that answers the current question; trivial prose or reversible low-impact edits need proportionate verification.
-
-On failure, preserve completed work, reproduce the issue, find its cause and rerun the affected check after the fix. Resolve routine implementation choices within the approved scope; ask when the necessary change exceeds that scope or only the user can supply a decision. Never turn a failing check into a completion claim or restart unrelated tasks.
 
 ## Finish at the existing review boundary
 

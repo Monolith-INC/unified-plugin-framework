@@ -60,7 +60,9 @@ Commands:
                                     Save the walkthrough decision for a reviewed pull request
   design-handoff record|inspect|select|finish
                                     Save and resume a BMAD visual design handoff
+  management mode [inline|managed]  Select implementation guidance (default: inline)
   management prepare <json>         Prepare a role assignment without dispatch
+  management next <json>            Decide the next managed handoff
   question route <json>             Dispatch a Discovery operation through the host adapter
   question prepare|answer|entry|next|design <json> Compatibility commands
   question serve-codex [--knowledge-launcher <absolute-path>]

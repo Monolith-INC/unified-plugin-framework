@@ -150,7 +150,7 @@ export const WORKFLOWS: Readonly<Record<WorkflowName, WorkflowAdapter<string>>> 
 
 export { KNOWLEDGE_OPERATIONS, KNOWLEDGE_CONTRACT_VERSION, knowledgeStoreAdapter, type KnowledgeAdapter, type KnowledgeOperation } from "./knowledge.js";
 
-export { IMPLEMENTATION_OPERATIONS, IMPLEMENTATION_CONTRACT_VERSION, superpowersImplementationAdapter, type ImplementationAdapter, type ImplementationOperation } from "./implementation.js";
+export { IMPLEMENTATION_OPERATIONS, IMPLEMENTATION_CONTRACT_VERSION, superpowersImplementationAdapter, renderImplementationMode, type ImplementationMode, type ImplementationAdapter, type ImplementationOperation } from "./implementation.js";
 
 export { CONTINUITY_OPERATIONS, CONTINUITY_CONTRACT_VERSION, agentContinuityAdapter, type ContinuityAdapter, type ContinuityOperation } from "./continuity.js";
 
@@ -214,3 +214,4 @@ export { recordDecision, type DiscoveryDecision } from './discovery-decisions.js
 export { MANAGEMENT_POLICY, extensionRoleDefaults, type ExtensionRole, type ManagementAccess, type ManagementEffort, type ManagementOperation, type ManagementRoleId, type ManagementRolePolicy, type ManagementTier } from "./management-policy.js";
 export { resolveManagementAssignment, type ManagementAssignment, type ManagementProfile, type ManagementProfileAdapter, type ManagementResolution } from "./management-resolution.js";
 export { prepareManagementAssignment, type ManagementBrief, type ManagementPreparation, type ManagementPreparationAdapter, type ManagementPreparationRequest } from "./management-preparation.js";
+export { decideManagementExecution, type PreparedManagementAssignment, type ManagementExecutionAssignment, type ManagementActiveAssignment, type ManagementReport, type ManagementAcceptanceEvidence, type ManagementEffect, type ManagementEffectObservation, type ManagementExecutionInput, type ManagementExecutionDecision } from "./management-execution.js";

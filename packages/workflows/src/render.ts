@@ -64,14 +64,16 @@ const leadAndLayers = (adapter: WorkflowAdapter<string>, qualify: Qualify, [lead
     ...(adapter.workflow === "discovery" ? DISCOVERY_FACILITATION_RULES : []),
   ].join("\n");
 
-const delegate = (adapter: WorkflowAdapter<string>, qualify: Qualify, served: NonEmpty<PluginSkillRef>): string => {
+const delegate = (adapter: WorkflowAdapter<string>, qualify: Qualify, served: NonEmpty<PluginSkillRef>, operation: string): string => {
   switch (adapter.composition) {
     case "one-of":
       return oneOf(qualify, served);
     case "lead-and-layers":
       return leadAndLayers(adapter, qualify, served);
     case "content-view":
-      return contentView(adapter, served);
+      return adapter.workflow === "implementation" && operation === "implement-work"
+        ? "Execution guidance is selected at request time by the mode selector above."
+        : contentView(adapter, served);
   }
 };
 
@@ -232,7 +234,7 @@ const sections = ({ adapter, operation, served, offered, pins }: Inputs): Readon
   return new Map([
     ["generated", generated(adapter, operation)],
     ["readiness", readiness(adapter, qualify, checked, pins.filter(({ plugin }) => readinessPlugins.includes(plugin)))],
-    ["delegate", delegate(adapter, qualify, served)],
+    ["delegate", delegate(adapter, qualify, served, operation)],
     ["catalog", catalogBlock(qualify, offered, adapter.workflow === "discovery")],
     ...(adapter.protocol === undefined ? [] : [["protocol", adapter.protocol] as const]),
   ]);

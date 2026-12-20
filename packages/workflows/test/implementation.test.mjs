@@ -1,11 +1,30 @@
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import test from "node:test";
-import {IMPLEMENTATION_OPERATIONS, superpowersImplementationAdapter as adapter, renderSkill, pinFor} from "../dist/index.js";
+import {IMPLEMENTATION_OPERATIONS, superpowersImplementationAdapter as adapter, assembleSkills, renderSkill, renderImplementationMode, pinFor} from "../dist/index.js";
 
 const source=new URL("../../../",import.meta.url);
 const lock=JSON.parse(readFileSync(new URL("io.github.monolith-inc.upf/onboarded.lock.json",source),"utf8"));
 const template=(op)=>readFileSync(new URL(`skills/${op}/SKILL.md`,source),"utf8");
+
+test("request-time assembly selects a single execution mode and retains reviewed inline content",()=>{
+  const inline=renderImplementationMode("inline");
+  const managed=renderImplementationMode("managed");
+  assert.match(inline,/Execute the plan yourself/);
+  assert.match(inline,/reviewed source f38e8f2ddcf079f65493adc713c1fed78421dfaf5f4dbf6b3a6b2b1d95466e71/);
+  assert.doesNotMatch(inline,/Use agent-management/);
+  assert.match(managed,/Use agent-management/);
+  assert.doesNotMatch(managed,/Execute the plan yourself|no implementer\s+subagent per task/);
+  const assembled=assembleSkills(new Map([["implement-work",template("implement-work")]]),lock);
+  assert.equal(assembled.ok,true,assembled.message);
+  const installed=assembled.skills.get("implement-work");
+  assert.match(installed,/management mode <inline\|managed>/);
+  assert.match(installed,/If the CLI is unavailable and inline mode is selected/);
+  assert.doesNotMatch(installed,/Execute the plan yourself|no implementer\s+subagent per task|## Inline mode only/);
+  assert.ok(installed.indexOf("## Select execution mode") < installed.indexOf("## Start a ready ticket"));
+  assert.match(installed,/preflight tracker, checkout and knowledge reads to Discovery.*checkpoint and continuity recovery to Knowledge/);
+  assert.match(installed,/journal pointer.*structured assignment, ownership, current status, completed effects, interruption evidence and remaining recovery/);
+});
 
 test("implementation assembles reviewed guidance without invoking native conductors",()=>{
   assert.equal(Object.isFrozen(adapter),true);
@@ -16,7 +35,7 @@ test("implementation assembles reviewed guidance without invoking native conduct
     assert.doesNotMatch(template(op),/superpowers|Azure|Linear|Jira|Confluence/);
     const result=renderSkill(template(op),adapter,op,lock);
     assert.equal(result.ok,true,result.message);
-    assert.match(result.text,/reviewed content excerpts/);
+    assert.match(result.text,op === "implement-work" ? /selected at request time/ : /reviewed content excerpts/);
     assert.match(result.text,/Evidence|evidence/);
     assert.doesNotMatch(result.text,/\{\{|sdd-workspace|using-git-worktrees|finishing-a-development-branch|scripts\/task-start/);
     assert.doesNotMatch(result.text,/Project operations supply reads, hierarchy changes and publication/);
