@@ -1,6 +1,6 @@
 import { codexManagementObservation, codexManagementSettings, codexManagementHandoff } from "@agent-plugins/adapter-codex";
 import { claudeManagementObservation, claudeManagementSettings, claudeManagementHandoff } from "@agent-plugins/adapter-claude";
-import { prepareManagementAssignment, decideManagementExecution, renderImplementationMode, type ManagementExecutionInput, type ManagementAssignment, type ManagementBrief, type ManagementOperation, type ManagementProfile, type PreparedManagementAssignment } from "@agent-plugins/workflows";
+import { prepareManagementAssignment, decideManagementExecution, renderImplementationMode, renderManagedHandoff, type ManagementExecutionInput, type ManagementAssignment, type ManagementBrief, type ManagementOperation, type ManagementProfile, type PreparedManagementAssignment } from "@agent-plugins/workflows";
 import { parseJson } from "@agent-plugins/project";
 import type { CliIo } from "./index.js";
 
@@ -68,6 +68,10 @@ export const runManagement = (args: readonly string[], io: CliIo): number => {
   if (args[0] === "mode" && args.length <= 2 && (args[1] === undefined || args[1] === "inline" || args[1] === "managed")) {
     const mode = args[1] ?? "inline";
     io.out(JSON.stringify({ mode, guidance: renderImplementationMode(mode) })); return 0;
+  }
+  if (args[0] === "handoff" && args.length === 2 && string(args[1])) {
+    const result = renderManagedHandoff(args[1]);
+    io.out(JSON.stringify(result)); return result.ok ? 0 : 1;
   }
   const parsed = args.length === 2 && (args[0] === "prepare" || args[0] === "next") ? parseJson(args[1] ?? "") : null;
   const input = parsed?.ok ? parsed.value : null;

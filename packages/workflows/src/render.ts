@@ -216,7 +216,7 @@ const readiness = (
   ].join("\n");
 
 const generated = (adapter: WorkflowAdapter<string>, operation: string): string =>
-  `<!-- Assembled at release time from the ${operation} template in skills/ and the ${adapter.workflow} adapter. Edit those, not this copy. -->`;
+  `<!-- Assembled at release time from the ${operation} template in skills/ and the ${adapter.workflow} adapter. Edit those, not this copy. -->\n\n## Select execution mode\n\nUse inline mode by default. Restore a saved mode on resume; managed mode requires explicit delegation or project workflow authorization. In managed mode, load \`agent-management\` once, run \`node .upf-tools/bin/agent-plugin management handoff ${operation}\`, and follow only the returned managed guidance. Give agents the returned guidance and their bounded brief, not the inline instructions below. Do not continue into the inline section in managed mode. Preserve existing approvals and reconcile running work before changing mode.\n\n## Inline mode`;
 
 /** Everything one operation renders from: the operation's skills, the catalog it offers, and the required plugins' pins. */
 type Inputs = {
