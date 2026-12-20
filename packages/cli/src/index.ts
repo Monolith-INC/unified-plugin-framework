@@ -61,6 +61,7 @@ Commands:
   design-handoff record|inspect|select|finish
                                     Save and resume a BMAD visual design handoff
   management mode [inline|managed]  Select implementation guidance (default: inline)
+  management handoff <operation>     Select operation-specific managed guidance
   management prepare <json>         Prepare a role assignment without dispatch
   management next <json>            Decide the next managed handoff
   question route <json>             Dispatch a Discovery operation through the host adapter

@@ -3,6 +3,7 @@ import type { WorkflowName } from "@agent-plugins/core";
 import { agentContinuityAdapter } from "./continuity.js";
 import { knowledgeStoreAdapter } from "./knowledge.js";
 import { superpowersImplementationAdapter } from "./implementation.js";
+import { managedHandoff } from "./management-handoff.js";
 
 import type { WorkflowAdapter } from "./adapter.js";
 import type { OnboardedLock } from "./lock.js";
@@ -160,6 +161,10 @@ const WORKFLOW_LOOKUP: ReadonlyMap<string, WorkflowAdapter<string>> = new Map(Ob
 export const findWorkflow = (name: string): WorkflowAdapter<string> | undefined => WORKFLOW_LOOKUP.get(name);
 
 const ACTIVE_ADAPTERS: readonly WorkflowAdapter<string>[] = Object.freeze(Object.values(WORKFLOWS));
+
+export type { ManagedHandoff } from "./management-handoff.js";
+/** Select only the managed guidance for one active operation. */
+export const renderManagedHandoff = (operation: string) => managedHandoff(operation, ACTIVE_ADAPTERS);
 
 /** Renders template skills from the active adapters (or the given ones) and the framework's lock; others pass through. Pure. */
 export const assembleSkills = (

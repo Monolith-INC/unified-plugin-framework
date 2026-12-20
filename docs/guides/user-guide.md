@@ -49,6 +49,14 @@ If the connector asks you to sign in, use the system-default browser and return 
 
 These are skill names, not shell commands. You can enter at any appropriate stage. Example: “Use discover-thorough to clarify this proposal, save the design, and ask me to approve it.” Then, once approved, “Use track-from-design to prepare the work items using our configured tracker.” Respect approval gates for changes, publishing or other consequential actions. Existing project language, tracker and artifacts location take precedence over upstream defaults.
 
+### Managed work
+
+Work runs inline by default. Ask for managed execution when your project and host permit delegation. The workflow loads `agent-management` and obtains guidance for its operation through `management handoff`; it then prepares bounded assignments and passes their returned handoffs to the host. Preserve a recorded mode when resuming. If a host or suitable profile is unavailable, follow the reported recovery instead of assuming delegation succeeded.
+
+The manager retains your approval decisions, tracker IDs, review limits and existing checkpoints. Before retrying a write, it checks the destination through its owner. Knowledge and Continuity work requires the correct project, store or journal, and current revision. Publication and deletion still require their own authorization; preserve manual edits and resolve conflicts before proceeding.
+
+The management CLI returns guidance and proposed host calls; it does not dispatch agents or verify their reports. Codex inherits its parent sandbox and its adapter reports role restrictions as instruction-only. Claude's generated role settings can exclude `Agent` and limit tools, but tool exclusion alone does not establish an indirect delegation boundary. Verify the selected host's actual settings and required controls before relying on them.
+
 ## Troubleshooting
 
 | Symptom | Recovery |

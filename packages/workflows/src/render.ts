@@ -216,7 +216,7 @@ const readiness = (
   ].join("\n");
 
 const generated = (adapter: WorkflowAdapter<string>, operation: string): string =>
-  `<!-- Assembled at release time from the ${operation} template in skills/ and the ${adapter.workflow} adapter. Edit those, not this copy. -->`;
+  `<!-- Assembled at release time from the ${operation} template in skills/ and the ${adapter.workflow} adapter. Edit those, not this copy. -->\n\n## Select execution mode\n\nUse inline mode by default. Restore a saved mode on resume; managed mode requires explicit delegation or project workflow authorization. In managed mode, load \`agent-management\` once and run \`node .upf-tools/bin/agent-plugin management handoff ${operation}\`. Follow its manager guidance and the shared workflow instructions below in the main session, including readiness, approval, checkpoint and recovery before dependent dispatch. Delegate bounded production work as directed; give each agent only the returned workerGuidance for its role and its bounded brief. Preserve existing approvals and reconcile running work before changing mode.`;
 
 /** Everything one operation renders from: the operation's skills, the catalog it offers, and the required plugins' pins. */
 type Inputs = {
