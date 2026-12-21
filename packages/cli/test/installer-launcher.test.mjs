@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {execFileSync,spawn,spawnSync} from 'node:child_process';
 import {existsSync,mkdtempSync,mkdirSync,readdirSync,writeFileSync,readFileSync,realpathSync} from 'node:fs';
-import {cp, stat, symlink} from 'node:fs/promises';
+import {cp, rename, stat, symlink} from 'node:fs/promises';
 import {setTimeout as wait} from 'node:timers/promises';
 import {join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -59,6 +59,86 @@ test('latest resolution requests JSON metadata before binary archive downloads',
  assert.match(requests[0].url,/\/releases\/latest$/);
  assert.equal(requests[0].accept,'application/vnd.github+json');
  assert.equal(requests.slice(1).every(request=>request.accept==='application/octet-stream' && request.url.includes('/download/v0.2.3/')),true);
+});
+
+test('a pinned 0.15.0 archive uses its legacy lock while modern archives require the journal', {
+  skip: process.platform === 'win32', timeout: 20_000,
+}, async (context) => {
+  const python = ['python3.12', 'python3', 'python3.13', 'python3.14'].find(command =>
+    spawnSync(command, ['-c', 'import sys; raise SystemExit(sys.version_info < (3, 12))']).status === 0);
+  if (python === undefined) return context.skip('the release launcher requires Python 3.12+');
+
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'upf-launcher-legacy-')));
+  const cli = resolve(import.meta.dirname, '..');
+  const input = join(root, 'input.json');
+  writeFileSync(input, JSON.stringify({ hosts: ['codex'], python, workflows: ['continuity'], steps: ['settings'],
+    pluginRoots: [], knowledge: { knowledgeRoot: 'knowledge', documentMode: 'shared', docsRoot: 'docs', vaultRoot: 'docs' },
+    answers: { language: 'en', artifactsPath: 'docs/work-items', tracker: { adapter: 'local', values: {} } } }));
+  await symlink(join(cli, 'node_modules'), join(root, 'node_modules'));
+
+  const run = async (version, legacyLayout) => {
+    const name = `unified-plugin-framework-${version}`;
+    const release = join(root, name);
+    const releaseCli = join(release, 'packages', 'cli');
+    const dist = join(releaseCli, 'dist');
+    const project = join(root, `project-${version}`);
+    const state = join(root, `state-${version}`);
+    [project, join(releaseCli, 'scripts'), join(release, 'scripts')].forEach(path => mkdirSync(path, { recursive: true }));
+    await cp(join(cli, 'dist'), dist, { recursive: true, filter: path => !path.includes('tooling-upgrade-journal') });
+    await cp(join(cli, 'scripts', 'setup-write.py'), join(releaseCli, 'scripts', 'setup-write.py'));
+    writeFileSync(join(release, 'distribution.json'), JSON.stringify({ format: 'upf-distribution/1', version }));
+    writeFileSync(join(release, 'package.json'), '{"type":"module"}');
+    writeFileSync(join(releaseCli, 'scripts', 'installer-wizard.mjs'), 'export {};');
+    writeFileSync(join(releaseCli, 'scripts', 'install-report.mjs'), 'export const finishInstall = () => ({ exitCode: 0 });');
+    if (legacyLayout) {
+      await rename(join(dist, 'tooling-installation-lock.js'), join(dist, 'legacy-lock.js'));
+      writeFileSync(join(release, 'scripts', 'install-release.mjs'), `
+        import * as lock from '../packages/cli/dist/legacy-lock.js';
+        export const acquireProjectLock = (project, io) => lock.acquireProjectLock(project, io)
+          .then(owner => ({ ...owner, ownerPath: owner.path }));
+        export const releaseProjectLock = owner => lock.releaseProjectLock(owner);
+      `);
+    }
+    writeFileSync(join(dist, 'installer-bootstrap-child.js'), `
+      import assert from 'node:assert/strict';
+      import { readFileSync, writeFileSync } from 'node:fs';
+      const owner = JSON.parse(readFileSync('.upf-tools/installer.lock', 'utf8'));
+      assert.equal(owner.pid, process.ppid);
+      const tooling = { status: 'ready', steps: [{ step: 'settings', status: 'ready' }] };
+      writeFileSync(process.argv[2], JSON.stringify({ok:true,value:{status:'ready',tooling,project:tooling,
+        hosts:[{host:'codex',status:'ready',tooling}],workflows:[],handoffs:[],backups:[],hostCliPaths:[]}}));
+    `);
+    const archive = join(root, `${name}.tar.gz`);
+    execFileSync(python, ['-m', 'tarfile', '-c', archive, name], { cwd: root });
+    const checksums = join(root, `${version}-SHA256SUMS`);
+    const checksum = createHash('sha256').update(readFileSync(archive)).digest('hex');
+    writeFileSync(checksums, `${checksum}  ${name}.tar.gz\n`);
+    const installer = resolve(cli, '../../scripts/install-release.mjs');
+    const result = spawnSync(process.execPath, [installer, '--project', project, '--input', input, '--version', version,
+      '--source', archive, '--checksums', checksums], {
+      cwd: project, env: { ...process.env, TMPDIR: root, XDG_STATE_HOME: state }, encoding: 'utf8', timeout: 8_000,
+    });
+    assert.equal(result.error, undefined);
+    const tools = join(project, '.upf-tools');
+    assert.equal(existsSync(join(tools, 'installer.lock')), false);
+    assert.equal(existsSync(join(state, 'unified-plugin-framework', 'upgrades')), false);
+    return { result, tools };
+  };
+
+  await Promise.all(['0.15.0', '0.14.10'].map(async version => {
+    const legacy = await run(version, true);
+    assert.equal(legacy.result.status, 0, legacy.result.stderr);
+    assert.equal(JSON.parse(legacy.result.stdout).distribution, join(legacy.tools, 'distributions', version));
+    assert.equal(existsSync(join(legacy.tools, 'setup-plan.json')), true);
+  }));
+
+  await Promise.all([['0.15.1', false], ['0.15.2', true]].map(async ([version, legacyLayout]) => {
+    const modern = await run(version, legacyLayout);
+    assert.equal(modern.result.status, 1, modern.result.stdout);
+    assert.match(modern.result.stderr, /tooling-upgrade-journal/);
+    assert.equal(existsSync(join(modern.tools, 'distributions')), false);
+    assert.equal(existsSync(join(modern.tools, 'setup-plan.json')), false);
+  }));
 });
 
 test('R3 release installers and direct apply serialize recovery, and completed runs preserve setup files', {

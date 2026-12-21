@@ -368,6 +368,18 @@ const prepareArchive=async(args,scratch,project,io)=>{
  return manifest.format!=='upf-distribution/1' || manifest.version!==args.version ? stopEarly('Distribution identity does not match the selected release.','Download the installer again, then run it.')
   : chooseInstallation({...args,extractionPython:python},extracted,project,io);
 };
+// Stable releases from 0.7.1 through 0.15.0 shipped the file lock in their launcher and a bootstrap report worker.
+const preJournalRelease=version=>{
+ const [,minor,patch]=/^0\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(version)??[];
+ return Number(minor)===7 && Number(patch)>=1 || Number(minor)>=8 && Number(minor)<=14 || minor==='15' && patch==='0';
+};
+const openReleaseIntent=async(extracted,version,compiledLock,accepted)=>{
+ const module=join(extracted,'packages/cli/dist/tooling-upgrade-journal.js');
+ if (!compiledLock && preJournalRelease(version) && !existsSync(module)) return {ok:true};
+ const {openUpgradeJournal,releaseIdentity,upgradeStateRoot}=await import(pathToFileURL(module).href);
+ const release=releaseIdentity(await readFile(join(extracted,'distribution.json'),'utf8'));
+ return openUpgradeJournal(accepted.project,upgradeStateRoot(),accepted.plan,release,true);
+};
 const chooseInstallation=async(args,extracted,project,io)=>{
  const [wizard,report]=await Promise.all([
   import(pathToFileURL(join(extracted,'packages/cli/scripts/installer-wizard.mjs')).href),
@@ -384,7 +396,8 @@ const chooseInstallation=async(args,extracted,project,io)=>{
  io.presentation.setLog(log);
  io.presentation.accept(acceptedProject,selection.value.plan.hosts??[selection.value.plan.host].filter(Boolean));
  const currentLock=join(extracted,'packages/cli/dist/tooling-installation-lock.js');
- const lockModule=existsSync(currentLock) ? currentLock : join(extracted,'scripts/install-release.mjs');
+ const compiledLock=existsSync(currentLock);
+ const lockModule=compiledLock ? currentLock : join(extracted,'scripts/install-release.mjs');
  const locks=await import(pathToFileURL(lockModule).href);
  if(typeof locks.acquireProjectLock!=='function'||typeof locks.releaseProjectLock!=='function')
   return stopEarly('The verified release has no supported installer lock.','Choose a release with project locking and run its installer.');
@@ -392,9 +405,7 @@ const chooseInstallation=async(args,extracted,project,io)=>{
  try {
   const python=args.privateRuntime===null ? selection.value.plan.python : privatePythonPath(acceptedProject,args.privateRuntime);
   const accepted={...selection.value,plan:{...selection.value.plan,python}};
-  const {openUpgradeJournal,releaseIdentity,upgradeStateRoot}=await import(pathToFileURL(join(extracted,'packages/cli/dist/tooling-upgrade-journal.js')).href);
-  const release=releaseIdentity(await readFile(join(extracted,'distribution.json'),'utf8'));
-  const intent=await openUpgradeJournal(acceptedProject,upgradeStateRoot(),accepted.plan,release,true);
+  const intent=await openReleaseIntent(extracted,args.version,compiledLock,accepted);
   if (!intent.ok) return reportFailure(intent,args,io);
   if (args.privateRuntime!==null) await persistPrivatePython(acceptedProject,args.privateRuntime,io,log);
   await logEvent(log,{event:'lock-acquired'},io);
