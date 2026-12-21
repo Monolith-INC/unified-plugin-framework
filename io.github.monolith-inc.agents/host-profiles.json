@@ -1,3 +1,66 @@
 {
-  "hosts": {}
+  "hosts": {
+    "codex": {
+      "profiles": [
+        {
+          "id": "gpt-6-luna",
+          "tier": "fast",
+          "available": true,
+          "qualified": true,
+          "efforts": ["low", "medium", "high"],
+          "cost": 0.05,
+          "preference": 0
+        },
+        {
+          "id": "gpt-6.1-terra",
+          "tier": "balanced",
+          "available": true,
+          "qualified": true,
+          "efforts": ["low", "medium", "high"],
+          "cost": 0.5,
+          "preference": 0
+        },
+        {
+          "id": "gpt-6.2-sol",
+          "tier": "deep",
+          "available": true,
+          "qualified": true,
+          "efforts": ["low", "medium", "high"],
+          "cost": 1,
+          "preference": 0
+        }
+      ],
+      "costBasis": {
+        "unit": "credits",
+        "speed": "standard",
+        "inputTokens": 10000,
+        "cachedInputTokens": 0,
+        "outputTokens": 2000,
+        "source": "https://learn.chatgpt.com/docs/pricing",
+        "ratesPerMillionTokens": {
+          "gpt-6-luna": { "input": 2.5, "cachedInput": 0.25, "output": 12.5 },
+          "gpt-6.1-terra": { "input": 25, "cachedInput": 1.25, "output": 125 },
+          "gpt-6.2-sol": { "input": 50, "cachedInput": 2.5, "output": 250 }
+        }
+      },
+      "qualificationEvidence": {
+        "basis": "Project owner approved these exact Codex reference models for the UPF tiers. Historical task reports support the selection. No other model inherits this qualification.",
+        "availability": "Codex advertised all three bindings with low, medium and high effort on 2026-12-21. Intersect with the active host inventory before use.",
+        "policy": "./io.github.monolith-inc.agents/policy.json",
+        "representativeWork": {
+          "gpt-6-luna": [
+            "STORY-0005 design, medium effort: identified ownership, coverage and portability risks for the portable roles."
+          ],
+          "gpt-6.1-terra": [
+            "STORY-0005 foundation, high effort: implemented the policy and resolver and reported passing typecheck and targeted tests.",
+            "STORY-0005 validate_final, medium effort: verified the delivery candidate for PR #93."
+          ],
+          "gpt-6.2-sol": [
+            "STORY-0005 knowledge, medium effort: reconciled tracker state and the approved design.",
+            "STORY-0005 thermos, high effort: identified two acceptance findings in PR #93."
+          ]
+        }
+      }
+    }
+  }
 }
