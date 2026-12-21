@@ -12,7 +12,9 @@ import { bootstrapHosts, HOST_STEPS, pendingTasks, summarizeSteps, type HostRun,
 import type { HostName } from "./host-names.js";
 import { writeInstallLog } from "./install-log.js";
 import { handoffStateRoot, manageHandoffs, reconciliationEvidenceAvailable, recordHandoffs, recoverHandoffs } from "./tooling-handoffs.js";
-import { verifyPublishedHandoff } from "./tooling-handoff-transaction.js";
+import { hasTaskEvidence } from "./tooling-handoff-claims.js";
+import type { HandoffPair } from "./tooling-handoff-state.js";
+import { inspectLegacyHandoff, verifyPublishedHandoff } from "./tooling-handoff-transaction.js";
 import { pluginChecks } from "./tooling-plugin-evidence.js";
 import { prepareHostCli, type HostCli } from "./tooling-host-cli.js";
 import { setupProgress } from "./tooling-progress.js";
@@ -52,15 +54,21 @@ const executeAccepted = async (project: string, plan: AcceptedPlan, apply: boole
   const checked = journal.value?.phase === "complete" ? await journal.value.verify() : ok(project);
   if (!checked.ok) return output(io, checked);
   const recovered = journal.value === undefined ? ok(null) : await recoverHandoffs(project, handoffStateRoot(), plan, journal.value);
-  return recovered.ok ? execute(project, plan, apply, request, io, logPath, journal.value) : output(io, recovered);
+  if (!recovered.ok) return output(io, recovered);
+  const legacy = journal.value === undefined ? ok(null) : await inspectLegacyHandoff(project, handoffStateRoot(), plan);
+  if (!legacy.ok) return output(io, legacy);
+  const intent = journal.value === undefined ? ok(null) : await journal.value.handoff();
+  return intent.ok ? execute(project, plan, apply, request, io, logPath, journal.value,
+    legacy.value ?? undefined, legacy.value !== null || intent.value?.disputed !== undefined) : output(io, intent);
 };
 const projectProbeNeeded = (apply: boolean, plan: AcceptedPlan): boolean =>
   apply && plan.consent.headlessDiscovery && plan.steps.includes("knowledge-content");
 
 const execute = async (project: string, plan: AcceptedPlan, apply: boolean, request: Request | null, io: CliIo,
-  logPath?: string, journal?: UpgradeJournal): Promise<number> => {
+  logPath?: string, journal?: UpgradeJournal, legacy?: HandoffPair, recoveringLegacy = false): Promise<number> => {
   const configure = apply && journal?.phase !== "complete";
-  const probe = projectProbeNeeded(configure, plan);
+  const probe = projectProbeNeeded(configure, plan) && !recoveringLegacy
+    && !await hasTaskEvidence(project, handoffStateRoot(), plan, "knowledge-discovery");
   const progress = apply ? setupProgress(io.err, probe, undefined, io.installerProgress) : undefined;
   const track = progress?.track ?? ((_label, task) => task());
   const setup = await track({group:"setup",key:"prepare",label:"Prepare project"}, async () => {
@@ -80,10 +88,11 @@ const execute = async (project: string, plan: AcceptedPlan, apply: boolean, requ
   const result = swept.ok ? await bootstrapHosts(ioFor, configure, plan, progress?.observer)() : swept;
   const finalize = {group:"setup",key:"finalize",label:"Finalize setup and write report"};
   if (!result.ok) return track(finalize, () => reportSweepFailure(project, apply, logPath, io, result), finalStatus);
-  const collectKnowledge = () => acquire(result.value, project, plan, ioFor, hostClis);
+  const collectKnowledge = () => acquire(result.value, project,
+    probe ? plan : { ...plan, consent: { ...plan.consent, headlessDiscovery: false } }, ioFor, hostClis);
   const acquired = probe ? await track({group:"project",key:"discover",label:"Discover project knowledge"}, collectKnowledge, knowledgeStatus)
     : configure ? await collectKnowledge() : result.value;
-  return track(finalize, () => respond(project, plan, apply, request, io, acquired, hostClis, logPath, journal), finalStatus);
+  return track(finalize, () => respond(project, plan, apply, request, io, acquired, hostClis, logPath, journal, legacy), finalStatus);
 };
 const knowledgeStatus = ({ project }: HostSetup): string => project.steps.some(({ step, status }) =>
   step === "knowledge-content" && status === "action-required") ? "action needed; see setup summary" : "ready";
@@ -132,22 +141,24 @@ export const shouldPublishHandoffs = (apply: boolean, hasTasks: boolean, complet
   status: ToolingReport["status"]): boolean => apply && (hasTasks || (complete && status === "ready"));
 
 const respond = async (project: string, plan: AcceptedPlan, apply: boolean, request: Request | null, io: CliIo,
-  setup: HostSetup, hostClis: ReadonlyMap<HostName, HostCli>, logPath?: string, journal?: UpgradeJournal): Promise<number> => {
+  setup: HostSetup, hostClis: ReadonlyMap<HostName, HostCli>, logPath?: string, journal?: UpgradeJournal, legacy?: HandoffPair): Promise<number> => {
   const report = summarizeSteps([...setup.project.steps, ...setup.hosts.flatMap(({ tooling }) => tooling.steps)]);
   const backups = await backupPaths(project);
   const settings = flatMap(await nodeProjectIO(project).readSettings(), parseSettings);
   const nativeTracker = settings.ok && supportsNativeTracker(settings.value.tracker.adapter);
   const complete = TOOLING_STEPS.every((step) => plan.steps.includes(step));
-  const handoffs = apply ? pendingTasks(report) : [];
+  const reportedHandoffs = apply ? pendingTasks(report) : [];
   const tasks = apply && complete && plan.workflows.includes("continuity") && plan.workflows.includes("knowledge")
-    ? [...handoffs, "reconciliation-offer" as const] : handoffs;
+    ? [...reportedHandoffs, "reconciliation-offer" as const] : reportedHandoffs;
   const replay = journal?.phase === "complete";
-  const publishTasks = !replay && shouldPublishHandoffs(apply, tasks.length > 0, complete, report.status);
-  const recorded = publishTasks ? await recordHandoffs(project, handoffStateRoot(), plan, tasks, journal)
+  const publishTasks = !replay && (legacy !== undefined || shouldPublishHandoffs(apply, tasks.length > 0, complete, report.status));
+  const recorded = publishTasks ? await recordHandoffs(project, handoffStateRoot(), plan, tasks, journal, legacy)
     : replay && complete ? await checkExistingHandoffs(project) : ok(null);
-  const handoff = journal === undefined && !recorded.ok && handoffs.length === 0 && report.status !== "ready" ? ok(null) : recorded;
-  const pending = handoff.ok && handoff.value !== null && tasks.includes("reconciliation-offer")
+  const handoff = journal === undefined && !recorded.ok && reportedHandoffs.length === 0 && report.status !== "ready" ? ok(null) : recorded;
+  const pending = handoff.ok && handoff.value !== null
     ? await manageHandoffs(project, handoffStateRoot(), { kind: "list" }, async () => false) : null;
+  const handoffs = pending?.ok === true && pending.value.status === "pending"
+    ? pending.value.tasks.filter((task) => task !== "reconciliation-offer") : reportedHandoffs;
   const optionalHandoff = pending?.ok === true && pending.value.status === "pending"
     && pending.value.tasks.includes("reconciliation-offer")
     && setup.project.steps.some((step) => step.step === "knowledge-content" && step.status === "ready")

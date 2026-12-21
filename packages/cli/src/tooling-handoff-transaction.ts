@@ -5,9 +5,11 @@ import { directory, writeText } from "./tooling-files.js";
 import { planFile, type AcceptedPlan } from "./tooling-input.js";
 import { livePair, publishReceipt, readManifest, samePair, trustedPair, type LivePair } from "./tooling-handoff-pair.js";
 import {
-  encodeReceipt, handoffAccess, handoffConflict, MAX_RECORD_BYTES, PENDING, projectBinding, receiptMatches, receiptPath,
+  digest, encodeReceipt, handoffAccess, handoffConflict, MAX_RECORD_BYTES, PENDING, projectBinding, receiptMatches, receiptPath,
   type HandoffIntent, type HandoffPair, type ProjectBinding,
 } from "./tooling-handoff-state.js";
+import { claimStore, outstandingTasks } from "./tooling-handoff-claims.js";
+import { legacyPair, preserveLegacyPair } from "./tooling-handoff-legacy.js";
 import type { TaskKind } from "./tooling-recovery.js";
 import type { UpgradeJournal } from "./tooling-upgrade-journal.js";
 
@@ -34,9 +36,9 @@ const publish = async (project: string, path: string, python: string, observed: 
   return published.ok ? checkedPair(project, path, expected) : published;
 };
 
-const recognized = (live: LivePair, { previous, incoming }: HandoffIntent): boolean =>
-  (live.manifest === null || live.manifest === previous?.manifest || live.manifest === incoming.manifest)
-  && (live.receipt === null || live.receipt === previous?.receipt || live.receipt === incoming.receipt);
+const recognized = (live: LivePair, { previous, incoming, disputed }: HandoffIntent): boolean =>
+  (live.manifest === null || live.manifest === previous?.manifest || live.manifest === disputed?.manifest || live.manifest === incoming.manifest)
+  && (live.receipt === null || live.receipt === previous?.receipt || live.receipt === disputed?.receipt || live.receipt === incoming.receipt);
 
 export const recoverHandoffs = async (directoryPath: string, state: string, plan: AcceptedPlan, journal: UpgradeJournal): Promise<Result<string | null>> => {
   try {
@@ -54,7 +56,11 @@ export const recoverHandoffs = async (directoryPath: string, state: string, plan
 
 const recoverPair = async (project: string, path: string, plan: AcceptedPlan, journal: UpgradeJournal, intent: HandoffIntent): Promise<Result<string>> => {
   const binding = await projectBinding(project);
-  const { previous, incoming, direction } = intent;
+  const { previous, incoming, direction, disputed } = intent;
+  if (disputed !== undefined) {
+    const archived = await preserveLegacyPair(project, path, disputed, plan.python, false);
+    if (!archived.ok) return archived;
+  }
   if (!matches(binding, incoming) || previous !== null && !matches(binding, previous)) return handoffConflict(path);
   const observed = await livePair(project, path);
   if (!observed.ok) return observed;
@@ -65,32 +71,62 @@ const recoverPair = async (project: string, path: string, plan: AcceptedPlan, jo
   return staged.ok ? publish(project, path, plan.python, observed.value, restore ? previous : incoming) : staged;
 };
 
+/** Classify live state before the release bootstrap can perform any setup effects. */
+export const inspectLegacyHandoff = async (directoryPath: string, state: string, plan: AcceptedPlan): Promise<Result<HandoffPair | null>> => {
+  try {
+    const project = await realpath(directoryPath);
+    const manifest = await readManifest(project);
+    if (!manifest.ok) return manifest;
+    const path = await receiptPath(project, state);
+    if (!path.ok) return manifest.value === null && path.error.code === "handoff-evidence-missing" ? ok(null) : path;
+    const observed = await livePair(project, path.value);
+    if (!observed.ok) return observed;
+    const binding = await projectBinding(project);
+    const verified = trustedPair(binding, observed.value, path.value);
+    return verified.ok ? ok(null) : legacyPair(binding, observed.value, plan, path.value);
+  } catch {
+    return handoffAccess(state);
+  }
+};
+
 /** Issue or retire trusted handoffs. A ready setup keeps an absent pair absent. */
 export const recordHandoffs = async (directoryPath: string, state: string, plan: AcceptedPlan, tasks: readonly TaskKind[],
-  journal?: UpgradeJournal): Promise<Result<string | null>> => {
+  journal?: UpgradeJournal, legacy?: HandoffPair): Promise<Result<string | null>> => {
   try {
     const project = await realpath(directoryPath);
     const manifestPath = join(project, PENDING);
-    const content = JSON.stringify({ version: 1, tasks, plan: planFile(plan) });
-    if (Buffer.byteLength(content) > MAX_RECORD_BYTES) return handoffConflict(manifestPath);
     const manifest = await readManifest(project);
     if (!manifest.ok) return manifest;
     const empty = tasks.length === 0 && manifest.value === null;
     const receipt = await receiptPath(project, state, !empty);
     if (!receipt.ok) return empty && receipt.error.code === "handoff-evidence-missing" ? ok(null) : receipt;
-    return await stagePublication(project, receipt.value, plan, content, empty, journal);
+    const storedPlan = planFile(plan);
+    const store = journal === undefined ? ok(null) : await claimStore(project, state);
+    if (!store.ok) return store;
+    const outstanding = store.value === null ? ok(tasks)
+      : await outstandingTasks(store.value, { plan, tasks, identity: digest(JSON.stringify(storedPlan)) });
+    if (!outstanding.ok) return outstanding;
+    const content = JSON.stringify({ version: 1, tasks: outstanding.value, plan: storedPlan });
+    return Buffer.byteLength(content) <= MAX_RECORD_BYTES
+      ? await stagePublication(project, receipt.value, plan, content, empty, journal, legacy) : handoffConflict(manifestPath);
   } catch {
     return handoffAccess(state);
   }
 };
 
 const stagePublication = async (project: string, path: string, plan: AcceptedPlan, content: string, empty: boolean,
-  journal?: UpgradeJournal): Promise<Result<string | null>> => {
+  journal?: UpgradeJournal, legacy?: HandoffPair): Promise<Result<string | null>> => {
   const observed = await livePair(project, path);
   if (!observed.ok) return observed;
   const binding = await projectBinding(project);
-  const verified = trustedPair(binding, observed.value, path);
+  const legacySnapshot = journal !== undefined && legacy !== undefined;
+  if (legacySnapshot && !samePair(observed.value, legacy)) return handoffConflict(path);
+  const verified = legacySnapshot ? legacyPair(binding, observed.value, plan, path) : trustedPair(binding, observed.value, path);
   if (!verified.ok) return verified;
+  if (legacySnapshot) {
+    const retained = await preserveLegacyPair(project, path, legacy, plan.python);
+    if (!retained.ok) return retained;
+  }
   if (empty && verified.value === null) return ok(null);
   const local = await directory(project, join(project, ".upf-tools"));
   if (!local.ok) return local;
@@ -102,7 +138,7 @@ const stagePublication = async (project: string, path: string, plan: AcceptedPla
   if (!existing.ok) return existing;
   const prior = existing.value;
   const intent = prior?.direction === "publish" && samePair(incoming, prior.incoming) ? prior
-    : { previous: verified.value, incoming, direction: "publish" as const };
+    : { previous: legacySnapshot ? null : verified.value, incoming, direction: "publish" as const, ...(legacySnapshot ? { disputed: legacy } : {}) };
   const staged = await journal.stageHandoff(intent, prior);
   return staged.ok ? publish(project, path, plan.python, observed.value, incoming) : staged;
 };

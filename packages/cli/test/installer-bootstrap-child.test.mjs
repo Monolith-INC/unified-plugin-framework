@@ -7,7 +7,8 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { openUpgradeJournal, releaseIdentity } from "../dist/tooling-upgrade-journal.js";
 import { manageHandoffs, recordHandoffs } from "../dist/tooling-handoffs.js";
-import { parseBootstrap } from "../dist/tooling-input.js";
+import { digest } from "../dist/tooling-handoff-state.js";
+import { parseBootstrap, planFile } from "../dist/tooling-input.js";
 
 test("the release bootstrap child requires the accepted private intent before writing live settings", {
   skip: process.platform === "win32",
@@ -87,4 +88,43 @@ test("the release bootstrap child requires the accepted private intent before wr
   const recovered = await stat(privateReceipt, { bigint: true });
   assert.equal((await run("recovered-repeat"))[0], 0);
   assert.equal((await stat(privateReceipt, { bigint: true })).mtimeNs, recovered.mtimeNs);
+  // R1 exercises the normal release bootstrap with the historical receipt format.
+  const legacyPlan = { ...savedPlan, workflows: ["knowledge", "implementation"], steps: ["settings", "knowledge-content", "review"] };
+  const accepted = parseBootstrap(legacyPlan).value;
+  await writeFile(input, JSON.stringify(legacyPlan));
+  assert.equal((await openUpgradeJournal(project, state, accepted, release, true)).ok, true);
+  const legacyManifest = JSON.stringify({ version: 1, tasks: [], plan: planFile(accepted) });
+  const candidate = digest(JSON.stringify({ version: 1, tasks: ["review-setup"], plan: planFile(accepted) }));
+  const pending = join(project, ".upf-tools", "pending-tasks.json");
+
+  assert.equal((await recordHandoffs(project, handoffs, accepted, ["review-setup"])).ok, true);
+  assert.equal((await manageHandoffs(project, handoffs, { kind: "claim", task: "review-setup" }, async () => true)).value.status, "ready");
+  const doneFile = join(handoffs, (await readdir(handoffs)).find(path => path.endsWith("-review-setup.json")));
+  const priorDone = await readFile(doneFile, "utf8");
+  await writeFile(pending, legacyManifest);
+  await writeFile(privateReceipt, candidate);
+  const probe = async () => assert.fail("legacy mismatch and private completion must not invoke readiness");
+  const review = { kind: "claim", task: "review-setup" };
+  assert.equal((await manageHandoffs(project, handoffs, review, probe)).value.status, "ignored");
+  const [migrationExit, migration] = await run("legacy-mismatch");
+  assert.equal(migrationExit, 2, JSON.stringify(migration));
+  assert.deepEqual(migration.value.handoffs, ["knowledge-discovery"]);
+  assert.deepEqual((await manageHandoffs(project, handoffs, { kind: "list" }, probe)).value.tasks, ["knowledge-discovery"]);
+  assert.equal((await manageHandoffs(project, handoffs, review, probe)).value.status, "not-claimed");
+  assert.deepEqual(JSON.parse(await readFile(pending, "utf8")).tasks, ["knowledge-discovery"]);
+  assert.equal(await readFile(doneFile, "utf8"), priorDone);
+  const archive = join(handoffs, (await readdir(handoffs)).find(path => path.includes(".legacy-")));
+  assert.deepEqual(JSON.parse(await readFile(archive, "utf8")), { manifest: legacyManifest, receipt: candidate });
+  assert.equal((await stat(archive)).mode & 0o077, 0);
+  const recoveredFiles = [archive, pending, privateReceipt, doneFile];
+  const snapshot = () => Promise.all(recoveredFiles.map(async (path) => {
+    const { ino, mtimeNs } = await stat(path, { bigint: true });
+    return [ino, mtimeNs, await readFile(path, "utf8")];
+  }));
+  const beforeRepeat = await snapshot();
+  const [repeatExit, legacyRepeat] = await run("legacy-repeat");
+  assert.equal(repeatExit, 2);
+  assert.deepEqual(legacyRepeat.value.handoffs, ["knowledge-discovery"]);
+  assert.deepEqual(await snapshot(), beforeRepeat);
+
 });

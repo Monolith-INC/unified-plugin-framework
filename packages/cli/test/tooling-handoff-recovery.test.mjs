@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { chmod, mkdtemp, mkdir, readFile, readdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -148,4 +149,46 @@ test('R4 preserves live records when the staged predecessor is corrupt', windows
   assert.equal(result('recover').error.code, 'handoff-evidence-conflict');
   assert.deepEqual(await pair(), disputed);
   assert.deepEqual(result('claim').calls, []);
+});
+
+const digest = text => createHash('sha256').update(text).digest('hex');
+
+for (const match of ['matching', 'unmatched']) {
+  test(`R1 safely replaces the ${match} raw legacy digest after fresh restart`, windows, async () => {
+    const {pending, receipt, state, run, result, pair, journal} = await fixture();
+    const [prior] = await pair();
+    const old = JSON.stringify({...JSON.parse(prior), tasks: []});
+    const raw = digest(match === 'matching' ? old : prior);
+    await writeFile(pending, old);
+    await writeFile(receipt, raw);
+    assert.deepEqual(result('claim').calls, []);
+    assert.equal(run('legacy-install', 'receipt', 'before').status, 42);
+    const archive = join(state, (await readdir(state)).find(path => path.includes('.legacy-')));
+    assert.deepEqual(JSON.parse(await readFile(archive, 'utf8')), {manifest: old, receipt: raw});
+    assert.deepEqual(result('claim').calls, []);
+    assert.equal(result('legacy-install').ok, true);
+    assert.deepEqual(JSON.parse((await pair())[0]).tasks, ['review-setup']);
+    const stable = await snapshot([pending, receipt, archive, await journal()]);
+    assert.equal(result('legacy-install').ok, true);
+    assert.deepEqual(await snapshot([pending, receipt, archive, await journal()]), stable);
+  });
+}
+
+test('R3 rejects a manifest edit during legacy recovery and retains the pre-edit evidence', windows, async () => {
+  const {pending, receipt, state, run, result, pair, journal} = await fixture();
+  const [prior] = await pair();
+  const old = JSON.stringify({...JSON.parse(prior), tasks: []});
+  const raw = digest(prior);
+  await writeFile(pending, old);
+  await writeFile(receipt, raw);
+  assert.equal(run('legacy-install', 'manifest', 'before').status, 42);
+  const archive = join(state, (await readdir(state)).find(path => path.includes('.legacy-')));
+  await writeFile(pending, '{"user":"edit"}');
+  const disputed = await snapshot([pending, receipt, archive, await journal()]);
+  assert.deepEqual(JSON.parse(await readFile(archive, 'utf8')), {manifest: old, receipt: raw});
+  for (const attempt of [1, 2]) {
+    assert.equal(result('legacy-install').error.code, 'handoff-evidence-conflict', `attempt ${attempt}`);
+    assert.deepEqual(result('claim').calls, []);
+    assert.deepEqual(await snapshot([pending, receipt, archive, await journal()]), disputed);
+  }
 });

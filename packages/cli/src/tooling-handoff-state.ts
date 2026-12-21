@@ -79,11 +79,11 @@ export const receiptPath = async (project: string, state: string, create = false
   }
 };
 
-export const readReceipt = async (path: string): Promise<Result<string | null>> => {
+export const readReceipt = async (path: string, maxBytes = MAX_RECORD_BYTES): Promise<Result<string | null>> => {
   try {
     const entry = await lstat(path);
     if (!await privateEntry(path, false)) return handoffAccess(path);
-    return entry.size > MAX_RECORD_BYTES ? handoffConflict(path) : ok(await readFile(path, "utf8"));
+    return entry.size > maxBytes ? handoffConflict(path) : ok(await readFile(path, "utf8"));
   } catch (error) {
     return absent(error) ? ok(null) : handoffAccess(path);
   }
@@ -94,6 +94,7 @@ export type HandoffPair = { readonly manifest: string; readonly receipt: string 
 export type HandoffIntent = {
   readonly previous: HandoffPair | null;
   readonly incoming: HandoffPair;
+  readonly disputed?: HandoffPair;
   readonly direction: "publish" | "restore";
 };
 const pair = (value: unknown): value is HandoffPair => object(value)
@@ -101,6 +102,7 @@ const pair = (value: unknown): value is HandoffPair => object(value)
   && typeof value.receipt === "string" && Buffer.byteLength(value.receipt) <= MAX_RECORD_BYTES;
 export const validHandoffIntent = (value: unknown): value is HandoffIntent => object(value) && pair(value.incoming)
   && (value.previous === null || pair(value.previous))
+  && (value.disputed === undefined || value.previous === null && pair(value.disputed))
   && (value.direction === "publish" || value.direction === "restore" && value.previous !== null);
 export const projectBinding = async (project: string): Promise<ProjectBinding> => {
   const info = await stat(project, { bigint: true });

@@ -26,7 +26,7 @@ syncBuiltinESMExports();
 
 const { parseBootstrap } = await import('../dist/tooling-input.js');
 const { manageHandoffs, recordHandoffs, recoverHandoffs } = await import('../dist/tooling-handoffs.js');
-const {verifyPublishedHandoff} = await import('../dist/tooling-handoff-transaction.js');
+const {inspectLegacyHandoff, verifyPublishedHandoff} = await import('../dist/tooling-handoff-transaction.js');
 const { openUpgradeJournal, releaseIdentity } = await import('../dist/tooling-upgrade-journal.js');
 const task = 'review-setup';
 const plan = parseBootstrap({host: 'codex', python: 'python3', workflows: ['discovery'], pluginRoots: [],
@@ -48,7 +48,9 @@ const run = async () => {
   if (operation === 'complete') return complete();
   const recovered = await recoverHandoffs(project, state, plan, journal);
   if (!recovered.ok || journal.phase === 'complete' || operation === 'recover') return recovered;
-  const published = await recordHandoffs(project, state, plan, [task], journal);
+  const legacy = operation === 'legacy-install' ? await inspectLegacyHandoff(project, state, plan) : {ok: true, value: null};
+  if (!legacy.ok) return legacy;
+  const published = await recordHandoffs(project, state, plan, [task], journal, legacy.value ?? undefined);
   return published.ok ? complete() : published;
 };
 console.log(JSON.stringify(await run()));

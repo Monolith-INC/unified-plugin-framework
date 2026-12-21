@@ -3,7 +3,8 @@ import { mkdtemp, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { parseBootstrap } from '../dist/tooling-input.js';
+import { digest } from "../dist/tooling-handoff-state.js";
+import { parseBootstrap, planFile } from '../dist/tooling-input.js';
 import { recordHandoffs, manageHandoffs, handoffReady } from '../dist/tooling-handoffs.js';
 
 const fixture = async (parent = tmpdir()) => {
@@ -70,13 +71,15 @@ test('claiming an already-ready handoff records completion without a token', { s
   assert.equal((await manageHandoffs(project, state, claim, () => assert.fail('a finished task must not run again'))).value.status, 'ready');
 });
 
-test('an expired claim can be replaced', { skip: process.platform === 'win32' }, async () => {
+test('an expired claim requires independent readiness and cannot be replaced', { skip: process.platform === 'win32' }, async () => {
   const { project, state, plan } = await fixture();
   assert.equal((await recordHandoffs(project, state, plan, [task])).ok, true);
   const first = await manageHandoffs(project, state, claim, missing, 0);
   const second = await manageHandoffs(project, state, claim, missing, 24 * 60 * 60 * 1000);
-  assert.equal(second.value.status, 'claimed');
-  assert.notEqual(second.value.token, first.value.token);
+  assert.equal(first.value.status, 'claimed');
+  assert.equal(second.error.code, 'handoff-task-uncertain');
+  assert.equal((await manageHandoffs(project, state, claim, ready, 24 * 60 * 60 * 1000)).value.status, 'ready');
+  assert.deepEqual((await manageHandoffs(project, state, list, missing)).value.tasks, []);
 });
 
 test('linked and oversized task files are ignored', { skip: process.platform === 'win32' }, async () => {
@@ -104,7 +107,7 @@ test('continuity-setup is a valid handoff task kind that can be recorded and com
 });
 
 
-test('optional offer waits for knowledge, retries, and finishes once without requiring readiness', async () => {
+test('optional offer waits for knowledge and finishes once without requiring readiness', async () => {
   const { project, state, plan } = await fixture(process.platform === 'win32' ? homedir() : tmpdir());
   const task = 'reconciliation-offer';
   const issued = await recordHandoffs(project, state, plan, [task]);
@@ -118,8 +121,8 @@ test('optional offer waits for knowledge, retries, and finishes once without req
   assert.equal(first.value.status, 'claimed');
   assert.equal((await manageHandoffs(project, state, { kind: 'claim', task }, eligible, 1)).value.status, 'busy');
   const retry = await manageHandoffs(project, state, { kind: 'claim', task }, eligible, 2_000_000);
-  assert.equal(retry.value.status, 'claimed');
-  assert.deepEqual((await manageHandoffs(project, state, { kind: 'finish', task, token: retry.value.token }, missing, 2_000_001)).value,
+  assert.equal(retry.error.code, 'handoff-task-uncertain');
+  assert.deepEqual((await manageHandoffs(project, state, { kind: 'finish', task, token: first.value.token }, missing, 2_000_001)).value,
     { status: 'done', reason: 'handled' });
   assert.deepEqual((await manageHandoffs(project, state, list, missing)).value.tasks, []);
   await recordHandoffs(project, state, { ...plan, python: 'python3' }, [task]);
@@ -215,4 +218,29 @@ test('reconciliation cannot be claimed before a pending review handoff is finish
   assert.equal((await manageHandoffs(project, state, offer, probe)).value.status, 'not-ready');
   assert.equal((await manageHandoffs(project, state, { kind: 'finish', task: 'review-setup', token: review.value.token }, ready)).value.status, 'done');
   assert.equal((await manageHandoffs(project, state, offer, probe)).value.status, 'claimed');
+});
+
+test('legacy active and done markers block replay until independent readiness', {skip: process.platform === 'win32'}, async () => {
+  const {project, state, plan} = await fixture();
+  const claims = join(project, '.upf-tools', 'handoff-claims');
+  const path = join(claims, `${digest(JSON.stringify(planFile(plan)))}-${task}.json`);
+  assert.equal((await recordHandoffs(project, state, plan, [task])).ok, true);
+  await mkdir(claims);
+  const active = JSON.stringify({status: 'active', token: 'old-token', expires: 200});
+  const done = JSON.stringify({status: 'done'});
+  await writeFile(path, active);
+  const probes = [];
+  const notReady = async kind => { probes.push(kind); return false; };
+  assert.equal((await manageHandoffs(project, state, claim, notReady, 100)).value.status, 'busy');
+  assert.deepEqual(probes, []);
+  assert.equal((await manageHandoffs(project, state, claim, notReady, 201)).error.code, 'handoff-task-uncertain');
+  assert.deepEqual(probes, [task]);
+  assert.equal(await readFile(path, 'utf8'), active);
+  await writeFile(path, done);
+  assert.deepEqual((await manageHandoffs(project, state, list, notReady)).value.tasks, [task]);
+  assert.equal((await manageHandoffs(project, state, claim, notReady)).error.code, 'handoff-task-uncertain');
+  assert.deepEqual(probes, [task, task]);
+  assert.equal((await manageHandoffs(project, state, claim, ready)).value.status, 'ready');
+  assert.deepEqual((await manageHandoffs(project, state, list, notReady)).value.tasks, []);
+  assert.equal(await readFile(path, 'utf8'), done);
 });
