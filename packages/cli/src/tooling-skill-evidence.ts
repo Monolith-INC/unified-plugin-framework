@@ -1,0 +1,92 @@
+import { join } from "node:path";
+import { rewriteSkillFrontmatterName } from "./host-specs.js";
+import { readExactSkillTree } from "./plugin-reader.js";
+import { readText } from "./tooling-files.js";
+import type { MaterializedSkillSpec } from "./tooling-host.js";
+import { inspectOwnership, type SkillInspection } from "./tooling-skill-ownership.js";
+
+export interface SkillRendering {
+  readonly previous: readonly (ReadonlyMap<string, string> | undefined)[];
+  readonly current: ReadonlyMap<string, string> | undefined;
+  readonly migration: { readonly before: readonly string[]; readonly after: string } | null;
+}
+const markdownOverride = (source: string, target: string): ReadonlyMap<string, string> | undefined =>
+  target === source ? undefined : new Map([["SKILL.md", target]]);
+export const skillRendering = async (source: string, spec: MaterializedSkillSpec, mode: "incoming" | "retained" = "incoming"): Promise<SkillRendering | null> => {
+  const read = await readText(join(source, "SKILL.md"));
+  if (!read.ok || read.value === null) return null;
+  const original = read.value;
+  const before = spec.sourceSkill === spec.targetName ? read.value : rewriteSkillFrontmatterName(read.value, spec.targetName);
+  const after = spec.projection === undefined ? before : spec.projection.render(before);
+  const previous = [before, ...(spec.projection?.prior ?? []).map(render => render(before)).filter((value): value is string => value !== null)];
+  if (after === null) return mode === "incoming" ? null : {
+    previous: previous.map(value => markdownOverride(original, value)), current: markdownOverride(original, before), migration: null,
+  };
+  const migratable = previous.filter(value => value !== after);
+  return { previous: previous.map(value => markdownOverride(original, value)), current: markdownOverride(read.value, after),
+    migration: migratable.length === 0 ? null : { before: migratable, after } };
+};
+type Override = ReadonlyMap<string, string> | undefined;
+const digests = (root: string, variants: readonly Override[]): readonly string[] =>
+  [...new Map(variants.map(override => [override?.get("SKILL.md"), override])).values()].flatMap(override => {
+    const tree = readExactSkillTree(root, override);
+    return tree.ok ? [tree.value] : [];
+  });
+
+export const matchesRendering = (source: string, target: string, variants: readonly Override[]): boolean => {
+  const live = readExactSkillTree(target);
+  return live.ok && digests(source, variants).includes(live.value);
+};
+
+interface Installation {
+  readonly project: string;
+  readonly host: SkillInspection["host"];
+  readonly plugin: string;
+  readonly skill: string;
+  readonly target: string;
+  readonly version: string;
+}
+
+export interface EvidenceInput extends SkillInspection {
+  /** Only a trusted reader can vouch for a byte-exact digest. Local upgrade JSON alone cannot. */
+  readonly readVerifiedInstallation?: (key: Installation) => Promise<(Installation & { readonly digest: string }) | undefined>;
+}
+type RetainedSource = (input: EvidenceInput, version: string) => Promise<string | undefined>;
+type Evidence = {
+  readonly kind: "incoming" | "previous" | "different" | "insufficient" | "conflict" | "missing" | "unsafe";
+  readonly paths: readonly string[];
+};
+
+const verifiedDigest = async (input: EvidenceInput, target: string, version: string) => {
+  const key = { project: input.project, host: input.host, plugin: input.spec.plugin, skill: input.spec.sourceSkill, target, version };
+  const proof = await input.readVerifiedInstallation?.(key);
+  return proof !== undefined && /^[a-f0-9]{64}$/u.test(proof.digest)
+    && Object.entries(key).every(([field, value]) => proof[field as keyof Installation] === value)
+    ? proof.digest : undefined;
+};
+
+const reconstruct = async (input: EvidenceInput, source: string | undefined): Promise<readonly string[]> => {
+  if (source === undefined) return [];
+  const rendering = await skillRendering(source, input.spec, "retained");
+  return rendering === null ? [] : digests(source, [rendering.current, ...rendering.previous]);
+};
+
+const compare = (active: string, previous: readonly string[]): Evidence["kind"] =>
+  previous.length === 0 ? "insufficient" : previous.includes(active) ? "previous" : "different";
+
+export const collectSkillEvidence = async (input: EvidenceInput, pin: string, retained: RetainedSource): Promise<Evidence> => {
+  const owner = await inspectOwnership(input);
+  if (owner.kind !== "owned") return owner;
+  const { target, paths, version } = owner;
+  const live = readExactSkillTree(target);
+  if (!live.ok) return { kind: "unsafe", paths };
+  const rendering = await skillRendering(input.source, input.spec);
+  const incoming = rendering === null ? undefined : readExactSkillTree(input.source, rendering.current);
+  if (!incoming?.ok) return { kind: "insufficient", paths };
+  if (live.value === incoming.value) return { kind: "incoming", paths };
+  const proof = await verifiedDigest(input, target, version);
+  const previous = proof !== undefined ? [proof] : pin === version
+    ? [incoming.value, ...digests(input.source, rendering?.previous ?? [])]
+    : await reconstruct(input, await retained(input, version));
+  return { kind: compare(live.value, previous), paths };
+};

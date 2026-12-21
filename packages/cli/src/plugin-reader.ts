@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
 import {
   canonicalText,
@@ -32,35 +32,68 @@ const readerDiagnostic = (code: string, message: string, path: string): Diagnost
 export const sortedNames = (names: readonly string[]): readonly string[] =>
   names.reduce<readonly string[]>((sorted, name) => [...sorted.filter((x) => x < name), name, ...sorted.filter((x) => x >= name)], []);
 
-/** Every regular file under `dir`, by path relative to `base`; symbolic links are not followed. */
-const filesUnder = (base: string, dir: string): readonly string[] =>
+interface TreeEntry {
+  readonly path: string;
+  readonly kind: "file" | "directory" | "unsupported";
+}
+
+/** Every entry under `dir`, without following symbolic links. */
+const treeEntries = (dir: string): readonly TreeEntry[] =>
   sortedNames(readdirSync(dir)).flatMap((name) => {
     const path = join(dir, name);
     const stat = lstatSync(path);
-    return stat.isDirectory() ? filesUnder(base, path) : stat.isFile() ? [path.slice(base.length + 1).split("\\").join("/")] : [];
+    return stat.isDirectory() ? [{ path, kind: "directory" as const }, ...treeEntries(path)] : [{ path, kind: stat.isFile() ? "file" : "unsupported" }];
   });
 
-/** A file's digest: text with line endings and a byte-order mark normalised, anything else byte for byte. */
-const fileDigest = (path: string): string => {
-  const bytes = readFileSync(path);
+type TreeMode = "canonical" | "exact";
+const treePath = (root: string, path: string, mode: TreeMode): string => mode === "exact"
+  ? relative(root, path).split(sep).join("/")
+  : path.slice(root.length + 1).split("\\").join("/");
+const regularPaths = (root: string, entries: readonly TreeEntry[], mode: TreeMode): readonly string[] =>
+  entries.filter(({ kind }) => kind === "file").map(({ path }) => treePath(root, path, mode));
+const filesUnder = (base: string, dir: string): readonly string[] => regularPaths(base, treeEntries(dir), "canonical");
+
+/** Canonical mode normalises UTF-8 text, and exact mode hashes all content byte for byte. */
+const digestBytes = (bytes: Buffer, mode: TreeMode): string => {
+  if (mode === "exact") return sha256(bytes);
   const text = bytes.toString("utf8");
   return Buffer.from(text, "utf8").equals(bytes) ? sha256(canonicalText(text)) : sha256(bytes);
 };
+const fileDigest = (path: string): string => digestBytes(readFileSync(path), "canonical");
+const treeDigest = (root: string, paths: readonly string[], mode: TreeMode, overrides?: ReadonlyMap<string, string>): string =>
+  sha256(stableJson(paths.filter((path) => path !== ".upf-source").map((path) => ({
+    path,
+    sha256: digestBytes(overrides?.has(path) ? Buffer.from(overrides.get(path) ?? "", "utf8") : readFileSync(join(root, path)), mode),
+  }))));
 
-/** Reuse canonical path ordering and text normalization to verify a complete active skill tree. */
-export const readContentTree = (root: string, overrides?: ReadonlyMap<string, string>): Result<string> => {
+const digestSkillTree = (root: string, entries: readonly TreeEntry[], mode: TreeMode, overrides?: ReadonlyMap<string, string>): Result<string> => {
+  const paths = regularPaths(root, entries, mode);
+  const unsupported = mode === "exact" ? entries.find(({ kind }) => kind === "unsupported") : undefined;
+  const directories = mode === "exact"
+    ? entries.filter(entry => entry.kind === "directory").map(entry => treePath(root, entry.path, mode)) : [];
+  return unsupported !== undefined ? failure(readerDiagnostic("plugin.skill.unsafe", "The skill contains an unsupported entry.", unsupported.path))
+    : mode === "exact" && !paths.includes("SKILL.md") ? failure(readerDiagnostic("plugin.skill.missing", "The skill has no regular SKILL.md.", root))
+      : success(mode === "canonical" ? treeDigest(root, paths, mode, overrides)
+        : sha256(stableJson({ directories, files: treeDigest(root, paths, mode, overrides) })));
+};
+
+const readSkillTree = (root: string, mode: TreeMode, overrides?: ReadonlyMap<string, string>): Result<string> => {
   try {
     const stat = lstatSync(root);
     return !stat.isDirectory() || stat.isSymbolicLink() ? failure(readerDiagnostic("plugin.skill.unsafe", "The active skill directory is not a regular directory.", root))
-      : success(sha256(stableJson(filesUnder(root, root).filter((path) => path !== ".upf-source")
-        .map((path) => ({
-          path,
-          sha256: overrides?.has(path) ? sha256(canonicalText(overrides.get(path) ?? "")) : fileDigest(join(root, path)),
-        })))));
+      : digestSkillTree(root, treeEntries(root), mode, overrides);
   } catch {
     return failure(readerDiagnostic("plugin.skill.unreadable", "The active skill content cannot be verified.", root));
   }
 };
+
+/** Reuse canonical path ordering and text normalization to verify a complete active skill tree. */
+export const readContentTree = (root: string, overrides?: ReadonlyMap<string, string>): Result<string> =>
+  readSkillTree(root, "canonical", overrides);
+
+/** Verify every skill file byte for byte, with unsupported entries rejected. */
+export const readExactSkillTree = (root: string, overrides?: ReadonlyMap<string, string>): Result<string> =>
+  readSkillTree(root, "exact", overrides);
 
 /** The skill folders under `skills/` that hold a `SKILL.md`, in name order. */
 export const skillNames = (skillsDir: string): readonly string[] =>

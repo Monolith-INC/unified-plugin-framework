@@ -1,13 +1,23 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {mkdir,mkdtemp,readFile,rename,rm,writeFile} from 'node:fs/promises';
+import {cp,mkdir,mkdtemp,readFile,rename,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {dirname,join,relative} from 'node:path';
 import {test} from 'node:test';
+import {distributionFiles} from '../dist/distribution.js';
 import {readContentTree} from '../dist/plugin-reader.js';
 import {materializeSkill} from '../dist/tooling-host.js';
 
 const spec={plugin:'fixture',sourceSkill:'skill',targetName:'skill'};
+const retain = async (project, version) => {
+  const distribution = join(project, '.upf-tools/distributions', version);
+  const source = join(distribution, 'dependencies', 'fixture@' + version);
+  const wrapper = join(project, '.upf-tools/retired-dependencies', 'fixture@' + version);
+  await cp(join(wrapper, 'source'), source, { recursive: true });
+  await writeFile(join(distribution, 'distribution.json'), JSON.stringify({ format: 'upf-distribution/1',
+    plugins: [{ plugin: spec.plugin, version, files: distributionFiles(source) }] }));
+  await writeFile(join(wrapper, 'upf-source.json'), JSON.stringify({ source, version }));
+};
 const setup=async(t)=>{
   const project=await mkdtemp(join(tmpdir(),'upf-skill-upgrade-'));t.after(()=>rm(project,{recursive:true,force:true}));
   const source=join(project,'.upf-tools/plugins/fixture/source/skills/skill');
@@ -16,6 +26,7 @@ const setup=async(t)=>{
   await Promise.all([source,previous,target].map(p=>mkdir(p,{recursive:true})));
   await writeFile(join(source,'SKILL.md'),'new skill\n');await writeFile(join(previous,'SKILL.md'),'old skill\n');
   await writeFile(join(target,'SKILL.md'),'old skill\n');await writeFile(join(target,'.upf-source'),'fixture/skill@1');
+  await retain(project, '1');
   const location=relative(project,target);
   const transaction=join(project,'.upf-tools','skill-upgrades',`${createHash('sha256').update(location).digest('hex')}.json`);
   return {project,source,folder,target,location,transaction,backup:join(project,'.upf-tools/retired-skills/1/codex/skill')};
@@ -35,6 +46,7 @@ const olderBackup=async(f)=>{
   await writeFile(join(oldSource,'SKILL.md'),'older skill\n');
   await writeFile(join(oldBackup,'SKILL.md'),'older skill\n');
   await writeFile(join(oldBackup,'.upf-source'),'fixture/skill@0');
+  await retain(f.project, '0');
   return oldBackup;
 };
 const interrupted=async(f)=>{
@@ -89,4 +101,23 @@ test('a staging failure leaves the active skill unchanged and a retry succeeds',
   assert.equal(await readFile(join(f.target,'SKILL.md'),'utf8'),'old skill\n');
   assert.equal((await materializeSkill(f.project,f.folder,spec,'python3.12')).ok,true);
   assert.equal(await readFile(join(f.target,'SKILL.md'),'utf8'),'new skill\n');
+});
+
+test('a matching edited wrapper cannot authorize replacing local work', {skip:process.platform==='win32'}, async t => {
+  const f = await setup(t);
+  const wrapper = join(f.project, '.upf-tools/retired-dependencies/fixture@1/source/skills/skill');
+  await Promise.all([wrapper, f.target].map(root => writeFile(join(root, 'SKILL.md'), 'local work')));
+  assert.equal((await materializeSkill(f.project, f.folder, spec, 'python3.12')).ok, false);
+  assert.equal(await readFile(join(f.target, 'SKILL.md'), 'utf8'), 'local work');
+  await assert.rejects(readFile(f.transaction), {code:'ENOENT'});
+});
+
+test('materialization detects a byte-only edit even with the current marker', {skip:process.platform==='win32'}, async t => {
+  const f = await setup(t);
+  await writeFile(join(f.target,'.upf-source'), 'fixture/skill@0.0.0');
+  await writeFile(join(f.target,'SKILL.md'), 'new skill\n');
+  await writeFile(join(f.source,'notes.txt'), 'generated\n');
+  await writeFile(join(f.target,'notes.txt'), 'generated\r\n');
+  assert.equal((await materializeSkill(f.project,f.folder,spec,'python3.12')).ok, false);
+  assert.equal(await readFile(join(f.target,'notes.txt'),'utf8'), 'generated\r\n');
 });
