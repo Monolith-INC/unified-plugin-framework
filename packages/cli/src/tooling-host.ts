@@ -606,7 +606,7 @@ const backUpEditedSkill = async (input: EvidenceInput, target: string,
   return backup.ok
     ? fail("modified-file",
       `Skill ${spec.targetName} is modified. Its verified backup is at ${relative(project, backup.value)}. ${verifiedState}`,
-      `Preserve the existing skill and compare its verified backup with the verified predecessor to reconcile ${paths}.`,
+      `Preserve the existing skill. For ${paths}, compare the verified backup with the verified predecessor and reconcile the differences before you rerun the installer.`,
       evidence.paths)
     : fail(backup.error.code, `${backup.error.message} ${verifiedState}`, backup.error.recovery, evidence.paths);
 };
