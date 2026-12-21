@@ -74,12 +74,14 @@ const reconstruct = async (input: EvidenceInput, source: string | undefined): Pr
 const compare = (active: string, previous: readonly string[]): Evidence["kind"] =>
   previous.length === 0 ? "insufficient" : previous.includes(active) ? "previous" : "different";
 
-export const collectSkillEvidence = async (input: EvidenceInput, pin: string, retained: RetainedSource): Promise<Evidence> => {
+export const collectSkillEvidence = async (input: EvidenceInput, pin: string, retained: RetainedSource,
+  verifiedIncoming: (project: string, source: string, spec: MaterializedSkillSpec) => Promise<boolean>): Promise<Evidence> => {
   const owner = await inspectOwnership(input);
   if (owner.kind !== "owned") return owner;
   const { target, paths, version } = owner;
   const live = readExactSkillTree(target);
   if (!live.ok) return { kind: "unsafe", paths };
+  if (!await verifiedIncoming(input.project, input.source, input.spec)) return { kind: "insufficient", paths };
   const rendering = await skillRendering(input.source, input.spec);
   const incoming = rendering === null ? undefined : readExactSkillTree(input.source, rendering.current);
   if (!incoming?.ok) return { kind: "insufficient", paths };

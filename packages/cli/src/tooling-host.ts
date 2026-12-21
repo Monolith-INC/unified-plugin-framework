@@ -275,7 +275,7 @@ const sameInventory = (left:string,right:string):boolean => {
       && JSON.stringify(inventory)===JSON.stringify(distributionFiles(right));
   } catch { return false; }
 };
-const previousWrapper = async(project:string,name:string,target:string,marker:string):Promise<string|null> => {
+const previousWrapper = async(project:string,name:string,target:string,marker:string,skill?:string):Promise<string|null> => {
   try {
     const parsed:unknown=JSON.parse(marker);
     if (!object(parsed) || !versionSegment(parsed.version) || typeof parsed.source!=="string") return null;
@@ -288,8 +288,11 @@ const previousWrapper = async(project:string,name:string,target:string,marker:st
     if (!await safePath(project, join(root, "distribution.json"))) return null;
     const verified=bundledRoots(root,[{plugin:name,version:parsed.version,path:subpath.join(sep),repository:"",ref:""}]);
     const entries=await readdir(target);
+    if (skill !== undefined && (!await safePath(project, join(previous, "skills", skill))
+      || !await safePath(project, join(target, "source", "skills", skill))
+      || !matchesRendering(join(previous, "skills", skill), join(target, "source", "skills", skill), [undefined]))) return null;
     return verified?.ok && entries.length===2 && entries.includes("source") && entries.includes("upf-source.json")
-      && await safePath(project,join(target,"source")) && sameInventory(previous,join(target,"source"))
+      && await safePath(project,join(target,"source")) && (skill !== undefined || sameInventory(previous,join(target,"source")))
       ? retiredWrapper(project,name,parsed.version) : null;
   } catch { return null; }
 };
@@ -300,7 +303,7 @@ const verifiedWrapperSkill = async (input: SourceRequest, version: string, wrapp
   const marker = await readConfinedText(project, join(wrapper, "upf-source.json"), python);
   const source = join(wrapper, "source", "skills", spec.sourceSkill);
   return marker.ok && marker.value !== null && await safePath(project, source)
-    && await previousWrapper(project, spec.plugin, wrapper, marker.value) === retiredWrapper(project, spec.plugin, version)
+    && await previousWrapper(project, spec.plugin, wrapper, marker.value, spec.sourceSkill) === retiredWrapper(project, spec.plugin, version)
     ? source : undefined;
 };
 
@@ -308,9 +311,26 @@ const retainedSkill = async (input: SourceRequest, version: string): Promise<str
   await verifiedWrapperSkill(input, version, pluginTarget(input.project, input.spec.plugin))
     ?? await verifiedWrapperSkill(input, version, retiredWrapper(input.project, input.spec.plugin, version));
 
+/** Development callers may supply a verified checkout directly. Installed wrappers must match the packaged source. */
+const verifiedIncoming = async (project: string, source: string, spec: MaterializedSkillSpec): Promise<boolean> => {
+  const wrapper = pluginTarget(project, spec.plugin);
+  if (source !== join(wrapper, "source", "skills", spec.sourceSkill)) return true;
+  const path = join(wrapper, "upf-source.json");
+  if (!await safePath(project, path) || !await safePath(project, source)) return false;
+  const marker = await readText(path);
+  const distributions = join(toolsRoot(project), "distributions") + sep;
+  const installed = FRAMEWORK_ROOT.startsWith(distributions);
+  if (!marker.ok || marker.value === null) return marker.ok && !installed;
+  const parsed = parseJson(marker.value);
+  if (!parsed.ok || !object(parsed.value) || typeof parsed.value.source !== "string") return false;
+  if (!parsed.value.source.startsWith(distributions)) return !installed;
+  return await previousWrapper(project, spec.plugin, wrapper, marker.value, spec.sourceSkill)
+    === retiredWrapper(project, spec.plugin, pinnedVersion(spec.plugin));
+};
+
 /** Read-only evidence for one selected installation. The caller supplies the verified incoming source. */
 export const inspectSkillEvidence = (input: EvidenceInput) =>
-  collectSkillEvidence(input, pinnedVersion(input.spec.plugin), retainedSkill);
+  collectSkillEvidence(input, pinnedVersion(input.spec.plugin), retainedSkill, verifiedIncoming);
 
 const upgradeWrapper = async(project:string,name:string,source:string,target:string,oldMarker:string,marker:string,
   python:string):Promise<Result<string>> => {
@@ -539,6 +559,7 @@ export const materializeSkill = async (project: string, folder: string, spec: Ma
   if (!await safePath(project, target)) {
     return fail("symlink-escape", `Skill directory ${spec.targetName} follows a linked path.`, "Preserve the link and reconcile the active skill directory.");
   }
+  if (!await verifiedIncoming(project, source, spec)) return wrapperConflict(spec.plugin);
   const ownerPrefix = skillOwner(spec);
   const expected = `${ownerPrefix}${pinnedVersion(spec.plugin)}`;
   const overrides = await skillRendering(source, spec);

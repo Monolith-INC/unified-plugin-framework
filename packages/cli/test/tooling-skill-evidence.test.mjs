@@ -125,3 +125,24 @@ test('an extra empty directory is local content too', async t => {
   await mkdir(join(f.target, 'empty'));
   assert.equal((await f.inspect()).kind, 'different');
 });
+
+test('matching local edits to the active tree and wrapper cannot establish a release baseline', posix, async t => {
+  const f = await setup(t);
+  const { stagedSkill } = await installPreviousWrapper(f, 'plugins/' + plugin, '0.13.0', raw);
+  const inspect = () => host.inspectSkillEvidence({ project: f.project, host: 'codex', source: stagedSkill, spec,
+    discovered: [{ name: skill, path: f.path, scope: 'repo' }], python: 'python3.12' });
+  assert.equal((await inspect()).kind, 'previous');
+  await Promise.all([stagedSkill, f.target].map(root => writeFile(join(root, 'references/notes.txt'), 'first\nsecond\n')));
+  assert.equal((await inspect()).kind, 'insufficient');
+  const result = await host.materializeSkill(f.project, join(f.project, '.agents/skills'), spec, 'python3.12');
+  assert.equal(result.ok, false);
+  assert.equal(await readFile(f.path, 'utf8'), f.previous);
+});
+
+test('a retired wrapper cannot introduce empty directories into a previous projection', posix, async t => {
+  const version = '0.12.1';
+  const f = await setup(t, version);
+  const { stagedSkill } = await installPreviousWrapper(f, 'retired-dependencies/' + plugin + '@' + version, version, raw);
+  await Promise.all([stagedSkill, f.target].map(root => mkdir(join(root, 'local'))));
+  assert.equal((await f.inspect()).kind, 'insufficient');
+});
