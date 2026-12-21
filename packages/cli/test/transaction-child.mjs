@@ -1,6 +1,8 @@
-import { cp, rename } from "node:fs/promises";
+import { writeSync } from "node:fs";
+import { cp, readFile, readdir, rename } from "node:fs/promises";
 import fs from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
+import { join } from "node:path";
 
 const [project, state, trial, side, command = "accept"] = process.argv.slice(2);
 const around = (event, operation) => async (...args) => {
@@ -12,7 +14,23 @@ const around = (event, operation) => async (...args) => {
 };
 const journalWrite = (path, target) => target.startsWith(state) && path.endsWith(`.${trial}`);
 fs.rename = around(journalWrite, rename);
-fs.cp = around((_source, target) => trial === "stage" && target.endsWith("/candidate"), cp);
+const stage = (_source, target) => target.endsWith("/candidate");
+const copyTree = cp;
+const partialCopy = (source, target, options) => copyTree(source, target, {
+  ...options,
+  filter: async (_file, destination) => {
+    if (destination === target) return true;
+    const copied = await readdir(target);
+    if (copied.length === 0) return true;
+    const bytes = await readFile(join(target, copied[0]), "utf8");
+    writeSync(1, JSON.stringify({ copied, bytes }));
+    process.exit(42);
+  },
+});
+const interruptedCopy = around((...args) => trial === "stage" && stage(...args), copyTree);
+fs.cp = (source, target, options) => trial === "stage" && side === "during" && stage(source, target)
+  ? partialCopy(source, target, options)
+  : interruptedCopy(source, target, options);
 syncBuiltinESMExports();
 
 const { openUpgradeJournal, releaseIdentity } = await import("../dist/tooling-upgrade-journal.js");

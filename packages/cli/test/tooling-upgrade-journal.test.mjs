@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, readdir, realpath, stat, writeFile, copyFile, chmod } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { releaseIdentity } from "../dist/tooling-upgrade-journal.js";
 
 const child = fileURLToPath(new URL("transaction-child.mjs", import.meta.url));
 const fixture = async () => {
@@ -27,6 +28,7 @@ const run = ({ project, state }, command = "resume") =>
 const stop = ({ project, state }, trial, side) => {
   const result = spawnSync(process.execPath, [child, project, state, trial, side], { encoding: "utf8" });
   assert.equal(result.status, 42, result.stderr + result.stdout);
+  return result.stdout;
 };
 const record = async ({ state }) => join(state, (await readdir(state)).find(name => name.endsWith(".json")));
 const text = (path) => readFile(path, "utf8");
@@ -36,9 +38,31 @@ const text = (path) => readFile(path, "utf8");
     const f = await fixture();
     stop(f, trial, side);
     assert.equal(await text(join(f.target, "SKILL.md")), trial === "complete" ? "new" : "old");
-    if (trial === "intent" && side === "before") assert.equal(run(f).error.code, "upgrade-evidence-missing");
-    assert.equal(run(f, "accept").ok, true);
+    const needsAcceptance = trial === "intent" && side === "before";
+    if (needsAcceptance) {
+      assert.equal(run(f).error.code, "upgrade-evidence-missing");
+      assert.equal(await text(join(f.target, "SKILL.md")), "old");
+    }
+    if (trial === "intent" && side === "after") {
+      const intent = JSON.parse(await text(await record(f)));
+      const info = await stat(f.project, { bigint: true });
+      assert.equal(intent.project, f.project);
+      assert.equal(intent.identity, `${info.dev}:${info.ino}`);
+      assert.equal(intent.release, releaseIdentity("fixture-v2"));
+      assert.equal(intent.phase, "intent");
+      assert.deepEqual(intent.resources, []);
+      assert.deepEqual(JSON.parse(intent.plan).steps, ["dependencies"]);
+      assert.equal(run(f, "changed").error.code, "upgrade-plan-conflict");
+      assert.equal(await text(join(f.target, "SKILL.md")), "old");
+    }
+    if (trial === "complete") {
+      const interrupted = JSON.parse(await text(await record(f)));
+      assert.equal(interrupted.phase, side === "before" ? "intent" : "complete");
+      assert.equal(interrupted.resources[0].progress, "verified");
+    }
+    assert.equal(run(f, needsAcceptance ? "accept" : "resume").ok, true);
     const journal = await record(f);
+    assert.equal(dirname(journal), f.state);
     const bytes = await text(journal);
     const saved = JSON.parse(bytes);
     assert.equal(saved.project, f.project);
@@ -62,6 +86,39 @@ const text = (path) => readFile(path, "utf8");
     assert.equal(await text(journal), bytes);
     assert.deepEqual(await Promise.all([journal, backup, join(f.target, "SKILL.md")].map(path => stat(path).then(info => info.mtimeMs))), mtimes);
   }));
+});
+
+test("an interruption inside the candidate copy leaves the live skill usable and ignores partial output on restart", async () => {
+  const f = await fixture();
+  const auxiliary = "usage.txt";
+  const auxiliaryBytes = "incoming supporting file";
+  await writeFile(join(f.project, "v2", auxiliary), auxiliaryBytes);
+  const partial = JSON.parse(stop(f, "stage", "during"));
+  assert.equal(partial.copied.length, 1);
+  assert.equal(partial.bytes, new Map([["SKILL.md", "new"], [auxiliary, auxiliaryBytes]]).get(partial.copied[0]));
+  assert.deepEqual((await readdir(f.target)).sort(), [".upf-source", "SKILL.md"]);
+  assert.equal(await text(join(f.target, "SKILL.md")), "old");
+  assert.equal(await text(join(f.target, ".upf-source")), "sample/sample@1.0.0");
+  const journal = await record(f);
+  const pending = JSON.parse(await text(journal));
+  assert.equal(pending.phase, "intent");
+  assert.equal(pending.resources[0].progress, "resource");
+
+  assert.equal(run(f).ok, true);
+  const done = await text(journal);
+  const saved = JSON.parse(done);
+  assert.equal(saved.phase, "complete");
+  assert.deepEqual(saved.resources, [{ ...pending.resources[0], progress: "verified" }]);
+  const backup = join(f.project, saved.resources[0].previous.backup);
+  const files = [journal, join(backup, ".upf-source"), join(backup, "SKILL.md"),
+    join(f.target, ".upf-source"), join(f.target, "SKILL.md"), join(f.target, auxiliary)];
+  const snapshot = () => Promise.all(files.map(async path => [await text(path), (await stat(path)).mtimeMs]));
+  const completed = await snapshot();
+  assert.deepEqual(completed.map(([bytes]) => bytes), [done, "sample/sample@1.0.0", "old", "sample/sample@2.0.0", "new", auxiliaryBytes]);
+  assert.equal(run(f).ok, true);
+  assert.equal(run(f).ok, true);
+  assert.deepEqual(await snapshot(), completed);
+  assert.deepEqual(await readdir(dirname(backup)), ["sample"]);
 });
 
 test("explicit acceptance preserves the previous verified installation", async () => {

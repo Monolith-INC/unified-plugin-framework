@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {execFileSync,spawnSync} from 'node:child_process';
-import {existsSync,mkdtempSync,mkdirSync,writeFileSync,readFileSync,realpathSync} from 'node:fs';
+import {existsSync,mkdtempSync,mkdirSync,readdirSync,writeFileSync,readFileSync,realpathSync} from 'node:fs';
+import {cp, stat, symlink} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import {pathToFileURL} from 'node:url';
@@ -35,7 +36,8 @@ test('shell launcher refuses a checksum mismatch without executing the installer
 });
 test('interactive default refuses absent terminal before download',()=>{
  const installer=resolve(import.meta.dirname,'../../../scripts/install-release.mjs');
- const run=spawnSync(process.execPath,[installer],{encoding:'utf8',stdio:['pipe','pipe','pipe']});
+ const project=mkdtempSync(join(tmpdir(),'upf-launcher-no-terminal-'));
+ const run=spawnSync(process.execPath,[installer],{cwd:project,encoding:'utf8',stdio:['pipe','pipe','pipe']});
  assert.equal(run.status,1);assert.match(run.stderr,/needs a terminal/);
 });
 test('latest resolution requests JSON metadata before binary archive downloads',()=>{
@@ -56,4 +58,87 @@ test('latest resolution requests JSON metadata before binary archive downloads',
  assert.match(requests[0].url,/\/releases\/latest$/);
  assert.equal(requests[0].accept,'application/vnd.github+json');
  assert.equal(requests.slice(1).every(request=>request.accept==='application/octet-stream' && request.url.includes('/download/v0.2.3/')),true);
+});
+
+test('the release launcher replays a completed installation without repeating setup writes', {
+  skip: process.platform === 'win32', timeout: 45_000,
+}, async (context) => {
+  const python = ['python3.12', 'python3', 'python3.13', 'python3.14'].find(command =>
+    spawnSync(command, ['-c', 'import sys; raise SystemExit(sys.version_info < (3, 12))']).status === 0);
+  if (python === undefined) return context.skip('the release launcher requires Python 3.12+');
+
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'upf-launcher-replay-')));
+  const cli = resolve(import.meta.dirname, '..');
+  const project = join(root, 'project');
+  const scratch = join(root, 'scratch');
+  const state = join(root, 'state');
+  const version = '0.2.2';
+  const name = `unified-plugin-framework-${version}`;
+  const release = join(root, name);
+  const releaseCli = join(release, 'packages', 'cli');
+  const input = join(root, 'accepted.json');
+  const manifest = JSON.stringify({ format: 'upf-distribution/1', version });
+  const plan = {
+    hosts: ['codex'], python, workflows: ['continuity'], steps: ['settings'], pluginRoots: [],
+    knowledge: { knowledgeRoot: 'knowledge', documentMode: 'shared', docsRoot: 'docs', vaultRoot: 'docs' },
+    answers: { language: 'en', artifactsPath: 'docs/work-items', tracker: { adapter: 'local', values: {} } },
+  };
+  [project, scratch, join(releaseCli, 'scripts')].forEach(path => mkdirSync(path, { recursive: true }));
+  writeFileSync(input, JSON.stringify(plan));
+  writeFileSync(join(release, 'distribution.json'), manifest);
+  writeFileSync(join(release, 'package.json'), '{"type":"module"}');
+  await Promise.all([
+    symlink(join(cli, 'node_modules'), join(root, 'node_modules')),
+    cp(join(cli, 'dist'), join(releaseCli, 'dist'), { recursive: true }),
+    ...['installer-wizard.mjs', 'installer-picker.mjs', 'install-report.mjs', 'setup-write.py'].map(file =>
+      cp(join(cli, 'scripts', file), join(releaseCli, 'scripts', file))),
+  ]);
+  const archive = join(root, `${name}.tar.gz`);
+  execFileSync(python, ['-m', 'tarfile', '-c', archive, name], { cwd: root });
+  const checksums = join(root, 'SHA256SUMS');
+  const checksum = bytes => createHash('sha256').update(bytes).digest('hex');
+  writeFileSync(checksums, `${checksum(readFileSync(archive))}  ${name}.tar.gz\n`);
+
+  const installer = resolve(cli, '../../scripts/install-release.mjs');
+  const args = [installer, '--project', project, '--input', input, '--version', version,
+    '--source', archive, '--checksums', checksums];
+  const env = { ...process.env, TMPDIR: scratch, XDG_STATE_HOME: state };
+  const run = () => {
+    const result = spawnSync(process.execPath, args, { cwd: project, env, encoding: 'utf8', timeout: 10_000 });
+    assert.equal(result.error, undefined);
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.ok, true);
+    assert.equal(report.status, 'not-verified', 'the plan only selects the settings step');
+    assert.equal(report.result.value.tooling.steps[0].status, 'ready');
+    assert.deepEqual(report.result.value.handoffs, []);
+    return report.distribution;
+  };
+
+  const distribution = run();
+  const tools = join(project, '.upf-tools');
+  assert.equal(distribution, join(tools, 'distributions', version));
+  const journalDir = join(state, 'unified-plugin-framework', 'upgrades');
+  const journals = readdirSync(journalDir);
+  assert.equal(journals.length, 1);
+  const journal = join(journalDir, journals[0]);
+  const saved = JSON.parse(readFileSync(journal, 'utf8'));
+  assert.equal(saved.phase, 'complete');
+  assert.equal(saved.project, project);
+  assert.equal(saved.release, checksum(manifest));
+  const planPath = join(tools, 'setup-plan.json');
+  const settingsPath = join(project, '.unified-plugin-framework.json');
+  assert.deepEqual(JSON.parse(saved.plan), JSON.parse(readFileSync(planPath, 'utf8')));
+  const files = [distribution, join(distribution, 'distribution.json'), planPath, settingsPath, journal];
+  const snapshot = () => Promise.all(files.map(async path => {
+    const info = await stat(path, { bigint: true });
+    return [info.ino, info.mtimeNs, info.isFile() ? readFileSync(path, 'utf8') : readdirSync(path).sort()];
+  }));
+  const completed = await snapshot();
+  assert.equal(run(), distribution);
+  assert.equal(run(), distribution);
+  assert.deepEqual(await snapshot(), completed);
+  assert.deepEqual(readdirSync(journalDir), journals);
+  assert.deepEqual(readdirSync(join(tools, 'distributions')), [version]);
+  assert.equal(existsSync(join(tools, 'installer.lock')), false);
 });
