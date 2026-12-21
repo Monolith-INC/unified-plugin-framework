@@ -1,9 +1,10 @@
+import { acquireProjectLock, releaseProjectLock } from '../dist/tooling-installation-lock.js';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readdir, readFile, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import test from 'node:test';
-import { acquireProjectLock, askYesNo, beginRunLog, downloadBytes, main, releaseProjectLock, reportLogPath, setAsideInvalidPlan } from '../../../scripts/install-release.mjs';
+import { askYesNo, beginRunLog, downloadBytes, main, reportLogPath, setAsideInvalidPlan } from '../../../scripts/install-release.mjs';
 
 const ioFor = (project, overrides = {}) => {
   const stdout = [];

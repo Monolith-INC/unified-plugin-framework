@@ -379,17 +379,41 @@ test('skillDrift prefers repo-scoped project skills over unrelated global duplic
 
 test('bootstrap holds a saved request while incomplete and applies it once after required setup',async()=>{
   const project=await mkdtemp(join(tmpdir(),'upf-bootstrap-resume-'));
+  const state=await mkdtemp(join(tmpdir(),'upf-bootstrap-resume-state-'));
+  const options={encoding:'utf8',env:{...process.env,XDG_STATE_HOME:state}};
   const input=join(project,'plan.json');await writeFile(input,JSON.stringify({...choices,hosts:['codex','claude']}));
   const request=join(project,'request.json');await writeFile(request,JSON.stringify({operation:'create_work_item',kind:'user_story',title:'Resume this saved request',description:'One accepted create.'}));
-  const argv=[cli,'project','bootstrap','--input',input,'--resume',request,'--project',project];
-  const planned=JSON.parse(execFileSync(process.execPath,argv,{encoding:'utf8'}));
+  const argv=[cli,'project','bootstrap','--input',input,'--project',project];
+  const planned=JSON.parse(execFileSync(process.execPath,[...argv,'--resume',request],options));
   assert.equal(planned.value.request.title,'Resume this saved request');
-  await assert.rejects(readFile(join(project,'.unified-plugin-framework','items.json')));
-  const applied=JSON.parse(execFileSync(process.execPath,[...argv,'--apply'],{encoding:'utf8'}));
+  const items=join(project,'.unified-plugin-framework','items.json');
+  await assert.rejects(readFile(items));
+  const applyWith=(path)=>spawnSync(process.execPath,[...argv,'--apply','--resume',path],options);
+  const first=applyWith(request);
+  assert.equal(first.status,0,first.stdout);
+  const applied=JSON.parse(first.stdout);
   assert.equal(applied.value.resumed.status,'completed');
   assert.deepEqual(applied.value.hosts.map(({host,status})=>[host,status]),[['codex','not-verified'],['claude','not-verified']]);
   assert.equal(applied.value.status,'not-verified');
-  assert.equal(JSON.parse(await readFile(join(project,'.unified-plugin-framework','items.json'),'utf8')).length,1);
+  const originalItems=await readFile(items,'utf8');
+  assert.equal(JSON.parse(originalItems).length,1);
+
+  const laterRequest=join(project,'later-request.json');
+  await writeFile(laterRequest,JSON.stringify({operation:'create_work_item',kind:'user_story',title:'New request after setup',description:'A separate create.'}));
+  const later=applyWith(laterRequest);
+  assert.equal(later.status,1,later.stdout);
+  const refusal=JSON.parse(later.stdout);
+  assert.equal(refusal.ok,false);
+  assert.equal(refusal.error.code,'bootstrap-request-unverified');
+  assert.match(refusal.error.recovery,/project request --input <request.json> --project <directory>/);
+  const repeated=applyWith(request);
+  assert.equal(repeated.status,1,repeated.stdout);
+  assert.equal(JSON.parse(repeated.stdout).error.code,'bootstrap-request-unverified');
+  assert.equal(await readFile(items,'utf8'),originalItems);
+
+  const submitted=JSON.parse(execFileSync(process.execPath,[cli,'project','request','--input',laterRequest,'--project',project],options));
+  assert.equal(submitted.value.status,'completed');
+  assert.equal(JSON.parse(await readFile(items,'utf8')).length,2);
 });
 
 test('owned CLI can move to a new release while unmanaged or edited launchers are preserved',{ skip: process.platform === 'win32' }, async()=>{

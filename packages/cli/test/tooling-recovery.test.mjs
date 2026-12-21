@@ -7,8 +7,13 @@ const expected = {
   auto: ["network-unavailable", "checksum-mismatch", "python-missing", "invalid-saved-plan", "stale-lock", "write-busy", "host-cli-missing", "tool-timeout", "tool-command-failed", "partial-step", "dependency-fetch", "knowledge-discovery-needed", "tooling-missing", "host-unavailable", "host-skill-errors", "host-activation-needed", "tooling-storage"],
   "hand-off": ["review-setup-needed", "continuity-setup-needed"],
   "user-action": ["workflow-unavailable", "host-sign-in-needed", "azure-desktop-sign-in", "azure-item-required", "knowledge-catalog-unavailable", "tracker-attention", "authentication-needed", "connection-unavailable", "tracker-error", "outcome-unknown", "invalid-reply", "invalid-scope", "setup-needed", "invalid-pagination", "invalid-parent", "invalid-request", "not-found", "outside-project", "unmapped-kind", "unmapped-state", "unsupported-operation"],
-  stop: ["checkpoint-conflict", "platform-unsupported", "extractor-missing", "unsupported-runtime", "invalid-settings", "write-denied", "storage-error", "project-busy", "state-conflict", "activation-incomplete", "invalid-json", "unreadable-input", "usage", "answers-required", "invalid-bootstrap", "host-required", "distribution-incomplete", "handoff-storage", "missing-input"],
-  preserve: ["host-configuration-conflict", "settings-changed", "unsupported-settings", "symlink-escape", "modified-file", "unmanaged-file", "active-skill-drift", "dependency-fetch-mismatch", "dependency-source", "dependency-pin", "dependency-binding", "artifact-conflict", "backlog-artifacts-conflict", "create-request-conflict", "invalid-local-store", "invalid-codex-config"],
+  stop: ["checkpoint-conflict", "platform-unsupported", "extractor-missing", "unsupported-runtime", "invalid-settings", "write-denied", "storage-error", "project-busy", "state-conflict", "activation-incomplete", "invalid-json", "unreadable-input", "usage", "answers-required", "invalid-bootstrap", "bootstrap-request-unverified", "host-required", "distribution-incomplete", "handoff-storage", "handoff-state-access", "handoff-evidence-missing", "handoff-task-uncertain", "upgrade-state-access", "upgrade-evidence-missing", "upgrade-plan-conflict", "upgrade-owner-required", "owner-migration-restored", "missing-input"],
+  preserve: ["host-configuration-conflict", "settings-changed", "unsupported-settings", "symlink-escape", "modified-file", "unmanaged-file", "active-skill-drift", "skill-backup-conflict", "handoff-evidence-conflict", "upgrade-evidence-conflict", "owner-migration-conflict", "dependency-fetch-mismatch", "dependency-source", "dependency-pin", "dependency-binding", "artifact-conflict", "backlog-artifacts-conflict", "create-request-conflict", "invalid-local-store", "invalid-codex-config"],
+};
+const ownerMigrationRecovery = {
+  "owner-migration-conflict": ["preserve", /Preserve the live lifecycle configuration and the legacy backup.*Reconcile the registrations/],
+  "owner-migration-restored": ["stop", /verified legacy configuration was restored.*Resolve the owner installer failure/],
+  "upgrade-owner-required": ["stop", /original accepted plan with the owner migration adapter.*Preserve the private upgrade journal/],
 };
 
 test("discovery runs zero-MCP stdlib query.py curate without legacy MCP servers", () => {
@@ -45,6 +50,26 @@ test("each recovery has its approved class, exit and bounded fallback", () => {
     assert.notEqual(entry.onFailure.class, "auto", code);
   }));
   assert.equal(recoveryFor("settings", "not-a-known-failure"), UNEXPECTED);
+});
+
+test("owner migration stops with specific recovery for each setup error", () => {
+  Object.entries(ownerMigrationRecovery).forEach(([code, [kind, instruction]]) => {
+    const entry = recoveryFor("launcher", code);
+    assert.equal(entry.class, kind, code);
+    assert.equal(entry.onFailure.class, kind, code);
+    assert.equal(exitCodeOf(kind), 1, code);
+    assert.deepEqual(entry.action, { kind: "none" }, code);
+    assert.equal(entry.attempts, 0, code);
+    assert.match(entry.onFailure.instruction, instruction, code);
+  });
+});
+
+test("an unverified bootstrap request must be checked before resubmitting", () => {
+  const entry = recoveryFor("launcher", "bootstrap-request-unverified");
+  assert.equal(entry.onFailure.class, "stop");
+  assert.deepEqual(entry.action, { kind: "none" });
+  assert.equal(entry.attempts, 0);
+  assert.match(entry.onFailure.instruction, /Check whether the request already took effect\..*agent-plugin project request --input <request\.json> --project <directory>/);
 });
 
 test("the table covers literal failures emitted directly by setup", async () => {

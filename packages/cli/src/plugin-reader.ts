@@ -60,32 +60,48 @@ const digestBytes = (bytes: Buffer, mode: TreeMode): string => {
   return Buffer.from(text, "utf8").equals(bytes) ? sha256(canonicalText(text)) : sha256(bytes);
 };
 const fileDigest = (path: string): string => digestBytes(readFileSync(path), "canonical");
-const treeDigest = (root: string, paths: readonly string[], mode: TreeMode, overrides?: ReadonlyMap<string, string>): string =>
-  sha256(stableJson(paths.filter((path) => path !== ".upf-source").map((path) => ({
+const treeFiles = (root: string, paths: readonly string[], mode: TreeMode, overrides?: ReadonlyMap<string, string>) =>
+  paths.filter((path) => path !== ".upf-source").map((path) => ({
     path,
     sha256: digestBytes(overrides?.has(path) ? Buffer.from(overrides.get(path) ?? "", "utf8") : readFileSync(join(root, path)), mode),
-  }))));
+  }));
 
-const digestSkillTree = (root: string, entries: readonly TreeEntry[], mode: TreeMode, overrides?: ReadonlyMap<string, string>): Result<string> => {
+interface SkillTreeSnapshot {
+  readonly digest: string;
+  readonly entries: ReadonlyMap<string, string>;
+}
+
+const snapshotSkillTree = (root: string, entries: readonly TreeEntry[], mode: TreeMode,
+  overrides?: ReadonlyMap<string, string>): Result<SkillTreeSnapshot> => {
   const paths = regularPaths(root, entries, mode);
   const unsupported = mode === "exact" ? entries.find(({ kind }) => kind === "unsupported") : undefined;
   const directories = mode === "exact"
     ? entries.filter(entry => entry.kind === "directory").map(entry => treePath(root, entry.path, mode)) : [];
-  return unsupported !== undefined ? failure(readerDiagnostic("plugin.skill.unsafe", "The skill contains an unsupported entry.", unsupported.path))
-    : mode === "exact" && !paths.includes("SKILL.md") ? failure(readerDiagnostic("plugin.skill.missing", "The skill has no regular SKILL.md.", root))
-      : success(mode === "canonical" ? treeDigest(root, paths, mode, overrides)
-        : sha256(stableJson({ directories, files: treeDigest(root, paths, mode, overrides) })));
+  if (unsupported !== undefined) return failure(readerDiagnostic("plugin.skill.unsafe", "The skill contains an unsupported entry.", unsupported.path));
+  if (mode === "exact" && !paths.includes("SKILL.md")) return failure(readerDiagnostic("plugin.skill.missing", "The skill has no regular SKILL.md.", root));
+  const files = treeFiles(root, paths, mode, overrides);
+  const digest = sha256(stableJson(files));
+  return success({ digest: mode === "canonical" ? digest : sha256(stableJson({ directories, files: digest })),
+    entries: new Map([...directories.map(path => [path, "directory"] as const), ...files.map(file => [file.path, file.sha256] as const)]) });
 };
 
-const readSkillTree = (root: string, mode: TreeMode, overrides?: ReadonlyMap<string, string>): Result<string> => {
+const readSkillSnapshot = (root: string, mode: TreeMode, overrides?: ReadonlyMap<string, string>): Result<SkillTreeSnapshot> => {
   try {
     const stat = lstatSync(root);
     return !stat.isDirectory() || stat.isSymbolicLink() ? failure(readerDiagnostic("plugin.skill.unsafe", "The active skill directory is not a regular directory.", root))
-      : digestSkillTree(root, treeEntries(root), mode, overrides);
+      : snapshotSkillTree(root, treeEntries(root), mode, overrides);
   } catch {
     return failure(readerDiagnostic("plugin.skill.unreadable", "The active skill content cannot be verified.", root));
   }
 };
+
+const readSkillTree = (root: string, mode: TreeMode, overrides?: ReadonlyMap<string, string>): Result<string> => {
+  const snapshot = readSkillSnapshot(root, mode, overrides);
+  return snapshot.ok ? success(snapshot.value.digest) : snapshot;
+};
+
+export const readExactSkillSnapshot = (root: string, overrides?: ReadonlyMap<string, string>): Result<SkillTreeSnapshot> =>
+  readSkillSnapshot(root, "exact", overrides);
 
 /** Reuse canonical path ordering and text normalization to verify a complete active skill tree. */
 export const readContentTree = (root: string, overrides?: ReadonlyMap<string, string>): Result<string> =>

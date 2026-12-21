@@ -2,10 +2,10 @@
 // Standalone installation edge. It only places a verified distribution and invokes the shared bootstrap.
 import {execFileSync, spawn, spawnSync} from 'node:child_process';
 import {createHash, randomUUID} from 'node:crypto';
-import {existsSync, lstatSync, readFileSync, readdirSync, readlinkSync} from 'node:fs';
-import {appendFile, chmod, cp, link, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, unlink, writeFile} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
-import {dirname, join, relative, resolve} from 'node:path';
+import {constants, existsSync, lstatSync, readFileSync, readdirSync, readlinkSync} from 'node:fs';
+import {appendFile, chmod, cp, lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm, stat, unlink, writeFile} from 'node:fs/promises';
+import {tmpdir, userInfo} from 'node:os';
+import {dirname, isAbsolute, join, relative, resolve, sep} from 'node:path';
 import {parseArgs} from 'node:util';
 import {createInterface} from 'node:readline/promises';
 import {pathToFileURL} from 'node:url';
@@ -247,7 +247,7 @@ export const main=async(args,io=NODE_IO)=>{
    presentation.interrupt();
    stopWorker?.(signal);
   });
-  const installIo={...io,presentation,workerInterrupt:handler=>{stopWorker=handler;}};
+  const installIo={...io,env:{...io.env},presentation,workerInterrupt:handler=>{stopWorker=handler;}};
   const result=await runMain(args,parsed,installIo);
   if(!interactiveOutput(parsed,io) || parsed.help) io.writeStdout(`${JSON.stringify(result)}\n`);
   if(result.outcome==='needs-input') io.writeStderr('Interactive installation needs a terminal. Run the installer in a terminal or supply --input for automation.\n');
@@ -368,42 +368,136 @@ const prepareArchive=async(args,scratch,project,io)=>{
  return manifest.format!=='upf-distribution/1' || manifest.version!==args.version ? stopEarly('Distribution identity does not match the selected release.','Download the installer again, then run it.')
   : chooseInstallation({...args,extractionPython:python},extracted,project,io);
 };
+// Stable releases from 0.7.1 through 0.15.0 shipped the file lock in their launcher and a bootstrap report worker.
+const preJournalRelease=version=>{
+ const [,minor,patch]=/^0\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(version)??[];
+ return Number(minor)===7 && Number(patch)>=1 || Number(minor)>=8 && Number(minor)<=14 || minor==='15' && patch==='0';
+};
+const journalFailure=(code,message,recovery)=>({ok:false,error:{code,message,recovery}});
+const legacyStateAccess=()=>journalFailure('upgrade-state-access','Private upgrade state could not be accessed safely.',
+ 'Preserve the private upgrade state and restore safe access before choosing a release.');
+const legacyEvidenceConflict=()=>journalFailure('upgrade-evidence-conflict','The private upgrade record could not be verified.',
+ 'Preserve the project and installer evidence. Resume the accepted release with upgrade recovery to reconcile its record, backups, and handoffs.');
+const legacyPlanConflict=()=>journalFailure('upgrade-plan-conflict','An unfinished upgrade belongs to a different accepted plan or release.',
+ 'Resume the prior accepted plan and release first. Preserve its recorded backups and pending tasks.');
+const entryOrMissing=path=>lstat(path).catch(error=>error.code==='ENOENT' ? null : Promise.reject(error));
+const existingStateParent=path=>realpath(path).catch(error=>error.code==='ENOENT' && dirname(path)!==path
+ ? existingStateParent(dirname(path)) : Promise.reject(error));
+const inside=(project,path)=>{
+ const offset=relative(project,path);
+ return !isAbsolute(offset) && offset!=='..' && !offset.startsWith(`..${sep}`);
+};
+// Pre-journal archives have no reader. Only the read-only gate and its on-disk conventions live here.
+const legacyStateRoot=env=>join(isAbsolute(env.XDG_STATE_HOME ?? '') ? env.XDG_STATE_HOME
+ : join((process.platform==='win32' ? env.USERPROFILE : env.HOME) || userInfo().homedir,'.local/state'),
+ 'unified-plugin-framework','upgrades');
+const privateStateEntry=entry=>process.getuid!==undefined && entry.uid===process.getuid() && (entry.mode&0o077)===0;
+const MAX_UPGRADE_RECORD=8*1024*1024;
+const readLegacyRecord=async(path,entry)=>{
+ const flags=constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK;
+ const handle=await open(path,flags);
+ try {
+  const current=await handle.stat();
+  return current.dev!==entry.dev || current.ino!==entry.ino || !current.isFile() || !privateStateEntry(current)
+   || current.size>MAX_UPGRADE_RECORD ? null : await handle.readFile('utf8');
+ } finally {
+  await handle.close();
+ }
+};
+const fingerprint=value=>typeof value==='string' && /^[a-f0-9]{64}$/u.test(value);
+// Only archives with journal support can verify live resources or a published handoff.
+const emptyInstallation=(value,parseBootstrap)=>fingerprint(value?.release) && typeof value.plan==='string'
+ && parseBootstrap(JSON.parse(value.plan)).ok && Array.isArray(value.resources) && value.resources.length===0;
+const checkLegacyRecord=(text,project,identity,parseBootstrap)=>{
+ try {
+  const record=JSON.parse(text);
+  if (record?.version!==1 || record.project!==project || record.identity!==identity) return legacyEvidenceConflict();
+  if (record.phase==='intent') return legacyPlanConflict();
+  return record.phase==='complete' && emptyInstallation(record,parseBootstrap)
+   && (record.previous===null || emptyInstallation(record.previous,parseBootstrap))
+   && record.handoff===undefined
+   && record.owner===undefined ? {ok:true} : legacyEvidenceConflict();
+ } catch {
+  return legacyEvidenceConflict();
+ }
+};
+const checkLegacyIntent=async(directory,env,parseBootstrap)=>{
+ try {
+  const project=await realpath(directory);
+  const state=legacyStateRoot(env);
+  if (inside(project,state) || inside(project,await existingStateParent(state))) return legacyStateAccess();
+  const root=await entryOrMissing(state);
+  if (root===null) return {ok:true};
+  if (!root.isDirectory() || !privateStateEntry(root)) return legacyStateAccess();
+  const path=join(state,`${digest(project)}.json`);
+  const entry=await entryOrMissing(path);
+  if (entry===null) return {ok:true};
+  if (!entry.isFile() || !privateStateEntry(entry)) return legacyStateAccess();
+  if (entry.size>MAX_UPGRADE_RECORD) return legacyEvidenceConflict();
+  const [{dev,ino},text]=await Promise.all([stat(project,{bigint:true}),readLegacyRecord(path,entry)]);
+  return text===null ? legacyStateAccess() : checkLegacyRecord(text,project,`${dev}:${ino}`,parseBootstrap);
+ } catch {
+  return legacyStateAccess();
+ }
+};
+const openReleaseIntent=async(extracted,module,accepted,env)=>{
+ const {openUpgradeJournal,releaseIdentity,upgradeStateRoot}=await import(pathToFileURL(module).href);
+ const release=releaseIdentity(await readFile(join(extracted,'distribution.json'),'utf8'));
+ return openUpgradeJournal(accepted.project,upgradeStateRoot(env),accepted.plan,release,true);
+};
 const chooseInstallation=async(args,extracted,project,io)=>{
- const [wizard,report]=await Promise.all([
+ const [wizard,report,{parseBootstrap}]=await Promise.all([
   import(pathToFileURL(join(extracted,'packages/cli/scripts/installer-wizard.mjs')).href),
   import(pathToFileURL(join(extracted,'packages/cli/scripts/install-report.mjs')).href),
+  import(pathToFileURL(join(extracted,'packages/cli/dist/tooling-input.js')).href),
  ]);
  if(args.input===undefined)io.presentation.suspend();
- const selection=args.input!==undefined ? await explicitPlan(args,extracted,project) : await (io.wizard ?? wizard.interactiveInstallation)({
+ const selection=args.input!==undefined ? await explicitPlan(args.input,project) : await (io.wizard ?? wizard.interactiveInstallation)({
   project,version:args.version,python:args.python,detectedPython:args.extractionPython,privatePython:args.privateRuntime!==null,
  });
  if(!selection.ok) return reportFailure(selection,args,io);
  const acceptedProject=selection.value.project;
+ const parsed=parseBootstrap(selection.value.plan);
+ if(!parsed.ok) return reportFailure(parsed,args,io);
+ const python=args.privateRuntime===null ? parsed.value.python : privatePythonPath(acceptedProject,args.privateRuntime);
+ const accepted={project:acceptedProject,plan:{...parsed.value,python}};
  if(!validTarget(acceptedProject,join(acceptedProject,'.upf-tools/distributions',args.version))) return stopEarly('The chosen project directory is missing or has linked installation paths.',`Choose an existing project directory with no linked installation paths, ${RERUN}`);
- const log=await beginRunLog(extracted,acceptedProject,args.version,io);
+ io.presentation.accept(acceptedProject,accepted.plan.hosts);
+ const currentLock=join(extracted,'packages/cli/dist/tooling-installation-lock.js');
+ const compiledLock=existsSync(currentLock);
+ const journal=join(extracted,'packages/cli/dist/tooling-upgrade-journal.js');
+ const legacy=!compiledLock && preJournalRelease(args.version) && !existsSync(journal);
+ // The legacy lock may create or chmod .upf-tools. Reject known conflicts before acquiring it.
+ const preflight=legacy ? await checkLegacyIntent(acceptedProject,io.env,parseBootstrap) : null;
+ if(preflight?.ok===false) return reportFailure(preflight,args,io);
+ const log=legacy ? null : await beginRunLog(extracted,acceptedProject,args.version,io);
  io.presentation.setLog(log);
- io.presentation.accept(acceptedProject,selection.value.plan.hosts??[selection.value.plan.host].filter(Boolean));
- const lock=await launcherProgress(io,"lock","Acquire setup lock",()=>acquireProjectLock(acceptedProject,io));
+ const lockModule=compiledLock ? currentLock : join(extracted,'scripts/install-release.mjs');
+ const locks=await import(pathToFileURL(lockModule).href);
+ if(typeof locks.acquireProjectLock!=='function'||typeof locks.releaseProjectLock!=='function')
+  return stopEarly('The verified release has no supported installer lock.','Choose a release with project locking and run its installer.');
+ const lock=await launcherProgress(io,"lock","Acquire setup lock",()=>locks.acquireProjectLock(acceptedProject,io));
  try {
-  const python=args.privateRuntime===null ? selection.value.plan.python : await persistPrivatePython(acceptedProject,args.privateRuntime,io,log);
-  const accepted={...selection.value,plan:{...selection.value.plan,python}};
-  await logEvent(log,{event:'lock-acquired'},io);
+  const intent=legacy ? await checkLegacyIntent(acceptedProject,io.env,parseBootstrap)
+   : await openReleaseIntent(extracted,journal,accepted,io.env);
+  if (!intent.ok) return reportFailure(intent,args,io);
+  const activeLog=legacy ? await beginRunLog(extracted,acceptedProject,args.version,io) : log;
+  io.presentation.setLog(activeLog);
+  if (args.privateRuntime!==null) await persistPrivatePython(acceptedProject,args.privateRuntime,io,activeLog);
+  await logEvent(activeLog,{event:'lock-acquired'},io);
   await ignoreToolFolders(acceptedProject,io);
-  return await activate(args,extracted,accepted,io,report.finishInstall,log,lock);
+  return await activate(args,extracted,accepted,io,report.finishInstall,activeLog,lock);
  } finally {
-  await releaseProjectLock(lock);
+  await locks.releaseProjectLock(lock);
  }
 };
 const reportFailure=(result,args,io)=>{
  if(!interactiveOutput(args,io)) io.writeStdout(`${JSON.stringify(result)}\n`);
  return stop(`${result.error.message} ${result.error.recovery}`);
 };
-const explicitPlan=async(args,root,project)=>{
- const {parseBootstrap}=await import(pathToFileURL(join(root,'packages/cli/dist/tooling-input.js')).href);
- const parsed=parseBootstrap(JSON.parse(await readFile(resolve(args.input),'utf8')));
- return parsed.ok ? {ok:true,value:{project,plan:parsed.value}} : parsed;
-};
+const explicitPlan=async(input,project)=>({ok:true,value:{project,plan:JSON.parse(await readFile(resolve(input),'utf8'))}});
 const withLog=(message,log)=>`${message}${log===null?' Setup log could not be saved.':` Log: ${log}`}`;
+const privatePythonPath=(project,runtime)=>join(project,PRIVATE_PYTHON,relative(runtime.pythonRoot,runtime.python));
 // An existing target holding the same verified interpreter is the runtime a previous run already placed: reuse it.
 const persistPrivatePython=async(project,runtime,io,log)=>{
  const target=join(project,PRIVATE_PYTHON);
@@ -419,75 +513,6 @@ export const beginRunLog=async(root,project,version,io)=>{
  const {writeInstallLog}=await import(pathToFileURL(join(root,'packages/cli/dist/install-log.js')).href);
  const path=await (io.writeInstallLog ?? writeInstallLog)(project,[{type:'launcher',event:'accepted',version,at:new Date(io.now()).toISOString()}]);
  return path;
-};
-export const acquireProjectLock=async(project,io)=>{
- const parent=join(project,'.upf-tools');
- const path=join(parent,'installer.lock');
- await mkdir(parent,{recursive:true,mode:0o700});
- await chmod(parent,0o700);
- const id=randomUUID();
- const ownerPath=path;
- const owner={id,pid:process.pid,startedAt:new Date(io.now()).toISOString(),childPid:null};
- const deadline=io.now()+120_000;
- const attempt=async()=>{
-  const staging=join(parent,`.installer-lock-${id}`);
-  return writeFile(staging,JSON.stringify(owner),{mode:0o600}).then(()=>link(staging,path))
-   .then(()=>unlink(staging).catch(()=>undefined).then(()=>({path,ownerPath,id})))
-   .catch(error=>unlink(staging).catch(()=>undefined).then(()=>error.code==='EEXIST'
-    ? reclaimOrWait({path,deadline,io,attempt}) : Promise.reject(error)));
- };
- return attempt();
-};
-const LOCK_GRACE_MS=30_000;
-const HELD=Symbol('held');
-const lockGone=error=>error.code==='ENOENT'||error.code==='ENOTDIR';
-const ignoreGone=error=>lockGone(error)?undefined:Promise.reject(error);
-const readJson=file=>readFile(file,'utf8').then(JSON.parse);
-const ownerLive=(io,owner)=>io.processAlive(owner.pid) || owner.childPid!==null && io.processAlive(owner.childPid);
-const sameLock=(seen,current)=>seen.dev===current.dev && seen.ino===current.ino;
-const discardStaleLock=path=>{const stale=`${path}.stale-${randomUUID()}`;return rename(path,stale).then(()=>rm(stale,{recursive:true,force:true}));};
-// Current locks are a file holding the owner; legacy installers used a directory holding owner.json.
-const ownerFile=(path,info)=>info.isDirectory()?join(path,'owner.json'):path;
-// null: no readable owner yet (missing, still being written, or left truncated); HELD: present but unreadable to us.
-const readOwner=file=>readFile(file,'utf8').then(text=>Promise.resolve(text).then(JSON.parse)
- .then(owner=>typeof owner?.pid==='number'?owner:null,()=>null),error=>lockGone(error)?null:HELD);
-const lastTouched=(file,info)=>stat(file).then(record=>Math.max(record.mtimeMs,info.mtimeMs),()=>info.mtimeMs);
-const graceOver=(file,info,io)=>lastTouched(file,info).then(touched=>io.now()-touched>LOCK_GRACE_MS);
-// Abandoned: the owner is dead, or no readable owner has appeared within the grace period.
-const abandoned=(path,info,io)=>{
- const file=ownerFile(path,info);
- return readOwner(file).then(owner=>owner===HELD ? false : owner===null ? graceOver(file,info,io) : !ownerLive(io,owner));
-};
-const reclaimOrWait=ctx=>stat(ctx.path).then(info=>abandoned(ctx.path,info,ctx.io).then(stale=>stale?reclaim(ctx,info):waitOrStop(ctx)),
- error=>lockGone(error)?ctx.attempt():Promise.reject(error));
-const waitOrStop=ctx=>ctx.io.now()>=ctx.deadline ? stop('Another installer holds the project lock; wait and rerun.')
- : ctx.io.sleep(500).then(()=>reclaimOrWait(ctx));
-// Only the claim holder discards, and only after re-checking that the lock it saw is still there and still abandoned.
-const reclaim=(ctx,info)=>claimLock(`${ctx.path}.reclaim-${info.dev}-${info.ino}`,ctx.io).then(chain=>chain===null ? waitOrStop(ctx)
- : stat(ctx.path).then(current=>sameLock(info,current) && abandoned(ctx.path,current,ctx.io))
-  .then(stale=>stale?discardStaleLock(ctx.path):undefined).catch(ignoreGone)
-  .finally(()=>releaseClaim(chain)).then(()=>ctx.attempt()));
-// Claims form a chain that is never shortened while contended: a dead claimant's successor hard-links
-// `<claim>.after-<its token>`, so exactly one link can be the live end. Claims are staged, so none is read half-written.
-// Returns the chain ending in our claim, or null while a live claimant (or an unreadable link) holds it.
-const claimLock=(claimPath,io)=>{
- const token=randomUUID();
- const staging=`${claimPath}.${token}`;
- const take=chain=>link(staging,chain.at(-1)).then(()=>chain,error=>error.code==='EEXIST'?follow(chain):Promise.reject(error));
- const follow=chain=>readJson(chain.at(-1)).then(holder=>io.processAlive(holder.pid)?null:take([...chain,`${claimPath}.after-${holder.token}`]),
-  error=>lockGone(error)?null:Promise.reject(error));
- return writeFile(staging,JSON.stringify({pid:process.pid,token}),{mode:0o600}).then(()=>take([claimPath]))
-  .finally(()=>unlink(staging).catch(ignoreGone));
-};
-// The holder removes the whole chain once its re-check and discard are done.
-const releaseClaim=chain=>Promise.all(chain.map(file=>unlink(file).catch(ignoreGone)));
-export const releaseProjectLock=({path,ownerPath,id})=>readFile(ownerPath,'utf8').then(JSON.parse)
- .then(owner=>owner.id!==id?undefined:stat(path).then(info=>info.isDirectory()?rm(path,{recursive:true,force:true}):unlink(path)))
- .catch(()=>undefined);
-const updateLockOwner=async(lock,update)=>{
- const temporary=`${lock.ownerPath}.${randomUUID()}`;
- return readFile(lock.ownerPath,'utf8').then(JSON.parse).then(owner=>writeFile(temporary,JSON.stringify(update(owner)),{mode:0o600}))
-  .then(()=>rename(temporary,lock.ownerPath)).catch(()=>unlink(temporary).catch(()=>undefined));
 };
 export const reportLogPath=(report,fallback)=>report?.value?.log ?? report?.log ?? fallback;
 const ignoreToolFolders=async(project,io)=>{
@@ -507,6 +532,10 @@ const activate=async(args,extracted,selection,io,finishInstall,log,lock)=>{
  return !validTarget(project,target) ? stop('Choose an existing project directory with no linked installation paths.') : activateSafe(args,extracted,project,target,plan,io,finishInstall,log,lock);
 };
 const activateSafe=async(args,extracted,project,target,plan,io,finishInstall,log,lock)=>{
+ if (existsSync(target)) {
+  const root=await publish(extracted,target);
+  return savePlanAndBootstrap(root,project,plan,args,io,finishInstall,log,lock);
+ }
  await mkdir(dirname(target),{recursive:true});
  const staging=await mkdtemp(join(dirname(target),'.install-'));
  return cp(extracted,join(staging,'distribution'),{recursive:true,verbatimSymlinks:true})
@@ -529,7 +558,8 @@ const savePlanAndBootstrap=async(root,project,plan,args,io,finishInstall,log,loc
  const previous=await readText(input);
  const created=previous.ok ? await directory(project,join(project,'.upf-tools')) : previous;
  const kept=created.ok ? await setAsideInvalidPlan(input,previous.value,parseBootstrap,io,log) : null;
- const saved=created.ok ? await writeText(project,input,JSON.stringify(planFile(plan),null,2),kept,plan.python) : created;
+ const content=JSON.stringify(planFile(plan),null,2);
+ const saved=created.ok && content!==kept ? await writeText(project,input,content,kept,plan.python) : created;
  return !saved.ok ? stop(saved.error.message) : bootstrap(root,project,input,args,io,finishInstall,log,lock);
 };
 const REPORT_LIMIT=16*1024*1024;
@@ -562,9 +592,16 @@ const signalBootstrap=(child,io,signal)=>{
   return error.code==='ESRCH' || child.kill(signal);
  }
 };
+const registerChild=async({path,id},childPid)=>{
+ const owner=JSON.parse(await readFile(path,'utf8'));
+ if(owner.id!==id||owner.pid!==process.pid) return stop(`Lost installer lock ownership at ${path}.`);
+ const stage=`${path}.${randomUUID()}`;
+ await writeFile(stage,JSON.stringify({...owner,childPid}),{mode:0o600,flag:'wx'})
+  .then(()=>rename(stage,path)).finally(()=>unlink(stage).catch(()=>undefined));
+};
 const runChild=(command,arguments_,cwd,io,lock)=>new Promise(resolveResult=>{
  const runId=randomUUID();
- const child=io.spawn(command,arguments_,{cwd,stdio:['ignore','pipe','pipe'],detached:io.platform!=='win32',env:{...io.env,UPF_INSTALL_PROGRESS_RUN:runId}});
+ const child=io.spawn(command,arguments_,{cwd,stdio:['ignore','pipe','pipe'],detached:io.platform!=='win32',env:{...io.env,UPF_INSTALL_PROGRESS_RUN:runId,UPF_INSTALL_LOCK_ID:lock.id}});
  io.workerInterrupt?.(signal=>signalBootstrap(child,io,signal));
  let seq=0, pending='', discarded=false;
  child.stdout?.setEncoding?.('utf8');
@@ -583,7 +620,9 @@ const runChild=(command,arguments_,cwd,io,lock)=>new Promise(resolveResult=>{
    pending='';
   }
  });
- const owner=updateLockOwner(lock,value=>({...value,childPid:child.pid}));
+ const owner=child.pid===undefined ? Promise.resolve() : registerChild(lock,child.pid).catch(()=>{
+  signalBootstrap(child,io,'SIGTERM');
+ });
  const expired=new AbortController();
  const finished=new AbortController();
  const finish=result=>{

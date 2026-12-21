@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { readlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import type { codexDiscoveryRegistration } from "@agent-plugins/adapter-codex";
 import { fail, nodeProjectFiles, object, ok, type Result } from "@agent-plugins/project";
 import type { HostName } from "./host-names.js";
@@ -78,7 +79,8 @@ const registerSpec = async (context: HostContext, host: HostName): Promise<Resul
   const raw = await nodeProjectFiles.read(path)();
   if (!raw.ok) return raw;
   const next = mergeHostSpecReceipt(raw.value, host);
-  return nodeProjectFiles.write(path, next, raw.value)().then((saved) => saved.ok ? ok(path) : saved);
+  return isDeepStrictEqual(next, raw.value) ? ok(path)
+    : nodeProjectFiles.write(path, next, raw.value)().then((saved) => saved.ok ? ok(path) : saved);
 };
 
 const specRegistered = async (context: HostContext, host: HostName): Promise<Result<boolean>> => {
