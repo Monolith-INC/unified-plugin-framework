@@ -1,0 +1,151 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { chmod, mkdtemp, mkdir, readFile, readdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const child = fileURLToPath(new URL('./handoff-recovery-child.mjs', import.meta.url));
+const fixture = async () => {
+  const root = await mkdtemp(join(tmpdir(), 'upf-pair-'));
+  const project = join(root, 'project');
+  const state = join(root, 'state');
+  const upgrades = join(root, 'upgrades');
+  await mkdir(project);
+  const run = (...args) => spawnSync(process.execPath, [child, project, state, upgrades, ...args], {encoding: 'utf8'});
+  const result = (...args) => {
+    const observed = run(...args);
+    assert.equal(observed.status, 0, observed.stderr || observed.error?.message);
+    return JSON.parse(observed.stdout);
+  };
+  assert.equal(result('baseline').ok, true);
+  const pending = join(project, '.upf-tools', 'pending-tasks.json');
+  const receipt = join(state, (await readdir(state))[0]);
+  const pair = () => Promise.all([readFile(pending, 'utf8'), readFile(receipt, 'utf8')]);
+  const journal = async () => join(upgrades, (await readdir(upgrades)).find(path => path.endsWith('.json')));
+  return {root, project, state, upgrades, run, result, pending, receipt, pair, journal};
+};
+const windows = {skip: process.platform === 'win32'};
+const snapshot = paths => Promise.all(paths.map(async p => {
+  const {ino, mtimeNs} = await stat(p, {bigint: true});
+  return [ino, mtimeNs, await readFile(p, 'utf8')];
+}));
+
+for (const boundary of ['manifest', 'receipt', 'complete']) {
+  for (const side of ['before', 'after']) {
+    test(`fresh restart converges after ${side} ${boundary}`, windows, async () => {
+      const {run, result, pair, journal, pending, receipt} = await fixture();
+      const prior = await pair();
+      assert.equal(run('install', boundary, side).status, 42);
+      const interrupted = await pair();
+      const manifestPublished = boundary !== 'manifest' || side === 'after';
+      const receiptPublished = boundary === 'complete' || boundary === 'receipt' && side === 'after';
+      assert.equal(interrupted[0] !== prior[0], manifestPublished);
+      assert.equal(interrupted[1] !== prior[1], receiptPublished);
+      const saved = JSON.parse(await readFile(await journal(), 'utf8'));
+      assert.equal(saved.phase, boundary === 'complete' && side === 'after' ? 'complete' : 'intent');
+      assert.deepEqual(saved.handoff.previous, {manifest: prior[0], receipt: prior[1]});
+      if (!receiptPublished) {
+        const claim = result('claim');
+        assert.deepEqual(claim.calls, []);
+        assert.equal(claim.checked.value.status, manifestPublished ? 'ignored' : 'not-claimed');
+      }
+      assert.equal(result('install').ok, true);
+      assert.deepEqual(JSON.parse((await pair())[0]).tasks, ['review-setup']);
+      const latest = await snapshot([pending, receipt, await journal()]);
+      assert.equal(result('install').ok, true);
+      assert.deepEqual(await snapshot([pending, receipt, await journal()]), latest);
+      assert.deepEqual(result('claim').calls, ['review-setup']);
+      assert.deepEqual(result('claim').calls, []);
+    });
+  }
+}
+
+test('R2 rejects malformed, absent, copied, wrong-project and inaccessible receipts before readiness', windows, async () => {
+  const sample = await fixture();
+  assert.equal(sample.result('install').ok, true);
+  const valid = await readFile(sample.receipt, 'utf8');
+  const other = await fixture();
+  assert.equal(other.result('install').ok, true);
+  assert.equal(await readFile(sample.pending, 'utf8'), await readFile(other.pending, 'utf8'));
+  const copied = await readFile(other.receipt, 'utf8');
+  const wrongProject = {...JSON.parse(valid), project: other.project};
+  const check = code => {
+    const {checked, calls} = sample.result('claim');
+    assert.deepEqual(calls, []);
+    assert.equal(checked.value.code, code);
+    assert.match(checked.value.recovery, /preserve|restore|rerun/i);
+  };
+  await writeFile(sample.receipt, '{');
+  check('handoff-evidence-conflict');
+  await writeFile(sample.receipt, JSON.stringify(wrongProject));
+  check('handoff-evidence-conflict');
+  await writeFile(sample.receipt, copied);
+  check('handoff-evidence-conflict');
+  await unlink(sample.receipt);
+  check('handoff-evidence-missing');
+  await writeFile(sample.receipt, valid, {mode: 0o600});
+  await chmod(sample.state, 0o755);
+  check('handoff-state-access');
+  await chmod(sample.state, 0o700);
+  assert.deepEqual(sample.result('claim').calls, ['review-setup']);
+});
+
+for (const boundary of ['manifest', 'receipt']) {
+  for (const side of ['before', 'after']) {
+    test(`I10 restores verified prior pair after interruption ${side} rollback ${boundary}`, windows, async () => {
+      const {run, result, pair, journal, pending, receipt} = await fixture();
+      const prior = await pair();
+      assert.equal(run('install', 'receipt', 'after').status, 42);
+      await unlink(pending);
+      assert.equal(run('recover', boundary, side).status, 42);
+      assert.deepEqual(result('claim').calls, []);
+      assert.equal(result('recover').ok, true);
+      assert.deepEqual(await pair(), prior);
+      const restored = await snapshot([pending, receipt, await journal()]);
+      assert.equal(result('recover').ok, true);
+      assert.deepEqual(await snapshot([pending, receipt, await journal()]), restored);
+    });
+  }
+}
+
+test('I10 preserves a later edit during interrupted restoration', windows, async () => {
+  const {run, result, pair, pending} = await fixture();
+  assert.equal(run('install', 'receipt', 'after').status, 42);
+  await unlink(pending);
+  assert.equal(run('recover', 'manifest', 'after').status, 42);
+  const edit = '{"user":"edit"}';
+  await writeFile(pending, edit);
+  const disputed = await pair();
+  assert.equal(result('recover').error.code, 'handoff-evidence-conflict');
+  assert.deepEqual(await pair(), disputed);
+  assert.deepEqual(result('claim').calls, []);
+});
+
+test('I9 refuses completion when either published file changes before read-back', windows, async () => {
+  for (const member of ['pending', 'receipt']) {
+    const sample = await fixture();
+    assert.equal(sample.run('install', 'complete', 'before').status, 42);
+    const path = sample[member];
+    const original = await readFile(path, 'utf8');
+    await writeFile(path, '{}');
+    assert.equal(sample.result('complete').error.code, 'handoff-evidence-conflict');
+    assert.equal(JSON.parse(await readFile(await sample.journal(), 'utf8')).phase, 'intent');
+    assert.deepEqual(sample.result('claim').calls, []);
+    await writeFile(path, original);
+    assert.equal(sample.result('complete').ok, true);
+  }
+});
+
+test('R4 preserves live records when the staged predecessor is corrupt', windows, async () => {
+  const {run, result, pair, journal} = await fixture();
+  assert.equal(run('install', 'receipt', 'before').status, 42);
+  const path = await journal();
+  const data = JSON.parse(await readFile(path, 'utf8'));
+  await writeFile(path, JSON.stringify({ ...data, handoff: { ...data.handoff, previous: { ...data.handoff.previous, receipt: '{}' } } }));
+  const disputed = await pair();
+  assert.equal(result('recover').error.code, 'handoff-evidence-conflict');
+  assert.deepEqual(await pair(), disputed);
+  assert.deepEqual(result('claim').calls, []);
+});

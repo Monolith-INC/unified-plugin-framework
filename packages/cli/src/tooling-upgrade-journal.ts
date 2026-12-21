@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, open, readFile, realpath, rename, rm, stat } from "node:fs/promises";
+import { lstat, mkdir, open, readFile, realpath, rename, rm } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { fail, object, ok, parseJson, type Result } from "@agent-plugins/project";
 import { readContentTree, readExactSkillTree } from "./plugin-reader.js";
 import { safePath } from "./tooling-files.js";
-import { handoffStateRoot, inside, privateEntry } from "./tooling-handoffs.js";
+import { handoffStateRoot, inside, privateEntry, projectBinding, validHandoffIntent, type HandoffIntent } from "./tooling-handoff-state.js";
 import { parseBootstrap, planFile, type AcceptedPlan } from "./tooling-input.js";
 
 export const releaseIdentity = (manifest: string): string => createHash("sha256").update(manifest).digest("hex");
@@ -29,14 +29,16 @@ type Transaction = Installation & {
   readonly identity: string;
   readonly phase: "intent" | "complete";
   readonly previous: Installation | null;
+  readonly handoff?: HandoffIntent;
 };
 export interface UpgradeJournal {
   readonly phase: Transaction["phase"];
   readonly record: (resource: UpgradeResource, progress: Progress, localPending?: boolean) => Promise<Result<string>>;
   readonly proof: (target: string, owner: string) => string | undefined;
   readonly verify: () => Promise<Result<string>>;
-  /** Call after verifying the live handoff manifest and private receipt for this generation. */
-  readonly complete: () => Promise<Result<string>>;
+  readonly handoff: () => Promise<Result<HandoffIntent | null>>;
+  readonly stageHandoff: (intent: HandoffIntent, expected: HandoffIntent | null) => Promise<Result<string>>;
+  readonly complete: (verifyHandoff?: (intent: HandoffIntent) => Promise<Result<unknown>>) => Promise<Result<string>>;
 }
 const access = (): Result<never> => fail("upgrade-state-access", "Private upgrade state could not be accessed safely.",
   "Restore access to the user-owned installer state outside the project, preserve its files, then repeat the accepted install.");
@@ -67,6 +69,7 @@ const decode = (raw: string): Transaction | null => {
   const value = parsed.ok ? parsed.value : null;
   if (!object(value) || value.version !== 1 || typeof value.project !== "string" || typeof value.identity !== "string"
     || (value.phase !== "intent" && value.phase !== "complete")
+    || (value.handoff !== undefined && (!validHandoffIntent(value.handoff) || value.phase === "complete" && value.handoff.direction !== "publish"))
     || (value.previous !== null && !installation(value.previous)) || !installation(value)) return null;
   return value as unknown as Transaction;
 };
@@ -144,17 +147,23 @@ const verify = async (transaction: Transaction, check = resourceVerified): Promi
 const rank: Readonly<Record<Progress, number>> = { resource: 0, staged: 1, verified: 2 };
 
 const forTransaction = (path: string, start: Transaction): UpgradeJournal => {
+  const read = async () => {
+    const raw = await load(path);
+    if (!raw.ok) return raw;
+    if (raw.value === null) return missing();
+    const current = decode(raw.value);
+    if (current === null) return conflict("The private upgrade record is malformed.");
+    if (current.project !== start.project || current.identity !== start.identity) return conflict("Private evidence belongs to another project.");
+    return current.plan === start.plan && current.release === start.release ? ok({ current, raw: raw.value }) : planConflict();
+  };
   // Each mutation reads back the private record. Installer serialization covers the enclosing operation.
   const update = async (change: (current: Transaction) => Promise<Result<Transaction>>, event: string): Promise<Result<string>> => {
     try {
-      const raw = await load(path);
-      if (!raw.ok) return raw;
-      const current = raw.value === null ? null : decode(raw.value);
-      if (current === null) return raw.value === null ? missing() : conflict("The private upgrade record is malformed.");
-      if (current.project !== start.project || current.identity !== start.identity) return conflict("Private evidence belongs to another project.");
-      if (current.plan !== start.plan || current.release !== start.release) return planConflict();
+      const loaded = await read();
+      if (!loaded.ok) return loaded;
+      const { current, raw } = loaded.value;
       const next = await change(current);
-      return next.ok ? persist(path, next.value, raw.value, event) : next;
+      return next.ok ? persist(path, next.value, raw, event) : next;
     } catch {
       return access();
     }
@@ -169,9 +178,20 @@ const forTransaction = (path: string, start: Transaction): UpgradeJournal => {
     if (current.phase === "complete") return planConflict();
     return ok({ ...current, resources: [...current.resources.filter(resource => resource.target !== entry.target), { ...entry, progress }] });
   }, progress);
-  const complete = () => update(async current => {
+  const handoff = () => read().then(loaded => loaded.ok ? ok(loaded.value.current.handoff ?? null) : loaded).catch(access);
+  const stageHandoff: UpgradeJournal["stageHandoff"] = (intent, expected) => update(async current =>
+    current.phase === "complete" || serialize(current.handoff ?? null) !== serialize(expected)
+      ? conflict("The private handoff intent changed while staging publication.")
+      : ok({ ...current, handoff: intent }), "handoff");
+  const complete: UpgradeJournal["complete"] = (verifyHandoff) => update(async current => {
     const checked = await verify(current);
-    return checked.ok ? ok({ ...current, phase: "complete", resources: current.resources.map(entry => ({ ...entry, progress: "verified" })) }) : checked;
+    if (!checked.ok) return checked;
+    if (current.handoff !== undefined) {
+      if (verifyHandoff === undefined || current.handoff.direction === "restore") return missing();
+      const pair = await verifyHandoff(current.handoff);
+      if (!pair.ok) return pair;
+    }
+    return ok({ ...current, phase: "complete", resources: current.resources.map(entry => ({ ...entry, progress: "verified" })) });
   }, "complete");
   const proof = (target: string, owner: string) => {
     const key = relative(start.project, target);
@@ -179,7 +199,7 @@ const forTransaction = (path: string, start: Transaction): UpgradeJournal => {
       .find(entry => entry?.progress === "verified" && entry.incoming.owner === owner);
     return entry?.incoming.digest;
   };
-  return { phase: start.phase, record, proof, verify: () => verify(start), complete };
+  return { phase: start.phase, record, proof, verify: () => verify(start), handoff, stageHandoff, complete };
 };
 
 export const openUpgradeJournal = async (directory: string, state: string, plan: AcceptedPlan, release: string,
@@ -187,8 +207,7 @@ export const openUpgradeJournal = async (directory: string, state: string, plan:
   try {
     if (!fingerprint(release)) return conflict("The intended release has no valid fingerprint.");
     const project = await realpath(directory);
-    const info = await stat(project, { bigint: true });
-    const identity = `${info.dev}:${info.ino}`;
+    const { identity } = await projectBinding(project);
     // Reject a private-state location below the checkout before creating it, including through a linked parent.
     if (inside(project, state)) return access();
     const created = await realpath(state).catch((error: unknown) => enoent(error) ? null : Promise.reject(error));

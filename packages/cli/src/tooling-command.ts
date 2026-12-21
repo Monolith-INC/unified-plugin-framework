@@ -11,7 +11,8 @@ import { exitCodeOf, recoveryFor } from "./tooling-recovery.js";
 import { bootstrapHosts, HOST_STEPS, pendingTasks, summarizeSteps, type HostRun, type HostSetup } from "./tooling-bootstrap.js";
 import type { HostName } from "./host-names.js";
 import { writeInstallLog } from "./install-log.js";
-import { handoffStateRoot, manageHandoffs, reconciliationEvidenceAvailable, recordHandoffs } from "./tooling-handoffs.js";
+import { handoffStateRoot, manageHandoffs, reconciliationEvidenceAvailable, recordHandoffs, recoverHandoffs } from "./tooling-handoffs.js";
+import { verifyPublishedHandoff } from "./tooling-handoff-transaction.js";
 import { pluginChecks } from "./tooling-plugin-evidence.js";
 import { prepareHostCli, type HostCli } from "./tooling-host-cli.js";
 import { setupProgress } from "./tooling-progress.js";
@@ -49,7 +50,9 @@ const executeAccepted = async (project: string, plan: AcceptedPlan, apply: boole
     : await openUpgradeJournal(project, upgradeStateRoot(), plan, release, false);
   if (!journal.ok) return output(io, journal);
   const checked = journal.value?.phase === "complete" ? await journal.value.verify() : ok(project);
-  return checked.ok ? execute(project, plan, apply, request, io, logPath, journal.value) : output(io, checked);
+  if (!checked.ok) return output(io, checked);
+  const recovered = journal.value === undefined ? ok(null) : await recoverHandoffs(project, handoffStateRoot(), plan, journal.value);
+  return recovered.ok ? execute(project, plan, apply, request, io, logPath, journal.value) : output(io, recovered);
 };
 const projectProbeNeeded = (apply: boolean, plan: AcceptedPlan): boolean =>
   apply && plan.consent.headlessDiscovery && plan.steps.includes("knowledge-content");
@@ -140,9 +143,9 @@ const respond = async (project: string, plan: AcceptedPlan, apply: boolean, requ
     ? [...handoffs, "reconciliation-offer" as const] : handoffs;
   const replay = journal?.phase === "complete";
   const publishTasks = !replay && shouldPublishHandoffs(apply, tasks.length > 0, complete, report.status);
-  const recorded = publishTasks ? await recordHandoffs(project, handoffStateRoot(), plan, tasks)
+  const recorded = publishTasks ? await recordHandoffs(project, handoffStateRoot(), plan, tasks, journal)
     : replay && complete ? await checkExistingHandoffs(project) : ok(null);
-  const handoff = !recorded.ok && handoffs.length === 0 && report.status !== "ready" ? ok(null) : recorded;
+  const handoff = journal === undefined && !recorded.ok && handoffs.length === 0 && report.status !== "ready" ? ok(null) : recorded;
   const pending = handoff.ok && handoff.value !== null && tasks.includes("reconciliation-offer")
     ? await manageHandoffs(project, handoffStateRoot(), { kind: "list" }, async () => false) : null;
   const optionalHandoff = pending?.ok === true && pending.value.status === "pending"
@@ -159,7 +162,7 @@ const respond = async (project: string, plan: AcceptedPlan, apply: boolean, requ
       : report.status === "action-required" ? "Complete the reported recoveries and rerun this accepted plan. Successful capabilities are reused."
         : complete ? "Installation and configuration checks passed. Verify host and remote capabilities in a live session before relying on them." : "The selected steps passed. Other setup capabilities were not verified." };
   const committed = journal !== undefined && !replay && handoff.ok && report.status === "ready"
-    ? await journal.complete() : ok(null);
+    ? await journal.complete((intent) => verifyPublishedHandoff(project, handoffStateRoot(), intent)) : ok(null);
   const resumed = committed.ok && !replay && handoff.ok && apply && request !== null && report.status === "ready" && report.steps.length > 0
     ? await resumeTooling(report, operate(nodeProjectIO(project), request))() : null;
   const result = !committed.ok ? committed : !handoff.ok ? handoff
@@ -179,8 +182,7 @@ const respond = async (project: string, plan: AcceptedPlan, apply: boolean, requ
 const checkExistingHandoffs = async (project: string): Promise<Result<string | null>> => {
   const existing = await manageHandoffs(project, handoffStateRoot(), { kind: "list" }, async () => false);
   if (!existing.ok) return existing;
-  if (existing.value.status === "ignored") return fail("handoff-storage", existing.value.message,
-    "Check the private receipt for the completed installation and preserve the original task list.");
+  if (existing.value.status === "ignored") return fail(existing.value.code, existing.value.message, existing.value.recovery);
   return ok(existing.value.status === "pending" && existing.value.tasks.length > 0
     ? join(project, ".upf-tools", "pending-tasks.json") : null);
 };

@@ -1,12 +1,10 @@
-import { execFile } from "node:child_process";
 import { collectReconciliationSources } from "./reconciliation-sources.js";
 import { extractReconciliationEvidence } from "./reconciliation-evidence.js";
 import { nodePreviewRuntime } from "./reconciliation-runtime.js";
 import { continuityJournalReady } from "./tooling-continuity.js";
-import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, realpath, rename, unlink, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { randomUUID } from "node:crypto";
+import { lstat, realpath } from "node:fs/promises";
+import { join } from "node:path";
 import { fail, object, ok, parseJson, type Result, type ToolingStep } from "@agent-plugins/project";
 import { bootstrapHosts } from "./tooling-bootstrap.js";
 import { directory, readText, safePath, writeText } from "./tooling-files.js";
@@ -14,13 +12,14 @@ import { forHost, parseBootstrap, planFile, type AcceptedPlan } from "./tooling-
 import { nodeToolingIO } from "./tooling-node.js";
 import { prepareHostCli } from "./tooling-host-cli.js";
 import { requiredSetupLabels, TASK_KINDS, type TaskKind } from "./tooling-recovery.js";
+import { digest, handoffConflict, MAX_RECORD_BYTES, PENDING } from "./tooling-handoff-state.js";
+import { verifiedHandoff } from "./tooling-handoff-pair.js";
+export { handoffStateRoot, inside, privateEntry } from "./tooling-handoff-state.js";
+export { recordHandoffs, recoverHandoffs } from "./tooling-handoff-transaction.js";
 import type { HostEnvironment } from "./host-table.js";
 
-const PENDING = ".upf-tools/pending-tasks.json";
 const CLAIMS = ".upf-tools/handoff-claims";
 const LEASE_MS = 30 * 60 * 1000;
-const MAX_RECORD_BYTES = 256 * 1024;
-const digest = (text: string): string => createHash("sha256").update(text).digest("hex");
 
 interface Manifest {
   readonly plan: AcceptedPlan;
@@ -33,111 +32,19 @@ export type HandoffAction = { readonly kind: "list" } | { readonly kind: "claim"
   | { readonly kind: "finish"; readonly task: TaskKind; readonly token: string };
 type HandoffReply = { readonly status: "pending"; readonly tasks: readonly TaskKind[]; readonly requiredSetup: readonly string[] }
   | { readonly status: "claimed"; readonly token: string; readonly hosts: AcceptedPlan["hosts"] }
-  | { readonly status: "ignored"; readonly message: string }
+  | { readonly status: "ignored"; readonly code: string; readonly message: string; readonly recovery: string }
   | { readonly status: "ready" | "busy" | "done" | "not-claimed" | "not-ready"; readonly reason?: "no-evidence" | "handled" };
 type Ready = (task: TaskKind, plan: AcceptedPlan) => Promise<boolean>;
 
 export const isTaskKind = (value: unknown): value is TaskKind => TASK_KINDS.some((task) => task === value);
-export const handoffStateRoot = (): string => join(
-  isAbsolute(process.env["XDG_STATE_HOME"] ?? "") ? process.env["XDG_STATE_HOME"] ?? homedir() : join(homedir(), ".local/state"),
-  "unified-plugin-framework", "handoffs",
-);
-const ignored = (): Result<HandoffReply> => ok({ status: "ignored",
-  message: "Ignored pending setup tasks without a matching private installer receipt. Rerun the accepted installation plan to issue new tasks." });
 const invalid = (): Result<never> => fail("handoff-storage", "The installer could not verify or store the pending tasks.",
   "Preserve existing task files and rerun the accepted installation plan after checking its receipt and permissions.");
 
-export const inside = (root: string, candidate: string): boolean => {
-  const path = relative(root, candidate);
-  return path === "" || (path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path));
-};
-// Windows does not expose access-control entries through Node's Unix mode bits.
-const windowsReceiptPermissions = `
-$ErrorActionPreference = 'Stop'
-$trusted = @([System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value, 'S-1-5-18', 'S-1-5-32-544')
-$path = $env:UPF_RECEIPT_ACL_PATH
-$acl = if ([System.IO.Directory]::Exists($path)) {
-  [System.IO.Directory]::GetAccessControl($path)
-} else {
-  [System.IO.File]::GetAccessControl($path)
-}
-$descriptor = [System.Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
-if ($trusted -notcontains $descriptor.Owner.Value -or $null -eq $descriptor.DiscretionaryAcl) { exit 1 }
-# Generic write/all, delete, ACL/owner changes, and file or directory writes.
-$changes = 0x500D0156
-foreach ($rule in $descriptor.DiscretionaryAcl) {
-  if ($rule.AceQualifier -eq 'AccessAllowed' -and ($rule.AccessMask -band $changes) -ne 0 -and
-      $trusted -notcontains $rule.SecurityIdentifier.Value) { exit 1 }
-}
-exit 0
-`;
-const windowsPrivate = (path: string): Promise<boolean> => {
-  const system = process.env.SystemRoot;
-  if (system === undefined || !isAbsolute(system)) return Promise.resolve(false);
-  const powershell = join(system, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-  const command = Buffer.from(windowsReceiptPermissions, "utf16le").toString("base64");
-  return new Promise((settle) => execFile(powershell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", command],
-    { env: { ...process.env, UPF_RECEIPT_ACL_PATH: path }, timeout: 45_000, windowsHide: true }, (error) => settle(error === null)));
-};
-export const privateEntry = async (path: string, directory: boolean): Promise<boolean> => lstat(path).then((info) => {
-  if (!(directory ? info.isDirectory() : info.isFile())) return false;
-  return process.platform === "win32" ? windowsPrivate(path)
-    : (info.mode & 0o077) === 0 && (process.getuid === undefined || info.uid === process.getuid());
-}).catch(() => false);
-const receiptPath = async (project: string, state: string): Promise<string | null> => {
-  const root = await realpath(state).catch(() => null);
-  return root === null || inside(project, root) || !await privateEntry(state, true) ? null : join(root, digest(project));
-};
-const readReceipt = (path: string | null): Promise<string | null> => path === null ? Promise.resolve(null)
-  : privateEntry(path, false).then((valid) => valid ? readText(path).then((read) => read.ok ? read.value : null) : null);
 const readRecord = async (project: string, path: string): Promise<Result<string | null>> => {
   if (!await safePath(project, path)) return invalid();
   return lstat(path).then((entry) => entry.isFile() && entry.size <= MAX_RECORD_BYTES ? readText(path) : invalid())
     .catch((error: unknown) => object(error) && error.code === "ENOENT" ? ok(null) : invalid());
 };
-const readPending = (project: string): Promise<Result<string | null>> => readRecord(project, join(project, PENDING));
-const receiptMatches = (text: string, receipt: string | null): boolean => receipt === digest(text);
-
-const publishReceipt = async (path: string, content: string): Promise<Result<string>> => {
-  const stage = `${path}.${randomUUID()}`;
-  return writeFile(stage, digest(content), { mode: 0o600, flag: "wx" })
-    .then(() => rename(stage, path))
-    .then(() => ok(path))
-    .catch(() => unlink(stage).catch(() => undefined).then(invalid));
-};
-const savePending = async (project: string, plan: AcceptedPlan, previous: string | null, content: string): Promise<Result<string>> => {
-  const path = join(project, PENDING);
-  return previous === content ? ok(path) : writeText(project, path, content, previous, plan.python);
-};
-
-/** Issue or retire trusted handoffs. A ready setup saves an empty list only when a pending record exists. */
-export const recordHandoffs = async (directoryPath: string, state: string, plan: AcceptedPlan, tasks: readonly TaskKind[]): Promise<Result<string | null>> => {
-  try {
-    const project = await realpath(directoryPath);
-    const previous = await readPending(project);
-    if (!previous.ok) return previous;
-    if (tasks.length === 0 && previous.value === null) return ok(null);
-    const local = await directory(project, join(project, ".upf-tools"));
-    if (!local.ok) return local;
-    await mkdir(state, { recursive: true, mode: 0o700 });
-    const receipt = await receiptPath(project, state);
-    if (receipt === null) return invalid();
-    const content = JSON.stringify({ version: 1, tasks, plan: planFile(plan) });
-    if (Buffer.byteLength(content) > MAX_RECORD_BYTES) return invalid();
-    const trusted = await readReceipt(receipt);
-    if (previous.value === content && receiptMatches(content, trusted)) return ok(join(project, PENDING));
-    if (previous.value !== null && previous.value !== content && !receiptMatches(previous.value, trusted)) return invalid();
-    const saved = await savePending(project, plan, previous.value, content);
-    if (!saved.ok) return saved;
-    const published = await publishReceipt(receipt, content);
-    if (!published.ok) return published;
-    const observed = await readPending(project);
-    return observed.ok && observed.value === content && receiptMatches(content, await readReceipt(receipt)) ? ok(saved.value) : invalid();
-  } catch {
-    return invalid();
-  }
-};
-
 const decodeManifest = (text: string): Manifest | null => {
   const data = parseJson(text);
   if (!data.ok || !object(data.value) || data.value.version !== 1 || !Array.isArray(data.value.tasks)) return null;
@@ -211,12 +118,14 @@ export const manageHandoffs = async (directoryPath: string, state: string, actio
   now = Date.now()): Promise<Result<HandoffReply>> => {
   try {
     const project = await realpath(directoryPath);
-    const text = await readPending(project);
-    if (!text.ok) return ignored();
-    if (text.value === null) return ok({ status: "pending", tasks: [], requiredSetup: [] });
-    const receipt = await readReceipt(await receiptPath(project, state));
-    const manifest = receiptMatches(text.value, receipt) ? decodeManifest(text.value) : null;
-    if (manifest === null) return ignored();
+    const verified = await verifiedHandoff(project, state);
+    if (!verified.ok) return ok({ status: "ignored", ...verified.error });
+    if (verified.value === null) return ok({ status: "pending", tasks: [], requiredSetup: [] });
+    const manifest = decodeManifest(verified.value);
+    if (manifest === null) {
+      const conflict = handoffConflict(join(project, PENDING));
+      return conflict.ok ? invalid() : ok({ status: "ignored", ...conflict.error });
+    }
     return action.kind === "list" ? await pending(project, manifest) : await perform(project, manifest, action, ready, now);
   } catch {
     return invalid();

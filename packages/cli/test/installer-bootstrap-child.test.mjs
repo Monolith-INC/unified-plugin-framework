@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, stat, symlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { openUpgradeJournal, releaseIdentity } from "../dist/tooling-upgrade-journal.js";
+import { manageHandoffs, recordHandoffs } from "../dist/tooling-handoffs.js";
 import { parseBootstrap } from "../dist/tooling-input.js";
 
 test("the release bootstrap child requires the accepted private intent before writing live settings", {
@@ -71,7 +72,19 @@ test("the release bootstrap child requires the accepted private intent before wr
   const [stale, staleResult] = await run("stale");
   assert.equal(stale, 1);
   assert.equal(staleResult.error.code, "upgrade-plan-conflict");
-  assert.equal((await openUpgradeJournal(project, state, parseBootstrap(changed).value, release, true)).ok, true);
+  const nextPlan = parseBootstrap(changed).value;
+  const next = await openUpgradeJournal(project, state, nextPlan, release, true);
+  assert.equal(next.ok, true);
+  const handoffs = join(root, "state", "unified-plugin-framework", "handoffs");
+  assert.equal((await recordHandoffs(project, handoffs, nextPlan, ["review-setup"], next.value)).ok, true);
+  const privateReceipt = join(handoffs, (await readdir(handoffs))[0]);
+  const original = await readFile(privateReceipt, "utf8");
+  await unlink(privateReceipt);
   assert.equal((await run("newly-accepted"))[0], 0);
+  assert.equal(await readFile(privateReceipt, "utf8"), original);
+  assert.deepEqual((await manageHandoffs(project, handoffs, { kind: "list" }, async () => false)).value.tasks, ["review-setup"]);
   assert.equal(JSON.parse(await readFile(receipt, "utf8")).previous.plan, JSON.parse(before).plan);
+  const recovered = await stat(privateReceipt, { bigint: true });
+  assert.equal((await run("recovered-repeat"))[0], 0);
+  assert.equal((await stat(privateReceipt, { bigint: true })).mtimeNs, recovered.mtimeNs);
 });
