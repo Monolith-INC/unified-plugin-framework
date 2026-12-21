@@ -11,7 +11,7 @@ import { configureHostDesktop } from "./tooling-azure-desktop.js";
 import { installedOrientation, needsOrientation, wireOrientation } from "./tooling-orientation.js";
 import { configureBacklogArtifacts, inspectBacklogArtifacts } from "./tooling-backlog.js";
 import { continuityJournalReady, installedAutomaticContinuity, needsAutomaticContinuity, wireAutomaticContinuity } from "./tooling-continuity.js";
-import { bmadRuntimeReady, discoverHost, driftedSkills, FRAMEWORK_PLUGINS, frameworkSkillsMatch, hostRegistered, installHostPlugins, pendingSources, pluginBindings, pluginNames, pluginTarget, registerHost, resolvedInput, stageDependencies, stagedBindings, toolsRoot, type DriftedSkill } from "./tooling-host.js";
+import { bmadRuntimeReady, discoverHost, driftedSkills, FRAMEWORK_PLUGINS, frameworkSkillsMatch, hostRegistered, installHostPlugins, pendingSources, pluginBindings, pluginNames, pluginTarget, preserveEditedDependencySkills, registerHost, resolvedInput, stageDependencies, stagedBindings, toolsRoot, type DriftedSkill } from "./tooling-host.js";
 import { maksPath, configureKnowledge, configureReview, hasStagedMaks, installKnowledge, installSkills, installedCli, installedMaks, installedMaksHooks, installedSkills, reviewBindingsValid, wireCli, wireMaks, wireMaksHooks } from "./tooling-runtime.js";
 
 const ready = (evidence: string): Result<ToolingObservation> => ok({ status: "ready", evidence });
@@ -88,7 +88,7 @@ const configureStep = (project: string, input: BootstrapInput, resolved: Bootstr
     case "review": return configureReview(project, input);
     case "host-discovery": return stagedBindings(project, input).ok
       ? installHostPlugins(project, resolved, environment, [...FRAMEWORK_PLUGINS, ...pluginNames(input)])
-      : inputNeeded("host-activation-needed", "Pinned dependencies have not been staged successfully.", "Complete the dependency source recovery, then repeat fresh host discovery; configuration alone is not proof.");
+      : preserveEditedDependencySkills(project, resolved, environment, fail("host-activation-needed", "Pinned dependencies have not been staged successfully.", "Complete the dependency source recovery, then repeat fresh host discovery; configuration alone is not proof."));
     case "tracker": return inputNeeded("tracker-attention", "The selected project adapter needs attention.", "Follow its authentication or connection recovery; retain saved project choices and do not put credentials in chat or files.");
   }
 };
@@ -197,9 +197,13 @@ const inspectDiscovery = async (project: string, input: BootstrapInput, environm
   const frameworkReady = await frameworkSkillsMatch(result.value, input.host);
   const staged = stagedBindings(project, input);
   const drifted = await driftedSkills(project, input, result.value);
-  if (!staged.ok) return drifted.length === 0 ? staged : fail(staged.error.code,
-    `${staged.error.message} Dependency skills: ${formatDrift(drifted)}.`, staged.error.recovery, drifted);
-  const repairable = drifted.some(({ status }) => status === "upgradeable" || status === "missing");
+  const edited = drifted.some(({ status }) => status === "modified");
+  if (!staged.ok) {
+    if (edited) return missing(`${staged.error.message} Dependency skills: ${formatDrift(drifted)}. ${staged.error.recovery}`);
+    return drifted.length === 0 ? staged : fail(staged.error.code,
+      `${staged.error.message} Dependency skills: ${formatDrift(drifted)}.`, staged.error.recovery, drifted);
+  }
+  const repairable = edited || drifted.some(({ status }) => status === "upgradeable" || status === "missing");
   const frameworkRecovery = frameworkReady ? "" : "Re-materialize framework skills so active copies match the verified release bundle. ";
   if (repairable || !frameworkReady) {
     const detail = drifted.length === 0 ? "" : `Dependency skills: ${formatDrift(drifted)}. Apply the safe changes and preserve any modified or uncertain copies.`;
@@ -214,7 +218,7 @@ const withBacklog = (input: BootstrapInput): boolean => pluginNames(input).inclu
 
 const installDependencies = async (project: string, input: BootstrapInput, resolved: BootstrapInput, environment: HostEnvironment): Promise<Result<string>> => {
   const staged = await stageDependencies(project, input);
-  if (!staged.ok) return staged;
+  if (!staged.ok) return preserveEditedDependencySkills(project, resolved, environment, staged);
   const configured = withBacklog(input) ? await configureBacklogArtifacts(project, input.python) : staged;
   return configured.ok ? installHostPlugins(project, resolved, environment, pluginNames(input)) : configured;
 };

@@ -1,5 +1,8 @@
+import {spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';
+import {createHash, randomUUID} from 'node:crypto';
+import {readFileSync} from 'node:fs';
 import {cp,mkdir,mkdtemp,readdir,readFile,rename,rm,stat,utimes,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {dirname,join,relative} from 'node:path';
@@ -144,4 +147,123 @@ test('materialization detects a byte-only edit even with the current marker', {s
   await writeFile(join(f.target,'notes.txt'), 'generated\r\n');
   assert.equal((await materializeSkill(f.project,f.folder,spec,'python3.12')).ok, false);
   assert.equal(await readFile(join(f.target,'notes.txt'),'utf8'), 'generated\r\n');
+});
+
+const childPath = name => fileURLToPath(new URL(name, import.meta.url));
+const fresh = (f, boundary = '', timing = '') => {
+  const { NODE_TEST_CONTEXT, ...environment } = process.env;
+  const result = join(f.project, `skill-child-${randomUUID()}.json`);
+  const run = spawnSync(process.execPath, [
+    '--import', childPath('skill-recovery-interrupt.mjs'), childPath('skill-recovery-child.mjs'), f.project, result,
+  ], { encoding: 'utf8', env: { ...environment, UPF_TEST_SKILL_BOUNDARY: boundary, UPF_TEST_SKILL_TIMING: timing } });
+  assert.equal(run.status, boundary ? 97 : 0, run.stderr + run.stdout);
+  return boundary ? undefined : JSON.parse(readFileSync(result, 'utf8'));
+};
+const exactSnapshot = async root => Promise.all((await readdir(root, {recursive: true})).sort().map(async path => {
+  const file = join(root, path);
+  const info = await stat(file);
+  return [path, info.mtimeMs, info.isDirectory() ? null : await readFile(file)];
+}));
+const bytesOnly = async root => (await exactSnapshot(root)).map(([path, , bytes]) => [path, bytes]);
+const receipt = async f => JSON.parse(await readFile(f.transaction, 'utf8'));
+
+test('I2–I5 restart across skill staging, backup, promotion and receipt publication', {skip: process.platform === 'win32'}, async t => {
+  for (const [id, boundary] of [['I2','stage'], ['I3','backup'], ['I4','promote'], ['I5','complete']]) {
+    for (const timing of ['before', 'after']) await t.test(id + ' ' + timing, async sub => {
+      const f = await setup(sub);
+      const older = await olderBackup(f);
+      await Promise.all([f.target, join(f.project,'.upf-tools/retired-dependencies/fixture@1/source/skills/skill')].map(async root => {
+        await mkdir(join(root,'support/empty'), {recursive: true});
+        await writeFile(join(root,'support/data'), Buffer.from([0, 255, 13, 10]));
+      }));
+      const distribution = join(f.project,'.upf-tools/distributions/1');
+      await rm(distribution,{recursive:true,force:true});
+      await retain(f.project,'1');
+      const before = await bytesOnly(f.target);
+      const olderBefore = await exactSnapshot(older);
+      fresh(f,boundary,timing);
+      if (id === 'I2' || (id === 'I3' && timing === 'before')) assert.deepEqual(await bytesOnly(f.target),before);
+      if (id === 'I2') await assert.rejects(stat(f.transaction),{code:'ENOENT'});
+      if (id === 'I3') assert.equal((await receipt(f)).phase,'pending');
+      if ((id === 'I3' && timing === 'after') || (id === 'I4' && timing === 'before'))
+        await assert.rejects(stat(f.target),{code:'ENOENT'});
+      if ((id === 'I3' && timing === 'after') || id === 'I4' || id === 'I5') assert.deepEqual(await bytesOnly(f.backup),before);
+      const promoted = (id === 'I4' && timing === 'after') || id === 'I5';
+      const promotedBefore = promoted ? await exactSnapshot(f.target) : null;
+      if (promoted) assert.equal(await readFile(join(f.target,'.upf-source'),'utf8'),'fixture/skill@0.0.0');
+      if (id === 'I5') assert.equal((await receipt(f)).phase, timing === 'before' ? 'pending' : 'complete');
+      const resumed = fresh(f);
+      assert.equal(resumed.ok,true,JSON.stringify(resumed));
+      assert.deepEqual((await bytesOnly(f.target)).map(([path, bytes]) => [path, bytes.toString()]),
+        [['.upf-source','fixture/skill@0.0.0'],['SKILL.md','new skill\n']]);
+      assert.deepEqual(await bytesOnly(f.backup),before);
+      assert.deepEqual(await exactSnapshot(older),olderBefore);
+      if (promotedBefore !== null) assert.deepEqual(await exactSnapshot(f.target),promotedBefore);
+      assert.equal((await receipt(f)).phase,'complete');
+      const saved = await Promise.all([f.target, f.backup, older].map(exactSnapshot));
+      const record = await stat(f.transaction);
+      assert.equal(fresh(f).ok,true);
+      assert.deepEqual(await Promise.all([f.target, f.backup, older].map(exactSnapshot)),saved);
+      assert.equal((await stat(f.transaction)).mtimeMs,record.mtimeMs);
+      assert.deepEqual((await readdir(join(f.project,'.upf-tools/retired-skills'))).sort(),['0','1']);
+    });
+  }
+});
+
+test('F6 distinguishes an expected fresh install from unexplained completed removal', {skip: process.platform === 'win32'}, async t => {
+  const f = await setup(t);
+  await rm(f.target,{recursive:true});
+  assert.equal(fresh(f).ok,true);
+  assert.equal((await receipt(f)).phase,'complete');
+  await rm(f.target,{recursive:true});
+  const removed = fresh(f);
+  assert.equal(removed.ok,false);
+  assert.match(removed.error.message,/completed.*missing/i);
+  await assert.rejects(stat(f.target),{code:'ENOENT'});
+  assert.deepEqual(fresh(f),removed);
+});
+
+test('I10 restores a verified predecessor without consuming its backup', {skip: process.platform === 'win32'}, async t => {
+  for (const timing of ['before','after']) await t.test(timing,async sub => {
+    const f = await setup(sub);
+    fresh(f,'backup','after');
+    const backup = await exactSnapshot(f.backup);
+    await rename(f.source,f.source + '-unavailable');
+    fresh(f,'restore',timing);
+    if (timing === 'before') await assert.rejects(stat(f.target),{code:'ENOENT'});
+    if (timing === 'after') assert.deepEqual(await bytesOnly(f.target),await bytesOnly(f.backup));
+    const recovered = fresh(f);
+    assert.equal(recovered.ok,false);
+    assert.deepEqual(await bytesOnly(f.target),await bytesOnly(f.backup));
+    assert.deepEqual(await exactSnapshot(f.backup),backup);
+    const restored = await exactSnapshot(f.target);
+    assert.deepEqual(fresh(f),recovered);
+    assert.deepEqual(await exactSnapshot(f.target),restored);
+    assert.equal((await receipt(f)).phase,'pending');
+    if (timing === 'after') await writeFile(join(f.target,'SKILL.md'),'later local edit\n');
+    await rename(f.source + '-unavailable',f.source);
+    assert.equal(fresh(f).ok,timing === 'before');
+    assert.equal(await readFile(join(f.target,'SKILL.md'),'utf8'),timing === 'before' ? 'new skill\n' : 'later local edit\n');
+    assert.deepEqual(await exactSnapshot(f.backup),backup);
+  });
+});
+
+test('R4 does not publish or complete when a required predecessor backup is unavailable or corrupt', {skip: process.platform === 'win32'}, async t => {
+  for (const [state, boundary] of [['missing','backup'], ['corrupt','complete']]) await t.test(state,async sub => {
+    const f = await setup(sub);
+    fresh(f,boundary,state === 'corrupt' ? 'before' : 'after');
+    if (state === 'missing') await rename(f.backup,f.backup + '-unavailable');
+    if (state === 'corrupt') await writeFile(join(f.backup,'SKILL.md'),'old skill\r\n');
+    const path = state === 'missing' ? f.backup + '-unavailable' : f.backup;
+    const disputed = await exactSnapshot(path);
+    const saved = await readFile(f.transaction);
+    const blocked = fresh(f);
+    assert.equal(blocked.ok,false);
+    assert.match(blocked.error.message,/backup/i);
+    assert.deepEqual(fresh(f),blocked);
+    assert.deepEqual(await exactSnapshot(path),disputed);
+    assert.deepEqual(await readFile(f.transaction),saved);
+    if (state === 'missing') await assert.rejects(stat(f.target),{code:'ENOENT'});
+    if (state === 'corrupt') assert.equal(await readFile(join(f.target,'SKILL.md'),'utf8'),'new skill\n');
+  });
 });

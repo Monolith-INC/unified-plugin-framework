@@ -70,9 +70,15 @@ test('preview, apply and retry preserve edited BMad while refreshing the untouch
   await rename(wrapper, wrapper + '.unavailable');
   const blocked = await run(false);
   assert.equal(blocked.status, 'action-required');
-  assert.match(blocked.steps[0].failure.message, /bmad-deep-recon: modified/);
-  assert.match(blocked.steps[0].failure.message, /generate-work-item: upgradeable/);
+  assert.match(blocked.steps[0].failure.recovery, /bmad-deep-recon: modified/);
+  assert.match(blocked.steps[0].failure.recovery, /generate-work-item: upgradeable/);
   await assert.rejects(lstat(backups), { code: 'ENOENT' });
+  const blockedApply = await run(true);
+  assert.equal(blockedApply.status, 'action-required');
+  assert.match(blockedApply.steps[0].failure.message, /bmad-deep-recon is modified.*verified backup/);
+  assert.equal(await readFile(active(upgraded), 'utf8'), prior);
+  const blockedBackups = await inventory(backups);
+  const previousAgile = await contents(dirname(active(upgraded)));
   await rename(wrapper + '.unavailable', wrapper);
 
   const apply = await run(true);
@@ -82,6 +88,12 @@ test('preview, apply and retry preserve edited BMad while refreshing the untouch
   assert.equal(await readFile(active(modified), 'utf8'), edited);
   assert.equal(await readFile(active(upgraded), 'utf8'), projectBacklogDraftSkill(agileSource));
   assert.deepEqual(await contents(editedTree), original);
+  assert.deepEqual(await inventory(backups), blockedBackups);
+  const renderingBackups = join(project, '.upf-tools/retired-skill-renderings');
+  const renderingFiles = (await readdir(renderingBackups, { recursive: true })).filter(path => path.endsWith('/.upf-source'));
+  assert.equal(renderingFiles.length, 1);
+  assert.deepEqual(await contents(dirname(join(renderingBackups, renderingFiles[0]))), previousAgile);
+  const savedRendering = await inventory(renderingBackups);
   const files = await readdir(backups, { recursive: true });
   const markers = files.filter(path => path.endsWith('/.upf-source'));
   assert.equal(markers.length, 1, JSON.stringify(files));
@@ -99,6 +111,7 @@ test('preview, apply and retry preserve edited BMad while refreshing the untouch
   assert.equal((await stat(active(upgraded))).mtimeMs, 1000);
   assert.deepEqual(await contents(editedTree), original);
   assert.deepEqual(await inventory(backups), savedBackups);
+  assert.deepEqual(await inventory(renderingBackups), savedRendering);
   t.diagnostic(`F1 verified ${original.length - 1} edited BMAD tree entries including the marker against ${relative(project, backup)}.`);
   t.diagnostic('F3 verified the full backup inventory and mtimes and the current Agile SKILL.md mtime after retry.');
 });

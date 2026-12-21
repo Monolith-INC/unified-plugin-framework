@@ -87,7 +87,7 @@ export const collectSkillEvidence = async (input: EvidenceInput, pin: string, re
   const rendering = await skillRendering(input.source, input.spec);
   const incoming = rendering === null ? undefined : readExactSkillTree(input.source, rendering.current);
   if (!incoming?.ok) return { kind: "insufficient", paths };
-  if (live.value === incoming.value) return { kind: "incoming", paths };
+  if (version === pin && live.value === incoming.value) return { kind: "incoming", paths };
   const proof = await verifiedDigest(input, target, version);
   const previous = proof !== undefined ? [proof] : pin === version
     ? [incoming.value, ...digests(input.source, rendering?.previous ?? [])]
