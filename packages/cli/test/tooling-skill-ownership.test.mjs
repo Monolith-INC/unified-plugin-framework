@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { test } from 'node:test';
-import { readContentTree } from '../dist/plugin-reader.js';
+import { readContentTree, readExactSkillSnapshot } from '../dist/plugin-reader.js';
 import * as host from '../dist/tooling-host.js';
 
 const spec = { plugin: 'fixture', sourceSkill: 'skill', targetName: 'skill' };
@@ -143,15 +143,31 @@ test('an undiscovered skill with no installed tree is missing', async (t) => {
 test('only a verified exact inventory bound to this installation can replace a missing source', async t => {
   const f = await setup(t, previous, 'fixture/skill@1');
   const target = dirname(f.path);
-  const { readExactSkillTree } = await import('../dist/plugin-reader.js');
-  const record = { project: f.project, host: 'codex', plugin: 'fixture', skill: 'skill', target,
-    version: '1', digest: readExactSkillTree(target).value };
-  const check = patch => inspect(f, [repoSkill(f.path)], { readVerifiedInstallation: async () => ({ ...record, ...patch }) });
+  const auxiliary = join(target, 'notes.txt');
+  await writeFile(auxiliary, 'Previous auxiliary content');
+  const snapshot = readExactSkillSnapshot(target);
+  assert.equal(snapshot.ok, true);
+  const { digest, entries } = snapshot.value;
+  const record = { project: f.project, host: 'codex', plugin: 'fixture', skill: 'skill', target, version: '1', digest };
+  const check = patch => inspect(f, [repoSkill(f.path)], { readVerifiedInstallation: async () => ({ ...record, entries, ...patch }) });
   assertEvidence(await check({}), 'previous', [f.path]);
   await Promise.all(Object.keys(record).map(async key =>
     assertEvidence(await check({ [key]: 'unrelated' }), 'insufficient', [f.path])));
   await writeFile(f.path, previous + 'local edit');
   assertEvidence(await check({}), 'different', [f.path]);
+  await writeFile(auxiliary, 'Local auxiliary edit');
+  assertEvidence(await check({}), 'different', [f.path, auxiliary]);
+});
+
+test('a digest-only record identifies drift in the tree without identifying a file', async t => {
+  const f = await setup(t, previous, 'fixture/skill@1');
+  const target = dirname(f.path);
+  const snapshot = readExactSkillSnapshot(target);
+  assert.equal(snapshot.ok, true);
+  const options = { readVerifiedInstallation: async key => ({ ...key, digest: snapshot.value.digest }) };
+  assertEvidence(await inspect(f, [repoSkill(f.path)], options), 'previous', [f.path]);
+  await writeFile(f.path, previous + 'local edit');
+  assertEvidence(await inspect(f, [repoSkill(f.path)], options), 'different', [target]);
 });
 
 test('host discovery exposes a second directory claiming the installed skill name', async t => {

@@ -146,6 +146,9 @@ const BY_CODE: ReadonlyMap<string, Recovery> = new Map<string, Recovery>([
   ["upgrade-evidence-missing", final(stop("Resume with the release installer and its original accepted plan. Preserve the project and its backup files."))],
   ["upgrade-evidence-conflict", PRESERVE],
   ["upgrade-plan-conflict", final(stop("Resume the previous accepted plan and release first. Preserve its pending tasks and backups."))],
+  ["upgrade-owner-required", final(stop("Resume the original accepted plan with the owner migration adapter so it can verify the migration. Preserve the private upgrade journal."))],
+  ["owner-migration-conflict", final({ class: "preserve", instruction: "Preserve the live lifecycle configuration and the legacy backup in the private upgrade journal. Reconcile the registrations before resuming." })],
+  ["owner-migration-restored", final(stop("The verified legacy configuration was restored. Resolve the owner installer failure before attempting another migration."))],
   ["tooling-storage", auto({ kind: "retry" }, 1, stop(`A setup file could not be written. Check its permissions, then ${RERUN.toLowerCase()}`))],
 ]);
 

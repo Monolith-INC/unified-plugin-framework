@@ -62,9 +62,14 @@ interface Installation {
   readonly version: string;
 }
 
+type VerifiedInstallation = Installation & {
+  readonly digest: string;
+  readonly entries?: SkillTreeSnapshot["entries"];
+};
+
 export interface EvidenceInput extends SkillInspection {
-  /** Only a trusted reader can vouch for a byte-exact digest. Local upgrade JSON alone cannot. */
-  readonly readVerifiedInstallation?: (key: Installation) => Promise<(Installation & { readonly digest: string }) | undefined>;
+  /** A trusted reader vouches for the exact digest and, when available, its complete entry inventory. */
+  readonly readVerifiedInstallation?: (key: Installation) => Promise<VerifiedInstallation | undefined>;
 }
 type RetainedSource = (input: EvidenceInput, version: string) => Promise<string | undefined>;
 type Evidence = { readonly paths: readonly string[] } & (
@@ -72,12 +77,12 @@ type Evidence = { readonly paths: readonly string[] } & (
   | { readonly kind: "previous" | "different"; readonly version: string; readonly digest: string }
 );
 
-const verifiedDigest = async (input: EvidenceInput, target: string, version: string) => {
+const verifiedInstallation = async (input: EvidenceInput, target: string, version: string) => {
   const key = { project: input.project, host: input.host, plugin: input.spec.plugin, skill: input.spec.sourceSkill, target, version };
   const proof = await input.readVerifiedInstallation?.(key);
   return proof !== undefined && /^[a-f0-9]{64}$/u.test(proof.digest)
     && Object.entries(key).every(([field, value]) => proof[field as keyof Installation] === value)
-    ? proof.digest : undefined;
+    ? proof : undefined;
 };
 
 const reconstruct = async (input: EvidenceInput, source: string | undefined): Promise<readonly SkillTreeSnapshot[]> => {
@@ -99,12 +104,15 @@ export const collectSkillEvidence = async (input: EvidenceInput, pin: string, re
   if (!incoming?.ok) return { kind: "insufficient", paths };
   const { digest } = live.value;
   if (version === pin && digest === incoming.value.digest) return { kind: "incoming", paths };
-  const proof = await verifiedDigest(input, target, version);
-  if (proof === digest) return { kind: "previous", paths, version, digest };
+  const proof = await verifiedInstallation(input, target, version);
+  if (proof?.digest === digest) return { kind: "previous", paths, version, digest };
+  if (proof?.entries !== undefined) return {
+    kind: "different", paths: changedSkillPaths(target, live.value, [{ digest: proof.digest, entries: proof.entries }]), version, digest,
+  };
   const previous = pin === version ? [incoming.value, ...skillSnapshots(input.source, rendering?.previous ?? [])]
     : await reconstruct(input, await retained(input, version));
   if (proof === undefined && previous.length === 0) return { kind: "insufficient", paths };
   if (proof === undefined && previous.some(tree => tree.digest === digest)) return { kind: "previous", paths, version, digest };
-  const predecessors = proof === undefined ? previous : previous.filter(tree => tree.digest === proof);
+  const predecessors = proof === undefined ? previous : previous.filter(tree => tree.digest === proof.digest);
   return { kind: "different", paths: changedSkillPaths(target, live.value, predecessors), version, digest };
 };
