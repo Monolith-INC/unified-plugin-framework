@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Installer readiness
 
+- Recover interrupted upgrades from verified skill backups and matching task records. Upgrade untouched generated skills when safe, preserve local edits, and keep completed setup tasks from running again. See [BUG-0008](https://github.com/Monolith-INC/unified-plugin-framework/blob/main/docs/work-items/BUG-0008.md).
 - Check skill ownership and all supporting files against verified previous renderings. Preserve local changes when the retained dependency no longer matches its release inventory.
 - Report the active setup step, elapsed time and periodic status updates. Repeated host steps show a rough estimate based on a completed run; other steps report that an estimate is unavailable. Retry, sign-in and user-action messages stay separate from the JSON result.
 
