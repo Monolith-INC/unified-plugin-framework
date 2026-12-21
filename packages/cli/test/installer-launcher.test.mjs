@@ -184,6 +184,39 @@ test('R3 release installers and direct apply serialize recovery, and completed r
   const args = [installer, '--project', project, '--input', input, '--version', version,
     '--source', archive, '--checksums', checksums];
   const env = { ...process.env, TMPDIR: scratch, XDG_STATE_HOME: state };
+  const interactiveProject = join(root, 'interactive');
+  const ambientState = join(root, 'ambient-state');
+  mkdirSync(interactiveProject);
+  const interactive = spawnSync(process.execPath, ['--input-type=module', '--eval', `
+    import { execFileSync, spawn, spawnSync } from 'node:child_process';
+    const [installer, project, state, version, archive, checksums, rawPlan] = process.argv.slice(1);
+    const { main } = await import(installer);
+    process.exitCode = await main(['--project', project, '--version', version, '--source', archive, '--checksums', checksums], {
+      cwd: () => project, env: { ...process.env, XDG_STATE_HOME: state }, nodeVersion: process.versions.node,
+      platform: process.platform, stdinIsTTY: true, stdoutIsTTY: true, execFileSync, spawn, spawnSync,
+      now: Date.now, sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
+      writeStdout: line => process.stdout.write(line), writeStderr: line => process.stderr.write(line),
+      wizard: async () => ({ ok: true, value: { project, plan: JSON.parse(rawPlan) } }),
+    });
+  `, pathToFileURL(installer).href, interactiveProject, state, version, archive, checksums,
+  JSON.stringify({ ...plan, consent: { headlessDiscovery: false } })], {
+    cwd: interactiveProject, env: { ...env, XDG_STATE_HOME: ambientState }, encoding: 'utf8', timeout: 10_000,
+  });
+  assert.equal(interactive.error, undefined);
+  assert.equal(interactive.status, 0, interactive.stderr + interactive.stdout);
+  assert.equal(interactive.stdout, '');
+  assert.match(interactive.stderr, /selected checks passed/);
+  const interactiveJournal = join(state, 'unified-plugin-framework', 'upgrades', checksum(interactiveProject) + '.json');
+  const interactiveEvidence = JSON.parse(readFileSync(interactiveJournal, 'utf8'));
+  const interactiveSavedPlan = JSON.parse(readFileSync(join(interactiveProject, '.upf-tools', 'setup-plan.json'), 'utf8'));
+  assert.equal(interactiveEvidence.phase, 'complete');
+  assert.equal(interactiveEvidence.project, interactiveProject);
+  assert.deepEqual(JSON.parse(interactiveEvidence.plan), interactiveSavedPlan);
+  assert.deepEqual(interactiveSavedPlan.consent, {
+    privatePython: false, installHostClis: false, headlessDiscovery: false, codexQuestions: false,
+  });
+  assert.equal(existsSync(ambientState), false);
+
   const run = () => {
     const result = spawnSync(process.execPath, args, { cwd: project, env, encoding: 'utf8', timeout: 10_000 });
     assert.equal(result.error, undefined);
@@ -201,8 +234,8 @@ test('R3 release installers and direct apply serialize recovery, and completed r
   assert.equal(distribution, join(tools, 'distributions', version));
   const journalDir = join(state, 'unified-plugin-framework', 'upgrades');
   const journals = readdirSync(journalDir);
-  assert.equal(journals.length, 1);
-  const journal = join(journalDir, journals[0]);
+  assert.equal(journals.length, 2);
+  const journal = join(journalDir, checksum(project) + '.json');
   const saved = JSON.parse(readFileSync(journal, 'utf8'));
   assert.equal(saved.phase, 'complete');
   assert.equal(saved.project, project);

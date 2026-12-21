@@ -8,7 +8,7 @@ import { handoffStateRoot, inside, privateEntry, projectBinding, validHandoffInt
 import { parseBootstrap, planFile, type AcceptedPlan } from "./tooling-input.js";
 
 export const releaseIdentity = (manifest: string): string => createHash("sha256").update(manifest).digest("hex");
-export const upgradeStateRoot = (): string => join(dirname(handoffStateRoot()), "upgrades");
+export const upgradeStateRoot = (env?: Readonly<NodeJS.ProcessEnv>): string => join(dirname(handoffStateRoot(env)), "upgrades");
 
 type Snapshot = { readonly owner: string; readonly digest: string };
 export interface UpgradeResource {

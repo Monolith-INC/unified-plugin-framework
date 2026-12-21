@@ -247,7 +247,7 @@ export const main=async(args,io=NODE_IO)=>{
    presentation.interrupt();
    stopWorker?.(signal);
   });
-  const installIo={...io,presentation,workerInterrupt:handler=>{stopWorker=handler;}};
+  const installIo={...io,env:{...io.env},presentation,workerInterrupt:handler=>{stopWorker=handler;}};
   const result=await runMain(args,parsed,installIo);
   if(!interactiveOutput(parsed,io) || parsed.help) io.writeStdout(`${JSON.stringify(result)}\n`);
   if(result.outcome==='needs-input') io.writeStderr('Interactive installation needs a terminal. Run the installer in a terminal or supply --input for automation.\n');
@@ -373,28 +373,33 @@ const preJournalRelease=version=>{
  const [,minor,patch]=/^0\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(version)??[];
  return Number(minor)===7 && Number(patch)>=1 || Number(minor)>=8 && Number(minor)<=14 || minor==='15' && patch==='0';
 };
-const openReleaseIntent=async(extracted,version,compiledLock,accepted)=>{
+const openReleaseIntent=async(extracted,version,compiledLock,accepted,env)=>{
  const module=join(extracted,'packages/cli/dist/tooling-upgrade-journal.js');
  if (!compiledLock && preJournalRelease(version) && !existsSync(module)) return {ok:true};
  const {openUpgradeJournal,releaseIdentity,upgradeStateRoot}=await import(pathToFileURL(module).href);
  const release=releaseIdentity(await readFile(join(extracted,'distribution.json'),'utf8'));
- return openUpgradeJournal(accepted.project,upgradeStateRoot(),accepted.plan,release,true);
+ return openUpgradeJournal(accepted.project,upgradeStateRoot(env),accepted.plan,release,true);
 };
 const chooseInstallation=async(args,extracted,project,io)=>{
- const [wizard,report]=await Promise.all([
+ const [wizard,report,{parseBootstrap}]=await Promise.all([
   import(pathToFileURL(join(extracted,'packages/cli/scripts/installer-wizard.mjs')).href),
   import(pathToFileURL(join(extracted,'packages/cli/scripts/install-report.mjs')).href),
+  import(pathToFileURL(join(extracted,'packages/cli/dist/tooling-input.js')).href),
  ]);
  if(args.input===undefined)io.presentation.suspend();
- const selection=args.input!==undefined ? await explicitPlan(args,extracted,project) : await (io.wizard ?? wizard.interactiveInstallation)({
+ const selection=args.input!==undefined ? await explicitPlan(args.input,project) : await (io.wizard ?? wizard.interactiveInstallation)({
   project,version:args.version,python:args.python,detectedPython:args.extractionPython,privatePython:args.privateRuntime!==null,
  });
  if(!selection.ok) return reportFailure(selection,args,io);
  const acceptedProject=selection.value.project;
+ const parsed=parseBootstrap(selection.value.plan);
+ if(!parsed.ok) return reportFailure(parsed,args,io);
+ const python=args.privateRuntime===null ? parsed.value.python : privatePythonPath(acceptedProject,args.privateRuntime);
+ const accepted={project:acceptedProject,plan:{...parsed.value,python}};
  if(!validTarget(acceptedProject,join(acceptedProject,'.upf-tools/distributions',args.version))) return stopEarly('The chosen project directory is missing or has linked installation paths.',`Choose an existing project directory with no linked installation paths, ${RERUN}`);
  const log=await beginRunLog(extracted,acceptedProject,args.version,io);
  io.presentation.setLog(log);
- io.presentation.accept(acceptedProject,selection.value.plan.hosts??[selection.value.plan.host].filter(Boolean));
+ io.presentation.accept(acceptedProject,accepted.plan.hosts);
  const currentLock=join(extracted,'packages/cli/dist/tooling-installation-lock.js');
  const compiledLock=existsSync(currentLock);
  const lockModule=compiledLock ? currentLock : join(extracted,'scripts/install-release.mjs');
@@ -403,9 +408,7 @@ const chooseInstallation=async(args,extracted,project,io)=>{
   return stopEarly('The verified release has no supported installer lock.','Choose a release with project locking and run its installer.');
  const lock=await launcherProgress(io,"lock","Acquire setup lock",()=>locks.acquireProjectLock(acceptedProject,io));
  try {
-  const python=args.privateRuntime===null ? selection.value.plan.python : privatePythonPath(acceptedProject,args.privateRuntime);
-  const accepted={...selection.value,plan:{...selection.value.plan,python}};
-  const intent=await openReleaseIntent(extracted,args.version,compiledLock,accepted);
+  const intent=await openReleaseIntent(extracted,args.version,compiledLock,accepted,io.env);
   if (!intent.ok) return reportFailure(intent,args,io);
   if (args.privateRuntime!==null) await persistPrivatePython(acceptedProject,args.privateRuntime,io,log);
   await logEvent(log,{event:'lock-acquired'},io);
@@ -419,11 +422,7 @@ const reportFailure=(result,args,io)=>{
  if(!interactiveOutput(args,io)) io.writeStdout(`${JSON.stringify(result)}\n`);
  return stop(`${result.error.message} ${result.error.recovery}`);
 };
-const explicitPlan=async(args,root,project)=>{
- const {parseBootstrap}=await import(pathToFileURL(join(root,'packages/cli/dist/tooling-input.js')).href);
- const parsed=parseBootstrap(JSON.parse(await readFile(resolve(args.input),'utf8')));
- return parsed.ok ? {ok:true,value:{project,plan:parsed.value}} : parsed;
-};
+const explicitPlan=async(input,project)=>({ok:true,value:{project,plan:JSON.parse(await readFile(resolve(input),'utf8'))}});
 const withLog=(message,log)=>`${message}${log===null?' Setup log could not be saved.':` Log: ${log}`}`;
 const privatePythonPath=(project,runtime)=>join(project,PRIVATE_PYTHON,relative(runtime.pythonRoot,runtime.python));
 // An existing target holding the same verified interpreter is the runtime a previous run already placed: reuse it.

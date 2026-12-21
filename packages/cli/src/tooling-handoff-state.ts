@@ -1,17 +1,21 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstat, mkdir, readFile, realpath, stat } from "node:fs/promises";
-import { homedir } from "node:os";
+import { userInfo } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fail, object, ok, parseJson, type Result } from "@agent-plugins/project";
 
 export const digest = (text: string): string => createHash("sha256").update(text).digest("hex");
 export const PENDING = ".upf-tools/pending-tasks.json";
 export const MAX_RECORD_BYTES = 256 * 1024;
-export const handoffStateRoot = (): string => join(
-  isAbsolute(process.env["XDG_STATE_HOME"] ?? "") ? process.env["XDG_STATE_HOME"] ?? homedir() : join(homedir(), ".local/state"),
-  "unified-plugin-framework", "handoffs",
-);
+const defaultStateRoot = (env: Readonly<NodeJS.ProcessEnv>): string => {
+  const home = process.platform === "win32" ? env["USERPROFILE"] : env["HOME"];
+  return join(home || userInfo().homedir, ".local/state");
+};
+export const handoffStateRoot = (env: Readonly<NodeJS.ProcessEnv> = process.env): string => {
+  const state = env["XDG_STATE_HOME"] ?? "";
+  return join(isAbsolute(state) ? state : defaultStateRoot(env), "unified-plugin-framework", "handoffs");
+};
 export const inside = (root: string, candidate: string): boolean => {
   const path = relative(root, candidate);
   return path === "" || (path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path));
