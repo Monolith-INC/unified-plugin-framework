@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {execFileSync,spawnSync} from 'node:child_process';
+import {execFileSync,spawn,spawnSync} from 'node:child_process';
 import {existsSync,mkdtempSync,mkdirSync,readdirSync,writeFileSync,readFileSync,realpathSync} from 'node:fs';
 import {cp, stat, symlink} from 'node:fs/promises';
+import {setTimeout as wait} from 'node:timers/promises';
 import {join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import {pathToFileURL} from 'node:url';
@@ -60,7 +61,7 @@ test('latest resolution requests JSON metadata before binary archive downloads',
  assert.equal(requests.slice(1).every(request=>request.accept==='application/octet-stream' && request.url.includes('/download/v0.2.3/')),true);
 });
 
-test('the release launcher replays a completed installation without repeating setup writes', {
+test('R3 release installers and direct apply serialize recovery, and completed runs preserve setup files', {
   skip: process.platform === 'win32', timeout: 45_000,
 }, async (context) => {
   const python = ['python3.12', 'python3', 'python3.13', 'python3.14'].find(command =>
@@ -141,4 +142,88 @@ test('the release launcher replays a completed installation without repeating se
   assert.deepEqual(readdirSync(journalDir), journals);
   assert.deepEqual(readdirSync(join(tools, 'distributions')), [version]);
   assert.equal(existsSync(join(tools, 'installer.lock')), false);
+
+  const recovering = join(root, 'recovering');
+  const gate = join(root, 'gate');
+  [recovering, gate].forEach(path => mkdirSync(path));
+  const {openUpgradeJournal} = await import('../dist/tooling-upgrade-journal.js');
+  const {recordHandoffs} = await import('../dist/tooling-handoff-transaction.js');
+  const {parseBootstrap} = await import('../dist/tooling-input.js');
+  const receiptRoot = join(state, 'unified-plugin-framework', 'handoffs');
+  const accepted = parseBootstrap(plan).value;
+  const receipt = join(receiptRoot, checksum(recovering));
+  const pending = join(recovering, '.upf-tools', 'pending-tasks.json');
+  assert.equal((await recordHandoffs(recovering, receiptRoot, accepted, ['knowledge-discovery'])).ok, true);
+  const previousReceipt = readFileSync(receipt, 'utf8');
+  const previousManifest = readFileSync(pending, 'utf8');
+  const opened = await openUpgradeJournal(recovering, journalDir, accepted, checksum(manifest), true);
+  assert.equal(opened.ok, true);
+  assert.equal((await recordHandoffs(recovering, receiptRoot, accepted, ['review-setup'], opened.value)).ok, true);
+  const recoveryJournal = join(journalDir, checksum(recovering) + '.json');
+  const {unlinkSync} = await import('node:fs');
+  unlinkSync(receipt);
+  const recoveringArgs = args.map(arg => arg === project ? recovering : arg);
+  const preload = pathToFileURL(join(import.meta.dirname, 'installer-concurrency-child.mjs')).href;
+  const launch = (role, command) => {
+    const child = spawn(process.execPath, command, {
+      cwd: recovering,
+      env: {...env, UPF_TEST_ROLE: role, UPF_TEST_GATE: gate, NODE_OPTIONS: `--import=${preload}`},
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const exited = new Promise((resolve, reject) => {
+      const out = [];
+      const err = [];
+      child.stdout.on('data', chunk => out.push(chunk));
+      child.stderr.on('data', chunk => err.push(chunk));
+      child.on('error', reject);
+      child.on('close', code => resolve({code, out: Buffer.concat(out).toString(), err: Buffer.concat(err).toString()}));
+    });
+    return {child, exited};
+  };
+  const reached = async (role, child) => {
+    const file = join(gate, role);
+    const deadline = Date.now() + 8_000;
+    while (!existsSync(file) && child.exitCode === null && Date.now() < deadline) await wait(25);
+    assert.equal(existsSync(file), true, `${role} did not reach the test barrier`);
+  };
+  const first = launch('recovering', recoveringArgs);
+  try {
+    await reached('recovering', first.child);
+    const lock = join(recovering, '.upf-tools', 'installer.lock');
+    const owner = readFileSync(lock, 'utf8');
+    assert.equal(JSON.parse(owner).pid, first.child.pid);
+    assert.equal(JSON.parse(owner).childPid, Number(readFileSync(join(gate, 'recovering'), 'utf8')));
+    const oldIntent = readFileSync(recoveryJournal, 'utf8');
+    const oldManifest = readFileSync(pending, 'utf8');
+    const second = launch('contender', recoveringArgs);
+    const direct = launch('direct', [join(cli, 'dist', 'index.js'), 'project', 'bootstrap', '--project', recovering, '--input', input, '--apply']);
+    try {
+      await Promise.all([reached('contender', second.child), reached('direct', direct.child)]);
+      assert.equal(first.child.exitCode, null);
+      assert.equal(second.child.exitCode, null);
+      assert.equal(direct.child.exitCode, null);
+      assert.equal(readFileSync(lock, 'utf8'), owner);
+      assert.equal(readFileSync(recoveryJournal, 'utf8'), oldIntent);
+      assert.equal(readFileSync(pending, 'utf8'), oldManifest);
+      assert.equal(existsSync(receipt), false);
+      writeFileSync(join(gate, 'release'), '');
+      const outcomes = await Promise.all([first.exited, second.exited, direct.exited]);
+      for (const outcome of outcomes) {
+        assert.equal(outcome.code, 0, outcome.err + outcome.out);
+        assert.equal(JSON.parse(outcome.out).ok, true);
+      }
+      assert.equal(JSON.parse(readFileSync(recoveryJournal, 'utf8')).phase, 'complete');
+      assert.equal(JSON.parse(readFileSync(recoveryJournal, 'utf8')).handoff.direction, 'restore');
+      assert.equal(readFileSync(receipt, 'utf8'), previousReceipt);
+      assert.equal(readFileSync(pending, 'utf8'), previousManifest);
+      assert.equal(existsSync(lock), false);
+    } finally {
+      second.child.kill();
+      direct.child.kill();
+    }
+  } finally {
+    writeFileSync(join(gate, 'release'), '');
+    first.child.kill();
+  }
+
 });

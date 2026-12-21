@@ -93,7 +93,7 @@ test('R2 rejects malformed, absent, copied, wrong-project and inaccessible recei
   assert.deepEqual(sample.result('claim').calls, ['review-setup']);
 });
 
-for (const boundary of ['manifest', 'receipt']) {
+for (const boundary of ['restore-direction', 'manifest', 'receipt']) {
   for (const side of ['before', 'after']) {
     test(`I10 restores verified prior pair after interruption ${side} rollback ${boundary}`, windows, async () => {
       const {run, result, pair, journal, pending, receipt} = await fixture();
@@ -101,6 +101,9 @@ for (const boundary of ['manifest', 'receipt']) {
       assert.equal(run('install', 'receipt', 'after').status, 42);
       await unlink(pending);
       assert.equal(run('recover', boundary, side).status, 42);
+      const interrupted = JSON.parse(await readFile(await journal(), 'utf8'));
+      assert.equal(interrupted.handoff.direction, boundary === 'restore-direction' && side === 'before' ? 'publish' : 'restore');
+      assert.deepEqual(interrupted.handoff.previous, { manifest: prior[0], receipt: prior[1] });
       assert.deepEqual(result('claim').calls, []);
       assert.equal(result('recover').ok, true);
       assert.deepEqual(await pair(), prior);
@@ -119,7 +122,12 @@ test('I10 preserves a later edit during interrupted restoration', windows, async
   const edit = '{"user":"edit"}';
   await writeFile(pending, edit);
   const disputed = await pair();
-  assert.equal(result('recover').error.code, 'handoff-evidence-conflict');
+  const blocked = result('recover');
+  assert.equal(blocked.error.code, 'handoff-evidence-conflict');
+  assert.ok(blocked.error.message.includes(pending));
+  assert.match(blocked.error.message, /last verified/);
+  assert.match(blocked.error.recovery, /Preserve the manifest, private receipt and upgrade journal/);
+  assert.deepEqual(result('recover'), blocked);
   assert.deepEqual(await pair(), disputed);
   assert.deepEqual(result('claim').calls, []);
 });
@@ -191,4 +199,25 @@ test('R3 rejects a manifest edit during legacy recovery and retains the pre-edit
     assert.deepEqual(result('claim').calls, []);
     assert.deepEqual(await snapshot([pending, receipt, archive, await journal()]), disputed);
   }
+});
+
+test('R3 rejects a changed plan without replay or rewriting independent work', windows, async () => {
+  const sample = await fixture();
+  const independentlyCompleted = join(sample.project, 'independent-result');
+  await writeFile(independentlyCompleted, 'verified result');
+  assert.equal(sample.run('install', 'receipt', 'before').status, 42);
+  const paths = [sample.pending, sample.receipt, await sample.journal(), independentlyCompleted];
+  const interrupted = await snapshot(paths);
+  for (const attempt of [1, 2]) {
+    const stale = sample.result('changed-plan');
+    assert.equal(stale.error.code, 'upgrade-plan-conflict', `attempt ${attempt}`);
+    assert.match(stale.error.message, /different accepted plan/);
+    assert.match(stale.error.recovery, /Resume the prior accepted plan and release/);
+    assert.deepEqual(await snapshot(paths), interrupted);
+    assert.deepEqual(sample.result('claim').calls, []);
+  }
+  assert.equal(sample.result('install').ok, true);
+  assert.deepEqual(await snapshot([independentlyCompleted]), interrupted.slice(-1));
+  assert.deepEqual(sample.result('claim').calls, ['review-setup']);
+  assert.deepEqual(sample.result('claim').calls, []);
 });

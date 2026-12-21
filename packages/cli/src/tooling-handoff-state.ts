@@ -54,7 +54,7 @@ export const handoffAccess = (path: string): Result<never> => fail("handoff-stat
   `The installer could not safely access private handoff state at ${path}.`,
   "Restore access to the user-owned private handoff state outside the project. Preserve the files and rerun the accepted installer.");
 export const handoffConflict = (path: string): Result<never> => fail("handoff-evidence-conflict",
-  `The task manifest or private receipt conflicts with verified handoff evidence at ${path}.`,
+  `The handoff file at ${path} does not match the last verified manifest or receipt.`,
   "Preserve the manifest, private receipt and upgrade journal. Reconcile the conflicting evidence before rerunning the accepted installer.");
 export const handoffMissing = (path: string): Result<never> => fail("handoff-evidence-missing",
   `The required handoff manifest or private receipt is missing at ${path}.`,

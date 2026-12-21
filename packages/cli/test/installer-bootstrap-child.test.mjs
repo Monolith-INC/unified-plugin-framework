@@ -53,6 +53,15 @@ test("the release bootstrap child requires the accepted private intent before wr
 
   const release = releaseIdentity(manifest);
   assert.equal((await openUpgradeJournal(project, state, plan.value, release, true)).ok, true);
+  const direct = spawnSync(process.execPath, [join(dist, "index.js"), "project", "bootstrap", "--apply", "--project", project, "--input", input],
+    { encoding: "utf8", env: { ...process.env, XDG_STATE_HOME: join(root, "state") } });
+  assert.equal(direct.status, 1, direct.stderr);
+  const blocked = JSON.parse(direct.stdout);
+  assert.equal(blocked.error.code, "upgrade-plan-conflict");
+  assert.match(blocked.error.recovery, /Resume the prior accepted plan and release/);
+  assert.deepEqual(await readdir(project), [".upf-tools"]);
+  assert.deepEqual(await readdir(join(project, ".upf-tools")), []);
+
   const [applied, result] = await run("applied");
   assert.equal(applied, 0);
   assert.equal(result.value.tooling.steps[0].status, "ready");

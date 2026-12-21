@@ -9,7 +9,7 @@ import {dirname,join,relative} from 'node:path';
 import {test} from 'node:test';
 import {distributionFiles} from '../dist/distribution.js';
 import {readContentTree} from '../dist/plugin-reader.js';
-import {materializeSkill} from '../dist/tooling-host.js';
+import {inspectSkillEvidence, materializeSkill} from '../dist/tooling-host.js';
 
 const spec={plugin:'fixture',sourceSkill:'skill',targetName:'skill'};
 const retain = async (project, version) => {
@@ -85,7 +85,7 @@ test('ambiguous legacy history or a mismatched pending receipt leaves both backu
   await writeFile(f.transaction,JSON.stringify({...pending,before:'a'.repeat(64)}));
   const mismatch=await materializeSkill(f.project,f.folder,spec,'python3.12');
   assert.equal(mismatch.ok,false);
-  assert.match(mismatch.error.message,/no longer matches/);
+  assert.match(mismatch.error.message,/cannot be verified/);
   await assert.rejects(readFile(join(f.target,'SKILL.md'),'utf8'),{code:'ENOENT'});
   assert.equal(await readFile(join(old,'SKILL.md'),'utf8'),'older skill\n');
   assert.equal(await readFile(join(f.backup,'SKILL.md'),'utf8'),'old skill\n');
@@ -156,8 +156,9 @@ const fresh = (f, boundary = '', timing = '') => {
   const run = spawnSync(process.execPath, [
     '--import', childPath('skill-recovery-interrupt.mjs'), childPath('skill-recovery-child.mjs'), f.project, result,
   ], { encoding: 'utf8', env: { ...environment, UPF_TEST_SKILL_BOUNDARY: boundary, UPF_TEST_SKILL_TIMING: timing } });
-  assert.equal(run.status, boundary ? 97 : 0, run.stderr + run.stdout);
-  return boundary ? undefined : JSON.parse(readFileSync(result, 'utf8'));
+  const interrupted = boundary && boundary !== 'edit-during-staging';
+  assert.equal(run.status, interrupted ? 97 : 0, run.stderr + run.stdout);
+  return interrupted ? undefined : JSON.parse(readFileSync(result, 'utf8'));
 };
 const exactSnapshot = async root => Promise.all((await readdir(root, {recursive: true})).sort().map(async path => {
   const file = join(root, path);
@@ -259,11 +260,48 @@ test('R4 does not publish or complete when a required predecessor backup is unav
     const saved = await readFile(f.transaction);
     const blocked = fresh(f);
     assert.equal(blocked.ok,false);
-    assert.match(blocked.error.message,/backup/i);
+    assert.equal(blocked.error.code, 'skill-backup-conflict');
+    assert.ok(blocked.error.message.includes(f.backup));
+    assert.ok(blocked.error.message.includes(f.target));
+    assert.match(blocked.error.message, state === 'missing' ? /is missing/ : /cannot be verified/);
+    assert.match(blocked.error.recovery, /Restore a copy matching the recorded predecessor/);
     assert.deepEqual(fresh(f),blocked);
     assert.deepEqual(await exactSnapshot(path),disputed);
     assert.deepEqual(await readFile(f.transaction),saved);
     if (state === 'missing') await assert.rejects(stat(f.target),{code:'ENOENT'});
     if (state === 'corrupt') assert.equal(await readFile(join(f.target,'SKILL.md'),'utf8'),'new skill\n');
   });
+});
+
+test('F7 detects an auxiliary edit during staging and preserves the live skill', {skip: process.platform === 'win32'}, async t => {
+  const f = await setup(t);
+  const blocked = fresh(f, 'edit-during-staging');
+  assert.equal(blocked.ok, false);
+  assert.ok(blocked.error.message.includes(f.target));
+  assert.match(blocked.error.message, /previous skill .* changed during staging/i);
+  assert.match(blocked.error.recovery, /preserve|reconcile/i);
+  assert.equal(await readFile(join(f.target, 'notes.txt'), 'utf8'), 'local during stage\n');
+  assert.equal(await readFile(join(f.target, 'SKILL.md'), 'utf8'), 'old skill\n');
+  await assert.rejects(stat(f.backup), {code: 'ENOENT'});
+});
+
+test('F7 recomputes preview evidence before applying after an auxiliary edit', {skip: process.platform === 'win32'}, async t => {
+  const f = await setup(t);
+  const inspect = () => inspectSkillEvidence({
+    project: f.project, source: f.source, spec, python: 'python3.12', discovered: [], host: 'codex', legacyCodex: true,
+  });
+  assert.equal((await inspect()).kind, 'previous');
+  const edited = join(f.target, 'notes.txt');
+  await writeFile(edited, 'local after preview\n');
+  const result = fresh(f);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.error.details, [join(f.target, 'SKILL.md')]);
+  assert.match(result.error.recovery, /Preserve the existing skill/);
+  assert.equal(await readFile(edited, 'utf8'), 'local after preview\n');
+  const modified = join(f.project, '.upf-tools/modified-skill-backups');
+  const backups = (await readdir(modified, {recursive: true})).filter(path => path.endsWith('/tree/notes.txt'));
+  assert.equal(backups.length, 1);
+  assert.equal(await readFile(join(modified, backups[0]), 'utf8'), 'local after preview\n');
+  assert.equal(await readFile(join(f.target, 'SKILL.md'), 'utf8'), 'old skill\n');
+  await assert.rejects(stat(f.backup), {code: 'ENOENT'});
 });

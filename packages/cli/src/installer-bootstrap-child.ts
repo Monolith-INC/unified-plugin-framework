@@ -18,5 +18,5 @@ const io: typeof NODE_CLI_IO = {
 const distribution = new URL("../../../distribution.json", import.meta.url);
 const bootstrap = args[0] === "project" && args[1] === "bootstrap";
 process.exitCode = destination === undefined ? 1 : bootstrap
-  ? await runTooling(args.slice(2), io, releaseIdentity(readFileSync(distribution, "utf8")))
+  ? await runTooling(args.slice(2), io, releaseIdentity(readFileSync(distribution, "utf8")), process.env["UPF_INSTALL_LOCK_ID"])
   : await run(args, io);

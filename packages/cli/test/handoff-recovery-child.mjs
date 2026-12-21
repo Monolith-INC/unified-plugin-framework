@@ -17,6 +17,7 @@ childProcess.execFile = (file, args, options, callback) => {
 const rename = fs.rename;
 fs.rename = async (source, target) => {
   const hit = boundary === 'receipt' && target.startsWith(state)
+    || boundary === 'restore-direction' && target.startsWith(upgrades) && source.endsWith('.handoff')
     || boundary === 'complete' && target.startsWith(upgrades) && source.endsWith('.complete');
   if (hit && side === 'before') process.exit(42);
   await rename(source, target);
@@ -41,7 +42,8 @@ const run = async () => {
     return { checked, calls };
   }
   if (operation === 'baseline') return recordHandoffs(project, state, plan, ['knowledge-discovery']);
-  const opened = await openUpgradeJournal(project, upgrades, plan, releaseIdentity('handoff fixture'), true);
+  const accepted = operation === 'changed-plan' ? { ...plan, python: 'different-python' } : plan;
+  const opened = await openUpgradeJournal(project, upgrades, accepted, releaseIdentity('handoff fixture'), true);
   if (!opened.ok) return opened;
   const journal = opened.value;
   const complete = () => journal.complete(intent => verifyPublishedHandoff(project, state, intent));

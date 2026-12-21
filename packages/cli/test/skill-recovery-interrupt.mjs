@@ -13,6 +13,9 @@ fs.cp = async (source, target, options) => {
   const interrupt = boundary === 'stage' && target.includes('/staging/') && source.includes('/plugins/');
   if (interrupt && timing === 'before') exit();
   const result = await cp(source, target, options);
+  if (boundary === 'edit-during-staging' && target.includes('/staging/') && source.includes('/plugins/')) {
+    await fs.writeFile(new URL('.codex/skills/skill/notes.txt', `file://${process.argv[2]}/`), 'local during stage\n');
+  }
   if (interrupt && timing === 'after') exit();
   return result;
 };

@@ -1,5 +1,5 @@
 import { supportsNativeTracker } from "./story-readiness.js";
-import { readFile, readdir } from "node:fs/promises";
+import { readFile, readdir, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { bootstrapTooling, fail, flatMap, nodeProjectIO, ok, operate, parseJson, parseRequest, parseSettings, resumeTooling, TOOLING_STEPS, type Request, type Result, type ToolingIO, type ToolingReport } from "@agent-plugins/project";
 import type { CliIo } from "./index.js";
@@ -18,7 +18,8 @@ import { inspectLegacyHandoff, verifyPublishedHandoff } from "./tooling-handoff-
 import { pluginChecks } from "./tooling-plugin-evidence.js";
 import { prepareHostCli, type HostCli } from "./tooling-host-cli.js";
 import { setupProgress } from "./tooling-progress.js";
-import { openUpgradeJournal, upgradeStateRoot, type UpgradeJournal } from "./tooling-upgrade-journal.js";
+import { checkDirectUpgrade, openUpgradeJournal, upgradeStateRoot, type UpgradeJournal } from "./tooling-upgrade-journal.js";
+import { acquireProjectLock, releaseProjectLock, verifyProjectLockChild } from "./tooling-installation-lock.js";
 
 const USAGE = "agent-plugin project bootstrap --input <accepted-plan.json> [--apply] [--resume <request.json>] [--project <directory>] [--log <path>]";
 const pairs = (args: readonly string[]): readonly string[] => args.filter((entry) => entry !== "--apply");
@@ -35,16 +36,39 @@ const output = (io: CliIo, result: Result<unknown>, code = result.ok ? 0 : 1): n
 };
 
 /** Read-only planning is the default. --apply materializes only the user's accepted setup input. */
-export const runTooling = (args: readonly string[], io: CliIo, release?: string): Promise<number> => valid(args)
-  ? runInput(args, io, release) : Promise.resolve(output(io, fail("usage", USAGE, "Provide one input plan; use --apply only after the user accepts its settings and installations.")));
-const runInput = async (args: readonly string[], io: CliIo, release?: string): Promise<number> => {
+export const runTooling = (args: readonly string[], io: CliIo, release?: string, lockId?: string): Promise<number> => valid(args)
+  ? runInput(args, io, release, lockId) : Promise.resolve(output(io, fail("usage", USAGE, "Provide one input plan; use --apply only after the user accepts its settings and installations.")));
+const runInput = async (args: readonly string[], io: CliIo, release?: string, lockId?: string): Promise<number> => {
   const project = resolve(io.cwd(), option(args, "--project") ?? ".");
   const input = await inputFile(project, option(args, "--input") ?? "");
   const parsed = flatMap(input, parseBootstrap);
   const resumePath = option(args, "--resume");
   const request = resumePath === undefined ? ok(null) : await inputFile(project, resumePath).then((value) => flatMap(value, parseRequest));
   return !parsed.ok ? output(io, parsed) : !request.ok ? output(io, request)
-    : executeAccepted(project, parsed.value, args.includes("--apply"), request.value, io, option(args, "--log"), release);
+    : runAccepted(project, parsed.value, args.includes("--apply"), request.value, io, option(args, "--log"), release, lockId);
+};
+const runAccepted = async (directory: string, plan: AcceptedPlan, apply: boolean, request: Request | null, io: CliIo,
+  log: string | undefined, release: string | undefined, lockId: string | undefined): Promise<number> => {
+  if (!apply) return executeAccepted(directory, plan, false, request, io, log, release);
+  const unavailable = (detail: string) => output(io, fail("project-busy", detail,
+    "Wait for the project installer to finish. Preserve the setup files and rerun the accepted plan."));
+  const project = await realpath(directory).catch(() => null);
+  if (project === null) return unavailable(`Cannot resolve the setup project at ${directory}.`);
+  const execute = () => executeAccepted(project, plan, true, request, io, log, release);
+  if (lockId !== undefined) return await verifyProjectLockChild(project, lockId)
+    ? execute() : unavailable(`Could not verify launcher ownership of the installer lock for ${project}.`);
+  // A release worker without an owning launcher must check intent before creating project files.
+  const intent = release === undefined ? ok(null) : await openUpgradeJournal(project, upgradeStateRoot(), plan, release, false);
+  if (!intent.ok) return output(io, intent);
+  const acquired = await acquireProjectLock(project).then(ok, (error: unknown) => fail("project-busy",
+    error instanceof Error ? error.message : `Could not acquire the installer lock for ${project}.`, "Wait for the installer and retry."));
+  if (!acquired.ok) return unavailable(acquired.error.message);
+  try {
+    const allowed = release === undefined ? await checkDirectUpgrade(project, upgradeStateRoot()) : ok(null);
+    return allowed.ok ? await execute() : output(io, allowed);
+  } finally {
+    await releaseProjectLock(acquired.value);
+  }
 };
 const executeAccepted = async (project: string, plan: AcceptedPlan, apply: boolean, request: Request | null, io: CliIo,
   logPath: string | undefined, release: string | undefined): Promise<number> => {

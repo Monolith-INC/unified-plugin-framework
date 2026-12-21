@@ -3,7 +3,7 @@
 import {execFileSync, spawn, spawnSync} from 'node:child_process';
 import {createHash, randomUUID} from 'node:crypto';
 import {existsSync, lstatSync, readFileSync, readdirSync, readlinkSync} from 'node:fs';
-import {appendFile, chmod, cp, link, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, unlink, writeFile} from 'node:fs/promises';
+import {appendFile, chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, unlink, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {dirname, join, relative, resolve} from 'node:path';
 import {parseArgs} from 'node:util';
@@ -383,7 +383,12 @@ const chooseInstallation=async(args,extracted,project,io)=>{
  const log=await beginRunLog(extracted,acceptedProject,args.version,io);
  io.presentation.setLog(log);
  io.presentation.accept(acceptedProject,selection.value.plan.hosts??[selection.value.plan.host].filter(Boolean));
- const lock=await launcherProgress(io,"lock","Acquire setup lock",()=>acquireProjectLock(acceptedProject,io));
+ const currentLock=join(extracted,'packages/cli/dist/tooling-installation-lock.js');
+ const lockModule=existsSync(currentLock) ? currentLock : join(extracted,'scripts/install-release.mjs');
+ const locks=await import(pathToFileURL(lockModule).href);
+ if(typeof locks.acquireProjectLock!=='function'||typeof locks.releaseProjectLock!=='function')
+  return stopEarly('The verified release has no supported installer lock.','Choose a release with project locking and run its installer.');
+ const lock=await launcherProgress(io,"lock","Acquire setup lock",()=>locks.acquireProjectLock(acceptedProject,io));
  try {
   const python=args.privateRuntime===null ? selection.value.plan.python : privatePythonPath(acceptedProject,args.privateRuntime);
   const accepted={...selection.value,plan:{...selection.value.plan,python}};
@@ -396,7 +401,7 @@ const chooseInstallation=async(args,extracted,project,io)=>{
   await ignoreToolFolders(acceptedProject,io);
   return await activate(args,extracted,accepted,io,report.finishInstall,log,lock);
  } finally {
-  await releaseProjectLock(lock);
+  await locks.releaseProjectLock(lock);
  }
 };
 const reportFailure=(result,args,io)=>{
@@ -425,75 +430,6 @@ export const beginRunLog=async(root,project,version,io)=>{
  const {writeInstallLog}=await import(pathToFileURL(join(root,'packages/cli/dist/install-log.js')).href);
  const path=await (io.writeInstallLog ?? writeInstallLog)(project,[{type:'launcher',event:'accepted',version,at:new Date(io.now()).toISOString()}]);
  return path;
-};
-export const acquireProjectLock=async(project,io)=>{
- const parent=join(project,'.upf-tools');
- const path=join(parent,'installer.lock');
- await mkdir(parent,{recursive:true,mode:0o700});
- await chmod(parent,0o700);
- const id=randomUUID();
- const ownerPath=path;
- const owner={id,pid:process.pid,startedAt:new Date(io.now()).toISOString(),childPid:null};
- const deadline=io.now()+120_000;
- const attempt=async()=>{
-  const staging=join(parent,`.installer-lock-${id}`);
-  return writeFile(staging,JSON.stringify(owner),{mode:0o600}).then(()=>link(staging,path))
-   .then(()=>unlink(staging).catch(()=>undefined).then(()=>({path,ownerPath,id})))
-   .catch(error=>unlink(staging).catch(()=>undefined).then(()=>error.code==='EEXIST'
-    ? reclaimOrWait({path,deadline,io,attempt}) : Promise.reject(error)));
- };
- return attempt();
-};
-const LOCK_GRACE_MS=30_000;
-const HELD=Symbol('held');
-const lockGone=error=>error.code==='ENOENT'||error.code==='ENOTDIR';
-const ignoreGone=error=>lockGone(error)?undefined:Promise.reject(error);
-const readJson=file=>readFile(file,'utf8').then(JSON.parse);
-const ownerLive=(io,owner)=>io.processAlive(owner.pid) || owner.childPid!==null && io.processAlive(owner.childPid);
-const sameLock=(seen,current)=>seen.dev===current.dev && seen.ino===current.ino;
-const discardStaleLock=path=>{const stale=`${path}.stale-${randomUUID()}`;return rename(path,stale).then(()=>rm(stale,{recursive:true,force:true}));};
-// Current locks are a file holding the owner; legacy installers used a directory holding owner.json.
-const ownerFile=(path,info)=>info.isDirectory()?join(path,'owner.json'):path;
-// null: no readable owner yet (missing, still being written, or left truncated); HELD: present but unreadable to us.
-const readOwner=file=>readFile(file,'utf8').then(text=>Promise.resolve(text).then(JSON.parse)
- .then(owner=>typeof owner?.pid==='number'?owner:null,()=>null),error=>lockGone(error)?null:HELD);
-const lastTouched=(file,info)=>stat(file).then(record=>Math.max(record.mtimeMs,info.mtimeMs),()=>info.mtimeMs);
-const graceOver=(file,info,io)=>lastTouched(file,info).then(touched=>io.now()-touched>LOCK_GRACE_MS);
-// Abandoned: the owner is dead, or no readable owner has appeared within the grace period.
-const abandoned=(path,info,io)=>{
- const file=ownerFile(path,info);
- return readOwner(file).then(owner=>owner===HELD ? false : owner===null ? graceOver(file,info,io) : !ownerLive(io,owner));
-};
-const reclaimOrWait=ctx=>stat(ctx.path).then(info=>abandoned(ctx.path,info,ctx.io).then(stale=>stale?reclaim(ctx,info):waitOrStop(ctx)),
- error=>lockGone(error)?ctx.attempt():Promise.reject(error));
-const waitOrStop=ctx=>ctx.io.now()>=ctx.deadline ? stop('Another installer holds the project lock; wait and rerun.')
- : ctx.io.sleep(500).then(()=>reclaimOrWait(ctx));
-// Only the claim holder discards, and only after re-checking that the lock it saw is still there and still abandoned.
-const reclaim=(ctx,info)=>claimLock(`${ctx.path}.reclaim-${info.dev}-${info.ino}`,ctx.io).then(chain=>chain===null ? waitOrStop(ctx)
- : stat(ctx.path).then(current=>sameLock(info,current) && abandoned(ctx.path,current,ctx.io))
-  .then(stale=>stale?discardStaleLock(ctx.path):undefined).catch(ignoreGone)
-  .finally(()=>releaseClaim(chain)).then(()=>ctx.attempt()));
-// Claims form a chain that is never shortened while contended: a dead claimant's successor hard-links
-// `<claim>.after-<its token>`, so exactly one link can be the live end. Claims are staged, so none is read half-written.
-// Returns the chain ending in our claim, or null while a live claimant (or an unreadable link) holds it.
-const claimLock=(claimPath,io)=>{
- const token=randomUUID();
- const staging=`${claimPath}.${token}`;
- const take=chain=>link(staging,chain.at(-1)).then(()=>chain,error=>error.code==='EEXIST'?follow(chain):Promise.reject(error));
- const follow=chain=>readJson(chain.at(-1)).then(holder=>io.processAlive(holder.pid)?null:take([...chain,`${claimPath}.after-${holder.token}`]),
-  error=>lockGone(error)?null:Promise.reject(error));
- return writeFile(staging,JSON.stringify({pid:process.pid,token}),{mode:0o600}).then(()=>take([claimPath]))
-  .finally(()=>unlink(staging).catch(ignoreGone));
-};
-// The holder removes the whole chain once its re-check and discard are done.
-const releaseClaim=chain=>Promise.all(chain.map(file=>unlink(file).catch(ignoreGone)));
-export const releaseProjectLock=({path,ownerPath,id})=>readFile(ownerPath,'utf8').then(JSON.parse)
- .then(owner=>owner.id!==id?undefined:stat(path).then(info=>info.isDirectory()?rm(path,{recursive:true,force:true}):unlink(path)))
- .catch(()=>undefined);
-const updateLockOwner=async(lock,update)=>{
- const temporary=`${lock.ownerPath}.${randomUUID()}`;
- return readFile(lock.ownerPath,'utf8').then(JSON.parse).then(owner=>writeFile(temporary,JSON.stringify(update(owner)),{mode:0o600}))
-  .then(()=>rename(temporary,lock.ownerPath)).catch(()=>unlink(temporary).catch(()=>undefined));
 };
 export const reportLogPath=(report,fallback)=>report?.value?.log ?? report?.log ?? fallback;
 const ignoreToolFolders=async(project,io)=>{
@@ -573,9 +509,16 @@ const signalBootstrap=(child,io,signal)=>{
   return error.code==='ESRCH' || child.kill(signal);
  }
 };
+const registerChild=async({path,id},childPid)=>{
+ const owner=JSON.parse(await readFile(path,'utf8'));
+ if(owner.id!==id||owner.pid!==process.pid) return stop(`Lost installer lock ownership at ${path}.`);
+ const stage=`${path}.${randomUUID()}`;
+ await writeFile(stage,JSON.stringify({...owner,childPid}),{mode:0o600,flag:'wx'})
+  .then(()=>rename(stage,path)).finally(()=>unlink(stage).catch(()=>undefined));
+};
 const runChild=(command,arguments_,cwd,io,lock)=>new Promise(resolveResult=>{
  const runId=randomUUID();
- const child=io.spawn(command,arguments_,{cwd,stdio:['ignore','pipe','pipe'],detached:io.platform!=='win32',env:{...io.env,UPF_INSTALL_PROGRESS_RUN:runId}});
+ const child=io.spawn(command,arguments_,{cwd,stdio:['ignore','pipe','pipe'],detached:io.platform!=='win32',env:{...io.env,UPF_INSTALL_PROGRESS_RUN:runId,UPF_INSTALL_LOCK_ID:lock.id}});
  io.workerInterrupt?.(signal=>signalBootstrap(child,io,signal));
  let seq=0, pending='', discarded=false;
  child.stdout?.setEncoding?.('utf8');
@@ -594,7 +537,9 @@ const runChild=(command,arguments_,cwd,io,lock)=>new Promise(resolveResult=>{
    pending='';
   }
  });
- const owner=updateLockOwner(lock,value=>({...value,childPid:child.pid}));
+ const owner=child.pid===undefined ? Promise.resolve() : registerChild(lock,child.pid).catch(()=>{
+  signalBootstrap(child,io,'SIGTERM');
+ });
  const expired=new AbortController();
  const finished=new AbortController();
  const finish=result=>{

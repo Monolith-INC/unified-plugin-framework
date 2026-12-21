@@ -1,7 +1,8 @@
+import { randomUUID } from "node:crypto";
 import { cp, lstat, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { sha256 } from "@agent-plugins/compiler";
-import { object, ok, parseJson, type Result } from "@agent-plugins/project";
+import { fail, object, ok, parseJson, type Result } from "@agent-plugins/project";
 import { readContentTree, readExactSkillTree } from "./plugin-reader.js";
 import { directory, readConfinedText, safePath, setupFailure, withSetupStage, writeText } from "./tooling-files.js";
 import { matchesRendering, skillRendering, type SkillRendering } from "./tooling-skill-evidence.js";
@@ -174,9 +175,17 @@ const stageCandidate = async (request: Request, incoming: Candidate, stage: stri
 const validBackup = async (request: Request, upgrade: Upgrade): Promise<boolean> =>
   upgrade.from === null || await validPredecessor(request, backupPath(request, upgrade.from, upgrade), upgrade);
 
-const blockedBackup = (request: Request, upgrade: Upgrade): Result<never> =>
-  setupFailure(`The pending ${request.spec.targetName} skill backup no longer matches recorded and retained-source evidence`
-    + (upgrade.from === null ? "." : ` at ${backupPath(request, upgrade.from, upgrade)}.`));
+const blockedBackup = async (request: Request, upgrade: Upgrade): Promise<Result<never>> => {
+  const backup = upgrade.from === null ? null : backupPath(request, upgrade.from, upgrade);
+  const missing = backup !== null && await absent(backup);
+  return fail("skill-backup-conflict",
+    `The recorded predecessor backup ${backup ?? "(unrecorded)"} for the pending replacement at ${request.target} ${missing ? "is missing" : "cannot be verified"}.`,
+    "Preserve the active skill, backup evidence and pending receipt. Restore a copy matching the recorded predecessor, then rerun the accepted installation.");
+};
+
+const changedSkill = (target: string, state: string): Result<never> => fail("modified-file",
+  `The previous skill at ${target} changed ${state}.`,
+  "Preserve the edited skill and retained backup. Reconcile the active skill with the verified predecessor before rerunning.");
 
 const finalize = async (request: Request, record: PendingRecord, incoming: Candidate): Promise<Result<string>> => {
   if (!await snapshot(request, request.target, incoming.to, incoming.exact, "exact"))
@@ -209,30 +218,30 @@ const restore = async (request: Request, upgrade: Upgrade): Promise<Result<never
   });
 };
 
-const movePredecessor = async (request: Request, upgrade: Upgrade, stage: string): Promise<Result<string | null>> => {
+const movePredecessor = async (request: Request, upgrade: Upgrade): Promise<Result<string | null>> => {
   if (upgrade.from === null) return await absent(request.target) ? ok(null) : setupFailure("The fresh skill location is occupied.");
   const backup = backupPath(request, upgrade.from, upgrade);
   if (!await safePath(request.project, backup)) return blockedBackup(request, upgrade);
   if (await absent(request.target)) return await validBackup(request, upgrade) ? ok(null) : blockedBackup(request, upgrade);
   if (!await validPredecessor(request, request.target, upgrade))
-    return setupFailure(`The previous skill at ${request.target} changed during staging.`);
+    return changedSkill(request.target, "during staging");
   const backupExists = !await absent(backup);
   if (backupExists && !await validBackup(request, upgrade)) return blockedBackup(request, upgrade);
   const made = await directory(request.project, dirname(backup));
   if (!made.ok) return made;
-  const moved = backupExists ? join(stage, "previous") : backup;
+  // Keep a changed copy outside staging so cleanup cannot destroy it after an interrupted rename.
+  const moved = backupExists ? `${backup}.disputed-${randomUUID()}` : backup;
   if (!await absent(moved) || !await safePath(request.project, moved)
     || !await snapshot(request, request.target, skillOwner(request.spec) + upgrade.from, upgrade.before, upgrade.format))
-    return setupFailure(`The backup or active skill changed before replacement at ${request.target}.`);
+    return changedSkill(request.target, "before replacement");
   await rename(request.target, moved);
   if (!await validPredecessor(request, moved, upgrade) || !await validBackup(request, upgrade))
     return setupFailure(`The moved predecessor at ${moved} needs reconciliation.`);
   return ok(backupExists ? moved : null);
 };
 
-const promote = async (request: Request, record: PendingRecord, incoming: Candidate, staged: string,
-  stage: string): Promise<Result<string>> => {
-  const moved = await movePredecessor(request, record.upgrade, stage);
+const promote = async (request: Request, record: PendingRecord, incoming: Candidate, staged: string): Promise<Result<string>> => {
+  const moved = await movePredecessor(request, record.upgrade);
   if (!moved.ok) return moved;
   if (moved.value !== null) await rm(moved.value, { recursive: true });
   if (!await safePath(request.project, request.target) || !await absent(request.target))
@@ -254,7 +263,7 @@ const install = async (request: Request, record: Record, upgrade: Upgrade, incom
       const verifiedStage = await journalProgress(request, upgrade, incoming, "staged");
       if (!verifiedStage.ok) return verifiedStage;
       const begun = await begin(request, record, upgrade);
-      return begun.ok ? await promote(request, begun.value, incoming, staged, stage) : begun;
+      return begun.ok ? await promote(request, begun.value, incoming, staged) : begun;
     } catch {
       return restore(request, upgrade);
     }

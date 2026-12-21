@@ -69,7 +69,7 @@ const decode = (raw: string): Transaction | null => {
   const value = parsed.ok ? parsed.value : null;
   if (!object(value) || value.version !== 1 || typeof value.project !== "string" || typeof value.identity !== "string"
     || (value.phase !== "intent" && value.phase !== "complete")
-    || (value.handoff !== undefined && (!validHandoffIntent(value.handoff) || value.phase === "complete" && value.handoff.direction !== "publish"))
+    || (value.handoff !== undefined && !validHandoffIntent(value.handoff))
     || (value.previous !== null && !installation(value.previous)) || !installation(value)) return null;
   return value as unknown as Transaction;
 };
@@ -139,7 +139,9 @@ const recoverableResource = async (project: string, entry: Resource): Promise<bo
 };
 const verify = async (transaction: Transaction, check = resourceVerified): Promise<Result<string>> => {
   const results = await Promise.all(transaction.resources.map(async (entry) =>
-    await check(transaction.project, entry) ? null : entry.target));
+    await check(transaction.project, entry) ? null
+      : `${join(transaction.project, entry.target)} (last recorded state: ${entry.progress}${
+        entry.previous === null ? "" : `; predecessor backup: ${join(transaction.project, entry.previous.backup)}`})`));
   const changed = results.filter(target => target !== null);
   return changed.length === 0 ? ok(transaction.project)
     : conflict(`The active replacement or retained backup does not match upgrade evidence for ${changed.join(", ")}.`);
@@ -187,7 +189,7 @@ const forTransaction = (path: string, start: Transaction): UpgradeJournal => {
     const checked = await verify(current);
     if (!checked.ok) return checked;
     if (current.handoff !== undefined) {
-      if (verifyHandoff === undefined || current.handoff.direction === "restore") return missing();
+      if (verifyHandoff === undefined) return missing();
       const pair = await verifyHandoff(current.handoff);
       if (!pair.ok) return pair;
     }
@@ -202,18 +204,17 @@ const forTransaction = (path: string, start: Transaction): UpgradeJournal => {
   return { phase: start.phase, record, proof, verify: () => verify(start), handoff, stageHandoff, complete };
 };
 
-export const openUpgradeJournal = async (directory: string, state: string, plan: AcceptedPlan, release: string,
-  accept: boolean): Promise<Result<UpgradeJournal>> => {
+const readUpgradeState = async (directory: string, state: string, accept: boolean) => {
   try {
-    if (!fingerprint(release)) return conflict("The intended release has no valid fingerprint.");
     const project = await realpath(directory);
     const { identity } = await projectBinding(project);
     // Reject a private-state location below the checkout before creating it, including through a linked parent.
     if (inside(project, state)) return access();
     const created = await realpath(state).catch((error: unknown) => enoent(error) ? null : Promise.reject(error));
-    if (created === null && !accept) return missing();
+
     const resolved = created ?? await nearestParent(state);
     if (inside(project, resolved)) return access();
+    if (created === null && !accept) return ok(null);
     if (created === null) await mkdir(state, { recursive: true, mode: 0o700 });
     const root = await realpath(state);
     if (inside(project, root) || !await privateEntry(state, true)) return access();
@@ -223,6 +224,26 @@ export const openUpgradeJournal = async (directory: string, state: string, plan:
     const stored = previous.value === null ? null : decode(previous.value);
     if (stored === null && previous.value !== null) return conflict("The private upgrade record is malformed.");
     if (stored !== null && (stored.project !== project || stored.identity !== identity)) return conflict("Private evidence belongs to another project.");
+    return ok({ project, identity, path, stored, previous: previous.value });
+  } catch {
+    return access();
+  }
+};
+
+export const checkDirectUpgrade = async (directory: string, state: string): Promise<Result<null>> => {
+  const loaded = await readUpgradeState(directory, state, false);
+  if (!loaded.ok) return loaded;
+  return loaded.value?.stored?.phase === "intent" ? planConflict() : ok(null);
+};
+
+export const openUpgradeJournal = async (directory: string, state: string, plan: AcceptedPlan, release: string,
+  accept: boolean): Promise<Result<UpgradeJournal>> => {
+  try {
+    if (!fingerprint(release)) return conflict("The intended release has no valid fingerprint.");
+    const loaded = await readUpgradeState(directory, state, accept);
+    if (!loaded.ok) return loaded;
+    if (loaded.value === null) return missing();
+    const { project, identity, path, stored, previous } = loaded.value;
     const accepted = serialize(planFile(plan));
     if (stored !== null && stored.plan === accepted && stored.release === release) {
       const checked = await verify(stored, stored.phase === "intent" ? recoverableResource : resourceVerified);
@@ -232,7 +253,7 @@ export const openUpgradeJournal = async (directory: string, state: string, plan:
     if (!accept) return missing();
     const prior = stored === null ? null : installationOf(stored);
     const next: Transaction = { version: 1, project, identity, release, plan: accepted, previous: prior, phase: "intent", resources: [] };
-    const saved = await persist(path, next, previous.value, "intent");
+    const saved = await persist(path, next, previous, "intent");
     return saved.ok ? ok(forTransaction(path, next)) : saved;
   } catch {
     return access();

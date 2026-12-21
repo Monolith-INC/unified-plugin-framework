@@ -24,7 +24,9 @@ const checkedPair = async (project: string, path: string, expected: HandoffPair)
 export const verifyPublishedHandoff = async (directoryPath: string, state: string, intent: HandoffIntent): Promise<Result<string>> => {
   const project = await realpath(directoryPath);
   const path = await receiptPath(project, state);
-  return path.ok ? checkedPair(project, path.value, intent.incoming) : path;
+  if (!path.ok) return path;
+  const expected = intent.direction === "restore" ? intent.previous : intent.incoming;
+  return expected === null ? handoffConflict(path.value) : checkedPair(project, path.value, expected);
 };
 
 const publish = async (project: string, path: string, python: string, observed: LivePair, expected: HandoffPair): Promise<Result<string>> => {
@@ -32,13 +34,15 @@ const publish = async (project: string, path: string, python: string, observed: 
   const saved = observed.manifest === expected.manifest ? ok(manifestPath)
     : await writeText(project, manifestPath, expected.manifest, observed.manifest, python);
   if (!saved.ok) return saved;
+  const manifest = await readManifest(project);
+  if (!manifest.ok) return manifest;
+  if (manifest.value !== expected.manifest) return handoffConflict(manifestPath);
   const published = await publishReceipt(path, expected.receipt, observed.receipt);
   return published.ok ? checkedPair(project, path, expected) : published;
 };
 
-const recognized = (live: LivePair, { previous, incoming, disputed }: HandoffIntent): boolean =>
-  (live.manifest === null || live.manifest === previous?.manifest || live.manifest === disputed?.manifest || live.manifest === incoming.manifest)
-  && (live.receipt === null || live.receipt === previous?.receipt || live.receipt === disputed?.receipt || live.receipt === incoming.receipt);
+const recognized = (entry: keyof LivePair, live: LivePair, { previous, incoming, disputed }: HandoffIntent): boolean =>
+  [null, previous?.[entry], disputed?.[entry], incoming[entry]].includes(live[entry]);
 
 export const recoverHandoffs = async (directoryPath: string, state: string, plan: AcceptedPlan, journal: UpgradeJournal): Promise<Result<string | null>> => {
   try {
@@ -64,7 +68,8 @@ const recoverPair = async (project: string, path: string, plan: AcceptedPlan, jo
   if (!matches(binding, incoming) || previous !== null && !matches(binding, previous)) return handoffConflict(path);
   const observed = await livePair(project, path);
   if (!observed.ok) return observed;
-  if (!recognized(observed.value, intent)) return handoffConflict(path);
+  if (!recognized("manifest", observed.value, intent)) return handoffConflict(join(project, PENDING));
+  if (!recognized("receipt", observed.value, intent)) return handoffConflict(path);
   // Restore the last verified pair if a previously present record disappeared during publication.
   const restore = previous !== null && (direction === "restore" || observed.value.manifest === null || observed.value.receipt === null);
   const staged = restore && direction !== "restore" ? await journal.stageHandoff({ ...intent, direction: "restore" }, intent) : ok(path);
