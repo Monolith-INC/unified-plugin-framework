@@ -16,7 +16,8 @@ import { command, scaled, sequence } from "./tooling-process.js";
 import { HOSTS, type DiscoveredSkill, type HostContext, type HostEnvironment } from "./host-table.js";
 import type { HostName } from "./host-names.js";
 import { selectActiveMatches, skillOwner, versionSegment } from "./tooling-skill-ownership.js";
-import { collectSkillEvidence, matchesRendering, skillRendering, type EvidenceInput } from "./tooling-skill-evidence.js";
+import { collectSkillEvidence, matchesRendering, sameSkillTree, skillRendering, type EvidenceInput } from "./tooling-skill-evidence.js";
+import { preserveModifiedSkill } from "./tooling-skill-backup.js";
 export { selectActiveMatches } from "./tooling-skill-ownership.js";
 import { previousBacklogDraftSkill, projectBacklogDraftSkill } from "./tooling-backlog-projection.js";
 import { KNOWLEDGE_PLUGIN, projectKnowledgeSkill } from "./tooling-knowledge-command.js";
@@ -472,10 +473,11 @@ type SkillApplication = {
 const summarizeSkills = (outcomes: readonly SkillApplication[]): Result<string> => {
   const affected = outcomes.filter(({ status }) => status !== "current");
   const summary = affected.map(({ name, status }) => `${name}: ${status}`).join("; ");
+  const modified = affected.flatMap(({ status, result }) => status === "modified" && !result.ok ? [result.error.message] : []);
   return outcomes.every(({ result }) => result.ok)
     ? ok(summary || "Dependency skills are current.")
     : fail("active-skill-drift", `Dependency skills: ${summary}.`,
-      "Preserve the reported copies and use each skill's recovery before retrying.", affected);
+      [...modified, "Preserve the reported copies and use each skill's recovery before retrying."].join(" "), affected);
 };
 
 const materializeDependencies = async (project: string, input: BootstrapInput, environment: HostEnvironment,
@@ -611,16 +613,19 @@ type InspectedSkill = Awaited<ReturnType<typeof inspectSkillEvidence>>;
 const applyInspectedSkill = async (input: EvidenceInput, folder: string): Promise<Result<string>> =>
   applySkill(input, folder, await inspectSkillEvidence(input));
 
-const sameSkillTree = (target: string, digest: string): boolean => {
-  const current = readExactSkillTree(target);
-  return current.ok && current.value === digest;
-};
-
 const applySkill = async (input: EvidenceInput, folder: string, evidence: InspectedSkill): Promise<Result<string>> => {
   const { project, spec, source, python } = input;
   const target = join(folder, spec.targetName);
   if (evidence.kind === "unsafe" || !await safePath(project, target)) {
     return fail("symlink-escape", `Skill directory ${spec.targetName} follows a linked path.`, "Preserve the link and reconcile the active skill directory.");
+  }
+  if (evidence.kind === "different") {
+    const backup = await preserveModifiedSkill({ project, target, python, digest: evidence.digest, version: evidence.version,
+      marker: skillOwner(spec) + evidence.version });
+    return backup.ok
+      ? fail("modified-file", `Skill ${spec.targetName} is modified. Its verified backup is at ${relative(project, backup.value)}.`,
+        "Preserve the existing skill and reconcile its content explicitly.", evidence.paths)
+      : backup;
   }
   if (evidence.kind !== "incoming" && evidence.kind !== "previous" && evidence.kind !== "missing")
     return fail("modified-file", `Skill ${spec.targetName} is ${skillStatus(evidence.kind)} (${evidence.kind}).`,

@@ -38,6 +38,11 @@ export const matchesRendering = (source: string, target: string, variants: reado
   return live.ok && digests(source, variants).includes(live.value);
 };
 
+export const sameSkillTree = (target: string, digest: string): boolean => {
+  const current = readExactSkillTree(target);
+  return current.ok && current.value === digest;
+};
+
 interface Installation {
   readonly project: string;
   readonly host: SkillInspection["host"];
@@ -53,8 +58,8 @@ export interface EvidenceInput extends SkillInspection {
 }
 type RetainedSource = (input: EvidenceInput, version: string) => Promise<string | undefined>;
 type Evidence = { readonly paths: readonly string[] } & (
-  | { readonly kind: "incoming" | "different" | "insufficient" | "conflict" | "missing" | "unsafe" }
-  | { readonly kind: "previous"; readonly version: string; readonly digest: string }
+  | { readonly kind: "incoming" | "insufficient" | "conflict" | "missing" | "unsafe" }
+  | { readonly kind: "previous" | "different"; readonly version: string; readonly digest: string }
 );
 
 const verifiedDigest = async (input: EvidenceInput, target: string, version: string) => {
@@ -87,6 +92,6 @@ export const collectSkillEvidence = async (input: EvidenceInput, pin: string, re
   const previous = proof !== undefined ? [proof] : pin === version
     ? [incoming.value, ...digests(input.source, rendering?.previous ?? [])]
     : await reconstruct(input, await retained(input, version));
-  return previous.includes(live.value) ? { kind: "previous", paths, version, digest: live.value }
-    : { kind: previous.length === 0 ? "insufficient" : "different", paths };
+  if (previous.length === 0) return { kind: "insufficient", paths };
+  return { kind: previous.includes(live.value) ? "previous" : "different", paths, version, digest: live.value };
 };

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {cp,mkdir,mkdtemp,readFile,rename,rm,writeFile} from 'node:fs/promises';
+import {cp,mkdir,mkdtemp,readdir,readFile,rename,rm,stat,utimes,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {dirname,join,relative} from 'node:path';
 import {test} from 'node:test';
@@ -94,6 +94,30 @@ test('does not replace user edits or an unverifiable retained backup', {skip:pro
   await mkdir(join(f.project,'.upf-tools/retired-skills/1/codex'),{recursive:true});await rename(f.target,f.backup);
   assert.equal((await materializeSkill(f.project,f.folder,spec,'python3.12')).ok,false);
   assert.equal(await readFile(join(f.backup,'SKILL.md'),'utf8'),'user edit\n');
+});
+test('reuses an exact edited-skill backup and preserves a disputed backup', {skip: process.platform === 'win32'}, async t => {
+  const f = await setup(t);
+  const markdown = join(f.target, 'SKILL.md');
+  await writeFile(markdown, 'user edit\n');
+  const apply = () => materializeSkill(f.project, f.folder, spec, 'python3.12');
+  const first = await apply();
+  assert.equal(first.ok, false);
+  assert.match(first.error.message, /verified backup/);
+  const backups = join(f.project, '.upf-tools/modified-skill-backups');
+  const paths = (await readdir(backups, { recursive: true })).sort();
+  const treeFiles = paths.filter(path => path.endsWith('/SKILL.md'));
+  assert.equal(treeFiles.length, 1);
+  const backup = join(backups, treeFiles[0]);
+  await utimes(backup, 2, 2);
+  assert.deepEqual(await apply(), first);
+  assert.equal((await stat(backup)).mtimeMs, 2000);
+  await writeFile(backup, 'disputed local copy\n');
+  const disputed = await apply();
+  assert.equal(disputed.ok, false);
+  assert.match(disputed.error.message, /Cannot verify the existing modified skill backup/);
+  assert.equal(await readFile(backup, 'utf8'), 'disputed local copy\n');
+  assert.equal(await readFile(markdown, 'utf8'), 'user edit\n');
+  assert.deepEqual((await readdir(backups, { recursive: true })).sort(), paths);
 });
 test('a staging failure leaves the active skill unchanged and a retry succeeds', {skip:process.platform==='win32'},async(t)=>{
   const f=await setup(t);

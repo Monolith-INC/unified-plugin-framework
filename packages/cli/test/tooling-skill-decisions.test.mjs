@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { test } from 'node:test';
 import { bootstrapHosts } from '../dist/tooling-bootstrap.js';
 import { previousBacklogDraftSkill, projectBacklogDraftSkill } from '../dist/tooling-backlog-projection.js';
@@ -20,6 +20,15 @@ const settings = ['host-discovery'];
 const fixtureRoots = process.env.UPF_SKILL_DECISION_FIXTURE_ROOTS;
 const modified = 'bmad-deep-recon';
 const upgraded = 'generate-work-item';
+const inventory = async root => {
+  const paths = ['', ...(await readdir(root, { recursive: true })).sort()];
+  return Promise.all(paths.map(async path => {
+    const file = join(root, path);
+    const stat = await lstat(file);
+    return { path, mtimeMs: stat.mtimeMs, bytes: stat.isDirectory() ? null : await readFile(file) };
+  }));
+};
+const contents = async root => (await inventory(root)).map(({ path, bytes }) => ({ path, bytes }));
 
 test('preview, apply and retry preserve edited BMad while refreshing the untouched Agile projection', {
   skip: process.platform === 'win32' || !fixtureRoots,
@@ -43,12 +52,19 @@ test('preview, apply and retry preserve edited BMad while refreshing the untouch
   assert.ok(prior);
   const edited = (await readFile(active(modified), 'utf8')) + '\nLocal research instructions.\n';
   await Promise.all([writeFile(active(modified), edited), writeFile(active(upgraded), prior)]);
+  const editedTree = dirname(active(modified));
+  const auxiliary = join(editedTree, 'local-research');
+  await mkdir(join(auxiliary, 'empty'), { recursive: true });
+  await writeFile(join(auxiliary, 'evidence.bin'), Buffer.from([0, 13, 10, 255]));
+  const original = await contents(editedTree);
+  const backups = join(project, '.upf-tools/modified-skill-backups');
 
   const preview = await run(false);
   assert.equal(preview.status, 'action-required');
   assert.match(preview.steps[0].failure.recovery, /bmad-deep-recon: modified/);
   assert.match(preview.steps[0].failure.recovery, /generate-work-item: upgradeable/);
   assert.equal(await readFile(active(upgraded), 'utf8'), prior);
+  await assert.rejects(lstat(backups), { code: 'ENOENT' });
 
   const wrapper = join(project, '.upf-tools/plugins/bmad-method');
   await rename(wrapper, wrapper + '.unavailable');
@@ -56,6 +72,7 @@ test('preview, apply and retry preserve edited BMad while refreshing the untouch
   assert.equal(blocked.status, 'action-required');
   assert.match(blocked.steps[0].failure.message, /bmad-deep-recon: modified/);
   assert.match(blocked.steps[0].failure.message, /generate-work-item: upgradeable/);
+  await assert.rejects(lstat(backups), { code: 'ENOENT' });
   await rename(wrapper + '.unavailable', wrapper);
 
   const apply = await run(true);
@@ -64,14 +81,26 @@ test('preview, apply and retry preserve edited BMad while refreshing the untouch
   assert.match(apply.steps[0].failure.message, /generate-work-item: upgraded/);
   assert.equal(await readFile(active(modified), 'utf8'), edited);
   assert.equal(await readFile(active(upgraded), 'utf8'), projectBacklogDraftSkill(agileSource));
+  assert.deepEqual(await contents(editedTree), original);
+  const files = await readdir(backups, { recursive: true });
+  const markers = files.filter(path => path.endsWith('/.upf-source'));
+  assert.equal(markers.length, 1, JSON.stringify(files));
+  const backup = dirname(join(backups, markers[0]));
+  assert.deepEqual(await contents(backup), original);
+  assert.deepEqual(await readFile(join(backup, '.upf-source')), await readFile(join(editedTree, '.upf-source')));
 
   await utimes(active(upgraded), 1, 1);
+  await utimes(join(backup, 'SKILL.md'), 2, 2);
+  const savedBackups = await inventory(backups);
   const retry = await run(true);
   assert.equal(retry.status, 'action-required');
   assert.match(retry.steps[0].failure.message, /bmad-deep-recon: modified/);
   assert.doesNotMatch(retry.steps[0].failure.message, /generate-work-item: upgradeable/);
   assert.equal((await stat(active(upgraded))).mtimeMs, 1000);
-  assert.equal(await readFile(active(modified), 'utf8'), edited);
+  assert.deepEqual(await contents(editedTree), original);
+  assert.deepEqual(await inventory(backups), savedBackups);
+  t.diagnostic(`F1 verified ${original.length - 1} edited BMAD tree entries including the marker against ${relative(project, backup)}.`);
+  t.diagnostic('F3 verified the full backup inventory and mtimes and the current Agile SKILL.md mtime after retry.');
 });
 
 test('direct materialization preserves the legacy Codex location and confines writes to supported folders', {
