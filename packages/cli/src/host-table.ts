@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import type { codexDiscoveryRegistration } from "@agent-plugins/adapter-codex";
 import { fail, nodeProjectFiles, object, ok, type Result } from "@agent-plugins/project";
 import type { HostName } from "./host-names.js";
-import { hasValidSkillFrontmatter, HOST_SPECS, HOST_SPECS_FILE, hostSpecMatches, mergeHostSpecReceipt, type HostSpecContract } from "./host-specs.js";
+import { parseSkillFrontmatter, hasValidSkillFrontmatter, HOST_SPECS, HOST_SPECS_FILE, hostSpecMatches, mergeHostSpecReceipt, type HostSpecContract } from "./host-specs.js";
 import { skillNames } from "./plugin-reader.js";
 import { directory, readConfinedText, readText, safePath, writeText } from "./tooling-files.js";
 import type { HostCli } from "./tooling-host-cli.js";
@@ -121,16 +121,22 @@ const discoverLocalSkills = async (context: HostContext, resolve: HostTooling["s
     if (!contained) return { kind: "escape" as const, name, path: skillFile };
     const read = await readText(skillFile);
     if (!read.ok || read.value === null) return { kind: "invalid" as const, name, path: skillFile };
+    const declared = parseSkillFrontmatter(read.value)?.name;
     return hasValidSkillFrontmatter(read.value, name)
       ? { kind: "valid" as const, skill: { name, path: skillFile, scope: "repo" } satisfies DiscoveredSkill }
-      : { kind: "invalid" as const, name, path: skillFile };
+      : declared !== undefined && hasValidSkillFrontmatter(read.value, declared)
+        ? { kind: "claim" as const, skill: { name: declared, path: skillFile, scope: "repo" } }
+        : { kind: "invalid" as const, name, path: skillFile };
   }));
   const escaped = checked.find((entry) => entry.kind === "escape");
   if (escaped !== undefined) {
     return fail("symlink-escape", `Skill ${escaped.name} escapes the project or follows a symbolic link.`,
       "Preserve the linked path and reconcile the active skill directory.");
   }
-  return ok(checked.flatMap((entry) => entry.kind === "valid" ? [entry.skill] : []));
+  // A misnamed folder can conflict with an installed skill, but cannot satisfy discovery by itself.
+  const valid = new Set(checked.flatMap(entry => entry.kind === "valid" ? [entry.skill.name] : []));
+  return ok(checked.flatMap(entry => entry.kind === "valid" || (entry.kind === "claim" && valid.has(entry.skill.name))
+    ? [entry.skill] : []));
 };
 
 const CODEX_CONFIG_FILE = ".codex/config.toml" as const;

@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Installer readiness
 
+- Check skill ownership and all supporting files against verified previous renderings. Preserve local changes when the retained dependency no longer matches its release inventory.
 - Report the active setup step, elapsed time and periodic status updates. Repeated host steps show a rough estimate based on a completed run; other steps report that an estimate is unavailable. Retry, sign-in and user-action messages stay separate from the JSON result.
 
 - Install Claude Code’s project skills and workflow wiring without replacing a direct, safe `.claude/skills` alias. Preserve unrelated hooks and host permissions on reinstall.
