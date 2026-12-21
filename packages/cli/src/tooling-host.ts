@@ -1,3 +1,4 @@
+import type { UpgradeJournal } from "./tooling-upgrade-journal.js";
 import { realpathSync } from "node:fs";
 import { cp, lstat, readdir, rename, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
@@ -449,11 +450,11 @@ export const hostRegistered = (project: string, input: BootstrapInput, environme
  * dependency skills into the host's project-local skills directory (`.agents/skills` or `.claude/skills`), and
  * initializes required project runtimes (`_bmad/`).
  */
-export const installHostPlugins = (project: string, input: BootstrapInput, environment: HostEnvironment, names: readonly string[]): Promise<Result<string>> => {
+export const installHostPlugins = (project: string, input: BootstrapInput, environment: HostEnvironment, names: readonly string[], journal?: UpgradeJournal): Promise<Result<string>> => {
   const host = HOSTS[input.host];
   const context = hostContext(project, input, environment);
   return host.register(context)
-    .then((registered) => registered.ok ? materializeDependencies(project, input, environment, names) : registered)
+    .then((registered) => registered.ok ? materializeDependencies(project, input, environment, names, journal) : registered)
     .then(async (activated) => {
       if (!activated.ok) return activated;
       const runtime = await ensureBmadRuntime(project, input, environment, names);
@@ -519,7 +520,7 @@ const summarizeSkills = (outcomes: readonly SkillApplication[]): Result<string> 
 };
 
 const materializeDependencies = async (project: string, input: BootstrapInput, environment: HostEnvironment,
-  names: readonly string[]): Promise<Result<string>> => {
+  names: readonly string[], journal?: UpgradeJournal): Promise<Result<string>> => {
   if (!pluginNames(input).some((name) => names.includes(name))) return ok("No dependency skills selected.");
   const bindings = stagedBindings(project, input);
   const fallback = bindings.ok ? bindings : pluginBindings(project, input);
@@ -534,9 +535,14 @@ const materializeDependencies = async (project: string, input: BootstrapInput, e
     const done = await prior;
     const inspection = { project, host: input.host, python: input.python, spec, specs: allSpecs,
       discovered: discovered.value, source: join(pluginTarget(project, spec.plugin), "source/skills", spec.sourceSkill) };
-    const evidence = await inspectSkillEvidence(inspection);
+    const evidence = await inspectSkillEvidence(journal === undefined ? inspection : { ...inspection,
+      readVerifiedInstallation: async key => {
+        const digest = journal.proof(key.target, skillOwner(spec) + key.version);
+        return digest === undefined ? undefined : { ...key, digest };
+      },
+    });
     const status = await recordedSkillStatus(inspection, evidence);
-    const result = await applySkill(inspection, folder.value, evidence);
+    const result = await applySkill(inspection, folder.value, evidence, journal);
     return [...done, { name: spec.targetName, status: applicationStatus(status, result.ok), result }];
   }, Promise.resolve([]));
   return summarizeSkills(outcomes);
@@ -566,7 +572,7 @@ type InspectedSkill = Awaited<ReturnType<typeof inspectSkillEvidence>>;
 const applyInspectedSkill = async (input: EvidenceInput, folder: string): Promise<Result<string>> =>
   applySkill(input, folder, await inspectSkillEvidence(input));
 
-const applySkill = async (input: EvidenceInput, folder: string, evidence: InspectedSkill): Promise<Result<string>> => {
+const applySkill = async (input: EvidenceInput, folder: string, evidence: InspectedSkill, journal?: UpgradeJournal): Promise<Result<string>> => {
   const { project, spec, source, python } = input;
   const target = join(folder, spec.targetName);
   if (evidence.kind === "unsafe" || !await safePath(project, target)) {
@@ -578,6 +584,7 @@ const applySkill = async (input: EvidenceInput, folder: string, evidence: Inspec
   if (evidence.kind === "incoming" || evidence.kind === "previous" || evidence.kind === "missing"
     || (evidence.kind === "insufficient" && recorded.value.upgrade?.phase === "pending"))
     return updateSkill({ project, source, target, spec, python, pin: pinnedVersion(spec.plugin),
+      ...(journal === undefined ? {} : { journal }),
       retained: version => retainedSkill(input, version), verifiedIncoming: () => verifiedIncoming(project, source, spec) },
     recorded.value, evidence.kind === "previous" ? { ...evidence, kind: "previous" } : { kind: evidence.kind });
   return fail("modified-file", `Skill ${spec.targetName} is ${skillStatus(evidence.kind)} (${evidence.kind}).`,

@@ -6,6 +6,7 @@ import { readContentTree, readExactSkillTree } from "./plugin-reader.js";
 import { directory, readConfinedText, safePath, setupFailure, withSetupStage, writeText } from "./tooling-files.js";
 import { matchesRendering, skillRendering, type SkillRendering } from "./tooling-skill-evidence.js";
 import { skillOwner, versionSegment } from "./tooling-skill-ownership.js";
+import type { UpgradeJournal, UpgradeResource } from "./tooling-upgrade-journal.js";
 import type { MaterializedSkillSpec } from "./tooling-host.js";
 
 type Predecessor = { readonly from: string; readonly before: string } | { readonly from: null; readonly before: null };
@@ -27,6 +28,7 @@ interface Location {
 }
 
 interface Request extends Location {
+  readonly journal?: UpgradeJournal;
   readonly source: string;
   readonly pin: string;
   readonly verifiedIncoming: () => Promise<boolean>;
@@ -55,6 +57,19 @@ const backupPath = (location: Location, from: string, upgrade?: Upgrade) =>
   upgrade?.format === "exact" && upgrade.to === skillOwner(location.spec) + from && upgrade.before !== null
     ? join(backupLocation(location, join(location.project, ".upf-tools", "retired-skill-renderings"), from), upgrade.before)
     : backupLocation(location, retired(location), from);
+
+const journalFacts = (request: Request, upgrade: Upgrade, incoming: Candidate): UpgradeResource => ({
+  target: relative(request.project, request.target),
+  incoming: { owner: incoming.to, digest: incoming.exact },
+  previous: upgrade.from === null ? null : {
+    owner: skillOwner(request.spec) + upgrade.from, digest: upgrade.before,
+    backup: relative(request.project, backupPath(request, upgrade.from, upgrade)),
+    format: upgrade.format ?? "canonical",
+  },
+});
+const journalProgress = (request: Request, upgrade: Upgrade, incoming: Candidate,
+  progress: "resource" | "staged" | "verified", localPending = false): Promise<Result<string>> =>
+  request.journal?.record(journalFacts(request, upgrade, incoming), progress, localPending) ?? Promise.resolve(ok(request.target));
 
 const parseUpgrade = (raw: string, target: string, owner: string): Upgrade | null => {
   const parsed = parseJson(raw);
@@ -108,6 +123,8 @@ const snapshot = async ({ project, python }: Location, path: string, owner: stri
 
 const knownPredecessor = async (request: Request, path: string, version: string): Promise<string | undefined> => {
   if (!await safePath(request.project, path)) return undefined;
+  const proof = request.journal?.proof(request.target, skillOwner(request.spec) + version);
+  if (proof !== undefined && await snapshot(request, path, skillOwner(request.spec) + version, proof, "exact")) return proof;
   const source = await request.retained(version)
     ?? (version === request.pin && await request.verifiedIncoming() ? request.source : undefined);
   if (source === undefined) return undefined;
@@ -166,7 +183,7 @@ const finalize = async (request: Request, record: PendingRecord, incoming: Candi
     return setupFailure(`The replacement at ${request.target} could not be verified.`);
   if (!await validBackup(request, record.upgrade)) return blockedBackup(request, record.upgrade);
   const saved = await save(request, record, { ...record.upgrade, phase: "complete" });
-  return saved.ok ? ok(request.target) : saved;
+  return saved.ok ? journalProgress(request, record.upgrade, incoming, "verified") : saved;
 };
 
 const restore = async (request: Request, upgrade: Upgrade): Promise<Result<never>> => {
@@ -225,6 +242,8 @@ const promote = async (request: Request, record: PendingRecord, incoming: Candid
 };
 
 const install = async (request: Request, record: Record, upgrade: Upgrade, incoming: Candidate): Promise<Result<string>> => {
+  const intended = await journalProgress(request, upgrade, incoming, "resource", record.upgrade?.phase === "pending");
+  if (!intended.ok) return intended;
   const parent = await directory(request.project, dirname(request.target));
   if (!parent.ok) return parent;
   return withSetupStage(request.project, request.python, async stage => {
@@ -232,6 +251,8 @@ const install = async (request: Request, record: Record, upgrade: Upgrade, incom
     try {
       if (!await stageCandidate(request, incoming, staged)) return record.upgrade?.phase === "pending"
         ? restore(request, upgrade) : setupFailure(`The staged replacement for ${request.target} could not be verified.`);
+      const verifiedStage = await journalProgress(request, upgrade, incoming, "staged");
+      if (!verifiedStage.ok) return verifiedStage;
       const begun = await begin(request, record, upgrade);
       return begun.ok ? await promote(request, begun.value, incoming, staged, stage) : begun;
     } catch {
@@ -248,7 +269,10 @@ export const updateSkill = async (request: Request, record: Record, decision: De
   const incoming = await candidate(request);
   if (pending !== null) {
     const incomingDigest = pending.format === "exact" ? incoming?.exact : incoming?.canonical;
-    if (incoming === null || incoming.to !== pending.to || incomingDigest !== pending.after) return restore(request, pending);
+    if (incoming === null || incoming.to !== pending.to || incomingDigest !== pending.after) return request.journal === undefined
+      ? restore(request, pending) : setupFailure(`The verified incoming skill no longer matches the pending operation at ${request.target}.`);
+    const intended = await journalProgress(request, pending, incoming, "resource", true);
+    if (!intended.ok) return intended;
     if (decision.kind === "incoming" && await snapshot(request, request.target, incoming.to, incoming.exact, "exact"))
       return finalize(request, { ...record, upgrade: pending }, incoming);
     return install(request, record, pending, incoming);

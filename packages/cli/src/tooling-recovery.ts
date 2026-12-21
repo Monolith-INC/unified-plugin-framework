@@ -137,6 +137,10 @@ const BY_CODE: ReadonlyMap<string, Recovery> = new Map<string, Recovery>([
   ["host-skill-errors", auto({ kind: "retry" }, 1, stop(`The assistant reported errors loading skills. ${RERUN}`))],
   ["host-activation-needed", auto({ kind: "retry" }, 1, stop(`Pinned dependencies were not staged. ${RERUN}`))],
   ["handoff-storage", final(stop("The pending setup tasks could not be verified or saved. Existing task files were kept; check that your state folder (XDG_STATE_HOME or ~/.local/state) is private and writable, then run the installer again."))],
+  ["upgrade-state-access", final(stop("Restore access to the private installer state outside the project, then rerun the accepted installation."))],
+  ["upgrade-evidence-missing", final(stop("Resume with the release installer and its original accepted plan. Preserve the project and its backup files."))],
+  ["upgrade-evidence-conflict", PRESERVE],
+  ["upgrade-plan-conflict", final(stop("Resume the previous accepted plan and release first. Preserve its pending tasks and backups."))],
   ["tooling-storage", auto({ kind: "retry" }, 1, stop(`A setup file could not be written. Check its permissions, then ${RERUN.toLowerCase()}`))],
 ]);
 

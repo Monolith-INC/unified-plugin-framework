@@ -385,8 +385,13 @@ const chooseInstallation=async(args,extracted,project,io)=>{
  io.presentation.accept(acceptedProject,selection.value.plan.hosts??[selection.value.plan.host].filter(Boolean));
  const lock=await launcherProgress(io,"lock","Acquire setup lock",()=>acquireProjectLock(acceptedProject,io));
  try {
-  const python=args.privateRuntime===null ? selection.value.plan.python : await persistPrivatePython(acceptedProject,args.privateRuntime,io,log);
+  const python=args.privateRuntime===null ? selection.value.plan.python : privatePythonPath(acceptedProject,args.privateRuntime);
   const accepted={...selection.value,plan:{...selection.value.plan,python}};
+  const {openUpgradeJournal,releaseIdentity,upgradeStateRoot}=await import(pathToFileURL(join(extracted,'packages/cli/dist/tooling-upgrade-journal.js')).href);
+  const release=releaseIdentity(await readFile(join(extracted,'distribution.json'),'utf8'));
+  const intent=await openUpgradeJournal(acceptedProject,upgradeStateRoot(),accepted.plan,release,true);
+  if (!intent.ok) return reportFailure(intent,args,io);
+  if (args.privateRuntime!==null) await persistPrivatePython(acceptedProject,args.privateRuntime,io,log);
   await logEvent(log,{event:'lock-acquired'},io);
   await ignoreToolFolders(acceptedProject,io);
   return await activate(args,extracted,accepted,io,report.finishInstall,log,lock);
@@ -404,6 +409,7 @@ const explicitPlan=async(args,root,project)=>{
  return parsed.ok ? {ok:true,value:{project,plan:parsed.value}} : parsed;
 };
 const withLog=(message,log)=>`${message}${log===null?' Setup log could not be saved.':` Log: ${log}`}`;
+const privatePythonPath=(project,runtime)=>join(project,PRIVATE_PYTHON,relative(runtime.pythonRoot,runtime.python));
 // An existing target holding the same verified interpreter is the runtime a previous run already placed: reuse it.
 const persistPrivatePython=async(project,runtime,io,log)=>{
  const target=join(project,PRIVATE_PYTHON);
@@ -507,6 +513,10 @@ const activate=async(args,extracted,selection,io,finishInstall,log,lock)=>{
  return !validTarget(project,target) ? stop('Choose an existing project directory with no linked installation paths.') : activateSafe(args,extracted,project,target,plan,io,finishInstall,log,lock);
 };
 const activateSafe=async(args,extracted,project,target,plan,io,finishInstall,log,lock)=>{
+ if (existsSync(target)) {
+  const root=await publish(extracted,target);
+  return savePlanAndBootstrap(root,project,plan,args,io,finishInstall,log,lock);
+ }
  await mkdir(dirname(target),{recursive:true});
  const staging=await mkdtemp(join(dirname(target),'.install-'));
  return cp(extracted,join(staging,'distribution'),{recursive:true,verbatimSymlinks:true})
@@ -529,7 +539,8 @@ const savePlanAndBootstrap=async(root,project,plan,args,io,finishInstall,log,loc
  const previous=await readText(input);
  const created=previous.ok ? await directory(project,join(project,'.upf-tools')) : previous;
  const kept=created.ok ? await setAsideInvalidPlan(input,previous.value,parseBootstrap,io,log) : null;
- const saved=created.ok ? await writeText(project,input,JSON.stringify(planFile(plan),null,2),kept,plan.python) : created;
+ const content=JSON.stringify(planFile(plan),null,2);
+ const saved=created.ok && content!==kept ? await writeText(project,input,content,kept,plan.python) : created;
  return !saved.ok ? stop(saved.error.message) : bootstrap(root,project,input,args,io,finishInstall,log,lock);
 };
 const REPORT_LIMIT=16*1024*1024;

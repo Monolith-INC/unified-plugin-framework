@@ -1,0 +1,223 @@
+import { createHash, randomUUID } from "node:crypto";
+import { lstat, mkdir, open, readFile, realpath, rename, rm, stat } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative } from "node:path";
+import { fail, object, ok, parseJson, type Result } from "@agent-plugins/project";
+import { readContentTree, readExactSkillTree } from "./plugin-reader.js";
+import { safePath } from "./tooling-files.js";
+import { handoffStateRoot, inside, privateEntry } from "./tooling-handoffs.js";
+import { parseBootstrap, planFile, type AcceptedPlan } from "./tooling-input.js";
+
+export const releaseIdentity = (manifest: string): string => createHash("sha256").update(manifest).digest("hex");
+export const upgradeStateRoot = (): string => join(dirname(handoffStateRoot()), "upgrades");
+
+type Snapshot = { readonly owner: string; readonly digest: string };
+export interface UpgradeResource {
+  readonly target: string;
+  readonly previous: { readonly owner: string; readonly digest: string; readonly backup: string; readonly format: "exact" | "canonical" } | null;
+  readonly incoming: Snapshot;
+}
+type Progress = "resource" | "staged" | "verified";
+type Resource = UpgradeResource & { readonly progress: Progress };
+type Installation = {
+  readonly release: string;
+  readonly plan: string;
+  readonly resources: readonly Resource[];
+};
+type Transaction = Installation & {
+  readonly version: 1;
+  readonly project: string;
+  readonly identity: string;
+  readonly phase: "intent" | "complete";
+  readonly previous: Installation | null;
+};
+export interface UpgradeJournal {
+  readonly phase: Transaction["phase"];
+  readonly record: (resource: UpgradeResource, progress: Progress, localPending?: boolean) => Promise<Result<string>>;
+  readonly proof: (target: string, owner: string) => string | undefined;
+  readonly verify: () => Promise<Result<string>>;
+  /** Call after verifying the live handoff manifest and private receipt for this generation. */
+  readonly complete: () => Promise<Result<string>>;
+}
+const access = (): Result<never> => fail("upgrade-state-access", "Private upgrade state could not be accessed safely.",
+  "Restore access to the user-owned installer state outside the project, preserve its files, then repeat the accepted install.");
+const conflict = (message: string): Result<never> => fail("upgrade-evidence-conflict", message,
+  "Preserve the project and installer evidence. Reconcile the identified record or path before applying the accepted installation.");
+const planConflict = (): Result<never> => fail("upgrade-plan-conflict", "An unfinished upgrade belongs to a different accepted plan or release.",
+  "Resume the prior accepted plan and release first. Preserve its recorded backups and pending tasks.");
+const missing = (): Result<never> => fail("upgrade-evidence-missing", "The accepted upgrade has no private installer intent.",
+  "Run the release installer and accept the plan to establish a verified intent before continuing.");
+const enoent = (error: unknown): boolean => object(error) && error.code === "ENOENT";
+const fingerprint = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{64}$/u.test(value);
+const projectPath = (path: unknown): path is string => typeof path === "string" && !isAbsolute(path)
+  && path.split(/[\\/]/u).every((segment) => segment !== "" && segment !== ".." && segment !== ".");
+const snapshot = (value: unknown): value is Snapshot => object(value) && typeof value.owner === "string" && fingerprint(value.digest);
+const resource = (value: unknown): value is Resource => object(value) && projectPath(value.target) && snapshot(value.incoming)
+  && (value.previous === null || object(value.previous) && projectPath(value.previous.backup)
+    && (value.previous.format === "exact" || value.previous.format === "canonical") && snapshot(value.previous))
+  && (value.progress === "resource" || value.progress === "staged" || value.progress === "verified");
+const validPlan = (value: unknown): value is string => typeof value === "string" && (() => {
+  const parsed = parseJson(value);
+  return parsed.ok && parseBootstrap(parsed.value).ok;
+})();
+const installation = (value: unknown): value is Installation => object(value) && fingerprint(value.release) && validPlan(value.plan)
+  && Array.isArray(value.resources) && value.resources.every(resource)
+  && new Set(value.resources.map(({ target }) => target)).size === value.resources.length;
+const decode = (raw: string): Transaction | null => {
+  const parsed = parseJson(raw);
+  const value = parsed.ok ? parsed.value : null;
+  if (!object(value) || value.version !== 1 || typeof value.project !== "string" || typeof value.identity !== "string"
+    || (value.phase !== "intent" && value.phase !== "complete")
+    || (value.previous !== null && !installation(value.previous)) || !installation(value)) return null;
+  return value as unknown as Transaction;
+};
+const canonical = (value: unknown): unknown => Array.isArray(value) ? value.map(canonical) : object(value)
+  ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
+const serialize = (value: unknown): string => JSON.stringify(canonical(value));
+
+const load = async (path: string): Promise<Result<string | null>> => {
+  const entry = await lstat(path).catch((error: unknown) => enoent(error) ? null : Promise.reject(error));
+  if (entry === null) return ok(null);
+  if (!await privateEntry(path, false)) return access();
+  if (entry.size > 8 * 1024 * 1024) return conflict("The private upgrade record exceeds its supported size.");
+  return ok(await readFile(path, "utf8"));
+};
+const persist = async (path: string, next: Transaction, expected: string | null, event: string): Promise<Result<string>> => {
+  const stage = `${path}.${randomUUID()}.${event}`;
+  const data = serialize(next);
+  if (data === expected) return ok(path);
+  if (Buffer.byteLength(data) > 8 * 1024 * 1024) return conflict("The private upgrade record exceeds its supported size.");
+  try {
+    const file = await open(stage, "wx", 0o600);
+    await file.writeFile(data).then(() => file.sync()).finally(() => file.close());
+    const current = await load(path);
+    if (!current.ok) return current;
+    if (current.value !== expected) return conflict("Private upgrade evidence changed while staging an update.");
+    await rename(stage, path);
+    const stored = await load(path);
+    return stored.ok && stored.value === data ? ok(path) : access();
+  } catch {
+    return access();
+  } finally {
+    await rm(stage, { force: true }).catch(() => undefined);
+  }
+};
+const skipTo = (entries: readonly Resource[], target: string): Resource | undefined => entries.find(entry => entry.target === target);
+const facts = ({ progress: _progress, ...facts }: Resource): UpgradeResource => facts;
+const installationOf = (transaction: Transaction): Installation => ({
+  release: transaction.release,
+  plan: transaction.plan,
+  resources: [
+    ...(transaction.previous?.resources ?? []).filter(previous => skipTo(transaction.resources, previous.target) === undefined),
+    ...transaction.resources,
+  ],
+});
+const observed = async (project: string, target: string, expected: Snapshot, canonical: boolean): Promise<boolean> => {
+  const folder = join(project, target);
+  const marker = join(folder, ".upf-source");
+  if (!await safePath(project, marker)) return false;
+  const owner = await readFile(marker, "utf8").catch(() => null);
+  const tree = canonical ? readContentTree(folder) : readExactSkillTree(folder);
+  return owner === expected.owner && tree.ok && tree.value === expected.digest;
+};
+const resourceVerified = async (project: string, entry: Resource): Promise<boolean> =>
+  entry.progress !== "resource" && await observed(project, entry.target, entry.incoming, false)
+  && (entry.previous === null || await observed(project, entry.previous.backup, entry.previous, entry.previous.format === "canonical"));
+
+const targetMissing = async (project: string, target: string): Promise<boolean> =>
+  await safePath(project, join(project, target))
+  && await lstat(join(project, target)).then(() => false).catch(enoent);
+const recoverableResource = async (project: string, entry: Resource): Promise<boolean> => {
+  if (await resourceVerified(project, entry)) return true;
+  if (entry.progress === "verified") return false;
+  const previous = entry.previous;
+  return previous === null ? targetMissing(project, entry.target)
+    : await observed(project, entry.target, previous, previous.format === "canonical")
+      || await targetMissing(project, entry.target) && await observed(project, previous.backup, previous, previous.format === "canonical");
+};
+const verify = async (transaction: Transaction, check = resourceVerified): Promise<Result<string>> => {
+  const results = await Promise.all(transaction.resources.map(async (entry) =>
+    await check(transaction.project, entry) ? null : entry.target));
+  const changed = results.filter(target => target !== null);
+  return changed.length === 0 ? ok(transaction.project)
+    : conflict(`The active replacement or retained backup does not match upgrade evidence for ${changed.join(", ")}.`);
+};
+const rank: Readonly<Record<Progress, number>> = { resource: 0, staged: 1, verified: 2 };
+
+const forTransaction = (path: string, start: Transaction): UpgradeJournal => {
+  // Each mutation reads back the private record. Installer serialization covers the enclosing operation.
+  const update = async (change: (current: Transaction) => Promise<Result<Transaction>>, event: string): Promise<Result<string>> => {
+    try {
+      const raw = await load(path);
+      if (!raw.ok) return raw;
+      const current = raw.value === null ? null : decode(raw.value);
+      if (current === null) return raw.value === null ? missing() : conflict("The private upgrade record is malformed.");
+      if (current.project !== start.project || current.identity !== start.identity) return conflict("Private evidence belongs to another project.");
+      if (current.plan !== start.plan || current.release !== start.release) return planConflict();
+      const next = await change(current);
+      return next.ok ? persist(path, next.value, raw.value, event) : next;
+    } catch {
+      return access();
+    }
+  };
+  const record = (entry: UpgradeResource, progress: Progress, localPending = false) => update(async current => {
+    const prior = skipTo(current.resources, entry.target);
+    if (prior === undefined && (localPending || progress !== "resource")) return missing();
+    if (prior !== undefined && serialize(facts(prior)) !== serialize(entry)) {
+      return conflict(`The intended replacement changed for ${entry.target}.`);
+    }
+    if (prior !== undefined && rank[prior.progress] >= rank[progress]) return ok(current);
+    if (current.phase === "complete") return planConflict();
+    return ok({ ...current, resources: [...current.resources.filter(resource => resource.target !== entry.target), { ...entry, progress }] });
+  }, progress);
+  const complete = () => update(async current => {
+    const checked = await verify(current);
+    return checked.ok ? ok({ ...current, phase: "complete", resources: current.resources.map(entry => ({ ...entry, progress: "verified" })) }) : checked;
+  }, "complete");
+  const proof = (target: string, owner: string) => {
+    const key = relative(start.project, target);
+    const entry = [skipTo(start.resources, key), skipTo(start.previous?.resources ?? [], key)]
+      .find(entry => entry?.progress === "verified" && entry.incoming.owner === owner);
+    return entry?.incoming.digest;
+  };
+  return { phase: start.phase, record, proof, verify: () => verify(start), complete };
+};
+
+export const openUpgradeJournal = async (directory: string, state: string, plan: AcceptedPlan, release: string,
+  accept: boolean): Promise<Result<UpgradeJournal>> => {
+  try {
+    if (!fingerprint(release)) return conflict("The intended release has no valid fingerprint.");
+    const project = await realpath(directory);
+    const info = await stat(project, { bigint: true });
+    const identity = `${info.dev}:${info.ino}`;
+    // Reject a private-state location below the checkout before creating it, including through a linked parent.
+    if (inside(project, state)) return access();
+    const created = await realpath(state).catch((error: unknown) => enoent(error) ? null : Promise.reject(error));
+    if (created === null && !accept) return missing();
+    const resolved = created ?? await nearestParent(state);
+    if (inside(project, resolved)) return access();
+    if (created === null) await mkdir(state, { recursive: true, mode: 0o700 });
+    const root = await realpath(state);
+    if (inside(project, root) || !await privateEntry(state, true)) return access();
+    const path = join(root, `${releaseIdentity(project)}.json`);
+    const previous = await load(path);
+    if (!previous.ok) return previous;
+    const stored = previous.value === null ? null : decode(previous.value);
+    if (stored === null && previous.value !== null) return conflict("The private upgrade record is malformed.");
+    if (stored !== null && (stored.project !== project || stored.identity !== identity)) return conflict("Private evidence belongs to another project.");
+    const accepted = serialize(planFile(plan));
+    if (stored !== null && stored.plan === accepted && stored.release === release) {
+      const checked = await verify(stored, stored.phase === "intent" ? recoverableResource : resourceVerified);
+      return checked.ok ? ok(forTransaction(path, stored)) : checked;
+    }
+    if (stored !== null && (!accept || stored.phase !== "complete")) return planConflict();
+    if (!accept) return missing();
+    const prior = stored === null ? null : installationOf(stored);
+    const next: Transaction = { version: 1, project, identity, release, plan: accepted, previous: prior, phase: "intent", resources: [] };
+    const saved = await persist(path, next, previous.value, "intent");
+    return saved.ok ? ok(forTransaction(path, next)) : saved;
+  } catch {
+    return access();
+  }
+};
+const nearestParent = (path: string): Promise<string> =>
+  realpath(path).catch((error: unknown) => enoent(error) && dirname(path) !== path ? nearestParent(dirname(path)) : Promise.reject(error));

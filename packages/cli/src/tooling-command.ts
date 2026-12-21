@@ -15,6 +15,7 @@ import { handoffStateRoot, manageHandoffs, reconciliationEvidenceAvailable, reco
 import { pluginChecks } from "./tooling-plugin-evidence.js";
 import { prepareHostCli, type HostCli } from "./tooling-host-cli.js";
 import { setupProgress } from "./tooling-progress.js";
+import { openUpgradeJournal, upgradeStateRoot, type UpgradeJournal } from "./tooling-upgrade-journal.js";
 
 const USAGE = "agent-plugin project bootstrap --input <accepted-plan.json> [--apply] [--resume <request.json>] [--project <directory>] [--log <path>]";
 const pairs = (args: readonly string[]): readonly string[] => args.filter((entry) => entry !== "--apply");
@@ -31,26 +32,36 @@ const output = (io: CliIo, result: Result<unknown>, code = result.ok ? 0 : 1): n
 };
 
 /** Read-only planning is the default. --apply materializes only the user's accepted setup input. */
-export const runTooling = (args: readonly string[], io: CliIo): Promise<number> => valid(args)
-  ? runInput(args, io) : Promise.resolve(output(io, fail("usage", USAGE, "Provide one input plan; use --apply only after the user accepts its settings and installations.")));
-const runInput = async (args: readonly string[], io: CliIo): Promise<number> => {
+export const runTooling = (args: readonly string[], io: CliIo, release?: string): Promise<number> => valid(args)
+  ? runInput(args, io, release) : Promise.resolve(output(io, fail("usage", USAGE, "Provide one input plan; use --apply only after the user accepts its settings and installations.")));
+const runInput = async (args: readonly string[], io: CliIo, release?: string): Promise<number> => {
   const project = resolve(io.cwd(), option(args, "--project") ?? ".");
   const input = await inputFile(project, option(args, "--input") ?? "");
   const parsed = flatMap(input, parseBootstrap);
   const resumePath = option(args, "--resume");
   const request = resumePath === undefined ? ok(null) : await inputFile(project, resumePath).then((value) => flatMap(value, parseRequest));
   return !parsed.ok ? output(io, parsed) : !request.ok ? output(io, request)
-    : execute(project, parsed.value, args.includes("--apply"), request.value, io, option(args, "--log"));
+    : executeAccepted(project, parsed.value, args.includes("--apply"), request.value, io, option(args, "--log"), release);
+};
+const executeAccepted = async (project: string, plan: AcceptedPlan, apply: boolean, request: Request | null, io: CliIo,
+  logPath: string | undefined, release: string | undefined): Promise<number> => {
+  const journal = !apply || release === undefined ? ok(undefined)
+    : await openUpgradeJournal(project, upgradeStateRoot(), plan, release, false);
+  if (!journal.ok) return output(io, journal);
+  const checked = journal.value?.phase === "complete" ? await journal.value.verify() : ok(project);
+  return checked.ok ? execute(project, plan, apply, request, io, logPath, journal.value) : output(io, checked);
 };
 const projectProbeNeeded = (apply: boolean, plan: AcceptedPlan): boolean =>
   apply && plan.consent.headlessDiscovery && plan.steps.includes("knowledge-content");
 
-const execute = async (project: string, plan: AcceptedPlan, apply: boolean, request: Request | null, io: CliIo, logPath?: string): Promise<number> => {
-  const probe = projectProbeNeeded(apply, plan);
+const execute = async (project: string, plan: AcceptedPlan, apply: boolean, request: Request | null, io: CliIo,
+  logPath?: string, journal?: UpgradeJournal): Promise<number> => {
+  const configure = apply && journal?.phase !== "complete";
+  const probe = projectProbeNeeded(configure, plan);
   const progress = apply ? setupProgress(io.err, probe, undefined, io.installerProgress) : undefined;
   const track = progress?.track ?? ((_label, task) => task());
   const setup = await track({group:"setup",key:"prepare",label:"Prepare project"}, async () => {
-    const swept = apply ? await sweepSetupWrites(project, plan.python) : ok(project);
+    const swept = configure ? await sweepSetupWrites(project, plan.python) : ok(project);
     // Host CLIs are probed only when optional headless knowledge discovery is enabled.
     const hostClis = new Map<HostName, HostCli>(swept.ok && probe
       ? await Promise.all(plan.hosts.map(async (host) => [host, await prepareHostCli(project, host, plan.python, false)] as const))
@@ -61,15 +72,15 @@ const execute = async (project: string, plan: AcceptedPlan, apply: boolean, requ
   const claudeState = io.claudeState();
   const ioFor = (host: HostName, patience?: number) => {
     const hostCli = hostClis.get(host);
-    return nodeToolingIO(project, forHost(plan, host), { claudeState, ...(hostCli === undefined ? {} : { hostCli }), ...(patience === undefined ? {} : { patience }) });
+    return nodeToolingIO(project, forHost(plan, host), { claudeState, ...(hostCli === undefined ? {} : { hostCli }), ...(patience === undefined ? {} : { patience }) }, journal);
   };
-  const result = swept.ok ? await bootstrapHosts(ioFor, apply, plan, progress?.observer)() : swept;
+  const result = swept.ok ? await bootstrapHosts(ioFor, configure, plan, progress?.observer)() : swept;
   const finalize = {group:"setup",key:"finalize",label:"Finalize setup and write report"};
   if (!result.ok) return track(finalize, () => reportSweepFailure(project, apply, logPath, io, result), finalStatus);
   const collectKnowledge = () => acquire(result.value, project, plan, ioFor, hostClis);
   const acquired = probe ? await track({group:"project",key:"discover",label:"Discover project knowledge"}, collectKnowledge, knowledgeStatus)
-    : apply ? await collectKnowledge() : result.value;
-  return track(finalize, () => respond(project, plan, apply, request, io, acquired, hostClis, logPath), finalStatus);
+    : configure ? await collectKnowledge() : result.value;
+  return track(finalize, () => respond(project, plan, apply, request, io, acquired, hostClis, logPath, journal), finalStatus);
 };
 const knowledgeStatus = ({ project }: HostSetup): string => project.steps.some(({ step, status }) =>
   step === "knowledge-content" && status === "action-required") ? "action needed; see setup summary" : "ready";
@@ -118,7 +129,7 @@ export const shouldPublishHandoffs = (apply: boolean, hasTasks: boolean, complet
   status: ToolingReport["status"]): boolean => apply && (hasTasks || (complete && status === "ready"));
 
 const respond = async (project: string, plan: AcceptedPlan, apply: boolean, request: Request | null, io: CliIo,
-  setup: HostSetup, hostClis: ReadonlyMap<HostName, HostCli>, logPath?: string): Promise<number> => {
+  setup: HostSetup, hostClis: ReadonlyMap<HostName, HostCli>, logPath?: string, journal?: UpgradeJournal): Promise<number> => {
   const report = summarizeSteps([...setup.project.steps, ...setup.hosts.flatMap(({ tooling }) => tooling.steps)]);
   const backups = await backupPaths(project);
   const settings = flatMap(await nodeProjectIO(project).readSettings(), parseSettings);
@@ -127,8 +138,10 @@ const respond = async (project: string, plan: AcceptedPlan, apply: boolean, requ
   const handoffs = apply ? pendingTasks(report) : [];
   const tasks = apply && complete && plan.workflows.includes("continuity") && plan.workflows.includes("knowledge")
     ? [...handoffs, "reconciliation-offer" as const] : handoffs;
-  const publishTasks = shouldPublishHandoffs(apply, tasks.length > 0, complete, report.status);
-  const recorded = publishTasks ? await recordHandoffs(project, handoffStateRoot(), plan, tasks) : ok(null);
+  const replay = journal?.phase === "complete";
+  const publishTasks = !replay && shouldPublishHandoffs(apply, tasks.length > 0, complete, report.status);
+  const recorded = publishTasks ? await recordHandoffs(project, handoffStateRoot(), plan, tasks)
+    : replay && complete ? await checkExistingHandoffs(project) : ok(null);
   const handoff = !recorded.ok && handoffs.length === 0 && report.status !== "ready" ? ok(null) : recorded;
   const pending = handoff.ok && handoff.value !== null && tasks.includes("reconciliation-offer")
     ? await manageHandoffs(project, handoffStateRoot(), { kind: "list" }, async () => false) : null;
@@ -145,9 +158,11 @@ const respond = async (project: string, plan: AcceptedPlan, apply: boolean, requ
     next: !handoff.ok ? handoff.error.recovery : handoffs.includes("knowledge-discovery") ? recoveryFor("knowledge-content", "knowledge-discovery-needed").onFailure.instruction
       : report.status === "action-required" ? "Complete the reported recoveries and rerun this accepted plan. Successful capabilities are reused."
         : complete ? "Installation and configuration checks passed. Verify host and remote capabilities in a live session before relying on them." : "The selected steps passed. Other setup capabilities were not verified." };
-  const resumed = handoff.ok && apply && request !== null && report.status === "ready" && report.steps.length > 0
+  const committed = journal !== undefined && !replay && handoff.ok && report.status === "ready"
+    ? await journal.complete() : ok(null);
+  const resumed = committed.ok && !replay && handoff.ok && apply && request !== null && report.status === "ready" && report.steps.length > 0
     ? await resumeTooling(report, operate(nodeProjectIO(project), request))() : null;
-  const result = !handoff.ok ? handoff
+  const result = !committed.ok ? committed : !handoff.ok ? handoff
     : resumed === null ? ok(common) : resumed.ok ? ok({ ...common, ...resumed.value }) : resumed;
   const stored = apply || logPath !== undefined ? await writeInstallLog(project, [
     ...setup.events.map((event) => ({ type: "recovery", ...event })),
@@ -159,4 +174,13 @@ const respond = async (project: string, plan: AcceptedPlan, apply: boolean, requ
     : { ...result, ...(stored === null ? {} : { log: stored }) };
   const exit = result.ok ? reportExit(report, apply) : exitCodeOf(recoveryFor("launcher", result.error.code).onFailure.class);
   return output(io, response, exit);
+};
+
+const checkExistingHandoffs = async (project: string): Promise<Result<string | null>> => {
+  const existing = await manageHandoffs(project, handoffStateRoot(), { kind: "list" }, async () => false);
+  if (!existing.ok) return existing;
+  if (existing.value.status === "ignored") return fail("handoff-storage", existing.value.message,
+    "Check the private receipt for the completed installation and preserve the original task list.");
+  return ok(existing.value.status === "pending" && existing.value.tasks.length > 0
+    ? join(project, ".upf-tools", "pending-tasks.json") : null);
 };

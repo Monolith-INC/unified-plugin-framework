@@ -1,3 +1,4 @@
+import type { UpgradeJournal } from "./tooling-upgrade-journal.js";
 import { chmod } from "node:fs/promises";
 import { join } from "node:path";
 import { configure, fail, nodeProjectFiles, nodeProjectIO, object, ok, parseSettings, probeProjectRead, setup, withProjectInstallerProbe, type Result, type ToolingIO, type ToolingObservation, type ToolingStep } from "@agent-plugins/project";
@@ -27,13 +28,13 @@ const guarded = <A>(input: BootstrapInput, run: () => Promise<Result<A>>): Promi
  * Node edge interpreter; setup has one shared lifecycle and no provider-specific workflow logic. Each step sees the
  * accepted input and, once resolved, the same input with fetched dependency roots added.
  */
-export const nodeToolingIO = (project: string, input: BootstrapInput, environment: HostEnvironment): ToolingIO => ({
+export const nodeToolingIO = (project: string, input: BootstrapInput, environment: HostEnvironment, journal?: UpgradeJournal): ToolingIO => ({
   prepare: (step) => async () => step !== 'tracker' || input.host !== 'codex'
     || !input.workflows.includes('discovery') || !input.consent.codexQuestions ? ok('No tracker preparation needed.')
     : configureHostDesktop(project,input.python,true).then((result)=>result.ok ? ok('Tracker desktop routing prepared.') : result),
   inspect: (step) => () => Promise.resolve().then(() => guarded(input, () =>
     inspect(project, input, resolvedInput(project, input), environment, step))).catch(() => setupFailure("A tooling capability could not be inspected; configuration is preserved.")),
-  configure: (step) => () => Promise.resolve().then(() => guarded(input, () => configureStep(project, input, resolvedInput(project, input), environment, step))).catch(() => setupFailure("A tooling setup step failed; successful configuration is preserved.")),
+  configure: (step) => () => Promise.resolve().then(() => guarded(input, () => configureStep(project, input, resolvedInput(project, input), environment, step, journal))).catch(() => setupFailure("A tooling setup step failed; successful configuration is preserved.")),
 });
 const inspect = async (project: string, input: BootstrapInput, resolved: BootstrapInput, environment: HostEnvironment, step: ToolingStep): Promise<Result<ToolingObservation>> => {
   switch (step) {
@@ -63,13 +64,13 @@ const inspectSettings = async (project: string, input: BootstrapInput): Promise<
     ? ready("Saved settings match the accepted project choices.")
     : missing("Collect missing choices or apply the accepted changes to project settings; unrelated keys are preserved.");
 };
-const configureStep = (project: string, input: BootstrapInput, resolved: BootstrapInput, environment: HostEnvironment, step: ToolingStep): Promise<Result<string>> => {
+const configureStep = (project: string, input: BootstrapInput, resolved: BootstrapInput, environment: HostEnvironment, step: ToolingStep, journal?: UpgradeJournal): Promise<Result<string>> => {
   switch (step) {
     case "settings": return input.answers === undefined ? inputNeeded("answers-required", "Project choices are incomplete.", "Collect missing choices and include accepted answers; do not infer a tracker.")
       : setup(nodeProjectIO(project), input.answers)().then((result) => result.ok ? ok("Settings saved.") : result);
     case "cli": return wireCli(project, undefined, input.python).then((written) => written.ok ? chmod(written.value, 0o755).then(() => written) : written);
-    case "skills": return installSkills(project, input.host).then((installed) => installed.ok ? installHostPlugins(project, input, environment, FRAMEWORK_PLUGINS) : installed);
-    case "dependencies": return installDependencies(project, input, resolved, environment);
+    case "skills": return installSkills(project, input.host).then((installed) => installed.ok ? installHostPlugins(project, input, environment, FRAMEWORK_PLUGINS, journal) : installed);
+    case "dependencies": return installDependencies(project, input, resolved, environment, journal);
     case "knowledge-runtime": return installKnowledge(project, input, environment.patience);
     case "knowledge-settings": return configureKnowledge(project, input);
     case "knowledge-content": return inputNeeded("knowledge-discovery-needed", "Project knowledge has not been populated.", "Run the installed discover-project-knowledge skill on the accepted root, preserving authored decisions and citing source evidence; then rerun bootstrap.");
@@ -87,7 +88,7 @@ const configureStep = (project: string, input: BootstrapInput, resolved: Bootstr
     });
     case "review": return configureReview(project, input);
     case "host-discovery": return stagedBindings(project, input).ok
-      ? installHostPlugins(project, resolved, environment, [...FRAMEWORK_PLUGINS, ...pluginNames(input)])
+      ? installHostPlugins(project, resolved, environment, [...FRAMEWORK_PLUGINS, ...pluginNames(input)], journal)
       : preserveEditedDependencySkills(project, resolved, environment, fail("host-activation-needed", "Pinned dependencies have not been staged successfully.", "Complete the dependency source recovery, then repeat fresh host discovery; configuration alone is not proof."));
     case "tracker": return inputNeeded("tracker-attention", "The selected project adapter needs attention.", "Follow its authentication or connection recovery; retain saved project choices and do not put credentials in chat or files.");
   }
@@ -216,11 +217,11 @@ const inspectDiscovery = async (project: string, input: BootstrapInput, environm
 };
 const withBacklog = (input: BootstrapInput): boolean => pluginNames(input).includes("agile-backlog-toolkit");
 
-const installDependencies = async (project: string, input: BootstrapInput, resolved: BootstrapInput, environment: HostEnvironment): Promise<Result<string>> => {
+const installDependencies = async (project: string, input: BootstrapInput, resolved: BootstrapInput, environment: HostEnvironment, journal?: UpgradeJournal): Promise<Result<string>> => {
   const staged = await stageDependencies(project, input);
   if (!staged.ok) return preserveEditedDependencySkills(project, resolved, environment, staged);
   const configured = withBacklog(input) ? await configureBacklogArtifacts(project, input.python) : staged;
-  return configured.ok ? installHostPlugins(project, resolved, environment, pluginNames(input)) : configured;
+  return configured.ok ? installHostPlugins(project, resolved, environment, pluginNames(input), journal) : configured;
 };
 
 const inspectBacklogDependency = async (project: string, input: BootstrapInput): Promise<Result<ToolingObservation>> => {

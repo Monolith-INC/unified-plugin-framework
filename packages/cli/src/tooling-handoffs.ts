@@ -47,7 +47,7 @@ const ignored = (): Result<HandoffReply> => ok({ status: "ignored",
 const invalid = (): Result<never> => fail("handoff-storage", "The installer could not verify or store the pending tasks.",
   "Preserve existing task files and rerun the accepted installation plan after checking its receipt and permissions.");
 
-const inside = (root: string, candidate: string): boolean => {
+export const inside = (root: string, candidate: string): boolean => {
   const path = relative(root, candidate);
   return path === "" || (path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path));
 };
@@ -79,7 +79,7 @@ const windowsPrivate = (path: string): Promise<boolean> => {
   return new Promise((settle) => execFile(powershell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", command],
     { env: { ...process.env, UPF_RECEIPT_ACL_PATH: path }, timeout: 45_000, windowsHide: true }, (error) => settle(error === null)));
 };
-const privateEntry = async (path: string, directory: boolean): Promise<boolean> => lstat(path).then((info) => {
+export const privateEntry = async (path: string, directory: boolean): Promise<boolean> => lstat(path).then((info) => {
   if (!(directory ? info.isDirectory() : info.isFile())) return false;
   return process.platform === "win32" ? windowsPrivate(path)
     : (info.mode & 0o077) === 0 && (process.getuid === undefined || info.uid === process.getuid());
@@ -124,9 +124,15 @@ export const recordHandoffs = async (directoryPath: string, state: string, plan:
     if (receipt === null) return invalid();
     const content = JSON.stringify({ version: 1, tasks, plan: planFile(plan) });
     if (Buffer.byteLength(content) > MAX_RECORD_BYTES) return invalid();
-    if (previous.value !== null && previous.value !== content && !receiptMatches(previous.value, await readReceipt(receipt))) return invalid();
+    const trusted = await readReceipt(receipt);
+    if (previous.value === content && receiptMatches(content, trusted)) return ok(join(project, PENDING));
+    if (previous.value !== null && previous.value !== content && !receiptMatches(previous.value, trusted)) return invalid();
     const saved = await savePending(project, plan, previous.value, content);
-    return saved.ok ? publishReceipt(receipt, content).then((result) => result.ok ? ok(saved.value) : result) : saved;
+    if (!saved.ok) return saved;
+    const published = await publishReceipt(receipt, content);
+    if (!published.ok) return published;
+    const observed = await readPending(project);
+    return observed.ok && observed.value === content && receiptMatches(content, await readReceipt(receipt)) ? ok(saved.value) : invalid();
   } catch {
     return invalid();
   }

@@ -1,0 +1,77 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, stat, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+import { openUpgradeJournal, releaseIdentity } from "../dist/tooling-upgrade-journal.js";
+import { parseBootstrap } from "../dist/tooling-input.js";
+
+test("the release bootstrap child requires the accepted private intent before writing live settings", {
+  skip: process.platform === "win32",
+}, async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "upf-release-child-")));
+  const distribution = join(root, "distribution");
+  const dist = join(distribution, "packages", "cli", "dist");
+  const project = join(root, "project");
+  const state = join(root, "state", "unified-plugin-framework", "upgrades");
+  const manifest = JSON.stringify({ format: "upf-distribution/1", version: "fixture" });
+  const compiled = fileURLToPath(new URL("../dist/installer-bootstrap-child.js", import.meta.url));
+  const child = join(dist, "installer-bootstrap-child.js");
+  await Promise.all([mkdir(dist, { recursive: true }), mkdir(project)]);
+  await Promise.all([
+    writeFile(join(distribution, "package.json"), JSON.stringify({ type: "module" })),
+    writeFile(join(distribution, "distribution.json"), manifest),
+    copyFile(compiled, child),
+    ...["index.js", "tooling-command.js", "tooling-upgrade-journal.js"].map(
+      file => symlink(join(dirname(compiled), file), join(dist, file)),
+    ),
+  ]);
+  const input = join(root, "accepted.json");
+  const savedPlan = {
+    hosts: ["codex"], python: "python3", workflows: ["continuity"], steps: ["settings"], pluginRoots: [],
+    knowledge: { knowledgeRoot: "knowledge", documentMode: "shared", docsRoot: "docs", vaultRoot: "docs" },
+    answers: { language: "en", artifactsPath: "docs/work-items", tracker: { adapter: "local", values: {} } },
+  };
+  const plan = parseBootstrap(savedPlan);
+  assert.equal(plan.ok, true);
+  await writeFile(input, JSON.stringify(savedPlan));
+  const run = async (trial) => {
+    const report = join(root, trial + ".json");
+    const result = spawnSync(process.execPath, [child, report, "project", "bootstrap", "--apply", "--project", project, "--input", input],
+      { encoding: "utf8", env: { ...process.env, XDG_STATE_HOME: join(root, "state") } });
+    assert.equal(result.error, undefined);
+    return [result.status, JSON.parse(await readFile(report, "utf8"))];
+  };
+  const [refused, refusal] = await run("missing");
+  assert.equal(refused, 1);
+  assert.equal(refusal.error.code, "upgrade-evidence-missing");
+  assert.deepEqual(await readdir(project), []);
+
+  const release = releaseIdentity(manifest);
+  assert.equal((await openUpgradeJournal(project, state, plan.value, release, true)).ok, true);
+  const [applied, result] = await run("applied");
+  assert.equal(applied, 0);
+  assert.equal(result.value.tooling.steps[0].status, "ready");
+  assert.deepEqual(result.value.handoffs, []);
+  const receipt = join(state, (await readdir(state))[0]);
+  const settings = join(project, ".unified-plugin-framework.json");
+  const [before, receiptTime, settingsTime] = await Promise.all([
+    readFile(receipt, "utf8"), stat(receipt).then(x => x.mtimeMs), stat(settings).then(x => x.mtimeMs),
+  ]);
+  assert.equal(JSON.parse(before).phase, "complete");
+  assert.equal((await run("repeat"))[0], 0);
+  assert.equal(await readFile(receipt, "utf8"), before);
+  assert.equal((await stat(receipt)).mtimeMs, receiptTime);
+  assert.equal((await stat(settings)).mtimeMs, settingsTime);
+
+  const changed = { ...savedPlan, steps: [] };
+  await writeFile(input, JSON.stringify(changed));
+  const [stale, staleResult] = await run("stale");
+  assert.equal(stale, 1);
+  assert.equal(staleResult.error.code, "upgrade-plan-conflict");
+  assert.equal((await openUpgradeJournal(project, state, parseBootstrap(changed).value, release, true)).ok, true);
+  assert.equal((await run("newly-accepted"))[0], 0);
+  assert.equal(JSON.parse(await readFile(receipt, "utf8")).previous.plan, JSON.parse(before).plan);
+});
