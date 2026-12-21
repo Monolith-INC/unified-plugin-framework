@@ -1,4 +1,5 @@
 import childProcess from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
@@ -8,6 +9,7 @@ const pending = join(project, '.upf-tools', 'pending-tasks.json');
 const execFile = childProcess.execFile;
 childProcess.execFile = (file, args, options, callback) => {
   const hit = boundary === 'manifest' && args[3] === pending;
+  if (hit && side === 'edit') writeFileSync(pending, '{"user":"edit"}');
   if (hit && side === 'before') process.exit(42);
   return execFile(file, args, options, (...result) => {
     if (hit && side === 'after') process.exit(42);

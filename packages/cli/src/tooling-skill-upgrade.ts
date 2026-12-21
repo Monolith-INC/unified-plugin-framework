@@ -3,9 +3,9 @@ import { cp, lstat, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { sha256 } from "@agent-plugins/compiler";
 import { fail, object, ok, parseJson, type Result } from "@agent-plugins/project";
-import { readContentTree, readExactSkillTree } from "./plugin-reader.js";
+import { readContentTree, readExactSkillSnapshot, readExactSkillTree } from "./plugin-reader.js";
 import { directory, readConfinedText, safePath, setupFailure, withSetupStage, writeText } from "./tooling-files.js";
-import { matchesRendering, skillRendering, type SkillRendering } from "./tooling-skill-evidence.js";
+import { changedSkillPaths, matchesRendering, skillRendering, skillSnapshots, type SkillRendering } from "./tooling-skill-evidence.js";
 import { skillOwner, versionSegment } from "./tooling-skill-ownership.js";
 import type { UpgradeJournal, UpgradeResource } from "./tooling-upgrade-journal.js";
 import type { MaterializedSkillSpec } from "./tooling-host.js";
@@ -122,12 +122,14 @@ const snapshot = async ({ project, python }: Location, path: string, owner: stri
   return marker.ok && marker.value === owner && contents.ok && contents.value === expected;
 };
 
+const predecessorSource = async (request: Request, version: string): Promise<string | undefined> =>
+  await request.retained(version) ?? (version === request.pin && await request.verifiedIncoming() ? request.source : undefined);
+
 const knownPredecessor = async (request: Request, path: string, version: string): Promise<string | undefined> => {
   if (!await safePath(request.project, path)) return undefined;
   const proof = request.journal?.proof(request.target, skillOwner(request.spec) + version);
   if (proof !== undefined && await snapshot(request, path, skillOwner(request.spec) + version, proof, "exact")) return proof;
-  const source = await request.retained(version)
-    ?? (version === request.pin && await request.verifiedIncoming() ? request.source : undefined);
+  const source = await predecessorSource(request, version);
   if (source === undefined) return undefined;
   const rendering = await skillRendering(source, request.spec, "retained");
   const exact = readExactSkillTree(path);
@@ -183,9 +185,24 @@ const blockedBackup = async (request: Request, upgrade: Upgrade): Promise<Result
     "Preserve the active skill, backup evidence and pending receipt. Restore a copy matching the recorded predecessor, then rerun the accepted installation.");
 };
 
-const changedSkill = (target: string, state: string): Result<never> => fail("modified-file",
-  `The previous skill at ${target} changed ${state}.`,
-  "Preserve the edited skill and retained backup. Reconcile the active skill with the verified predecessor before rerunning.");
+const predecessorChanges = async (request: Request, upgrade: Upgrade & { readonly from: string }): Promise<readonly string[]> => {
+  const { target } = request;
+  const source = upgrade.format === "exact" ? await predecessorSource(request, upgrade.from) : undefined;
+  if (source === undefined || !await safePath(request.project, target)) return [target];
+  const rendering = await skillRendering(source, request.spec, "retained");
+  const live = readExactSkillSnapshot(target);
+  if (rendering === null || !live.ok) return [target];
+  const predecessors = skillSnapshots(source, [rendering.current, ...rendering.previous]).filter(tree => tree.digest === upgrade.before);
+  return changedSkillPaths(target, live.value, predecessors);
+};
+
+const changedSkill = async (request: Request, upgrade: Upgrade & { readonly from: string }, timing: string): Promise<Result<never>> => {
+  const paths = await predecessorChanges(request, upgrade);
+  const owner = skillOwner(request.spec) + upgrade.from;
+  return fail("modified-file",
+    `The previous skill at ${request.target} changed ${timing}. Affected paths: ${paths.join(", ")}. Last verified state: the recorded ${owner} predecessor.`,
+    `Preserve the edited skill and any retained backup. Reconcile ${paths.join(", ")} with the verified predecessor before you rerun setup.`, paths);
+};
 
 const finalize = async (request: Request, record: PendingRecord, incoming: Candidate): Promise<Result<string>> => {
   if (!await snapshot(request, request.target, incoming.to, incoming.exact, "exact"))
@@ -224,7 +241,7 @@ const movePredecessor = async (request: Request, upgrade: Upgrade): Promise<Resu
   if (!await safePath(request.project, backup)) return blockedBackup(request, upgrade);
   if (await absent(request.target)) return await validBackup(request, upgrade) ? ok(null) : blockedBackup(request, upgrade);
   if (!await validPredecessor(request, request.target, upgrade))
-    return changedSkill(request.target, "during staging");
+    return changedSkill(request, upgrade, "during staging");
   const backupExists = !await absent(backup);
   if (backupExists && !await validBackup(request, upgrade)) return blockedBackup(request, upgrade);
   const made = await directory(request.project, dirname(backup));
@@ -233,7 +250,7 @@ const movePredecessor = async (request: Request, upgrade: Upgrade): Promise<Resu
   const moved = backupExists ? `${backup}.disputed-${randomUUID()}` : backup;
   if (!await absent(moved) || !await safePath(request.project, moved)
     || !await snapshot(request, request.target, skillOwner(request.spec) + upgrade.from, upgrade.before, upgrade.format))
-    return changedSkill(request.target, "before replacement");
+    return changedSkill(request, upgrade, "before replacement");
   await rename(request.target, moved);
   if (!await validPredecessor(request, moved, upgrade) || !await validBackup(request, upgrade))
     return setupFailure(`The moved predecessor at ${moved} needs reconciliation.`);

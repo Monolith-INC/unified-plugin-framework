@@ -594,12 +594,16 @@ const applySkill = async (input: EvidenceInput, folder: string, evidence: Inspec
 const backUpEditedSkill = async (input: EvidenceInput, target: string,
   evidence: Extract<InspectedSkill, { kind: "previous" | "different" }>): Promise<Result<string>> => {
   const { project, spec, python } = input;
-  const backup = await preserveModifiedSkill({ project, target, python, digest: evidence.digest, version: evidence.version,
-    marker: skillOwner(spec) + evidence.version });
+  const marker = skillOwner(spec) + evidence.version;
+  const backup = await preserveModifiedSkill({ project, target, python, digest: evidence.digest, version: evidence.version, marker });
+  const paths = evidence.paths.join(", ");
+  const verifiedState = `Affected paths: ${paths}. Last verified state: ${marker}.`;
   return backup.ok
-    ? fail("modified-file", `Skill ${spec.targetName} is modified. Its verified backup is at ${relative(project, backup.value)}.`,
-      "Preserve the existing skill and reconcile its content explicitly.", evidence.paths)
-    : backup;
+    ? fail("modified-file",
+      `Skill ${spec.targetName} is modified. Its verified backup is at ${relative(project, backup.value)}. ${verifiedState}`,
+      `Preserve the existing skill and its verified backup. Reconcile ${paths} with the verified predecessor before you rerun setup.`,
+      evidence.paths)
+    : fail(backup.error.code, `${backup.error.message} ${verifiedState}`, backup.error.recovery, evidence.paths);
 };
 
 export const discoverHost = (project: string, input: BootstrapInput, environment: HostEnvironment): Promise<Result<readonly DiscoveredSkill[]>> =>

@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { rewriteSkillFrontmatterName } from "./host-specs.js";
-import { readExactSkillTree } from "./plugin-reader.js";
+import { readExactSkillSnapshot, readExactSkillTree, sortedNames } from "./plugin-reader.js";
 import { readText } from "./tooling-files.js";
 import type { MaterializedSkillSpec } from "./tooling-host.js";
 import { inspectOwnership, type SkillInspection } from "./tooling-skill-ownership.js";
@@ -27,15 +27,25 @@ export const skillRendering = async (source: string, spec: MaterializedSkillSpec
     migration: migratable.length === 0 ? null : { before: migratable, after } };
 };
 type Override = ReadonlyMap<string, string> | undefined;
-const digests = (root: string, variants: readonly Override[]): readonly string[] =>
+type SkillTreeSnapshot = Extract<ReturnType<typeof readExactSkillSnapshot>, { readonly ok: true }>["value"];
+export const skillSnapshots = (root: string, variants: readonly Override[]): readonly SkillTreeSnapshot[] =>
   [...new Map(variants.map(override => [override?.get("SKILL.md"), override])).values()].flatMap(override => {
-    const tree = readExactSkillTree(root, override);
+    const tree = readExactSkillSnapshot(root, override);
     return tree.ok ? [tree.value] : [];
   });
 
+/** Report a file only when it differs from every possible verified predecessor rendering. */
+export const changedSkillPaths = (target: string, live: SkillTreeSnapshot,
+  predecessors: readonly SkillTreeSnapshot[]): readonly string[] => {
+  const entries = sortedNames([...new Set([...live.entries.keys(), ...predecessors.flatMap(tree => [...tree.entries.keys()])])]);
+  const changed = entries.filter(path => predecessors.length > 0
+    && predecessors.every(tree => tree.entries.get(path) !== live.entries.get(path)));
+  return changed.length === 0 ? [target] : changed.map(path => join(target, path));
+};
+
 export const matchesRendering = (source: string, target: string, variants: readonly Override[]): boolean => {
   const live = readExactSkillTree(target);
-  return live.ok && digests(source, variants).includes(live.value);
+  return live.ok && skillSnapshots(source, variants).some(tree => tree.digest === live.value);
 };
 
 export const sameSkillTree = (target: string, digest: string): boolean => {
@@ -70,10 +80,10 @@ const verifiedDigest = async (input: EvidenceInput, target: string, version: str
     ? proof.digest : undefined;
 };
 
-const reconstruct = async (input: EvidenceInput, source: string | undefined): Promise<readonly string[]> => {
+const reconstruct = async (input: EvidenceInput, source: string | undefined): Promise<readonly SkillTreeSnapshot[]> => {
   if (source === undefined) return [];
   const rendering = await skillRendering(source, input.spec, "retained");
-  return rendering === null ? [] : digests(source, [rendering.current, ...rendering.previous]);
+  return rendering === null ? [] : skillSnapshots(source, [rendering.current, ...rendering.previous]);
 };
 
 export const collectSkillEvidence = async (input: EvidenceInput, pin: string, retained: RetainedSource,
@@ -81,17 +91,20 @@ export const collectSkillEvidence = async (input: EvidenceInput, pin: string, re
   const owner = await inspectOwnership(input);
   if (owner.kind !== "owned") return owner;
   const { target, paths, version } = owner;
-  const live = readExactSkillTree(target);
+  const live = readExactSkillSnapshot(target);
   if (!live.ok) return { kind: "unsafe", paths };
   if (!await verifiedIncoming(input.project, input.source, input.spec)) return { kind: "insufficient", paths };
   const rendering = await skillRendering(input.source, input.spec);
-  const incoming = rendering === null ? undefined : readExactSkillTree(input.source, rendering.current);
+  const incoming = rendering === null ? undefined : readExactSkillSnapshot(input.source, rendering.current);
   if (!incoming?.ok) return { kind: "insufficient", paths };
-  if (version === pin && live.value === incoming.value) return { kind: "incoming", paths };
+  const { digest } = live.value;
+  if (version === pin && digest === incoming.value.digest) return { kind: "incoming", paths };
   const proof = await verifiedDigest(input, target, version);
-  const previous = proof !== undefined ? [proof] : pin === version
-    ? [incoming.value, ...digests(input.source, rendering?.previous ?? [])]
+  if (proof === digest) return { kind: "previous", paths, version, digest };
+  const previous = pin === version ? [incoming.value, ...skillSnapshots(input.source, rendering?.previous ?? [])]
     : await reconstruct(input, await retained(input, version));
-  if (previous.length === 0) return { kind: "insufficient", paths };
-  return { kind: previous.includes(live.value) ? "previous" : "different", paths, version, digest: live.value };
+  if (proof === undefined && previous.length === 0) return { kind: "insufficient", paths };
+  if (proof === undefined && previous.some(tree => tree.digest === digest)) return { kind: "previous", paths, version, digest };
+  const predecessors = proof === undefined ? previous : previous.filter(tree => tree.digest === proof);
+  return { kind: "different", paths: changedSkillPaths(target, live.value, predecessors), version, digest };
 };

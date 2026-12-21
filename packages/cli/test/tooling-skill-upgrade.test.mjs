@@ -277,9 +277,12 @@ test('F7 detects an auxiliary edit during staging and preserves the live skill',
   const f = await setup(t);
   const blocked = fresh(f, 'edit-during-staging');
   assert.equal(blocked.ok, false);
-  assert.ok(blocked.error.message.includes(f.target));
+  assert.equal(blocked.error.code, 'modified-file');
+  assert.deepEqual(blocked.error.details, [join(f.target, 'notes.txt')]);
+  assert.ok(blocked.error.message.includes(join(f.target, 'notes.txt')));
   assert.match(blocked.error.message, /previous skill .* changed during staging/i);
-  assert.match(blocked.error.recovery, /preserve|reconcile/i);
+  assert.match(blocked.error.message, /Last verified state:.*fixture\/skill@1/);
+  assert.match(blocked.error.recovery, /Preserve .*notes\.txt.* verified predecessor .* rerun/i);
   assert.equal(await readFile(join(f.target, 'notes.txt'), 'utf8'), 'local during stage\n');
   assert.equal(await readFile(join(f.target, 'SKILL.md'), 'utf8'), 'old skill\n');
   await assert.rejects(stat(f.backup), {code: 'ENOENT'});
@@ -295,8 +298,11 @@ test('F7 recomputes preview evidence before applying after an auxiliary edit', {
   await writeFile(edited, 'local after preview\n');
   const result = fresh(f);
   assert.equal(result.ok, false);
-  assert.deepEqual(result.error.details, [join(f.target, 'SKILL.md')]);
-  assert.match(result.error.recovery, /Preserve the existing skill/);
+  assert.equal(result.error.code, 'modified-file');
+  assert.deepEqual(result.error.details, [edited]);
+  assert.ok(result.error.message.includes(edited));
+  assert.match(result.error.message, /Last verified state:.*fixture\/skill@1/);
+  assert.match(result.error.recovery, /Preserve the existing skill.*notes\.txt.* verified predecessor .* rerun/i);
   assert.equal(await readFile(edited, 'utf8'), 'local after preview\n');
   const modified = join(f.project, '.upf-tools/modified-skill-backups');
   const backups = (await readdir(modified, {recursive: true})).filter(path => path.endsWith('/tree/notes.txt'));

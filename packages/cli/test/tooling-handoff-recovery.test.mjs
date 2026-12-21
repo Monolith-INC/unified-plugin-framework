@@ -132,6 +132,31 @@ test('I10 preserves a later edit during interrupted restoration', windows, async
   assert.deepEqual(result('claim').calls, []);
 });
 
+test('R3 reports an edit between manifest observation and the writer during restoration', windows, async () => {
+  const {run, result, pair, pending, journal, receipt} = await fixture();
+  assert.equal(run('install', 'receipt', 'after').status, 42);
+  const [manifest, publishedReceipt] = await pair();
+  await unlink(receipt);
+  const blocked = result('recover', 'manifest', 'edit');
+  assert.equal(blocked.error.code, 'modified-file');
+  assert.ok(blocked.error.message.includes(pending));
+  assert.match(blocked.error.message, /Last verified state:.*observed manifest/);
+  assert.match(blocked.error.recovery, /Preserve the edited manifest.*journal.*rerun the accepted installer/i);
+  assert.equal(await readFile(pending, 'utf8'), '{"user":"edit"}');
+  await assert.rejects(stat(receipt), {code: 'ENOENT'});
+  assert.deepEqual(result('claim').calls, []);
+  const recorded = await journal();
+  const stable = await snapshot([pending, recorded]);
+  assert.equal(result('recover').error.code, 'handoff-evidence-conflict');
+  assert.deepEqual(await snapshot([pending, recorded]), stable);
+  await writeFile(pending, manifest);
+  assert.equal(result('recover').ok, true);
+  assert.notEqual((await pair())[1], publishedReceipt);
+  const restored = await snapshot([pending, receipt, recorded]);
+  assert.equal(result('recover').ok, true);
+  assert.deepEqual(await snapshot([pending, receipt, recorded]), restored);
+});
+
 test('I9 refuses completion when either published file changes before read-back', windows, async () => {
   for (const member of ['pending', 'receipt']) {
     const sample = await fixture();

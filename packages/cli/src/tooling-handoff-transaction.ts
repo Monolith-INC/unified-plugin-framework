@@ -29,11 +29,17 @@ export const verifyPublishedHandoff = async (directoryPath: string, state: strin
   return expected === null ? handoffConflict(path.value) : checkedPair(project, path.value, expected);
 };
 
+const changedManifest = (path: string, previous: string | null): Result<never> => fail("modified-file",
+  `The handoff manifest at ${path} changed before the writer could replace it. Last verified state: ${previous === null
+    ? "the manifest was absent" : "the observed manifest matched the handoff evidence"}.`,
+  "Preserve the edited manifest, the private receipt if present, and the upgrade journal. Reconcile the manifest with the recorded handoff state before you rerun the accepted installer.",
+  [path]);
+
 const publish = async (project: string, path: string, python: string, observed: LivePair, expected: HandoffPair): Promise<Result<string>> => {
   const manifestPath = join(project, PENDING);
   const saved = observed.manifest === expected.manifest ? ok(manifestPath)
     : await writeText(project, manifestPath, expected.manifest, observed.manifest, python);
-  if (!saved.ok) return saved;
+  if (!saved.ok) return saved.error.code === "modified-file" ? changedManifest(manifestPath, observed.manifest) : saved;
   const manifest = await readManifest(project);
   if (!manifest.ok) return manifest;
   if (manifest.value !== expected.manifest) return handoffConflict(manifestPath);
