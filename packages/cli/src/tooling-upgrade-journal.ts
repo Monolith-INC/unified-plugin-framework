@@ -45,10 +45,13 @@ type Transaction = Installation & {
   readonly handoff?: HandoffIntent;
   readonly owner?: OwnerMigrationRecord;
 };
-export interface UpgradeJournal {
+export interface SkillUpgradeProof {
+  readonly proof: (target: string, owner: string) => string | undefined;
+  readonly pendingSkill: (target: string) => UpgradeResource | undefined;
+}
+export interface UpgradeJournal extends SkillUpgradeProof {
   readonly phase: Transaction["phase"];
   readonly record: (resource: UpgradeResource, progress: Progress, localPending?: boolean) => Promise<Result<string>>;
-  readonly proof: (target: string, owner: string) => string | undefined;
   readonly verify: () => Promise<Result<string>>;
   readonly handoff: () => Promise<Result<HandoffIntent | null>>;
   readonly stageHandoff: (intent: HandoffIntent, expected: HandoffIntent | null) => Promise<Result<string>>;
@@ -184,6 +187,30 @@ const verify = async (transaction: Transaction, check = resourceVerified): Promi
     : conflict(`The active replacement or retained backup does not match upgrade evidence for ${changed.join(", ")}.`);
 };
 const rank: Readonly<Record<Progress, number>> = { resource: 0, staged: 1, verified: 2 };
+const withResource = (current: Transaction, entry: UpgradeResource, progress: Progress, localPending: boolean): Result<Transaction> => {
+  const prior = skipTo(current.resources, entry.target);
+  switch (true) {
+    case prior === undefined && (localPending || progress !== "resource"): return missing();
+    case prior !== undefined && serialize(facts(prior)) !== serialize(entry): return conflict(`The intended replacement changed for ${entry.target}.`);
+    case prior !== undefined && rank[prior.progress] >= rank[progress]: return ok(current);
+    case current.phase === "complete": return planConflict();
+    default: return ok({ ...current, resources: [...current.resources.filter(resource => resource.target !== entry.target), { ...entry, progress }] });
+  }
+};
+
+const skillProof = (start: Transaction): SkillUpgradeProof => ({
+  proof: (target, owner) => {
+    const key = relative(start.project, target);
+    const entry = [skipTo(start.resources, key), skipTo(start.previous?.resources ?? [], key)]
+      .find(entry => entry?.progress === "verified" && entry.incoming.owner === owner);
+    return entry?.incoming.digest;
+  },
+  pendingSkill: (target) => {
+    const entry = start.phase === "intent" ? skipTo(start.resources, relative(start.project, target)) : undefined;
+    return entry === undefined ? undefined : facts(entry);
+  },
+});
+const noSkillProof: SkillUpgradeProof = { proof: () => undefined, pendingSkill: () => undefined };
 
 const forTransaction = (path: string, start: Transaction): UpgradeJournal => {
   const read = async () => {
@@ -207,16 +234,8 @@ const forTransaction = (path: string, start: Transaction): UpgradeJournal => {
       return access();
     }
   };
-  const record = (entry: UpgradeResource, progress: Progress, localPending = false) => update(async current => {
-    const prior = skipTo(current.resources, entry.target);
-    if (prior === undefined && (localPending || progress !== "resource")) return missing();
-    if (prior !== undefined && serialize(facts(prior)) !== serialize(entry)) {
-      return conflict(`The intended replacement changed for ${entry.target}.`);
-    }
-    if (prior !== undefined && rank[prior.progress] >= rank[progress]) return ok(current);
-    if (current.phase === "complete") return planConflict();
-    return ok({ ...current, resources: [...current.resources.filter(resource => resource.target !== entry.target), { ...entry, progress }] });
-  }, progress);
+  const record = (entry: UpgradeResource, progress: Progress, localPending = false) =>
+    update(async current => withResource(current, entry, progress, localPending), progress);
   const handoff = () => read().then(loaded => loaded.ok ? ok(loaded.value.current.handoff ?? null) : loaded).catch(access);
   const stageHandoff: UpgradeJournal["stageHandoff"] = (intent, expected) => update(async current =>
     current.phase === "complete" || serialize(current.handoff ?? null) !== serialize(expected)
@@ -242,13 +261,7 @@ const forTransaction = (path: string, start: Transaction): UpgradeJournal => {
     }
     return ok({ ...current, phase: "complete", resources: current.resources.map(entry => ({ ...entry, progress: "verified" })) });
   }, "complete");
-  const proof = (target: string, owner: string) => {
-    const key = relative(start.project, target);
-    const entry = [skipTo(start.resources, key), skipTo(start.previous?.resources ?? [], key)]
-      .find(entry => entry?.progress === "verified" && entry.incoming.owner === owner);
-    return entry?.incoming.digest;
-  };
-  return { phase: start.phase, record, proof, verify: () => verify(start), handoff, stageHandoff, owner, advanceOwner, complete };
+  return { phase: start.phase, record, ...skillProof(start), verify: () => verify(start), handoff, stageHandoff, owner, advanceOwner, complete };
 };
 
 const readUpgradeState = async (directory: string, state: string, accept: boolean) => {
@@ -277,15 +290,22 @@ const readUpgradeState = async (directory: string, state: string, accept: boolea
   }
 };
 
-export const checkDirectUpgrade = async (directory: string, state: string): Promise<Result<null>> => {
+/** Read the same installer-bound skill evidence as apply without creating private or project state. */
+export const readSkillUpgradeProof = async (directory: string, state: string, plan: AcceptedPlan,
+  release?: string): Promise<Result<SkillUpgradeProof>> => {
   const loaded = await readUpgradeState(directory, state, false);
   if (!loaded.ok) return loaded;
-  if (loaded.value?.stored?.owner !== undefined) return ownerRequired();
-  return loaded.value?.stored?.phase === "intent" ? planConflict() : ok(null);
+  const stored = loaded.value?.stored;
+  if (stored == null) return ok(noSkillProof);
+  if (stored.owner !== undefined && stored.phase === "intent") return ownerRequired();
+  if (stored.phase === "complete") return ok(skillProof(stored));
+  if (stored.plan !== serialize(planFile(plan)) || stored.release !== release) return planConflict();
+  const checked = await verify(stored, recoverableResource).catch(access);
+  return checked.ok ? ok(skillProof(stored)) : checked;
 };
 
 export const openUpgradeJournal = async (directory: string, state: string, plan: AcceptedPlan, release: string,
-  accept: boolean, ownerMigration?: OwnerMigrationIntent): Promise<Result<UpgradeJournal>> => {
+  accept: boolean, ownerMigration?: OwnerMigrationIntent, mode?: "direct"): Promise<Result<UpgradeJournal>> => {
   try {
     if (!fingerprint(release)) return conflict("The intended release has no valid fingerprint.");
     const loaded = await readUpgradeState(directory, state, accept);
@@ -299,7 +319,7 @@ export const openUpgradeJournal = async (directory: string, state: string, plan:
       const checked = await verify(stored, stored.phase === "intent" ? recoverableResource : resourceVerified);
       return checked.ok ? ok(forTransaction(path, stored)) : checked;
     }
-    if (stored !== null && (!accept || stored.phase !== "complete")) return planConflict();
+    if (stored !== null && (!accept || stored.phase !== "complete" || mode === "direct" && stored.release !== release)) return planConflict();
     if (!accept) return missing();
     const prior = stored === null ? null : installationOf(stored);
     const next: Transaction = { version: 1, project, identity, release, plan: accepted, previous: prior, phase: "intent", resources: [] };

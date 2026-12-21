@@ -1,5 +1,5 @@
 import { realpath } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fail, ok, type Result } from "@agent-plugins/project";
 import { directory, writeText } from "./tooling-files.js";
 import { planFile, type AcceptedPlan } from "./tooling-input.js";
@@ -11,7 +11,8 @@ import {
 import { claimStore, outstandingTasks } from "./tooling-handoff-claims.js";
 import { legacyPair, preserveLegacyPair } from "./tooling-handoff-legacy.js";
 import type { TaskKind } from "./tooling-recovery.js";
-import type { UpgradeJournal } from "./tooling-upgrade-journal.js";
+import { openUpgradeJournal, releaseIdentity, type UpgradeJournal } from "./tooling-upgrade-journal.js";
+import { acquireProjectLock, releaseProjectLock } from "./tooling-installation-lock.js";
 
 const matches = (binding: ProjectBinding, pair: HandoffPair): boolean => receiptMatches(binding, pair.manifest, pair.receipt);
 const checkedPair = async (project: string, path: string, expected: HandoffPair): Promise<Result<string>> => {
@@ -50,6 +51,19 @@ const publish = async (project: string, path: string, python: string, observed: 
 const recognized = (entry: keyof LivePair, live: LivePair, { previous, incoming, disputed }: HandoffIntent): boolean =>
   [null, previous?.[entry], disputed?.[entry], incoming[entry]].includes(live[entry]);
 
+const recoverTransition = (project: string, path: string, live: LivePair, intent: HandoffIntent): Result<{
+  readonly next: HandoffIntent;
+  readonly pair: HandoffPair;
+}> => {
+  if (!recognized("manifest", live, intent)) return handoffConflict(join(project, PENDING));
+  if (!recognized("receipt", live, intent)) return handoffConflict(path);
+  const { previous, incoming, direction } = intent;
+  // A disappeared member requires restoring the last verified pair.
+  return previous !== null && (direction === "restore" || live.manifest === null || live.receipt === null)
+    ? ok({ next: direction === "restore" ? intent : { ...intent, direction: "restore" }, pair: previous })
+    : ok({ next: intent, pair: incoming });
+};
+
 export const recoverHandoffs = async (directoryPath: string, state: string, plan: AcceptedPlan, journal: UpgradeJournal): Promise<Result<string | null>> => {
   try {
     const staged = await journal.handoff();
@@ -66,7 +80,7 @@ export const recoverHandoffs = async (directoryPath: string, state: string, plan
 
 const recoverPair = async (project: string, path: string, plan: AcceptedPlan, journal: UpgradeJournal, intent: HandoffIntent): Promise<Result<string>> => {
   const binding = await projectBinding(project);
-  const { previous, incoming, direction, disputed } = intent;
+  const { previous, incoming, disputed } = intent;
   if (disputed !== undefined) {
     const archived = await preserveLegacyPair(project, path, disputed, plan.python, false);
     if (!archived.ok) return archived;
@@ -74,12 +88,11 @@ const recoverPair = async (project: string, path: string, plan: AcceptedPlan, jo
   if (!matches(binding, incoming) || previous !== null && !matches(binding, previous)) return handoffConflict(path);
   const observed = await livePair(project, path);
   if (!observed.ok) return observed;
-  if (!recognized("manifest", observed.value, intent)) return handoffConflict(join(project, PENDING));
-  if (!recognized("receipt", observed.value, intent)) return handoffConflict(path);
-  // Restore the last verified pair if a previously present record disappeared during publication.
-  const restore = previous !== null && (direction === "restore" || observed.value.manifest === null || observed.value.receipt === null);
-  const staged = restore && direction !== "restore" ? await journal.stageHandoff({ ...intent, direction: "restore" }, intent) : ok(path);
-  return staged.ok ? publish(project, path, plan.python, observed.value, restore ? previous : incoming) : staged;
+  const transition = recoverTransition(project, path, observed.value, intent);
+  if (!transition.ok) return transition;
+  const { next, pair } = transition.value;
+  const staged = next === intent ? ok(path) : await journal.stageHandoff(next, intent);
+  return staged.ok ? publish(project, path, plan.python, observed.value, pair) : staged;
 };
 
 /** Classify live state before the release bootstrap can perform any setup effects. */
@@ -105,32 +118,55 @@ export const recordHandoffs = async (directoryPath: string, state: string, plan:
   journal?: UpgradeJournal, legacy?: HandoffPair): Promise<Result<string | null>> => {
   try {
     const project = await realpath(directoryPath);
-    const manifestPath = join(project, PENDING);
-    const manifest = await readManifest(project);
-    if (!manifest.ok) return manifest;
-    const empty = tasks.length === 0 && manifest.value === null;
-    const receipt = await receiptPath(project, state, !empty);
-    if (!receipt.ok) return empty && receipt.error.code === "handoff-evidence-missing" ? ok(null) : receipt;
-    const storedPlan = planFile(plan);
-    const store = journal === undefined ? ok(null) : await claimStore(project, state);
-    if (!store.ok) return store;
-    const outstanding = store.value === null ? ok(tasks)
-      : await outstandingTasks(store.value, { plan, tasks, identity: digest(JSON.stringify(storedPlan)) });
-    if (!outstanding.ok) return outstanding;
-    const content = JSON.stringify({ version: 1, tasks: outstanding.value, plan: storedPlan });
-    return Buffer.byteLength(content) <= MAX_RECORD_BYTES
-      ? await stagePublication(project, receipt.value, plan, content, empty, journal, legacy) : handoffConflict(manifestPath);
+    return journal === undefined ? await recordStandalone(project, state, plan, tasks, legacy)
+      : await recordPublication(project, state, plan, tasks, journal, legacy);
   } catch {
     return handoffAccess(state);
   }
 };
 
+const recordStandalone = async (project: string, state: string, plan: AcceptedPlan, tasks: readonly TaskKind[], legacy?: HandoffPair): Promise<Result<string | null>> => {
+  const lock = await acquireProjectLock(project);
+  try {
+    // Explicit publication requests without an installation own a separate private record.
+    const intent = await openUpgradeJournal(project, `${resolve(state)}-publications`, plan,
+      releaseIdentity(`handoff-publication/1:${JSON.stringify(tasks)}`), true);
+    if (!intent.ok) return intent;
+    const journal = intent.value;
+    const recovered = await recoverHandoffs(project, state, plan, journal);
+    if (!recovered.ok || journal.phase === "complete") return recovered;
+    const recorded = await recordPublication(project, state, plan, tasks, journal, legacy);
+    if (!recorded.ok) return recorded;
+    const completed = await journal.complete(staged => verifyPublishedHandoff(project, state, staged));
+    return completed.ok ? recorded : completed;
+  } finally {
+    await releaseProjectLock(lock);
+  }
+};
+
+const recordPublication = async (project: string, state: string, plan: AcceptedPlan, tasks: readonly TaskKind[],
+  journal: UpgradeJournal, legacy?: HandoffPair): Promise<Result<string | null>> => {
+  const manifest = await readManifest(project);
+  if (!manifest.ok) return manifest;
+  const empty = tasks.length === 0 && manifest.value === null;
+  const receipt = await receiptPath(project, state, !empty);
+  if (!receipt.ok) return empty && receipt.error.code === "handoff-evidence-missing" ? ok(null) : receipt;
+  const storedPlan = planFile(plan);
+  const store = await claimStore(project, state);
+  if (!store.ok) return store;
+  const outstanding = await outstandingTasks(store.value, { plan, tasks, identity: digest(JSON.stringify(storedPlan)) });
+  if (!outstanding.ok) return outstanding;
+  const content = JSON.stringify({ version: 1, tasks: outstanding.value, plan: storedPlan });
+  return Buffer.byteLength(content) <= MAX_RECORD_BYTES
+    ? stagePublication(project, receipt.value, plan, content, empty, journal, legacy) : handoffConflict(join(project, PENDING));
+};
+
 const stagePublication = async (project: string, path: string, plan: AcceptedPlan, content: string, empty: boolean,
-  journal?: UpgradeJournal, legacy?: HandoffPair): Promise<Result<string | null>> => {
+  journal: UpgradeJournal, legacy?: HandoffPair): Promise<Result<string | null>> => {
   const observed = await livePair(project, path);
   if (!observed.ok) return observed;
   const binding = await projectBinding(project);
-  const legacySnapshot = journal !== undefined && legacy !== undefined;
+  const legacySnapshot = legacy !== undefined;
   if (legacySnapshot && !samePair(observed.value, legacy)) return handoffConflict(path);
   const verified = legacySnapshot ? legacyPair(binding, observed.value, plan, path) : trustedPair(binding, observed.value, path);
   if (!verified.ok) return verified;
@@ -142,7 +178,6 @@ const stagePublication = async (project: string, path: string, plan: AcceptedPla
   const local = await directory(project, join(project, ".upf-tools"));
   if (!local.ok) return local;
   const incoming = { manifest: content, receipt: encodeReceipt(binding, content) };
-  if (journal === undefined) return publish(project, path, plan.python, observed.value, incoming);
   if (journal.phase === "complete") return fail("upgrade-plan-conflict", "The upgrade is already complete.",
     "Resume the completed installation to verify its published handoffs.");
   const existing = await journal.handoff();

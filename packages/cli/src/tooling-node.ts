@@ -1,4 +1,4 @@
-import type { UpgradeJournal } from "./tooling-upgrade-journal.js";
+import type { SkillUpgradeProof, UpgradeJournal } from "./tooling-upgrade-journal.js";
 import { chmod } from "node:fs/promises";
 import { join } from "node:path";
 import { configure, fail, nodeProjectFiles, nodeProjectIO, object, ok, parseSettings, probeProjectRead, setup, withProjectInstallerProbe, type Result, type ToolingIO, type ToolingObservation, type ToolingStep } from "@agent-plugins/project";
@@ -12,7 +12,7 @@ import { configureHostDesktop } from "./tooling-azure-desktop.js";
 import { installedOrientation, needsOrientation, wireOrientation } from "./tooling-orientation.js";
 import { configureBacklogArtifacts, inspectBacklogArtifacts } from "./tooling-backlog.js";
 import { continuityJournalReady, installedAutomaticContinuity, needsAutomaticContinuity, wireAutomaticContinuity } from "./tooling-continuity.js";
-import { bmadRuntimeReady, discoverHost, driftedSkills, FRAMEWORK_PLUGINS, frameworkSkillsMatch, hostRegistered, installHostPlugins, pendingSources, pluginBindings, pluginNames, pluginTarget, preserveEditedDependencySkills, registerHost, resolvedInput, stageDependencies, stagedBindings, toolsRoot, type DriftedSkill } from "./tooling-host.js";
+import { bmadRuntimeReady, discoverHost, driftedSkills, FRAMEWORK_PLUGINS, frameworkSkillsMatch, hostRegistered, installHostPlugins, pendingSources, pluginBindings, pluginNames, pluginTarget, recoverBlockedDependencySkills, registerHost, resolvedInput, stageDependencies, stagedBindings, toolsRoot, type DriftedSkill } from "./tooling-host.js";
 import { maksPath, configureKnowledge, configureReview, hasStagedMaks, installKnowledge, installSkills, installedCli, installedMaks, installedMaksHooks, installedSkills, reviewBindingsValid, wireCli, wireMaks, wireMaksHooks } from "./tooling-runtime.js";
 
 const ready = (evidence: string): Result<ToolingObservation> => ok({ status: "ready", evidence });
@@ -28,28 +28,30 @@ const guarded = <A>(input: BootstrapInput, run: () => Promise<Result<A>>): Promi
  * Node edge interpreter; setup has one shared lifecycle and no provider-specific workflow logic. Each step sees the
  * accepted input and, once resolved, the same input with fetched dependency roots added.
  */
-export const nodeToolingIO = (project: string, input: BootstrapInput, environment: HostEnvironment, journal?: UpgradeJournal): ToolingIO => ({
+export const nodeToolingIO = (project: string, input: BootstrapInput, environment: HostEnvironment, journal?: UpgradeJournal,
+  readSkillProof?: SkillUpgradeProof): ToolingIO => ({
   prepare: (step) => async () => step !== 'tracker' || input.host !== 'codex'
     || !input.workflows.includes('discovery') || !input.consent.codexQuestions ? ok('No tracker preparation needed.')
     : configureHostDesktop(project,input.python,true).then((result)=>result.ok ? ok('Tracker desktop routing prepared.') : result),
   inspect: (step) => () => Promise.resolve().then(() => guarded(input, () =>
-    inspect(project, input, resolvedInput(project, input), environment, step))).catch(() => setupFailure("A tooling capability could not be inspected; configuration is preserved.")),
+    inspect(project, input, resolvedInput(project, input), environment, step, journal ?? readSkillProof))).catch(() => setupFailure("A tooling capability could not be inspected; configuration is preserved.")),
   configure: (step) => () => Promise.resolve().then(() => guarded(input, () => configureStep(project, input, resolvedInput(project, input), environment, step, journal))).catch(() => setupFailure("A tooling setup step failed; successful configuration is preserved.")),
 });
-const inspect = async (project: string, input: BootstrapInput, resolved: BootstrapInput, environment: HostEnvironment, step: ToolingStep): Promise<Result<ToolingObservation>> => {
+const inspect = async (project: string, input: BootstrapInput, resolved: BootstrapInput, environment: HostEnvironment, step: ToolingStep,
+  proof?: SkillUpgradeProof): Promise<Result<ToolingObservation>> => {
   switch (step) {
     case "settings": return inspectSettings(project, input);
     case "cli": return installedCli(project).then((current) => current ? command(process.execPath, [join(toolsRoot(project), "bin/agent-plugin"), "--help"], project, scaled(120_000, environment.patience)) : Promise.resolve(setupFailure("The CLI launcher does not point at this release.")))
       .then((result) => checked(result, "Project CLI runs the shared command entry point.", "Expose the existing framework CLI from the supported installation."));
     case "skills": return inspectSkills(project, input);
-    case "dependencies": return inspectDependencies(project, input, resolved);
+    case "dependencies": return inspectDependencies(project, input, resolved, environment, proof);
     case "knowledge-runtime": return command(input.python, ["-c", "import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)"], project, scaled(30_000, environment.patience))
       .then((result) => checked(result, "User-provided Python 3.12+ is available for the standalone knowledge store.", "Install Python 3.12 or newer, or pass --python <executable>, then rerun setup."));
     case "knowledge-settings": return knowledgeSettings(project, input);
     case "knowledge-content": return inspectKnowledgeContent(project, input);
     case "knowledge-server": return inspectServer(project, input, environment);
     case "review": return inspectReview(project, input);
-    case "host-discovery": return inspectDiscovery(project, resolved, environment);
+    case "host-discovery": return inspectDiscovery(project, resolved, environment, proof);
     case "tracker": {
       const probe = () => probeProjectRead(project,input.trackerRef)().then(result => result.ok ? ready(result.value) : result);
       return input.host === "codex" ? withProjectInstallerProbe(project, probe) : probe();
@@ -89,7 +91,7 @@ const configureStep = (project: string, input: BootstrapInput, resolved: Bootstr
     case "review": return configureReview(project, input);
     case "host-discovery": return stagedBindings(project, input).ok
       ? installHostPlugins(project, resolved, environment, [...FRAMEWORK_PLUGINS, ...pluginNames(input)], journal)
-      : preserveEditedDependencySkills(project, resolved, environment, fail("host-activation-needed", "Pinned dependencies have not been staged successfully.", "Complete the dependency source recovery, then repeat fresh host discovery; configuration alone is not proof."));
+      : recoverBlockedDependencySkills(project, resolved, environment, fail("host-activation-needed", "Pinned dependencies have not been staged successfully.", "Complete the dependency source recovery, then repeat fresh host discovery; configuration alone is not proof."), journal);
     case "tracker": return inputNeeded("tracker-attention", "The selected project adapter needs attention.", "Follow its authentication or connection recovery; retain saved project choices and do not put credentials in chat or files.");
   }
 };
@@ -192,7 +194,7 @@ const formatDrift = (drifted: readonly DriftedSkill[]): string =>
 const driftRecovery = (drifted: readonly DriftedSkill[], instruction: string): string =>
   [...drifted.flatMap(({ recovery }) => recovery === undefined ? [] : [recovery]), instruction].join(" ");
 
-const inspectDiscovery = async (project: string, input: BootstrapInput, environment: HostEnvironment): Promise<Result<ToolingObservation>> => {
+const inspectDiscovery = async (project: string, input: BootstrapInput, environment: HostEnvironment, proof?: SkillUpgradeProof): Promise<Result<ToolingObservation>> => {
   const specOk = await hostRegistered(project, input, environment);
   if (!specOk.ok) return specOk;
   if (!specOk.value) return missing("Record the pinned host specification receipt (.agent-plugins/host-specs.json) and materialize host skills.");
@@ -200,14 +202,15 @@ const inspectDiscovery = async (project: string, input: BootstrapInput, environm
   if (!result.ok) return result;
   const frameworkReady = await frameworkSkillsMatch(result.value, input.host);
   const staged = stagedBindings(project, input);
-  const drifted = await driftedSkills(project, input, result.value);
+  const drifted = await driftedSkills(project, input, result.value, proof);
   const edited = drifted.some(({ status }) => status === "modified");
+  const restorable = drifted.some(({ status }) => status === "restorable");
   if (!staged.ok) {
-    if (edited) return missing(`${staged.error.message} Dependency skills: ${formatDrift(drifted)}. ${driftRecovery(drifted, staged.error.recovery)}`);
+    if (edited || restorable) return missing(`${staged.error.message} Dependency skills: ${formatDrift(drifted)}. ${driftRecovery(drifted, staged.error.recovery)}`);
     return drifted.length === 0 ? staged : fail(staged.error.code,
       `${staged.error.message} Dependency skills: ${formatDrift(drifted)}.`, driftRecovery(drifted, staged.error.recovery), drifted);
   }
-  const repairable = edited || drifted.some(({ status }) => status === "upgradeable" || status === "missing");
+  const repairable = edited || restorable || drifted.some(({ status }) => status === "upgradeable" || status === "missing");
   const frameworkRecovery = frameworkReady ? "" : "Re-materialize framework skills so active copies match the verified release bundle. ";
   if (repairable || !frameworkReady) {
     const detail = drifted.length === 0 ? "" : `Dependency skills: ${formatDrift(drifted)}. ${driftRecovery(drifted, "Apply the safe changes and preserve any modified or uncertain copies.")}`;
@@ -222,7 +225,7 @@ const withBacklog = (input: BootstrapInput): boolean => pluginNames(input).inclu
 
 const installDependencies = async (project: string, input: BootstrapInput, resolved: BootstrapInput, environment: HostEnvironment, journal?: UpgradeJournal): Promise<Result<string>> => {
   const staged = await stageDependencies(project, input);
-  if (!staged.ok) return preserveEditedDependencySkills(project, resolved, environment, staged);
+  if (!staged.ok) return recoverBlockedDependencySkills(project, resolved, environment, staged, journal);
   const configured = withBacklog(input) ? await configureBacklogArtifacts(project, input.python) : staged;
   return configured.ok ? installHostPlugins(project, resolved, environment, pluginNames(input), journal) : configured;
 };
@@ -238,15 +241,26 @@ const inspectBacklogDependency = async (project: string, input: BootstrapInput):
   }
 };
 
-const inspectDependencies = async (project: string, input: BootstrapInput, resolved: BootstrapInput): Promise<Result<ToolingObservation>> => {
+const blockedDependencyObservation = async <A>(project: string, input: BootstrapInput, environment: HostEnvironment,
+  blocked: Extract<Result<A>, { readonly ok: false }>, proof?: SkillUpgradeProof): Promise<Result<ToolingObservation>> => {
+  if (proof === undefined) return blocked;
+  const discovered = await discoverHost(project, input, environment);
+  if (!discovered.ok) return blocked;
+  const drifted = await driftedSkills(project, input, discovered.value, proof);
+  const restorable = drifted.filter(({ status }) => status === "restorable");
+  return restorable.length === 0 ? blocked : missing(driftRecovery(restorable, blocked.error.recovery));
+};
+
+const inspectDependencies = async (project: string, input: BootstrapInput, resolved: BootstrapInput,
+  environment: HostEnvironment, proof?: SkillUpgradeProof): Promise<Result<ToolingObservation>> => {
   const pending = await pendingSources(project, input);
   const bindings = pluginBindings(project, resolved);
   const staged = stagedBindings(project, input);
   const markers = await Promise.all(pluginNames(input).map((name) => readText(join(pluginTarget(project, name), "upf-source.json"))));
   const bmadReady = await bmadRuntimeReady(project, input);
-  return !pending.ok ? pending : pending.value.length > 0
+  return !pending.ok ? blockedDependencyObservation(project, resolved, environment, pending, proof) : pending.value.length > 0
     ? missing(`Fetch and verify the pinned sources of ${pending.value.map(({ plugin }) => plugin).join(", ")}, then stage and activate them.`)
-    : !bindings.ok ? bindings
+    : !bindings.ok ? blockedDependencyObservation(project, resolved, environment, bindings, proof)
       : !staged.ok || !markers.every((marker) => marker.ok && marker.value !== null)
         ? missing("Stage the accepted clean pinned dependency sources and activate them through the host plugin installer.")
         : !bmadReady

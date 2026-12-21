@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {execFileSync,spawn,spawnSync} from 'node:child_process';
 import {existsSync,mkdtempSync,mkdirSync,readdirSync,writeFileSync,readFileSync,realpathSync} from 'node:fs';
-import {cp, rename, stat, symlink} from 'node:fs/promises';
+import {chmod, cp, rename, stat, symlink} from 'node:fs/promises';
 import {setTimeout as wait} from 'node:timers/promises';
 import {join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -71,9 +71,10 @@ test('a pinned 0.15.0 archive uses its legacy lock while modern archives require
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'upf-launcher-legacy-')));
   const cli = resolve(import.meta.dirname, '..');
   const input = join(root, 'input.json');
-  writeFileSync(input, JSON.stringify({ hosts: ['codex'], python, workflows: ['continuity'], steps: ['settings'],
+  const plan = { hosts: ['codex'], python, workflows: ['continuity'], steps: ['settings'],
     pluginRoots: [], knowledge: { knowledgeRoot: 'knowledge', documentMode: 'shared', docsRoot: 'docs', vaultRoot: 'docs' },
-    answers: { language: 'en', artifactsPath: 'docs/work-items', tracker: { adapter: 'local', values: {} } } }));
+    answers: { language: 'en', artifactsPath: 'docs/work-items', tracker: { adapter: 'local', values: {} } } };
+  writeFileSync(input, JSON.stringify(plan));
   await symlink(join(cli, 'node_modules'), join(root, 'node_modules'));
 
   const run = async (version, legacyLayout) => {
@@ -81,9 +82,7 @@ test('a pinned 0.15.0 archive uses its legacy lock while modern archives require
     const release = join(root, name);
     const releaseCli = join(release, 'packages', 'cli');
     const dist = join(releaseCli, 'dist');
-    const project = join(root, `project-${version}`);
-    const state = join(root, `state-${version}`);
-    [project, join(releaseCli, 'scripts'), join(release, 'scripts')].forEach(path => mkdirSync(path, { recursive: true }));
+    [join(releaseCli, 'scripts'), join(release, 'scripts')].forEach(path => mkdirSync(path, { recursive: true }));
     await cp(join(cli, 'dist'), dist, { recursive: true, filter: path => !path.includes('tooling-upgrade-journal') });
     await cp(join(cli, 'scripts', 'setup-write.py'), join(releaseCli, 'scripts', 'setup-write.py'));
     writeFileSync(join(release, 'distribution.json'), JSON.stringify({ format: 'upf-distribution/1', version }));
@@ -114,30 +113,89 @@ test('a pinned 0.15.0 archive uses its legacy lock while modern archives require
     const checksum = createHash('sha256').update(readFileSync(archive)).digest('hex');
     writeFileSync(checksums, `${checksum}  ${name}.tar.gz\n`);
     const installer = resolve(cli, '../../scripts/install-release.mjs');
-    const result = spawnSync(process.execPath, [installer, '--project', project, '--input', input, '--version', version,
+    return async (scenario = 'no-state') => {
+      const project = join(root, `project-${version}-${scenario}`);
+      const state = join(root, `state-${version}-${scenario}`);
+      const tools = join(project, '.upf-tools');
+      mkdirSync(project);
+      const journalRoot = join(state, 'unified-plugin-framework', 'upgrades');
+      const journalPath = join(journalRoot, createHash('sha256').update(project).digest('hex') + '.json');
+      const evidence = scenario === 'no-state' ? null : await establishEvidence(scenario, project, tools, journalRoot, journalPath);
+      const result = spawnSync(process.execPath, ['--input-type=module', '--eval', `
+        import { execFileSync, spawn, spawnSync } from 'node:child_process';
+        const [installer, state, ...args] = process.argv.slice(1);
+        const { main } = await import(installer);
+        process.exitCode = await main(args, {
+          env: { ...process.env, XDG_STATE_HOME: state }, cwd: process.cwd, nodeVersion: process.versions.node,
+          platform: process.platform, spawn, spawnSync, execFileSync, now: Date.now,
+          sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
+          writeStdout: line => process.stdout.write(line), writeStderr: line => process.stderr.write(line),
+        });
+      `, pathToFileURL(installer).href, state, '--project', project, '--input', input, '--version', version,
       '--source', archive, '--checksums', checksums], {
-      cwd: project, env: { ...process.env, TMPDIR: root, XDG_STATE_HOME: state }, encoding: 'utf8', timeout: 8_000,
-    });
-    assert.equal(result.error, undefined);
-    const tools = join(project, '.upf-tools');
-    assert.equal(existsSync(join(tools, 'installer.lock')), false);
-    assert.equal(existsSync(join(state, 'unified-plugin-framework', 'upgrades')), false);
-    return { result, tools };
+        cwd: project, env: { ...process.env, TMPDIR: root, XDG_STATE_HOME: join(root, 'ambient-state') },
+        encoding: 'utf8', timeout: 8_000,
+      });
+      assert.equal(result.error, undefined);
+      assert.equal(existsSync(join(tools, 'installer.lock')), false);
+      if (evidence === null) assert.equal(existsSync(journalRoot), false);
+      if (evidence !== null) assert.equal(readFileSync(journalPath, 'utf8'), evidence);
+      return { result, tools };
+    };
+  };
+
+  const establishEvidence = async (scenario, project, tools, journalRoot, journalPath) => {
+    mkdirSync(tools, { mode: 0o700 });
+    writeFileSync(join(tools, 'setup-plan.json'), 'saved project plan');
+    const { openUpgradeJournal } = await import('../dist/tooling-upgrade-journal.js');
+    const { parseBootstrap } = await import('../dist/tooling-input.js');
+    const parsed = parseBootstrap(plan);
+    assert.equal(parsed.ok, true);
+    const opened = await openUpgradeJournal(project, journalRoot, parsed.value, 'a'.repeat(64), true);
+    assert.equal(opened.ok, true);
+    if (scenario !== 'unfinished') assert.equal((await opened.value.complete()).ok, true);
+    if (scenario === 'copied') {
+      const record = JSON.parse(readFileSync(journalPath, 'utf8'));
+      writeFileSync(journalPath, JSON.stringify({ ...record, identity: '0:0' }));
+    }
+    if (scenario === 'malformed') writeFileSync(journalPath, '{"phase":"complete"}');
+    if (scenario === 'public') await chmod(journalPath, 0o644);
+    return readFileSync(journalPath, 'utf8');
   };
 
   await Promise.all(['0.15.0', '0.14.10'].map(async version => {
-    const legacy = await run(version, true);
+    const install = await run(version, true);
+    const legacy = await install();
     assert.equal(legacy.result.status, 0, legacy.result.stderr);
     assert.equal(JSON.parse(legacy.result.stdout).distribution, join(legacy.tools, 'distributions', version));
     assert.equal(existsSync(join(legacy.tools, 'setup-plan.json')), true);
   }));
 
   await Promise.all([['0.15.1', false], ['0.15.2', true]].map(async ([version, legacyLayout]) => {
-    const modern = await run(version, legacyLayout);
+    const install = await run(version, legacyLayout);
+    const modern = await install();
     assert.equal(modern.result.status, 1, modern.result.stdout);
     assert.match(modern.result.stderr, /tooling-upgrade-journal/);
     assert.equal(existsSync(join(modern.tools, 'distributions')), false);
     assert.equal(existsSync(join(modern.tools, 'setup-plan.json')), false);
+  }));
+
+  const installLegacy = await run('0.14.11', true);
+  const complete = await installLegacy('complete');
+  assert.equal(complete.result.status, 0, complete.result.stderr);
+  const refusals = [
+    ['unfinished', 'upgrade-plan-conflict'],
+    ['copied', 'upgrade-evidence-conflict'],
+    ['malformed', 'upgrade-evidence-conflict'],
+    ['public', 'upgrade-state-access'],
+  ];
+  await Promise.all(refusals.map(async ([scenario, code]) => {
+    const { result, tools } = await installLegacy(scenario);
+    assert.equal(result.status, 1, result.stdout);
+    assert.equal(JSON.parse(result.stdout).error.code, code);
+    assert.match(result.stderr, /Preserve/);
+    assert.deepEqual(readdirSync(tools), ['setup-plan.json']);
+    assert.equal(readFileSync(join(tools, 'setup-plan.json'), 'utf8'), 'saved project plan');
   }));
 });
 
@@ -244,19 +302,22 @@ test('R3 release installers and direct apply serialize recovery, and completed r
   const settingsPath = join(project, '.unified-plugin-framework.json');
   assert.deepEqual(JSON.parse(saved.plan), JSON.parse(readFileSync(planPath, 'utf8')));
   const files = [distribution, join(distribution, 'distribution.json'), planPath, settingsPath, journal];
-  const snapshot = () => Promise.all(files.map(async path => {
+  const snapshot = paths => Promise.all(paths.map(async path => {
     const info = await stat(path, { bigint: true });
     return [info.ino, info.mtimeNs, info.isFile() ? readFileSync(path, 'utf8') : readdirSync(path).sort()];
   }));
-  const completed = await snapshot();
+  const completed = await snapshot(files);
   assert.equal(run(), distribution);
   assert.equal(run(), distribution);
-  assert.deepEqual(await snapshot(), completed);
+  assert.deepEqual(await snapshot(files), completed);
   assert.deepEqual(readdirSync(journalDir), journals);
   assert.deepEqual(readdirSync(join(tools, 'distributions')), [version]);
   assert.equal(existsSync(join(tools, 'installer.lock')), false);
 
   const recovering = join(root, 'recovering');
+  const recoveryTools = join(recovering, '.upf-tools');
+  const recoveredDistribution = join(recoveryTools, 'distributions', version);
+  const installedCli = join(recoveredDistribution, 'packages', 'cli', 'dist', 'index.js');
   const gate = join(root, 'gate');
   [recovering, gate].forEach(path => mkdirSync(path));
   const {openUpgradeJournal} = await import('../dist/tooling-upgrade-journal.js');
@@ -265,7 +326,7 @@ test('R3 release installers and direct apply serialize recovery, and completed r
   const receiptRoot = join(state, 'unified-plugin-framework', 'handoffs');
   const accepted = parseBootstrap(plan).value;
   const receipt = join(receiptRoot, checksum(recovering));
-  const pending = join(recovering, '.upf-tools', 'pending-tasks.json');
+  const pending = join(recoveryTools, 'pending-tasks.json');
   assert.equal((await recordHandoffs(recovering, receiptRoot, accepted, ['knowledge-discovery'])).ok, true);
   const previousReceipt = readFileSync(receipt, 'utf8');
   const previousManifest = readFileSync(pending, 'utf8');
@@ -276,6 +337,7 @@ test('R3 release installers and direct apply serialize recovery, and completed r
   const {unlinkSync} = await import('node:fs');
   unlinkSync(receipt);
   const recoveringArgs = args.map(arg => arg === project ? recovering : arg);
+  const applyArgs = ['project', 'bootstrap', '--project', recovering, '--input', input, '--apply'];
   const preload = pathToFileURL(join(import.meta.dirname, 'installer-concurrency-child.mjs')).href;
   const launch = (role, command) => {
     const child = spawn(process.execPath, command, {
@@ -302,14 +364,15 @@ test('R3 release installers and direct apply serialize recovery, and completed r
   const first = launch('recovering', recoveringArgs);
   try {
     await reached('recovering', first.child);
-    const lock = join(recovering, '.upf-tools', 'installer.lock');
+    const lock = join(recoveryTools, 'installer.lock');
     const owner = readFileSync(lock, 'utf8');
     assert.equal(JSON.parse(owner).pid, first.child.pid);
     assert.equal(JSON.parse(owner).childPid, Number(readFileSync(join(gate, 'recovering'), 'utf8')));
     const oldIntent = readFileSync(recoveryJournal, 'utf8');
     const oldManifest = readFileSync(pending, 'utf8');
+    assert.equal(existsSync(installedCli), true);
     const second = launch('contender', recoveringArgs);
-    const direct = launch('direct', [join(cli, 'dist', 'index.js'), 'project', 'bootstrap', '--project', recovering, '--input', input, '--apply']);
+    const direct = launch('direct', [installedCli, ...applyArgs]);
     try {
       await Promise.all([reached('contender', second.child), reached('direct', direct.child)]);
       assert.equal(first.child.exitCode, null);
@@ -325,10 +388,26 @@ test('R3 release installers and direct apply serialize recovery, and completed r
         assert.equal(outcome.code, 0, outcome.err + outcome.out);
         assert.equal(JSON.parse(outcome.out).ok, true);
       }
-      assert.equal(JSON.parse(readFileSync(recoveryJournal, 'utf8')).phase, 'complete');
-      assert.equal(JSON.parse(readFileSync(recoveryJournal, 'utf8')).handoff.direction, 'restore');
+      const recovered = JSON.parse(readFileSync(recoveryJournal, 'utf8'));
+      const recoveredPlan = join(recoveryTools, 'setup-plan.json');
+      assert.equal(recovered.phase, 'complete');
+      assert.equal(recovered.handoff.direction, 'restore');
+      assert.equal(recovered.release, checksum(manifest));
+      assert.deepEqual(JSON.parse(recovered.plan), JSON.parse(readFileSync(recoveredPlan, 'utf8')));
       assert.equal(readFileSync(receipt, 'utf8'), previousReceipt);
       assert.equal(readFileSync(pending, 'utf8'), previousManifest);
+      assert.equal(existsSync(lock), false);
+
+      const recoveredFiles = [recoveredDistribution, join(recoveredDistribution, 'distribution.json'),
+        installedCli, recoveredPlan, join(recovering, '.unified-plugin-framework.json'), recoveryJournal, pending, receipt];
+      const generation = await snapshot(recoveredFiles);
+      const source = spawnSync(process.execPath, [join(cli, 'dist', 'index.js'), ...applyArgs], {
+        cwd: recovering, env, encoding: 'utf8', timeout: 10_000,
+      });
+      assert.equal(source.error, undefined);
+      assert.equal(source.status, 1, source.stderr + source.stdout);
+      assert.equal(JSON.parse(source.stdout).error.code, 'upgrade-plan-conflict');
+      assert.deepEqual(await snapshot(recoveredFiles), generation);
       assert.equal(existsSync(lock), false);
     } finally {
       second.child.kill();

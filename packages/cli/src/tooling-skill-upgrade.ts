@@ -7,7 +7,7 @@ import { readContentTree, readExactSkillSnapshot, readExactSkillTree } from "./p
 import { directory, readConfinedText, safePath, setupFailure, withSetupStage, writeText } from "./tooling-files.js";
 import { changedSkillPaths, matchesRendering, skillRendering, skillSnapshots, type SkillRendering } from "./tooling-skill-evidence.js";
 import { skillOwner, versionSegment } from "./tooling-skill-ownership.js";
-import type { UpgradeJournal, UpgradeResource } from "./tooling-upgrade-journal.js";
+import type { SkillUpgradeProof, UpgradeJournal, UpgradeResource } from "./tooling-upgrade-journal.js";
 import type { MaterializedSkillSpec } from "./tooling-host.js";
 
 type Predecessor = { readonly from: string; readonly before: string } | { readonly from: null; readonly before: null };
@@ -28,12 +28,16 @@ interface Location {
   readonly python: string;
 }
 
-interface Request extends Location {
-  readonly journal?: UpgradeJournal;
+interface Inspection extends Location {
+  readonly proof?: SkillUpgradeProof;
   readonly source: string;
   readonly pin: string;
   readonly verifiedIncoming: () => Promise<boolean>;
   readonly retained: (version: string) => Promise<string | undefined>;
+}
+
+interface Request extends Inspection {
+  readonly journal?: UpgradeJournal;
 }
 
 type Decision = { readonly kind: "previous"; readonly version: string; readonly digest: string }
@@ -59,15 +63,55 @@ const backupPath = (location: Location, from: string, upgrade?: Upgrade) =>
     ? join(backupLocation(location, join(location.project, ".upf-tools", "retired-skill-renderings"), from), upgrade.before)
     : backupLocation(location, retired(location), from);
 
-const journalFacts = (request: Request, upgrade: Upgrade, incoming: Candidate): UpgradeResource => ({
-  target: relative(request.project, request.target),
-  incoming: { owner: incoming.to, digest: incoming.exact },
-  previous: upgrade.from === null ? null : {
+const previousFacts = (request: Location, upgrade: Upgrade): UpgradeResource["previous"] =>
+  upgrade.from === null ? null : {
     owner: skillOwner(request.spec) + upgrade.from, digest: upgrade.before,
     backup: relative(request.project, backupPath(request, upgrade.from, upgrade)),
     format: upgrade.format ?? "canonical",
-  },
+  };
+
+const journalFacts = (request: Location, upgrade: Upgrade, incoming: Candidate): UpgradeResource => ({
+  target: relative(request.project, request.target),
+  incoming: { owner: incoming.to, digest: incoming.exact },
+  previous: previousFacts(request, upgrade),
 });
+
+const matchingIntent = (request: Location, upgrade: Upgrade, intent: UpgradeResource | undefined): boolean => {
+  if (intent === undefined || intent.target !== upgrade.target || intent.incoming.owner !== upgrade.to
+    || (upgrade.format === "exact" && intent.incoming.digest !== upgrade.after)) return false;
+  const expected = previousFacts(request, upgrade);
+  const { previous } = intent;
+  return expected === null ? previous === null : previous?.owner === expected.owner
+    && previous.digest === expected.digest && previous.backup === expected.backup && previous.format === expected.format;
+};
+
+const untrustedPending = (request: Location, record: Record): Result<never> => fail("upgrade-evidence-conflict",
+  `The pending skill upgrade at ${record.path} has no matching private intent for ${request.target}.`,
+  "Preserve the active skill, backup and pending receipt. Resume the accepted release and reconcile the private intent with the pending receipt.");
+
+const privatePendingUpgrade = (request: Location, intent: UpgradeResource): Upgrade | null => {
+  const owner = skillOwner(request.spec);
+  const fields = { target: relative(request.project, request.target), phase: "pending", format: "exact",
+    to: intent.incoming.owner, after: intent.incoming.digest } as const;
+  if (!fields.to.startsWith(owner) || !versionSegment(fields.to.slice(owner.length))) return null;
+  const previous = intent.previous;
+  if (previous === null) return matchingIntent(request, { ...fields, from: null, before: null }, intent)
+    ? { ...fields, from: null, before: null } : null;
+  const from = previous.owner.slice(owner.length);
+  const upgrade = { ...fields, from, before: previous.digest };
+  return previous.owner.startsWith(owner) && versionSegment(from) && matchingIntent(request, upgrade, intent) ? upgrade : null;
+};
+
+const pendingUpgrade = (request: Inspection, record: Record, intent: UpgradeResource | undefined): Result<Upgrade | null> => {
+  if (record.upgrade?.phase === "pending") return request.proof === undefined || matchingIntent(request, record.upgrade, intent)
+    ? ok(record.upgrade) : untrustedPending(request, record);
+  if (intent === undefined || (record.upgrade !== null && matchingIntent(request, record.upgrade, intent))) return ok(null);
+  const upgrade = privatePendingUpgrade(request, intent);
+  return upgrade === null ? fail("upgrade-evidence-conflict",
+    `The private intent for ${request.target} cannot reconstruct a verified pending receipt at ${record.path}.`,
+    "Preserve the active skill and backup. Recover the missing predecessor or matching project upgrade receipt from the accepted installation.")
+    : ok(upgrade);
+};
 const journalProgress = (request: Request, upgrade: Upgrade, incoming: Candidate,
   progress: "resource" | "staged" | "verified", localPending = false): Promise<Result<string>> =>
   request.journal?.record(journalFacts(request, upgrade, incoming), progress, localPending) ?? Promise.resolve(ok(request.target));
@@ -107,10 +151,14 @@ const save = async ({ project, python }: Location, record: Record, upgrade: Upgr
     : setupFailure("The skill upgrade record could not be read back.");
 };
 
+const pendingUnchanged = async (request: Location, record: Record): Promise<boolean> => {
+  const observed = await readConfinedText(request.project, record.path, request.python);
+  return observed.ok && observed.value === record.raw;
+};
+
 const begin = async (request: Request, record: Record, upgrade: Upgrade): Promise<Result<PendingRecord>> => {
   if (record.upgrade?.phase !== "pending") return save(request, record, upgrade);
-  const observed = await readConfinedText(request.project, record.path, request.python);
-  return observed.ok && observed.value === record.raw ? ok({ ...record, upgrade })
+  return await pendingUnchanged(request, record) ? ok({ ...record, upgrade })
     : setupFailure(`The pending skill upgrade changed at ${record.path}.`);
 };
 
@@ -122,12 +170,12 @@ const snapshot = async ({ project, python }: Location, path: string, owner: stri
   return marker.ok && marker.value === owner && contents.ok && contents.value === expected;
 };
 
-const predecessorSource = async (request: Request, version: string): Promise<string | undefined> =>
+const predecessorSource = async (request: Inspection, version: string): Promise<string | undefined> =>
   await request.retained(version) ?? (version === request.pin && await request.verifiedIncoming() ? request.source : undefined);
 
-const knownPredecessor = async (request: Request, path: string, version: string): Promise<string | undefined> => {
+const knownPredecessor = async (request: Inspection, path: string, version: string): Promise<string | undefined> => {
   if (!await safePath(request.project, path)) return undefined;
-  const proof = request.journal?.proof(request.target, skillOwner(request.spec) + version);
+  const proof = request.proof?.proof(request.target, skillOwner(request.spec) + version);
   if (proof !== undefined && await snapshot(request, path, skillOwner(request.spec) + version, proof, "exact")) return proof;
   const source = await predecessorSource(request, version);
   if (source === undefined) return undefined;
@@ -137,9 +185,10 @@ const knownPredecessor = async (request: Request, path: string, version: string)
     && await snapshot(request, path, skillOwner(request.spec) + version, exact.value, "exact") ? exact.value : undefined;
 };
 
-const validPredecessor = async (request: Request, path: string, upgrade: Upgrade): Promise<boolean> =>
-  upgrade.from !== null && await knownPredecessor(request, path, upgrade.from) !== undefined
-  && await snapshot(request, path, skillOwner(request.spec) + upgrade.from, upgrade.before, upgrade.format);
+const validPredecessor = async (request: Inspection, path: string, upgrade: Upgrade): Promise<boolean> =>
+  upgrade.from !== null && await snapshot(request, path, skillOwner(request.spec) + upgrade.from, upgrade.before, upgrade.format)
+  && (matchingIntent(request, upgrade, request.proof?.pendingSkill(request.target))
+    || await knownPredecessor(request, path, upgrade.from) !== undefined);
 
 const recoverLegacyBackup = async (request: Request): Promise<Result<Predecessor>> => {
   const versions = await readdir(retired(request)).catch((error: unknown) =>
@@ -156,7 +205,7 @@ const recoverLegacyBackup = async (request: Request): Promise<Result<Predecessor
   return ok(prior?.before === undefined ? { from: null, before: null } : { from: prior.from, before: prior.before });
 };
 
-const candidate = async (request: Request): Promise<Candidate | null> => {
+const candidate = async (request: Inspection): Promise<Candidate | null> => {
   if (!await request.verifiedIncoming()) return null;
   const rendering = await skillRendering(request.source, request.spec);
   if (rendering === null) return null;
@@ -174,10 +223,10 @@ const stageCandidate = async (request: Request, incoming: Candidate, stage: stri
   return snapshot(request, stage, incoming.to, incoming.exact, "exact");
 };
 
-const validBackup = async (request: Request, upgrade: Upgrade): Promise<boolean> =>
+const validBackup = async (request: Inspection, upgrade: Upgrade): Promise<boolean> =>
   upgrade.from === null || await validPredecessor(request, backupPath(request, upgrade.from, upgrade), upgrade);
 
-const blockedBackup = async (request: Request, upgrade: Upgrade): Promise<Result<never>> => {
+const blockedBackup = async (request: Inspection, upgrade: Upgrade): Promise<Result<never>> => {
   const backup = upgrade.from === null ? null : backupPath(request, upgrade.from, upgrade);
   const missing = backup !== null && await absent(backup);
   return fail("skill-backup-conflict",
@@ -185,7 +234,7 @@ const blockedBackup = async (request: Request, upgrade: Upgrade): Promise<Result
     "Preserve the active skill, backup evidence and pending receipt. Restore a copy matching the recorded predecessor, then rerun the accepted installation.");
 };
 
-const predecessorChanges = async (request: Request, upgrade: Upgrade & { readonly from: string }): Promise<readonly string[]> => {
+const predecessorChanges = async (request: Inspection, upgrade: Upgrade & { readonly from: string }): Promise<readonly string[]> => {
   const { target } = request;
   const source = upgrade.format === "exact" ? await predecessorSource(request, upgrade.from) : undefined;
   if (source === undefined || !await safePath(request.project, target)) return [target];
@@ -196,12 +245,77 @@ const predecessorChanges = async (request: Request, upgrade: Upgrade & { readonl
   return changedSkillPaths(target, live.value, predecessors);
 };
 
-const changedSkill = async (request: Request, upgrade: Upgrade & { readonly from: string }, timing: string): Promise<Result<never>> => {
+const changedSkill = async (request: Inspection, upgrade: Upgrade & { readonly from: string }, timing: string): Promise<Result<never>> => {
   const paths = await predecessorChanges(request, upgrade);
   const owner = skillOwner(request.spec) + upgrade.from;
   return fail("modified-file",
     `The previous skill at ${request.target} changed ${timing}. Affected paths: ${paths.join(", ")}. Last verified state: the recorded ${owner} predecessor.`,
     `Preserve the edited skill and any retained backup. Reconcile ${paths.join(", ")} with the verified predecessor before you rerun setup.`, paths);
+};
+
+type PendingAction =
+  | { readonly kind: "restore"; readonly upgrade: Upgrade }
+  | { readonly kind: "install" | "finalize"; readonly upgrade: Upgrade; readonly incoming: Candidate };
+
+const pendingCandidate = async (request: Inspection, upgrade: Upgrade, intent: UpgradeResource | undefined): Promise<Candidate | null> => {
+  const incoming = await candidate(request);
+  const digest = upgrade.format === "exact" ? incoming?.exact : incoming?.canonical;
+  return incoming?.to === upgrade.to && digest === upgrade.after
+    && (intent === undefined || incoming.exact === intent.incoming.digest) ? incoming : null;
+};
+
+const backupState = async (request: Inspection, upgrade: Upgrade): Promise<"absent" | "verified" | "disputed"> => {
+  if (upgrade.from === null || await validBackup(request, upgrade)) return "verified";
+  return await absent(backupPath(request, upgrade.from, upgrade)) ? "absent" : "disputed";
+};
+
+type PendingSnapshots = {
+  readonly incoming: Candidate | null;
+  readonly backup: Awaited<ReturnType<typeof backupState>>;
+  readonly target: "vacant" | "previous" | "incoming" | "changed";
+};
+
+const observePending = async (request: Inspection, upgrade: Upgrade, intent: UpgradeResource | undefined): Promise<PendingSnapshots> => {
+  const [incoming, backup, vacant, previous] = await Promise.all([
+    pendingCandidate(request, upgrade, intent), backupState(request, upgrade),
+    absent(request.target), validPredecessor(request, request.target, upgrade),
+  ]);
+  const target = vacant ? "vacant" : previous ? "previous"
+    : incoming !== null && await snapshot(request, request.target, incoming.to, incoming.exact, "exact") ? "incoming" : "changed";
+  return { incoming, backup, target };
+};
+
+type PendingDecision = PendingAction | { readonly kind: "backup-conflict" | "incoming-unverified" | "target-changed" };
+const decidePending = (upgrade: Upgrade, { incoming, backup, target }: PendingSnapshots): PendingDecision => {
+  if (backup === "disputed") return { kind: "backup-conflict" };
+  if (incoming === null) {
+    if (backup === "absent") return { kind: "backup-conflict" };
+    return upgrade.from !== null && (target === "vacant" || target === "previous")
+      ? { kind: "restore", upgrade } : { kind: "incoming-unverified" };
+  }
+  switch (target) {
+    case "previous": return { kind: "install", upgrade, incoming };
+    case "vacant": return backup === "verified" ? { kind: "install", upgrade, incoming } : { kind: "backup-conflict" };
+    case "incoming": return backup === "verified" ? { kind: "finalize", upgrade, incoming } : { kind: "backup-conflict" };
+    case "changed": return { kind: "target-changed" };
+  }
+};
+
+/** Read the pending receipt and its actual trees before deciding if an effect is safe. */
+export const inspectPendingSkill = async (request: Inspection, record: Record): Promise<Result<PendingAction | null>> => {
+  const intent = request.proof?.pendingSkill(request.target);
+  const pending = pendingUpgrade(request, record, intent);
+  if (!pending.ok || pending.value === null) return pending.ok ? ok(null) : pending;
+  const upgrade = pending.value;
+  const action = decidePending(upgrade, await observePending(request, upgrade, intent));
+  switch (action.kind) {
+    case "restore": case "install": case "finalize": return ok(action);
+    case "backup-conflict": return blockedBackup(request, upgrade);
+    case "incoming-unverified":
+      return setupFailure(`Cannot finish the pending replacement at ${request.target} from verified incoming evidence. The existing skill and its backup were retained.`);
+    case "target-changed": return upgrade.from === null ? setupFailure(`The pending skill location at ${request.target} is occupied.`)
+      : changedSkill(request, { ...upgrade, from: upgrade.from }, "since the pending upgrade");
+  }
 };
 
 const finalize = async (request: Request, record: PendingRecord, incoming: Candidate): Promise<Result<string>> => {
@@ -212,7 +326,7 @@ const finalize = async (request: Request, record: PendingRecord, incoming: Candi
   return saved.ok ? journalProgress(request, record.upgrade, incoming, "verified") : saved;
 };
 
-const restore = async (request: Request, upgrade: Upgrade): Promise<Result<never>> => {
+const restore = async (request: Request, upgrade: Upgrade, expected?: Record): Promise<Result<never>> => {
   const { target, project, python } = request;
   const message = `Cannot finish the pending replacement at ${target} from verified incoming evidence.`;
   if (upgrade.from === null) return setupFailure(message);
@@ -226,6 +340,7 @@ const restore = async (request: Request, upgrade: Upgrade): Promise<Result<never
     try {
       await cp(backup, copy, { recursive: true, force: false, errorOnExist: true });
       if (!await validPredecessor(request, copy, upgrade) || !await validBackup(request, upgrade)
+        || (expected !== undefined && !await pendingUnchanged(request, expected))
         || !await safePath(project, target) || !await absent(target)) return setupFailure(message);
       await rename(copy, target);
       return await validPredecessor(request, target, upgrade) ? restored() : setupFailure(message);
@@ -287,25 +402,32 @@ const install = async (request: Request, record: Record, upgrade: Upgrade, incom
   });
 };
 
-export const updateSkill = async (request: Request, record: Record, decision: Decision): Promise<Result<string>> => {
-  const pending = record.upgrade?.phase === "pending" ? record.upgrade : null;
-  if (pending === null && decision.kind === "incoming") return ok(request.target);
+const actOnPending = async (request: Request, record: Record, pending: PendingAction): Promise<Result<string>> => {
+  const { upgrade } = pending;
+  switch (pending.kind) {
+    case "restore": return restore(request, upgrade, record);
+    case "install": return install(request, record, upgrade, pending.incoming);
+    case "finalize": {
+      const intended = await journalProgress(request, upgrade, pending.incoming, "resource", true);
+      return intended.ok ? finalize(request, { ...record, upgrade }, pending.incoming) : intended;
+    }
+  }
+};
+
+export const updateSkill = async (request: Request, record: Record, decision: Decision, restoreOnly = false): Promise<Result<string>> => {
+  const inspected = request.journal === undefined ? request : { ...request, proof: request.journal };
+  const pending = await inspectPendingSkill(inspected, record);
+  if (!pending.ok) return pending;
+  if (restoreOnly && pending.value?.kind !== "restore")
+    return setupFailure(`Restoration at ${request.target} is no longer required. Recheck the accepted dependency sources.`);
+  if (pending.value !== null) return actOnPending(inspected, record, pending.value);
+  if (decision.kind === "incoming") return ok(request.target);
   if (record.upgrade?.phase === "complete" && decision.kind === "missing")
     return setupFailure(`The completed ${request.spec.targetName} skill is missing at ${request.target}. Preserve its backups and reconcile the removal.`);
-  const incoming = await candidate(request);
-  if (pending !== null) {
-    const incomingDigest = pending.format === "exact" ? incoming?.exact : incoming?.canonical;
-    if (incoming === null || incoming.to !== pending.to || incomingDigest !== pending.after) return request.journal === undefined
-      ? restore(request, pending) : setupFailure(`The verified incoming skill no longer matches the pending operation at ${request.target}.`);
-    const intended = await journalProgress(request, pending, incoming, "resource", true);
-    if (!intended.ok) return intended;
-    if (decision.kind === "incoming" && await snapshot(request, request.target, incoming.to, incoming.exact, "exact"))
-      return finalize(request, { ...record, upgrade: pending }, incoming);
-    return install(request, record, pending, incoming);
-  }
+  const incoming = await candidate(inspected);
   if (incoming === null || decision.kind === "insufficient")
     return setupFailure(`Cannot verify the pinned source or current skill at ${request.target}.`);
-  const prior = decision.kind === "previous" ? ok({ from: decision.version, before: decision.digest } as const) : await recoverLegacyBackup(request);
-  return prior.ok ? install(request, record, { ...prior.value, format: "exact", phase: "pending",
+  const prior = decision.kind === "previous" ? ok({ from: decision.version, before: decision.digest } as const) : await recoverLegacyBackup(inspected);
+  return prior.ok ? install(inspected, record, { ...prior.value, format: "exact", phase: "pending",
     target: relative(request.project, request.target), to: incoming.to, after: incoming.exact }, incoming) : prior;
 };

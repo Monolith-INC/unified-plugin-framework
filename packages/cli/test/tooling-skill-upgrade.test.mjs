@@ -150,11 +150,12 @@ test('materialization detects a byte-only edit even with the current marker', {s
 });
 
 const childPath = name => fileURLToPath(new URL(name, import.meta.url));
-const fresh = (f, boundary = '', timing = '') => {
+const fresh = (f, boundary = '', timing = '', state) => {
   const { NODE_TEST_CONTEXT, ...environment } = process.env;
   const result = join(f.project, `skill-child-${randomUUID()}.json`);
   const run = spawnSync(process.execPath, [
     '--import', childPath('skill-recovery-interrupt.mjs'), childPath('skill-recovery-child.mjs'), f.project, result,
+    ...(state === undefined ? [] : [state]),
   ], { encoding: 'utf8', env: { ...environment, UPF_TEST_SKILL_BOUNDARY: boundary, UPF_TEST_SKILL_TIMING: timing } });
   const interrupted = boundary && boundary !== 'edit-during-staging';
   assert.equal(run.status, interrupted ? 97 : 0, run.stderr + run.stdout);
@@ -247,6 +248,56 @@ test('I10 restores a verified predecessor without consuming its backup', {skip: 
     assert.equal(await readFile(join(f.target,'SKILL.md'),'utf8'),timing === 'before' ? 'new skill\n' : 'later local edit\n');
     assert.deepEqual(await exactSnapshot(f.backup),backup);
   });
+});
+
+test('I3 and I10 restore from private release intent after backup and restore interruptions', {
+  skip: process.platform === 'win32',
+}, async t => {
+  for (const timing of ['before', 'after']) await t.test(timing, async sub => {
+    const f = await setup(sub);
+    const state = await mkdtemp(join(tmpdir(), 'upf-private-skill-recovery-'));
+    sub.after(() => rm(state, {recursive: true, force: true}));
+    const prior = await bytesOnly(f.target);
+    fresh(f, 'backup', 'after', state);
+    assert.deepEqual(await bytesOnly(f.backup), prior);
+    const savedBackup = await exactSnapshot(f.backup);
+    const savedReceipt = await readFile(f.transaction);
+    const wrapper = join(f.project, '.upf-tools/retired-dependencies/fixture@1');
+    const displaced = f.source + '-unavailable';
+    await Promise.all([rename(f.source, displaced), rename(wrapper, wrapper + '-unavailable')]);
+    fresh(f, 'restore', timing, state);
+    if (timing === 'before') await assert.rejects(stat(f.target), {code: 'ENOENT'});
+    assert.equal(fresh(f, '', '', state).ok, false);
+    assert.deepEqual(await bytesOnly(f.target), prior);
+    const restored = await exactSnapshot(f.target);
+    assert.equal(fresh(f, '', '', state).ok, false);
+    assert.deepEqual(await exactSnapshot(f.target), restored);
+    if (timing === 'after') await writeFile(join(f.target, 'SKILL.md'), 'later local edit\n');
+    await rename(displaced, f.source);
+    assert.equal(fresh(f, '', '', state).ok, timing === 'before');
+    assert.equal(await readFile(join(f.target, 'SKILL.md'), 'utf8'),
+      timing === 'before' ? 'new skill\n' : 'later local edit\n');
+    assert.deepEqual(await exactSnapshot(f.backup), savedBackup);
+    if (timing === 'after') assert.deepEqual(await readFile(f.transaction), savedReceipt);
+  });
+});
+
+test('I2 resumes from exact private intent when the prior source and local receipt are unavailable', {
+  skip: process.platform === 'win32',
+}, async t => {
+  const f = await setup(t);
+  const state = await mkdtemp(join(tmpdir(), 'upf-private-skill-intent-'));
+  t.after(() => rm(state, {recursive: true, force: true}));
+  const prior = await bytesOnly(f.target);
+  fresh(f, 'stage', 'after', state);
+  await assert.rejects(stat(f.transaction), {code: 'ENOENT'});
+  const wrapper = join(f.project, '.upf-tools/retired-dependencies/fixture@1');
+  await rename(wrapper, wrapper + '-unavailable');
+  const result = fresh(f, '', '', state);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(await readFile(join(f.target, 'SKILL.md'), 'utf8'), 'new skill\n');
+  assert.deepEqual(await bytesOnly(f.backup), prior);
+  assert.equal((await receipt(f)).phase, 'complete');
 });
 
 test('R4 does not publish or complete when a required predecessor backup is unavailable or corrupt', {skip: process.platform === 'win32'}, async t => {

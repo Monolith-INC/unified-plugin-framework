@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, stat, symlink, unlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, realpath, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,16 +19,14 @@ test("the release bootstrap child requires the accepted private intent before wr
   const project = join(root, "project");
   const state = join(root, "state", "unified-plugin-framework", "upgrades");
   const manifest = JSON.stringify({ format: "upf-distribution/1", version: "fixture" });
-  const compiled = fileURLToPath(new URL("../dist/installer-bootstrap-child.js", import.meta.url));
+  const compiled = fileURLToPath(new URL("../dist", import.meta.url));
   const child = join(dist, "installer-bootstrap-child.js");
-  await Promise.all([mkdir(dist, { recursive: true }), mkdir(project)]);
+  await Promise.all([mkdir(join(distribution, "packages", "cli"), { recursive: true }), mkdir(project)]);
   await Promise.all([
     writeFile(join(distribution, "package.json"), JSON.stringify({ type: "module" })),
     writeFile(join(distribution, "distribution.json"), manifest),
-    copyFile(compiled, child),
-    ...["index.js", "tooling-command.js", "tooling-upgrade-journal.js"].map(
-      file => symlink(join(dirname(compiled), file), join(dist, file)),
-    ),
+    cp(compiled, dist, { recursive: true }),
+    ...["node_modules", "scripts"].map(folder => symlink(join(dirname(compiled), folder), join(dirname(dist), folder))),
   ]);
   const input = join(root, "accepted.json");
   const savedPlan = {
@@ -53,8 +51,9 @@ test("the release bootstrap child requires the accepted private intent before wr
 
   const release = releaseIdentity(manifest);
   assert.equal((await openUpgradeJournal(project, state, plan.value, release, true)).ok, true);
-  const direct = spawnSync(process.execPath, [join(dist, "index.js"), "project", "bootstrap", "--apply", "--project", project, "--input", input],
+  const runDirect = (runtime = dist, ...args) => spawnSync(process.execPath, [join(runtime, "index.js"), "project", "bootstrap", "--apply", "--project", project, "--input", input, ...args],
     { encoding: "utf8", env: { ...process.env, XDG_STATE_HOME: join(root, "state") } });
+  const direct = runDirect(compiled);
   assert.equal(direct.status, 1, direct.stderr);
   const blocked = JSON.parse(direct.stdout);
   assert.equal(blocked.error.code, "upgrade-plan-conflict");
@@ -131,9 +130,9 @@ test("the release bootstrap child requires the accepted private intent before wr
     return [ino, mtimeNs, await readFile(path, "utf8")];
   }));
   const beforeRepeat = await snapshot();
-  const [repeatExit, legacyRepeat] = await run("legacy-repeat");
-  assert.equal(repeatExit, 2);
-  assert.deepEqual(legacyRepeat.value.handoffs, ["knowledge-discovery"]);
+  const resumed = runDirect();
+  assert.equal(resumed.status, 2, resumed.stderr + resumed.stdout);
+  assert.deepEqual(JSON.parse(resumed.stdout).value.handoffs, ["knowledge-discovery"]);
   assert.deepEqual(await snapshot(), beforeRepeat);
 
 });

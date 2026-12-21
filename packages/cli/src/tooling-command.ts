@@ -1,7 +1,8 @@
 import { supportsNativeTracker } from "./story-readiness.js";
-import { readFile, readdir, realpath } from "node:fs/promises";
+import { lstat, readFile, readdir, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { bootstrapTooling, fail, flatMap, nodeProjectIO, ok, operate, parseJson, parseRequest, parseSettings, resumeTooling, TOOLING_STEPS, type Request, type Result, type ToolingIO, type ToolingReport } from "@agent-plugins/project";
+import { fileURLToPath } from "node:url";
+import { bootstrapTooling, fail, flatMap, nodeProjectIO, object, ok, operate, parseJson, parseRequest, parseSettings, resumeTooling, TOOLING_STEPS, type Request, type Result, type ToolingIO, type ToolingReport } from "@agent-plugins/project";
 import type { CliIo } from "./index.js";
 import { forHost, parseBootstrap, type AcceptedPlan } from "./tooling-input.js";
 import { nodeToolingIO } from "./tooling-node.js";
@@ -18,8 +19,9 @@ import { inspectLegacyHandoff, verifyPublishedHandoff } from "./tooling-handoff-
 import { pluginChecks } from "./tooling-plugin-evidence.js";
 import { prepareHostCli, type HostCli } from "./tooling-host-cli.js";
 import { setupProgress } from "./tooling-progress.js";
-import { checkDirectUpgrade, openUpgradeJournal, upgradeStateRoot, type UpgradeJournal } from "./tooling-upgrade-journal.js";
+import { openUpgradeJournal, readSkillUpgradeProof, releaseIdentity, upgradeStateRoot, type SkillUpgradeProof, type UpgradeJournal } from "./tooling-upgrade-journal.js";
 import { acquireProjectLock, releaseProjectLock, verifyProjectLockChild } from "./tooling-installation-lock.js";
+import { distributionFiles } from "./distribution.js";
 
 const USAGE = "agent-plugin project bootstrap --input <accepted-plan.json> [--apply] [--resume <request.json>] [--project <directory>] [--log <path>]";
 const pairs = (args: readonly string[]): readonly string[] => args.filter((entry) => entry !== "--apply");
@@ -47,16 +49,44 @@ const runInput = async (args: readonly string[], io: CliIo, release?: string, lo
   return !parsed.ok ? output(io, parsed) : !request.ok ? output(io, request)
     : runAccepted(project, parsed.value, args.includes("--apply"), request.value, io, option(args, "--log"), release, lockId);
 };
+const unavailableRelease = (): Result<never> => fail("distribution-incomplete", "The running CLI's release identity could not be verified.",
+  "Rerun the installer for the accepted release. Preserve the project and existing installer evidence.");
+const sourceRelease = async (): Promise<Result<string>> => {
+  const workspace = await lstat(new URL("../../../pnpm-workspace.yaml", import.meta.url));
+  return workspace.isFile()
+    ? ok(releaseIdentity(`upf-source/1:${JSON.stringify(distributionFiles(fileURLToPath(new URL("./", import.meta.url))))}`))
+    : unavailableRelease();
+};
+const runningRelease = async (): Promise<Result<string>> => {
+  const missing = (error: unknown) => object(error) && error.code === "ENOENT" ? null : Promise.reject(error);
+  try {
+    const manifest = new URL("../../../distribution.json", import.meta.url);
+    const file = await lstat(manifest).catch(missing);
+    if (file === null) return await sourceRelease();
+    if (!file.isFile()) return unavailableRelease();
+    const raw = await readFile(manifest, "utf8");
+    const data = parseJson(raw);
+    return data.ok && object(data.value) && data.value.format === "upf-distribution/1" && typeof data.value.version === "string"
+      ? ok(releaseIdentity(raw)) : unavailableRelease();
+  } catch {
+    return unavailableRelease();
+  }
+};
 const runAccepted = async (directory: string, plan: AcceptedPlan, apply: boolean, request: Request | null, io: CliIo,
   log: string | undefined, release: string | undefined, lockId: string | undefined): Promise<number> => {
-  if (!apply) return executeAccepted(directory, plan, false, request, io, log, release);
+  const runtime = release === undefined ? await runningRelease() : ok(release);
+  if (!runtime.ok) return output(io, runtime);
+  if (!apply) {
+    const proof = await readSkillUpgradeProof(directory, upgradeStateRoot(), plan, runtime.value);
+    return proof.ok ? execute(directory, plan, false, request, io, log, { proof: proof.value }) : output(io, proof);
+  }
   const unavailable = (detail: string) => output(io, fail("project-busy", detail,
     "Wait for the project installer to finish. Preserve the setup files and rerun the accepted plan."));
   const project = await realpath(directory).catch(() => null);
   if (project === null) return unavailable(`Cannot resolve the setup project at ${directory}.`);
-  const execute = () => executeAccepted(project, plan, true, request, io, log, release);
+  const applyPlan = () => executeAccepted(project, plan, request, io, log, runtime.value, release === undefined);
   if (lockId !== undefined) return await verifyProjectLockChild(project, lockId)
-    ? execute() : unavailable(`Could not verify launcher ownership of the installer lock for ${project}.`);
+    ? applyPlan() : unavailable(`Could not verify launcher ownership of the installer lock for ${project}.`);
   // A release worker without an owning launcher must check intent before creating project files.
   const intent = release === undefined ? ok(null) : await openUpgradeJournal(project, upgradeStateRoot(), plan, release, false);
   if (!intent.ok) return output(io, intent);
@@ -64,34 +94,39 @@ const runAccepted = async (directory: string, plan: AcceptedPlan, apply: boolean
     error instanceof Error ? error.message : `Could not acquire the installer lock for ${project}.`, "Wait for the installer and retry."));
   if (!acquired.ok) return unavailable(acquired.error.message);
   try {
-    const allowed = release === undefined ? await checkDirectUpgrade(project, upgradeStateRoot()) : ok(null);
-    return allowed.ok ? await execute() : output(io, allowed);
+    return await applyPlan();
   } finally {
     await releaseProjectLock(acquired.value);
   }
 };
-const executeAccepted = async (project: string, plan: AcceptedPlan, apply: boolean, request: Request | null, io: CliIo,
-  logPath: string | undefined, release: string | undefined): Promise<number> => {
-  const journal = !apply || release === undefined ? ok(undefined)
-    : await openUpgradeJournal(project, upgradeStateRoot(), plan, release, false);
+const executeAccepted = async (project: string, plan: AcceptedPlan, request: Request | null, io: CliIo,
+  logPath: string | undefined, release: string, direct: boolean): Promise<number> => {
+  const journal = await openUpgradeJournal(project, upgradeStateRoot(), plan, release, direct, undefined, direct ? "direct" : undefined);
   if (!journal.ok) return output(io, journal);
-  const checked = journal.value?.phase === "complete" ? await journal.value.verify() : ok(project);
-  if (!checked.ok) return output(io, checked);
-  const recovered = journal.value === undefined ? ok(null) : await recoverHandoffs(project, handoffStateRoot(), plan, journal.value);
+  const recovered = await recoverHandoffs(project, handoffStateRoot(), plan, journal.value);
   if (!recovered.ok) return output(io, recovered);
-  const legacy = journal.value === undefined ? ok(null) : await inspectLegacyHandoff(project, handoffStateRoot(), plan);
+  const legacy = await inspectLegacyHandoff(project, handoffStateRoot(), plan);
   if (!legacy.ok) return output(io, legacy);
-  const intent = journal.value === undefined ? ok(null) : await journal.value.handoff();
-  return intent.ok ? execute(project, plan, apply, request, io, logPath, journal.value,
-    legacy.value ?? undefined, legacy.value !== null || intent.value?.disputed !== undefined) : output(io, intent);
+  const intent = await journal.value.handoff();
+  return intent.ok ? execute(project, plan, true, request, io, logPath, {
+    journal: journal.value, direct, legacy: legacy.value ?? undefined, recoveringLegacy: legacy.value !== null || intent.value?.disputed !== undefined,
+  }) : output(io, intent);
 };
 const projectProbeNeeded = (apply: boolean, plan: AcceptedPlan): boolean =>
   apply && plan.consent.headlessDiscovery && plan.steps.includes("knowledge-content");
 
+type BootstrapEvidence = { readonly proof: SkillUpgradeProof } | {
+  readonly journal: UpgradeJournal;
+  readonly direct: boolean;
+  readonly legacy: HandoffPair | undefined;
+  readonly recoveringLegacy: boolean;
+};
 const execute = async (project: string, plan: AcceptedPlan, apply: boolean, request: Request | null, io: CliIo,
-  logPath?: string, journal?: UpgradeJournal, legacy?: HandoffPair, recoveringLegacy = false): Promise<number> => {
-  const configure = apply && journal?.phase !== "complete";
-  const probe = projectProbeNeeded(configure, plan) && !recoveringLegacy
+  logPath: string | undefined, evidence: BootstrapEvidence): Promise<number> => {
+  const journal = "journal" in evidence ? evidence.journal : undefined;
+  const legacy = "legacy" in evidence ? evidence.legacy : undefined;
+  const configure = "journal" in evidence && (evidence.direct || evidence.journal.phase !== "complete");
+  const probe = projectProbeNeeded(configure && journal?.phase !== "complete", plan) && !("recoveringLegacy" in evidence && evidence.recoveringLegacy)
     && !await hasTaskEvidence(project, handoffStateRoot(), plan, "knowledge-discovery");
   const progress = apply ? setupProgress(io.err, probe, undefined, io.installerProgress) : undefined;
   const track = progress?.track ?? ((_label, task) => task());
@@ -107,7 +142,8 @@ const execute = async (project: string, plan: AcceptedPlan, apply: boolean, requ
   const claudeState = io.claudeState();
   const ioFor = (host: HostName, patience?: number) => {
     const hostCli = hostClis.get(host);
-    return nodeToolingIO(project, forHost(plan, host), { claudeState, ...(hostCli === undefined ? {} : { hostCli }), ...(patience === undefined ? {} : { patience }) }, journal);
+    return nodeToolingIO(project, forHost(plan, host), { claudeState, ...(hostCli === undefined ? {} : { hostCli }), ...(patience === undefined ? {} : { patience }) },
+      journal, "proof" in evidence ? evidence.proof : undefined);
   };
   const result = swept.ok ? await bootstrapHosts(ioFor, configure, plan, progress?.observer)() : swept;
   const finalize = {group:"setup",key:"finalize",label:"Finalize setup and write report"};
@@ -176,9 +212,8 @@ const respond = async (project: string, plan: AcceptedPlan, apply: boolean, requ
     ? [...reportedHandoffs, "reconciliation-offer" as const] : reportedHandoffs;
   const replay = journal?.phase === "complete";
   const publishTasks = !replay && (legacy !== undefined || shouldPublishHandoffs(apply, tasks.length > 0, complete, report.status));
-  const recorded = publishTasks ? await recordHandoffs(project, handoffStateRoot(), plan, tasks, journal, legacy)
+  const handoff = publishTasks && journal !== undefined ? await recordHandoffs(project, handoffStateRoot(), plan, tasks, journal, legacy)
     : replay && complete ? await checkExistingHandoffs(project) : ok(null);
-  const handoff = journal === undefined && !recorded.ok && reportedHandoffs.length === 0 && report.status !== "ready" ? ok(null) : recorded;
   const pending = handoff.ok && handoff.value !== null
     ? await manageHandoffs(project, handoffStateRoot(), { kind: "list" }, async () => false) : null;
   const handoffs = pending?.ok === true && pending.value.status === "pending"

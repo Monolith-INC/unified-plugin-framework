@@ -2,10 +2,10 @@
 // Standalone installation edge. It only places a verified distribution and invokes the shared bootstrap.
 import {execFileSync, spawn, spawnSync} from 'node:child_process';
 import {createHash, randomUUID} from 'node:crypto';
-import {existsSync, lstatSync, readFileSync, readdirSync, readlinkSync} from 'node:fs';
-import {appendFile, chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, unlink, writeFile} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
-import {dirname, join, relative, resolve} from 'node:path';
+import {constants, existsSync, lstatSync, readFileSync, readdirSync, readlinkSync} from 'node:fs';
+import {appendFile, chmod, cp, lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm, stat, unlink, writeFile} from 'node:fs/promises';
+import {tmpdir, userInfo} from 'node:os';
+import {dirname, isAbsolute, join, relative, resolve, sep} from 'node:path';
 import {parseArgs} from 'node:util';
 import {createInterface} from 'node:readline/promises';
 import {pathToFileURL} from 'node:url';
@@ -373,9 +373,85 @@ const preJournalRelease=version=>{
  const [,minor,patch]=/^0\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(version)??[];
  return Number(minor)===7 && Number(patch)>=1 || Number(minor)>=8 && Number(minor)<=14 || minor==='15' && patch==='0';
 };
-const openReleaseIntent=async(extracted,version,compiledLock,accepted,env)=>{
- const module=join(extracted,'packages/cli/dist/tooling-upgrade-journal.js');
- if (!compiledLock && preJournalRelease(version) && !existsSync(module)) return {ok:true};
+const journalFailure=(code,message,recovery)=>({ok:false,error:{code,message,recovery}});
+const legacyStateAccess=()=>journalFailure('upgrade-state-access','Private upgrade state could not be accessed safely.',
+ 'Preserve the private upgrade state and restore safe access before choosing a release.');
+const legacyEvidenceConflict=()=>journalFailure('upgrade-evidence-conflict','The private upgrade record could not be verified.',
+ 'Preserve the project and installer evidence. Resume the accepted release to reconcile its private upgrade record.');
+const legacyPlanConflict=()=>journalFailure('upgrade-plan-conflict','An unfinished upgrade belongs to a different accepted plan or release.',
+ 'Resume the prior accepted plan and release first. Preserve its recorded backups and pending tasks.');
+const entryOrMissing=path=>lstat(path).catch(error=>error.code==='ENOENT' ? null : Promise.reject(error));
+const existingStateParent=path=>realpath(path).catch(error=>error.code==='ENOENT' && dirname(path)!==path
+ ? existingStateParent(dirname(path)) : Promise.reject(error));
+const inside=(project,path)=>{
+ const offset=relative(project,path);
+ return !isAbsolute(offset) && offset!=='..' && !offset.startsWith(`..${sep}`);
+};
+// Pre-journal archives have no reader. Only the read-only gate and its on-disk conventions live here.
+const legacyStateRoot=env=>join(isAbsolute(env.XDG_STATE_HOME ?? '') ? env.XDG_STATE_HOME
+ : join((process.platform==='win32' ? env.USERPROFILE : env.HOME) || userInfo().homedir,'.local/state'),
+ 'unified-plugin-framework','upgrades');
+const privateStateEntry=entry=>process.getuid!==undefined && entry.uid===process.getuid() && (entry.mode&0o077)===0;
+const MAX_UPGRADE_RECORD=8*1024*1024;
+const readLegacyRecord=async(path,entry)=>{
+ const flags=constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK;
+ const handle=await open(path,flags);
+ try {
+  const current=await handle.stat();
+  return current.dev!==entry.dev || current.ino!==entry.ino || !current.isFile() || !privateStateEntry(current)
+   || current.size>MAX_UPGRADE_RECORD ? null : await handle.readFile('utf8');
+ } finally {
+  await handle.close();
+ }
+};
+const fingerprint=value=>typeof value==='string' && /^[a-f0-9]{64}$/u.test(value);
+const recordPath=value=>typeof value==='string' && !isAbsolute(value)
+ && value.split(/[\\/]/u).every(part=>part!=='' && part!=='.' && part!=='..');
+const recordSnapshot=value=>typeof value?.owner==='string' && fingerprint(value.digest);
+const recordResource=value=>recordPath(value?.target) && recordSnapshot(value.incoming)
+ && (value.previous===null || recordSnapshot(value.previous) && recordPath(value.previous.backup)
+  && ['exact','canonical'].includes(value.previous.format)) && value.progress==='verified';
+const recordInstallation=(value,parseBootstrap)=>fingerprint(value?.release) && typeof value.plan==='string'
+ && parseBootstrap(JSON.parse(value.plan)).ok && Array.isArray(value.resources) && value.resources.every(recordResource)
+ && new Set(value.resources.map(({target})=>target)).size===value.resources.length;
+const handoffText=text=>typeof text==='string' && Buffer.byteLength(text)<=256*1024;
+const handoffPair=pair=>handoffText(pair?.manifest) && handoffText(pair?.receipt);
+const recordedHandoff=handoff=>handoffPair(handoff?.incoming) && (handoff.previous===null || handoffPair(handoff.previous))
+ && (handoff.disputed===undefined || handoff.previous===null && handoffPair(handoff.disputed))
+ && (handoff.direction==='publish' || handoff.direction==='restore' && handoff.previous!==null);
+const checkLegacyRecord=(text,project,identity,parseBootstrap)=>{
+ try {
+  const record=JSON.parse(text);
+  if (record?.version!==1 || record.project!==project || record.identity!==identity) return legacyEvidenceConflict();
+  if (record.phase==='intent') return legacyPlanConflict();
+  return record.phase==='complete' && recordInstallation(record,parseBootstrap)
+   && (record.previous===null || recordInstallation(record.previous,parseBootstrap))
+   && (record.handoff===undefined || recordedHandoff(record.handoff))
+   && record.owner===undefined ? {ok:true} : legacyEvidenceConflict();
+ } catch {
+  return legacyEvidenceConflict();
+ }
+};
+const checkLegacyIntent=async(directory,env,parseBootstrap)=>{
+ try {
+  const project=await realpath(directory);
+  const state=legacyStateRoot(env);
+  if (inside(project,state) || inside(project,await existingStateParent(state))) return legacyStateAccess();
+  const root=await entryOrMissing(state);
+  if (root===null) return {ok:true};
+  if (!root.isDirectory() || !privateStateEntry(root)) return legacyStateAccess();
+  const path=join(state,`${digest(project)}.json`);
+  const entry=await entryOrMissing(path);
+  if (entry===null) return {ok:true};
+  if (!entry.isFile() || !privateStateEntry(entry)) return legacyStateAccess();
+  if (entry.size>MAX_UPGRADE_RECORD) return legacyEvidenceConflict();
+  const [{dev,ino},text]=await Promise.all([stat(project,{bigint:true}),readLegacyRecord(path,entry)]);
+  return text===null ? legacyStateAccess() : checkLegacyRecord(text,project,`${dev}:${ino}`,parseBootstrap);
+ } catch {
+  return legacyStateAccess();
+ }
+};
+const openReleaseIntent=async(extracted,module,accepted,env)=>{
  const {openUpgradeJournal,releaseIdentity,upgradeStateRoot}=await import(pathToFileURL(module).href);
  const release=releaseIdentity(await readFile(join(extracted,'distribution.json'),'utf8'));
  return openUpgradeJournal(accepted.project,upgradeStateRoot(env),accepted.plan,release,true);
@@ -397,23 +473,28 @@ const chooseInstallation=async(args,extracted,project,io)=>{
  const python=args.privateRuntime===null ? parsed.value.python : privatePythonPath(acceptedProject,args.privateRuntime);
  const accepted={project:acceptedProject,plan:{...parsed.value,python}};
  if(!validTarget(acceptedProject,join(acceptedProject,'.upf-tools/distributions',args.version))) return stopEarly('The chosen project directory is missing or has linked installation paths.',`Choose an existing project directory with no linked installation paths, ${RERUN}`);
- const log=await beginRunLog(extracted,acceptedProject,args.version,io);
- io.presentation.setLog(log);
  io.presentation.accept(acceptedProject,accepted.plan.hosts);
  const currentLock=join(extracted,'packages/cli/dist/tooling-installation-lock.js');
  const compiledLock=existsSync(currentLock);
+ const journal=join(extracted,'packages/cli/dist/tooling-upgrade-journal.js');
+ const legacy=!compiledLock && preJournalRelease(args.version) && !existsSync(journal);
+ const log=legacy ? null : await beginRunLog(extracted,acceptedProject,args.version,io);
+ io.presentation.setLog(log);
  const lockModule=compiledLock ? currentLock : join(extracted,'scripts/install-release.mjs');
  const locks=await import(pathToFileURL(lockModule).href);
  if(typeof locks.acquireProjectLock!=='function'||typeof locks.releaseProjectLock!=='function')
   return stopEarly('The verified release has no supported installer lock.','Choose a release with project locking and run its installer.');
  const lock=await launcherProgress(io,"lock","Acquire setup lock",()=>locks.acquireProjectLock(acceptedProject,io));
  try {
-  const intent=await openReleaseIntent(extracted,args.version,compiledLock,accepted,io.env);
+  const intent=legacy ? await checkLegacyIntent(acceptedProject,io.env,parseBootstrap)
+   : await openReleaseIntent(extracted,journal,accepted,io.env);
   if (!intent.ok) return reportFailure(intent,args,io);
-  if (args.privateRuntime!==null) await persistPrivatePython(acceptedProject,args.privateRuntime,io,log);
-  await logEvent(log,{event:'lock-acquired'},io);
+  const activeLog=legacy ? await beginRunLog(extracted,acceptedProject,args.version,io) : log;
+  io.presentation.setLog(activeLog);
+  if (args.privateRuntime!==null) await persistPrivatePython(acceptedProject,args.privateRuntime,io,activeLog);
+  await logEvent(activeLog,{event:'lock-acquired'},io);
   await ignoreToolFolders(acceptedProject,io);
-  return await activate(args,extracted,accepted,io,report.finishInstall,log,lock);
+  return await activate(args,extracted,accepted,io,report.finishInstall,activeLog,lock);
  } finally {
   await locks.releaseProjectLock(lock);
  }
