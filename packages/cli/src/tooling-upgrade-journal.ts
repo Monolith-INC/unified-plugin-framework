@@ -186,6 +186,11 @@ const verify = async (transaction: Transaction, check = resourceVerified): Promi
   return changed.length === 0 ? ok(transaction.project)
     : conflict(`The active replacement or retained backup does not match upgrade evidence for ${changed.join(", ")}.`);
 };
+const sameInstallation = (stored: Installation, plan: string, release: string | undefined): boolean =>
+  stored.plan === plan && stored.release === release;
+const verifyCurrentInstallation = (stored: Transaction): Promise<Result<string>> =>
+  verify(stored, stored.phase === "intent" ? recoverableResource : resourceVerified).catch(access);
+
 const rank: Readonly<Record<Progress, number>> = { resource: 0, staged: 1, verified: 2 };
 const withResource = (current: Transaction, entry: UpgradeResource, progress: Progress, localPending: boolean): Result<Transaction> => {
   const prior = skipTo(current.resources, entry.target);
@@ -298,9 +303,9 @@ export const readSkillUpgradeProof = async (directory: string, state: string, pl
   const stored = loaded.value?.stored;
   if (stored == null) return ok(noSkillProof);
   if (stored.owner !== undefined && stored.phase === "intent") return ownerRequired();
-  if (stored.phase === "complete") return ok(skillProof(stored));
-  if (stored.plan !== serialize(planFile(plan)) || stored.release !== release) return planConflict();
-  const checked = await verify(stored, recoverableResource).catch(access);
+  if (!sameInstallation(stored, serialize(planFile(plan)), release))
+    return stored.phase === "complete" ? ok(skillProof(stored)) : planConflict();
+  const checked = await verifyCurrentInstallation(stored);
   return checked.ok ? ok(skillProof(stored)) : checked;
 };
 
@@ -313,10 +318,11 @@ export const openUpgradeJournal = async (directory: string, state: string, plan:
     if (loaded.value === null) return missing();
     const { project, identity, path, stored, previous } = loaded.value;
     const accepted = serialize(planFile(plan));
+    const same = stored !== null && sameInstallation(stored, accepted, release);
     if (stored?.owner !== undefined && (serialize(stored.owner.intent) !== serialize(ownerMigration)
-      || stored.plan !== accepted || stored.release !== release)) return ownerRequired();
-    if (stored !== null && stored.plan === accepted && stored.release === release) {
-      const checked = await verify(stored, stored.phase === "intent" ? recoverableResource : resourceVerified);
+      || !same)) return ownerRequired();
+    if (same) {
+      const checked = await verifyCurrentInstallation(stored);
       return checked.ok ? ok(forTransaction(path, stored)) : checked;
     }
     if (stored !== null && (!accept || stored.phase !== "complete" || mode === "direct" && stored.release !== release)) return planConflict();

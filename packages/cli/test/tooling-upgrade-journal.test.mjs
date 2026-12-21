@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtemp, mkdir, readFile, readdir, realpath, stat, writeFile, copyFile, chmod } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, readdir, realpath, rename, stat, writeFile, copyFile, chmod } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { releaseIdentity } from "../dist/tooling-upgrade-journal.js";
+import { parseBootstrap } from "../dist/tooling-input.js";
+import { readSkillUpgradeProof, releaseIdentity } from "../dist/tooling-upgrade-journal.js";
 
 const child = fileURLToPath(new URL("transaction-child.mjs", import.meta.url));
 const fixture = async () => {
@@ -159,15 +160,41 @@ test("staged recovery preserves an intervening edit", async () => {
   assert.equal(await text(join(f.target, "SKILL.md")), "my edit");
 });
 
-test("a completed upgrade reports a changed backup on restart without repeating effects", async () => {
-  const f = await fixture();
-  assert.equal(run(f, "accept").ok, true);
-  const journal = await record(f);
-  const saved = await text(journal);
-  const backup = join(f.project, JSON.parse(saved).resources[0].previous.backup, "SKILL.md");
-  await writeFile(backup, "backup changed");
-  assert.equal(run(f).error.code, "upgrade-evidence-conflict");
-  assert.equal(await text(backup), "backup changed");
-  assert.equal(await text(join(f.target, "SKILL.md")), "new");
-  assert.equal(await text(journal), saved);
+["missing", "corrupt"].forEach(scenario => {
+  test(`preview and apply check a ${scenario} backup after journal completion`, async () => {
+    const f = await fixture();
+    assert.equal(run(f, "accept").ok, true);
+    const journal = await record(f);
+    const saved = JSON.parse(await text(journal));
+    assert.equal(saved.phase, "complete");
+    const plan = parseBootstrap(JSON.parse(saved.plan));
+    assert.equal(plan.ok, true);
+    const [resource] = saved.resources;
+    const backup = join(f.project, resource.previous.backup);
+    const preview = release => readSkillUpgradeProof(f.project, f.state, plan.value, release);
+    const prove = result => {
+      assert.equal(result.ok, true, JSON.stringify(result));
+      assert.equal(result.value.proof(f.target, resource.incoming.owner), resource.incoming.digest);
+    };
+    const snapshot = retained => Promise.all([journal, join(f.target, "SKILL.md"), join(f.target, ".upf-source"),
+      join(retained, "SKILL.md"), join(retained, ".upf-source")].map(async path => [await text(path), (await stat(path)).mtimeMs]));
+
+    const valid = await snapshot(backup);
+    prove(await preview(saved.release));
+    assert.equal(run(f).ok, true);
+    assert.deepEqual(await snapshot(backup), valid);
+
+    const retained = scenario === "missing" ? `${backup}-unavailable` : backup;
+    await (scenario === "missing" ? rename(backup, retained) : writeFile(join(backup, "SKILL.md"), "backup changed"));
+    const invalid = await snapshot(retained);
+    const blocked = await preview(saved.release);
+    assert.equal(blocked.ok, false, "preview must reject the same completed upgrade as apply");
+    assert.equal(blocked.error.code, "upgrade-evidence-conflict");
+    assert.ok(blocked.error.message.includes(backup));
+    assert.deepEqual(run(f), blocked);
+    prove(await preview(releaseIdentity("fixture-v3")));
+    assert.deepEqual(await snapshot(retained), invalid);
+    assert.equal(await text(journal), valid[0][0]);
+    assert.deepEqual(await readdir(dirname(backup)), [scenario === "missing" ? "sample-unavailable" : "sample"]);
+  });
 });

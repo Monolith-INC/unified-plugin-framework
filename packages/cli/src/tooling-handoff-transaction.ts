@@ -55,13 +55,17 @@ const recoverTransition = (project: string, path: string, live: LivePair, intent
   readonly next: HandoffIntent;
   readonly pair: HandoffPair;
 }> => {
-  if (!recognized("manifest", live, intent)) return handoffConflict(join(project, PENDING));
-  if (!recognized("receipt", live, intent)) return handoffConflict(path);
+  const evidence = [recognized("manifest", live, intent), recognized("receipt", live, intent)] as const;
   const { previous, incoming, direction } = intent;
-  // A disappeared member requires restoring the last verified pair.
-  return previous !== null && (direction === "restore" || live.manifest === null || live.receipt === null)
-    ? ok({ next: direction === "restore" ? intent : { ...intent, direction: "restore" }, pair: previous })
-    : ok({ next: intent, pair: incoming });
+  switch (`${evidence[0]}:${evidence[1]}` as const) {
+    case "false:false": case "false:true": return handoffConflict(join(project, PENDING));
+    case "true:false": return handoffConflict(path);
+    case "true:true":
+      // A disappeared member requires restoring the last verified pair.
+      return previous !== null && (direction === "restore" || live.manifest === null || live.receipt === null)
+        ? ok({ next: direction === "restore" ? intent : { ...intent, direction: "restore" }, pair: previous })
+        : ok({ next: intent, pair: incoming });
+  }
 };
 
 export const recoverHandoffs = async (directoryPath: string, state: string, plan: AcceptedPlan, journal: UpgradeJournal): Promise<Result<string | null>> => {

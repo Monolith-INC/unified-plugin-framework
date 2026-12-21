@@ -269,11 +269,11 @@ const backupState = async (request: Inspection, upgrade: Upgrade): Promise<"abse
   return await absent(backupPath(request, upgrade.from, upgrade)) ? "absent" : "disputed";
 };
 
-type PendingSnapshots = {
-  readonly incoming: Candidate | null;
-  readonly backup: Awaited<ReturnType<typeof backupState>>;
-  readonly target: "vacant" | "previous" | "incoming" | "changed";
-};
+type PendingSnapshots = readonly [
+  incoming: Candidate | null,
+  backup: Awaited<ReturnType<typeof backupState>>,
+  target: "vacant" | "previous" | "incoming" | "changed",
+];
 
 const observePending = async (request: Inspection, upgrade: Upgrade, intent: UpgradeResource | undefined): Promise<PendingSnapshots> => {
   const [incoming, backup, vacant, previous] = await Promise.all([
@@ -282,22 +282,26 @@ const observePending = async (request: Inspection, upgrade: Upgrade, intent: Upg
   ]);
   const target = vacant ? "vacant" : previous ? "previous"
     : incoming !== null && await snapshot(request, request.target, incoming.to, incoming.exact, "exact") ? "incoming" : "changed";
-  return { incoming, backup, target };
+  return [incoming, backup, target];
 };
 
 type PendingDecision = PendingAction | { readonly kind: "backup-conflict" | "incoming-unverified" | "target-changed" };
-const decidePending = (upgrade: Upgrade, { incoming, backup, target }: PendingSnapshots): PendingDecision => {
-  if (backup === "disputed") return { kind: "backup-conflict" };
-  if (incoming === null) {
-    if (backup === "absent") return { kind: "backup-conflict" };
-    return upgrade.from !== null && (target === "vacant" || target === "previous")
-      ? { kind: "restore", upgrade } : { kind: "incoming-unverified" };
-  }
-  switch (target) {
-    case "previous": return { kind: "install", upgrade, incoming };
-    case "vacant": return backup === "verified" ? { kind: "install", upgrade, incoming } : { kind: "backup-conflict" };
-    case "incoming": return backup === "verified" ? { kind: "finalize", upgrade, incoming } : { kind: "backup-conflict" };
-    case "changed": return { kind: "target-changed" };
+const decidePending = (upgrade: Upgrade, [incoming, backup, target]: PendingSnapshots): PendingDecision => {
+  switch (`${backup}:${target}` as const) {
+    case "disputed:vacant": case "disputed:previous": case "disputed:incoming": case "disputed:changed":
+    case "absent:vacant": case "absent:incoming":
+      return { kind: "backup-conflict" };
+    case "absent:previous":
+      return incoming === null ? { kind: "backup-conflict" } : { kind: "install", upgrade, incoming };
+    case "absent:changed":
+      return incoming === null ? { kind: "backup-conflict" } : { kind: "target-changed" };
+    case "verified:vacant": case "verified:previous":
+      return incoming !== null ? { kind: "install", upgrade, incoming }
+        : upgrade.from !== null ? { kind: "restore", upgrade } : { kind: "incoming-unverified" };
+    case "verified:incoming":
+      return incoming === null ? { kind: "incoming-unverified" } : { kind: "finalize", upgrade, incoming };
+    case "verified:changed":
+      return incoming === null ? { kind: "incoming-unverified" } : { kind: "target-changed" };
   }
 };
 
