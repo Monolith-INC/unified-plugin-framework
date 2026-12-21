@@ -377,7 +377,7 @@ const journalFailure=(code,message,recovery)=>({ok:false,error:{code,message,rec
 const legacyStateAccess=()=>journalFailure('upgrade-state-access','Private upgrade state could not be accessed safely.',
  'Preserve the private upgrade state and restore safe access before choosing a release.');
 const legacyEvidenceConflict=()=>journalFailure('upgrade-evidence-conflict','The private upgrade record could not be verified.',
- 'Preserve the project and installer evidence. Resume the accepted release to reconcile its private upgrade record.');
+ 'Preserve the project and installer evidence. Resume the accepted release with upgrade recovery to reconcile its record, backups, and handoffs.');
 const legacyPlanConflict=()=>journalFailure('upgrade-plan-conflict','An unfinished upgrade belongs to a different accepted plan or release.',
  'Resume the prior accepted plan and release first. Preserve its recorded backups and pending tasks.');
 const entryOrMissing=path=>lstat(path).catch(error=>error.code==='ENOENT' ? null : Promise.reject(error));
@@ -405,28 +405,17 @@ const readLegacyRecord=async(path,entry)=>{
  }
 };
 const fingerprint=value=>typeof value==='string' && /^[a-f0-9]{64}$/u.test(value);
-const recordPath=value=>typeof value==='string' && !isAbsolute(value)
- && value.split(/[\\/]/u).every(part=>part!=='' && part!=='.' && part!=='..');
-const recordSnapshot=value=>typeof value?.owner==='string' && fingerprint(value.digest);
-const recordResource=value=>recordPath(value?.target) && recordSnapshot(value.incoming)
- && (value.previous===null || recordSnapshot(value.previous) && recordPath(value.previous.backup)
-  && ['exact','canonical'].includes(value.previous.format)) && value.progress==='verified';
-const recordInstallation=(value,parseBootstrap)=>fingerprint(value?.release) && typeof value.plan==='string'
- && parseBootstrap(JSON.parse(value.plan)).ok && Array.isArray(value.resources) && value.resources.every(recordResource)
- && new Set(value.resources.map(({target})=>target)).size===value.resources.length;
-const handoffText=text=>typeof text==='string' && Buffer.byteLength(text)<=256*1024;
-const handoffPair=pair=>handoffText(pair?.manifest) && handoffText(pair?.receipt);
-const recordedHandoff=handoff=>handoffPair(handoff?.incoming) && (handoff.previous===null || handoffPair(handoff.previous))
- && (handoff.disputed===undefined || handoff.previous===null && handoffPair(handoff.disputed))
- && (handoff.direction==='publish' || handoff.direction==='restore' && handoff.previous!==null);
+// Only archives with journal support can verify live resources or a published handoff.
+const emptyInstallation=(value,parseBootstrap)=>fingerprint(value?.release) && typeof value.plan==='string'
+ && parseBootstrap(JSON.parse(value.plan)).ok && Array.isArray(value.resources) && value.resources.length===0;
 const checkLegacyRecord=(text,project,identity,parseBootstrap)=>{
  try {
   const record=JSON.parse(text);
   if (record?.version!==1 || record.project!==project || record.identity!==identity) return legacyEvidenceConflict();
   if (record.phase==='intent') return legacyPlanConflict();
-  return record.phase==='complete' && recordInstallation(record,parseBootstrap)
-   && (record.previous===null || recordInstallation(record.previous,parseBootstrap))
-   && (record.handoff===undefined || recordedHandoff(record.handoff))
+  return record.phase==='complete' && emptyInstallation(record,parseBootstrap)
+   && (record.previous===null || emptyInstallation(record.previous,parseBootstrap))
+   && record.handoff===undefined
    && record.owner===undefined ? {ok:true} : legacyEvidenceConflict();
  } catch {
   return legacyEvidenceConflict();
@@ -478,6 +467,9 @@ const chooseInstallation=async(args,extracted,project,io)=>{
  const compiledLock=existsSync(currentLock);
  const journal=join(extracted,'packages/cli/dist/tooling-upgrade-journal.js');
  const legacy=!compiledLock && preJournalRelease(args.version) && !existsSync(journal);
+ // The legacy lock may create or chmod .upf-tools. Reject known conflicts before acquiring it.
+ const preflight=legacy ? await checkLegacyIntent(acceptedProject,io.env,parseBootstrap) : null;
+ if(preflight?.ok===false) return reportFailure(preflight,args,io);
  const log=legacy ? null : await beginRunLog(extracted,acceptedProject,args.version,io);
  io.presentation.setLog(log);
  const lockModule=compiledLock ? currentLock : join(extracted,'scripts/install-release.mjs');

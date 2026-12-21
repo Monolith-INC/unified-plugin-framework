@@ -123,6 +123,7 @@ const BY_CODE: ReadonlyMap<string, Recovery> = new Map<string, Recovery>([
   ["missing-input", final(stop("Supply --input with the accepted input plan, then run the command again."))],
   ["answers-required", final(stop("Some setup choices are missing. Run the installer in a terminal to answer them, or complete the --input plan."))],
   ["invalid-bootstrap", final(stop("The setup plan is not valid. Correct it as the message describes, then run the installer again."))],
+  ["bootstrap-request-unverified", final(stop("Check whether the request already took effect. If it still needs to run, use agent-plugin project request --input <request.json> --project <directory>."))],
   ["host-required", final(stop("A per-host step received the whole plan. This is an installer defect; report it with the log."))],
   ["symlink-escape", final({ class: "preserve", instruction: "A tooling path is linked or outside the project. The installer left it unchanged. Check the reported path and reconcile it before rerunning." })],
   ["modified-file", PRESERVE],

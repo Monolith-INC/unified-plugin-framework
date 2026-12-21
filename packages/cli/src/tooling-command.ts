@@ -103,6 +103,11 @@ const executeAccepted = async (project: string, plan: AcceptedPlan, request: Req
   logPath: string | undefined, release: string, direct: boolean): Promise<number> => {
   const journal = await openUpgradeJournal(project, upgradeStateRoot(), plan, release, direct, undefined, direct ? "direct" : undefined);
   if (!journal.ok) return output(io, journal);
+  if (journal.value.phase === "complete" && request !== null) {
+    const { onFailure } = recoveryFor("launcher", "bootstrap-request-unverified");
+    return output(io, fail("bootstrap-request-unverified",
+      "Setup already completed. Bootstrap cannot verify whether this request ran.", onFailure.instruction), exitCodeOf(onFailure.class));
+  }
   const recovered = await recoverHandoffs(project, handoffStateRoot(), plan, journal.value);
   if (!recovered.ok) return output(io, recovered);
   const legacy = await inspectLegacyHandoff(project, handoffStateRoot(), plan);
@@ -233,7 +238,7 @@ const respond = async (project: string, plan: AcceptedPlan, apply: boolean, requ
         : complete ? "Installation and configuration checks passed. Verify host and remote capabilities in a live session before relying on them." : "The selected steps passed. Other setup capabilities were not verified." };
   const committed = journal !== undefined && !replay && handoff.ok && report.status === "ready"
     ? await journal.complete((intent) => verifyPublishedHandoff(project, handoffStateRoot(), intent)) : ok(null);
-  const resumed = committed.ok && !replay && handoff.ok && apply && request !== null && report.status === "ready" && report.steps.length > 0
+  const resumed = committed.ok && handoff.ok && apply && request !== null && report.status === "ready" && report.steps.length > 0
     ? await resumeTooling(report, operate(nodeProjectIO(project), request))() : null;
   const result = !committed.ok ? committed : !handoff.ok ? handoff
     : resumed === null ? ok(common) : resumed.ok ? ok({ ...common, ...resumed.value }) : resumed;

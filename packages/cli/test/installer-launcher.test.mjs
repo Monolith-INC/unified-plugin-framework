@@ -4,7 +4,7 @@ import {execFileSync,spawn,spawnSync} from 'node:child_process';
 import {existsSync,mkdtempSync,mkdirSync,readdirSync,writeFileSync,readFileSync,realpathSync} from 'node:fs';
 import {chmod, cp, rename, stat, symlink} from 'node:fs/promises';
 import {setTimeout as wait} from 'node:timers/promises';
-import {join,resolve} from 'node:path';
+import {dirname,join,relative,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import {pathToFileURL} from 'node:url';
 import test from 'node:test';
@@ -139,13 +139,53 @@ test('a pinned 0.15.0 archive uses its legacy lock while modern archives require
       assert.equal(result.error, undefined);
       assert.equal(existsSync(join(tools, 'installer.lock')), false);
       if (evidence === null) assert.equal(existsSync(journalRoot), false);
-      if (evidence !== null) assert.equal(readFileSync(journalPath, 'utf8'), evidence);
-      return { result, tools };
+      if (evidence !== null) {
+        assert.deepEqual(evidence.paths.map(path => readFileSync(path, 'utf8')), evidence.contents);
+        if (result.status === 1) assert.equal((await stat(tools)).mode & 0o777, 0o755);
+      }
+      return { result, tools, expectedEntries: evidence?.toolsEntries };
     };
   };
 
+  const prepareBackup = async (project, journal) => {
+    const { readExactSkillTree } = await import('../dist/plugin-reader.js');
+    const makeSkill = (folder, owner, contents) => {
+      mkdirSync(folder, { recursive: true });
+      const skill = join(folder, 'SKILL.md');
+      writeFileSync(join(folder, '.upf-source'), owner);
+      writeFileSync(skill, contents);
+      const tree = readExactSkillTree(folder);
+      assert.equal(tree.ok, true);
+      return { skill, owner, digest: tree.value };
+    };
+    const target = join('.agents', 'skills', 'sample');
+    const backup = join('.upf-tools', 'retired-skills', 'sample');
+    const incoming = makeSkill(join(project, target), 'sample/sample@2.0.0', 'current skill');
+    const previous = makeSkill(join(project, backup), 'sample/sample@1.0.0', 'retained skill');
+    const resource = {
+      target, incoming: { owner: incoming.owner, digest: incoming.digest },
+      previous: { owner: previous.owner, digest: previous.digest, backup, format: 'exact' },
+    };
+    assert.equal((await journal.record(resource, 'resource')).ok, true);
+    assert.equal((await journal.record(resource, 'staged')).ok, true);
+    return [previous.skill, incoming.skill];
+  };
+
+  const prepareHandoff = async (project, plan, journalRoot, journal) => {
+    const { recordHandoffs, verifyPublishedHandoff } = await import('../dist/tooling-handoff-transaction.js');
+    const { PENDING, receiptPath } = await import('../dist/tooling-handoff-state.js');
+    const receiptRoot = join(dirname(journalRoot), 'handoffs');
+    assert.equal((await recordHandoffs(project, receiptRoot, plan, ['knowledge-discovery'], journal)).ok, true);
+    assert.equal((await journal.complete(intent => verifyPublishedHandoff(project, receiptRoot, intent))).ok, true);
+    const receipt = await receiptPath(project, receiptRoot);
+    assert.equal(receipt.ok, true);
+    writeFileSync(receipt.value, 'changed private receipt');
+    return [receipt.value, join(project, PENDING)];
+  };
+
   const establishEvidence = async (scenario, project, tools, journalRoot, journalPath) => {
-    mkdirSync(tools, { mode: 0o700 });
+    mkdirSync(tools);
+    await chmod(tools, 0o755);
     writeFileSync(join(tools, 'setup-plan.json'), 'saved project plan');
     const { openUpgradeJournal } = await import('../dist/tooling-upgrade-journal.js');
     const { parseBootstrap } = await import('../dist/tooling-input.js');
@@ -153,14 +193,28 @@ test('a pinned 0.15.0 archive uses its legacy lock while modern archives require
     assert.equal(parsed.ok, true);
     const opened = await openUpgradeJournal(project, journalRoot, parsed.value, 'a'.repeat(64), true);
     assert.equal(opened.ok, true);
-    if (scenario !== 'unfinished') assert.equal((await opened.value.complete()).ok, true);
+    const backupFiles = ['changed-backup', 'changed-prior-backup'].includes(scenario)
+      ? await prepareBackup(project, opened.value) : [];
+    const handoffFiles = scenario === 'changed-receipt'
+      ? await prepareHandoff(project, parsed.value, journalRoot, opened.value) : [];
+    if (scenario !== 'unfinished' && handoffFiles.length === 0) assert.equal((await opened.value.complete()).ok, true);
+    if (scenario === 'changed-prior-backup') {
+      const next = await openUpgradeJournal(project, journalRoot, parsed.value, 'b'.repeat(64), true);
+      assert.equal(next.ok, true);
+      assert.equal((await next.value.complete()).ok, true);
+      const saved = JSON.parse(readFileSync(journalPath, 'utf8'));
+      assert.deepEqual(saved.resources, []);
+      assert.equal(saved.previous.resources[0].previous.backup, relative(project, dirname(backupFiles[0])));
+    }
+    if (backupFiles.length > 0) writeFileSync(backupFiles[0], 'changed retained skill');
     if (scenario === 'copied') {
       const record = JSON.parse(readFileSync(journalPath, 'utf8'));
       writeFileSync(journalPath, JSON.stringify({ ...record, identity: '0:0' }));
     }
     if (scenario === 'malformed') writeFileSync(journalPath, '{"phase":"complete"}');
     if (scenario === 'public') await chmod(journalPath, 0o644);
-    return readFileSync(journalPath, 'utf8');
+    const paths = [journalPath, ...backupFiles, ...handoffFiles];
+    return { paths, contents: paths.map(path => readFileSync(path, 'utf8')), toolsEntries: readdirSync(tools).sort() };
   };
 
   await Promise.all(['0.15.0', '0.14.10'].map(async version => {
@@ -188,15 +242,19 @@ test('a pinned 0.15.0 archive uses its legacy lock while modern archives require
     ['copied', 'upgrade-evidence-conflict'],
     ['malformed', 'upgrade-evidence-conflict'],
     ['public', 'upgrade-state-access'],
+    ['changed-backup', 'upgrade-evidence-conflict'],
+    ['changed-prior-backup', 'upgrade-evidence-conflict'],
+    ['changed-receipt', 'upgrade-evidence-conflict'],
   ];
-  await Promise.all(refusals.map(async ([scenario, code]) => {
-    const { result, tools } = await installLegacy(scenario);
-    assert.equal(result.status, 1, result.stdout);
+  await Promise.all(refusals.map(([scenario, code]) => context.test(scenario, async () => {
+    const { result, tools, expectedEntries } = await installLegacy(scenario);
+    assert.equal(result.status, 1, `${scenario}: ${result.stdout}`);
     assert.equal(JSON.parse(result.stdout).error.code, code);
     assert.match(result.stderr, /Preserve/);
-    assert.deepEqual(readdirSync(tools), ['setup-plan.json']);
+    if (scenario.startsWith('changed-')) assert.match(result.stderr, /Resume the accepted release with upgrade recovery/);
+    assert.deepEqual(readdirSync(tools).sort(), expectedEntries);
     assert.equal(readFileSync(join(tools, 'setup-plan.json'), 'utf8'), 'saved project plan');
-  }));
+  })));
 });
 
 test('R3 release installers and direct apply serialize recovery, and completed runs preserve setup files', {
