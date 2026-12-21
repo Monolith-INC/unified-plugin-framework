@@ -51,20 +51,28 @@ const publish = async (project: string, path: string, python: string, observed: 
 const recognized = (entry: keyof LivePair, live: LivePair, { previous, incoming, disputed }: HandoffIntent): boolean =>
   [null, previous?.[entry], disputed?.[entry], incoming[entry]].includes(live[entry]);
 
-const recoverTransition = (project: string, path: string, live: LivePair, intent: HandoffIntent): Result<{
-  readonly next: HandoffIntent;
-  readonly pair: HandoffPair;
-}> => {
-  const evidence = [recognized("manifest", live, intent), recognized("receipt", live, intent)] as const;
+type HandoffTransition = { readonly next: HandoffIntent; readonly pair: HandoffPair };
+
+const recoverRecognized = (live: LivePair, intent: HandoffIntent): HandoffTransition => {
   const { previous, incoming, direction } = intent;
+  const memberMissing = [live.manifest, live.receipt].includes(null);
+  switch (previous) {
+    case null: return { next: intent, pair: incoming };
+    default:
+      switch (`${direction}:${memberMissing}` as const) {
+        case "publish:false": return { next: intent, pair: incoming };
+        case "publish:true": return { next: { ...intent, direction: "restore" }, pair: previous };
+        case "restore:false": case "restore:true": return { next: intent, pair: previous };
+      }
+  }
+};
+
+const recoverTransition = (project: string, path: string, live: LivePair, intent: HandoffIntent): Result<HandoffTransition> => {
+  const evidence = [recognized("manifest", live, intent), recognized("receipt", live, intent)] as const;
   switch (`${evidence[0]}:${evidence[1]}` as const) {
     case "false:false": case "false:true": return handoffConflict(join(project, PENDING));
     case "true:false": return handoffConflict(path);
-    case "true:true":
-      // A disappeared member requires restoring the last verified pair.
-      return previous !== null && (direction === "restore" || live.manifest === null || live.receipt === null)
-        ? ok({ next: direction === "restore" ? intent : { ...intent, direction: "restore" }, pair: previous })
-        : ok({ next: intent, pair: incoming });
+    case "true:true": return ok(recoverRecognized(live, intent));
   }
 };
 

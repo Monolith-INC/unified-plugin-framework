@@ -286,22 +286,42 @@ const observePending = async (request: Inspection, upgrade: Upgrade, intent: Upg
 };
 
 type PendingDecision = PendingAction | { readonly kind: "backup-conflict" | "incoming-unverified" | "target-changed" };
-const decidePending = (upgrade: Upgrade, [incoming, backup, target]: PendingSnapshots): PendingDecision => {
+type PendingRule = readonly [
+  withoutCandidate: "backup-conflict" | "incoming-unverified" | "restore",
+  withCandidate: "backup-conflict" | "install" | "finalize" | "target-changed",
+];
+
+const pendingRule = (backup: PendingSnapshots[1], target: PendingSnapshots[2]): PendingRule => {
   switch (`${backup}:${target}` as const) {
     case "disputed:vacant": case "disputed:previous": case "disputed:incoming": case "disputed:changed":
     case "absent:vacant": case "absent:incoming":
-      return { kind: "backup-conflict" };
-    case "absent:previous":
-      return incoming === null ? { kind: "backup-conflict" } : { kind: "install", upgrade, incoming };
-    case "absent:changed":
-      return incoming === null ? { kind: "backup-conflict" } : { kind: "target-changed" };
-    case "verified:vacant": case "verified:previous":
-      return incoming !== null ? { kind: "install", upgrade, incoming }
-        : upgrade.from !== null ? { kind: "restore", upgrade } : { kind: "incoming-unverified" };
-    case "verified:incoming":
-      return incoming === null ? { kind: "incoming-unverified" } : { kind: "finalize", upgrade, incoming };
-    case "verified:changed":
-      return incoming === null ? { kind: "incoming-unverified" } : { kind: "target-changed" };
+      return ["backup-conflict", "backup-conflict"];
+    case "absent:previous": return ["backup-conflict", "install"];
+    case "absent:changed": return ["backup-conflict", "target-changed"];
+    case "verified:vacant": case "verified:previous": return ["restore", "install"];
+    case "verified:incoming": return ["incoming-unverified", "finalize"];
+    case "verified:changed": return ["incoming-unverified", "target-changed"];
+  }
+};
+
+const withoutPendingCandidate = (upgrade: Upgrade, rule: PendingRule[0]): PendingDecision => {
+  switch (`${rule}:${upgrade.from !== null}` as const) {
+    case "backup-conflict:false": case "backup-conflict:true": return { kind: "backup-conflict" };
+    case "incoming-unverified:false": case "incoming-unverified:true": case "restore:false":
+      return { kind: "incoming-unverified" };
+    case "restore:true": return { kind: "restore", upgrade };
+  }
+};
+
+const decidePending = (upgrade: Upgrade, [incoming, backup, target]: PendingSnapshots): PendingDecision => {
+  const [withoutCandidate, withCandidate] = pendingRule(backup, target);
+  switch (incoming) {
+    case null: return withoutPendingCandidate(upgrade, withoutCandidate);
+    default:
+      switch (withCandidate) {
+        case "install": case "finalize": return { kind: withCandidate, upgrade, incoming };
+        case "backup-conflict": case "target-changed": return { kind: withCandidate };
+      }
   }
 };
 
