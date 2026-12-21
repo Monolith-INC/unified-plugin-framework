@@ -3,7 +3,7 @@ import { rewriteSkillFrontmatterName } from "./host-specs.js";
 import { readExactSkillSnapshot, readExactSkillTree, sortedNames } from "./plugin-reader.js";
 import { readText } from "./tooling-files.js";
 import type { MaterializedSkillSpec } from "./tooling-host.js";
-import { inspectOwnership, type SkillInspection } from "./tooling-skill-ownership.js";
+import { inspectOwnership, type OwnershipProblem, type SkillInspection } from "./tooling-skill-ownership.js";
 
 export interface SkillRendering {
   readonly previous: readonly (ReadonlyMap<string, string> | undefined)[];
@@ -72,10 +72,30 @@ export interface EvidenceInput extends SkillInspection {
   readonly readVerifiedInstallation?: (key: Installation) => Promise<VerifiedInstallation | undefined>;
 }
 type RetainedSource = (input: EvidenceInput, version: string) => Promise<string | undefined>;
-type Evidence = { readonly paths: readonly string[] } & (
-  | { readonly kind: "incoming" | "insufficient" | "conflict" | "missing" | "unsafe" }
+type Evidence = OwnershipProblem | ({ readonly paths: readonly string[] } & (
+  | { readonly kind: "incoming" }
+  | { readonly kind: "insufficient"; readonly blocker: "incoming-evidence" }
+  | { readonly kind: "insufficient"; readonly blocker: "predecessor-evidence"; readonly version: string }
   | { readonly kind: "previous" | "different"; readonly version: string; readonly digest: string }
-);
+));
+
+/** Explain the blocker from the same evidence used to decide whether installation is safe. */
+export const skillEvidenceRecovery = (evidence: Evidence, spec: MaterializedSkillSpec): string | undefined => {
+  const paths = evidence.paths.join(", ");
+  switch (evidence.kind) {
+    case "conflict": return evidence.blocker === "duplicate-copies"
+      ? `Preserve the competing copies at ${paths}. Identify the intended active copy and reconcile host discovery so it reports a single active copy.`
+      : `Preserve the copy at ${paths}. Reconcile the conflicting ownership claims against the verified source for ${spec.plugin}/${spec.sourceSkill} and confirm which plugin owns the active copy.`;
+    case "insufficient": {
+      switch (evidence.blocker) {
+        case "ownership-evidence": return `Preserve the copy at ${paths}. Verify its owner and installed version against a trusted installation record.`;
+        case "incoming-evidence": return `Preserve the copy at ${paths}. Restore the verified incoming source for ${spec.plugin}/${spec.sourceSkill}.`;
+        case "predecessor-evidence": return `Preserve the copy at ${paths}. Supply verified prior source for ${spec.plugin}/${spec.sourceSkill}@${evidence.version} or a verified installation record for this copy.`;
+      }
+    }
+    default: return undefined;
+  }
+};
 
 const verifiedInstallation = async (input: EvidenceInput, target: string, version: string) => {
   const key = { project: input.project, host: input.host, plugin: input.spec.plugin, skill: input.spec.sourceSkill, target, version };
@@ -98,10 +118,10 @@ export const collectSkillEvidence = async (input: EvidenceInput, pin: string, re
   const { target, paths, version } = owner;
   const live = readExactSkillSnapshot(target);
   if (!live.ok) return { kind: "unsafe", paths };
-  if (!await verifiedIncoming(input.project, input.source, input.spec)) return { kind: "insufficient", paths };
+  if (!await verifiedIncoming(input.project, input.source, input.spec)) return { kind: "insufficient", blocker: "incoming-evidence", paths };
   const rendering = await skillRendering(input.source, input.spec);
   const incoming = rendering === null ? undefined : readExactSkillSnapshot(input.source, rendering.current);
-  if (!incoming?.ok) return { kind: "insufficient", paths };
+  if (!incoming?.ok) return { kind: "insufficient", blocker: "incoming-evidence", paths };
   const { digest } = live.value;
   if (version === pin && digest === incoming.value.digest) return { kind: "incoming", paths };
   const proof = await verifiedInstallation(input, target, version);
@@ -111,7 +131,7 @@ export const collectSkillEvidence = async (input: EvidenceInput, pin: string, re
   };
   const previous = pin === version ? [incoming.value, ...skillSnapshots(input.source, rendering?.previous ?? [])]
     : await reconstruct(input, await retained(input, version));
-  if (proof === undefined && previous.length === 0) return { kind: "insufficient", paths };
+  if (proof === undefined && previous.length === 0) return { kind: "insufficient", blocker: "predecessor-evidence", paths, version };
   if (proof === undefined && previous.some(tree => tree.digest === digest)) return { kind: "previous", paths, version, digest };
   const predecessors = proof === undefined ? previous : previous.filter(tree => tree.digest === proof.digest);
   return { kind: "different", paths: changedSkillPaths(target, live.value, predecessors), version, digest };

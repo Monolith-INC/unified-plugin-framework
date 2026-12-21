@@ -17,7 +17,7 @@ import { command, scaled, sequence } from "./tooling-process.js";
 import { HOSTS, type DiscoveredSkill, type HostContext, type HostEnvironment } from "./host-table.js";
 import type { HostName } from "./host-names.js";
 import { selectActiveMatches, skillOwner, versionSegment } from "./tooling-skill-ownership.js";
-import { collectSkillEvidence, matchesRendering, type EvidenceInput } from "./tooling-skill-evidence.js";
+import { collectSkillEvidence, matchesRendering, skillEvidenceRecovery, type EvidenceInput } from "./tooling-skill-evidence.js";
 import { preserveModifiedSkill } from "./tooling-skill-backup.js";
 import { readSkillUpgrade, updateSkill } from "./tooling-skill-upgrade.js";
 export { selectActiveMatches } from "./tooling-skill-ownership.js";
@@ -146,6 +146,7 @@ export interface DriftedSkill {
   readonly name: string;
   readonly paths: readonly string[];
   readonly status: "upgradeable" | "modified" | "missing" | "uncertain";
+  readonly recovery?: string;
 }
 
 const skillStatus = (kind: Awaited<ReturnType<typeof collectSkillEvidence>>["kind"]): DriftedSkill["status"] | "current" => {
@@ -206,11 +207,13 @@ const recordedSkillStatus = async (input: EvidenceInput, evidence: InspectedSkil
 
 /** Compare against the pinned staged source, or the verified incoming roots before staging. */
 export const driftedSkills = async (project: string, input: BootstrapInput, discovered: readonly DiscoveredSkill[]): Promise<readonly DriftedSkill[]> => {
-  const checked = await Promise.all(dependencySkillInspections(project, input, discovered).map(async ({ spec, inspection }) => {
+  const checked = await Promise.all(dependencySkillInspections(project, input, discovered).map(async ({ spec, inspection }): Promise<DriftedSkill | undefined> => {
     if (inspection === null) return { name: spec.targetName, paths: [], status: "uncertain" as const };
     const evidence = await inspectSkillEvidence(inspection);
     const status = await recordedSkillStatus(inspection, evidence);
-    return status === "current" ? undefined : { name: spec.targetName, paths: evidence.paths, status };
+    const recovery = status === "uncertain" ? skillEvidenceRecovery(evidence, spec) : undefined;
+    return status === "current" ? undefined : { name: spec.targetName, paths: evidence.paths, status,
+      ...(recovery === undefined ? {} : { recovery }) };
   }));
   return checked.filter((entry): entry is DriftedSkill => entry !== undefined);
 };
@@ -225,7 +228,8 @@ export const preserveEditedDependencySkills = async <A>(project: string, input: 
   const attempts = await Promise.all(dependencySkillInspections(project, input, discovered.value).map(async ({ spec, inspection }) => {
     if (inspection === null) return [];
     const evidence = await inspectSkillEvidence(inspection);
-    if (evidence.kind !== "different") return [];
+    const recovery = skillEvidenceRecovery(evidence, spec);
+    if (evidence.kind !== "different") return recovery === undefined ? [] : [recovery];
     const backup = await backUpEditedSkill(inspection, join(folder.value, spec.targetName), evidence);
     return backup.ok ? [] : [backup.error.message];
   }));
@@ -512,11 +516,11 @@ type SkillApplication = {
 const summarizeSkills = (outcomes: readonly SkillApplication[]): Result<string> => {
   const affected = outcomes.filter(({ status }) => status !== "current");
   const summary = affected.map(({ name, status }) => `${name}: ${status}`).join("; ");
-  const errors = affected.flatMap(({ result }) => result.ok ? [] : [result.error.message]);
+  const errors = affected.flatMap(({ result }) => result.ok ? [] : [result.error]);
   return outcomes.every(({ result }) => result.ok)
     ? ok(summary || "Dependency skills are current.")
-    : fail("active-skill-drift", [`Dependency skills: ${summary}.`, ...errors].join(" "),
-      "Preserve the reported copies and use each skill's recovery before retrying.", affected);
+    : fail("active-skill-drift", [`Dependency skills: ${summary}.`, ...errors.map(({ message }) => message)].join(" "),
+      [...errors.map(({ recovery }) => recovery), "After reconciling the reported paths, repeat setup."].join(" "), affected);
 };
 
 const materializeDependencies = async (project: string, input: BootstrapInput, environment: HostEnvironment,
@@ -588,7 +592,8 @@ const applySkill = async (input: EvidenceInput, folder: string, evidence: Inspec
       retained: version => retainedSkill(input, version), verifiedIncoming: () => verifiedIncoming(project, source, spec) },
     recorded.value, evidence.kind === "previous" ? { ...evidence, kind: "previous" } : { kind: evidence.kind });
   return fail("modified-file", `Skill ${spec.targetName} is ${skillStatus(evidence.kind)} (${evidence.kind}).`,
-    "Preserve the existing skill and reconcile its content or ownership explicitly.", evidence.paths);
+    skillEvidenceRecovery(evidence, spec) ?? "Preserve the existing skill and reconcile its content or ownership explicitly.",
+    evidence.paths);
 };
 
 const backUpEditedSkill = async (input: EvidenceInput, target: string,
@@ -601,7 +606,7 @@ const backUpEditedSkill = async (input: EvidenceInput, target: string,
   return backup.ok
     ? fail("modified-file",
       `Skill ${spec.targetName} is modified. Its verified backup is at ${relative(project, backup.value)}. ${verifiedState}`,
-      `Preserve the existing skill and its verified backup. Reconcile ${paths} with the verified predecessor before you rerun setup.`,
+      `Preserve the existing skill and compare its verified backup with the verified predecessor to reconcile ${paths}.`,
       evidence.paths)
     : fail(backup.error.code, `${backup.error.message} ${verifiedState}`, backup.error.recovery, evidence.paths);
 };

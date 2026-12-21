@@ -2,7 +2,7 @@ import { writeSync } from "node:fs";
 import { cp, readFile, readdir, rename } from "node:fs/promises";
 import fs from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 const [project, state, trial, side, command = "accept"] = process.argv.slice(2);
 const around = (event, operation) => async (...args) => {
@@ -14,7 +14,7 @@ const around = (event, operation) => async (...args) => {
 };
 const journalWrite = (path, target) => target.startsWith(state) && path.endsWith(`.${trial}`);
 fs.rename = around(journalWrite, rename);
-const stage = (_source, target) => target.endsWith("/candidate");
+const stage = (_source, target) => basename(target) === "candidate";
 const copyTree = cp;
 const partialCopy = (source, target, options) => copyTree(source, target, {
   ...options,
@@ -45,16 +45,17 @@ const run = async () => {
   if (!opened.ok) return opened;
   const { value: journal } = opened;
   if (journal.phase === "complete") return journal.verify();
+  const retained = join(project, "v1");
   const request = {
-    project, target: project + "/.agents/skills/sample", source: project + "/v2", spec: {
+    project, target: join(project, ".agents", "skills", "sample"), source: join(project, "v2"), spec: {
       plugin: "sample", sourceSkill: "sample", targetName: "sample",
-    }, python: "python3", pin: "2.0.0", retained: async () => project + "/v1", verifiedIncoming: async () => true,
+    }, python: "python3", pin: "2.0.0", retained: async () => retained, verifiedIncoming: async () => true,
     journal, host: "codex",
   };
   const record = await readSkillUpgrade(request);
   if (!record.ok) return record;
   const { readExactSkillTree } = await import("../dist/plugin-reader.js");
-  const before = readExactSkillTree(request.source.replace(/v2$/, "v1")).value;
+  const before = readExactSkillTree(retained).value;
   const live = readExactSkillTree(request.target);
   const decision = !live.ok ? { kind: "missing" } : live.value === before
     ? { kind: "previous", version: "1.0.0", digest: before }

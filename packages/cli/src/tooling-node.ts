@@ -189,6 +189,9 @@ const inspectReview = async (project: string, input: BootstrapInput): Promise<Re
 const formatDrift = (drifted: readonly DriftedSkill[]): string =>
   drifted.map(({ name, status, paths }) => `${name}: ${status}${paths.length > 0 ? ` (${paths.join(", ")})` : ""}`).join("; ");
 
+const driftRecovery = (drifted: readonly DriftedSkill[], instruction: string): string =>
+  [...drifted.flatMap(({ recovery }) => recovery === undefined ? [] : [recovery]), instruction].join(" ");
+
 const inspectDiscovery = async (project: string, input: BootstrapInput, environment: HostEnvironment): Promise<Result<ToolingObservation>> => {
   const specOk = await hostRegistered(project, input, environment);
   if (!specOk.ok) return specOk;
@@ -200,19 +203,19 @@ const inspectDiscovery = async (project: string, input: BootstrapInput, environm
   const drifted = await driftedSkills(project, input, result.value);
   const edited = drifted.some(({ status }) => status === "modified");
   if (!staged.ok) {
-    if (edited) return missing(`${staged.error.message} Dependency skills: ${formatDrift(drifted)}. ${staged.error.recovery}`);
+    if (edited) return missing(`${staged.error.message} Dependency skills: ${formatDrift(drifted)}. ${driftRecovery(drifted, staged.error.recovery)}`);
     return drifted.length === 0 ? staged : fail(staged.error.code,
-      `${staged.error.message} Dependency skills: ${formatDrift(drifted)}.`, staged.error.recovery, drifted);
+      `${staged.error.message} Dependency skills: ${formatDrift(drifted)}.`, driftRecovery(drifted, staged.error.recovery), drifted);
   }
   const repairable = edited || drifted.some(({ status }) => status === "upgradeable" || status === "missing");
   const frameworkRecovery = frameworkReady ? "" : "Re-materialize framework skills so active copies match the verified release bundle. ";
   if (repairable || !frameworkReady) {
-    const detail = drifted.length === 0 ? "" : `Dependency skills: ${formatDrift(drifted)}. Apply the safe changes and preserve any modified or uncertain copies.`;
+    const detail = drifted.length === 0 ? "" : `Dependency skills: ${formatDrift(drifted)}. ${driftRecovery(drifted, "Apply the safe changes and preserve any modified or uncertain copies.")}`;
     return missing(`${frameworkRecovery}${detail}`.trim());
   }
   return drifted.length > 0
     ? fail("active-skill-drift", `Dependency skills: ${formatDrift(drifted)}.`,
-        "Preserve any edited skill, reconcile each active copy with its pinned source and repeat verification.", drifted)
+        driftRecovery(drifted, "Preserve the reported copies and repeat verification after reconciling the evidence."), drifted)
     : ready("Verified the host specification receipt and installed project skill files. To identify the copy used by a host session, run project skill-source with its observed SKILL.md path.");
 };
 const withBacklog = (input: BootstrapInput): boolean => pluginNames(input).includes("agile-backlog-toolkit");

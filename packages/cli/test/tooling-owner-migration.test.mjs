@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,7 +10,7 @@ import { bridge, retired, replacement, edited } from "./controlled-owner.mjs";
 
 const child = fileURLToPath(new URL("owner-migration-child.mjs", import.meta.url));
 const fixture = async () => {
-  const root = await mkdtemp(join(tmpdir(), "upf-owner-"));
+  const root = await realpath(await mkdtemp(join(tmpdir(), "upf-owner-")));
   const project = join(root, "project");
   const state = join(root, "state");
   const config = join(project, "hooks.json");

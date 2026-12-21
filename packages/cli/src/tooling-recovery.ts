@@ -127,7 +127,7 @@ const BY_CODE: ReadonlyMap<string, Recovery> = new Map<string, Recovery>([
   ["symlink-escape", final({ class: "preserve", instruction: "A tooling path is linked or outside the project. The installer left it unchanged. Check the reported path and reconcile it before rerunning." })],
   ["modified-file", PRESERVE],
   ["unmanaged-file", PRESERVE],
-  ["active-skill-drift", PRESERVE],
+  ["active-skill-drift", final({ class: "preserve", instruction: "Preserve the reported skill copies and reconcile the reported evidence before repeating setup." })],
   ["skill-backup-conflict", PRESERVE],
   ["dependency-fetch-mismatch", PRESERVE],
   ["dependency-source", PRESERVE],

@@ -42,9 +42,14 @@ const assertEvidence = (actual, kind, paths) => {
   assert.deepEqual([...actual.paths].sort(), [...paths].sort());
 };
 
+const assertBlocker = (actual, kind, paths, blocker) => {
+  assertEvidence(actual, kind, paths);
+  assert.equal(actual.blocker, blocker);
+};
+
 test('a previous-version marker alone is insufficient evidence', async (t) => {
   const f = await setup(t, previous, 'fixture/skill@1');
-  assertEvidence(await inspect(f, [repoSkill(f.path)]), 'insufficient', [f.path]);
+  assertBlocker(await inspect(f, [repoSkill(f.path)]), 'insufficient', [f.path], 'predecessor-evidence');
   assert.equal(await readFile(f.path, 'utf8'), previous);
 });
 
@@ -73,7 +78,7 @@ test('a copied project-local upgrade record cannot prove previous generated cont
 
 test('matching incoming bytes do not override a conflicting ownership marker', async (t) => {
   const f = await setup(t, incoming, 'different-plugin/skill@0.0.0');
-  assertEvidence(await inspect(f, [repoSkill(f.path)]), 'conflict', [f.path]);
+  assertBlocker(await inspect(f, [repoSkill(f.path)]), 'conflict', [f.path], 'ownership-conflict');
 });
 
 test('two specs claiming one active installation conflict', async (t) => {
@@ -93,7 +98,7 @@ duplicateCases.forEach(({ description, copy }) => {
     const second = join(dirname(dirname(f.path)), 'second', 'SKILL.md');
     await writeSkill(second, copy);
 
-    assertEvidence(await inspect(f, [repoSkill(f.path), repoSkill(second)]), 'conflict', [f.path, second]);
+    assertBlocker(await inspect(f, [repoSkill(f.path), repoSkill(second)]), 'conflict', [f.path, second], 'duplicate-copies');
     assert.equal(await readFile(f.path, 'utf8'), incoming);
     assert.equal(await readFile(second, 'utf8'), copy);
   });

@@ -104,6 +104,8 @@ test('preview, apply and retry preserve edited BMad while refreshing the untouch
   await utimes(active(upgraded), 1, 1);
   await utimes(join(backup, 'SKILL.md'), 2, 2);
   const savedBackups = await inventory(backups);
+  const receipt = join(project, '.agent-plugins/host-specs.json');
+  await utimes(receipt, 3, 3);
   const retry = await run(true);
   assert.equal(retry.status, 'action-required');
   assert.match(retry.steps[0].failure.message, /bmad-deep-recon: modified/);
@@ -112,6 +114,7 @@ test('preview, apply and retry preserve edited BMad while refreshing the untouch
   assert.deepEqual(await contents(editedTree), original);
   assert.deepEqual(await inventory(backups), savedBackups);
   assert.deepEqual(await inventory(renderingBackups), savedRendering);
+  assert.equal((await stat(receipt)).mtimeMs, 3000);
   t.diagnostic(`F1 verified ${original.length - 1} edited BMAD tree entries including the marker against ${relative(project, backup)}.`);
   t.diagnostic('F3 verified the full backup inventory and mtimes and the current Agile SKILL.md mtime after retry.');
 });

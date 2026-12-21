@@ -82,7 +82,7 @@ const recoverOutcome = async (io: PatientIO, outcome: Extract<ToolingOutcome, { 
 };
 
 const withRecovery = (failure: Failure, instruction: string): Failure =>
-  ["tooling-missing", "skill-backup-conflict", "modified-file"].includes(failure.code) ? failure : { ...failure, recovery: instruction };
+  ["tooling-missing", "skill-backup-conflict", "modified-file", "active-skill-drift"].includes(failure.code) ? failure : { ...failure, recovery: instruction };
 
 const runPhase = (io: PatientIO, apply: boolean, steps: readonly ToolingStep[], host?: HostName,
   observer: BootstrapObserver = unobserved, select?: (step:ToolingStep)=>PatientIO): Promise<ProjectPhase> =>
