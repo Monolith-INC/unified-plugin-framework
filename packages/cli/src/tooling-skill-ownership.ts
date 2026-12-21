@@ -14,6 +14,7 @@ export interface SkillInspection {
   readonly discovered: readonly DiscoveredSkill[];
   readonly host: HostName;
   readonly specs?: readonly MaterializedSkillSpec[];
+  readonly legacyCodex?: true;
 }
 
 type OwnershipProblem = "unsafe" | "conflict" | "missing" | "insufficient";
@@ -99,9 +100,11 @@ export const inspectOwnership = async (input: SkillInspection): Promise<Ownershi
   const matches = selectActiveMatches(discovered, spec.targetName, spec.plugin, true);
   const reported = [...new Set(matches.map(({ path }) => path))];
   if (!validSpec(spec)) return problem("unsafe", reported);
-  const folder = await HOSTS[host].skillsFolder(project);
-  if (!folder.ok) return problem("unsafe", reported);
-  const skillFile = join(folder.value, spec.targetName, "SKILL.md");
+  const folder = input.legacyCodex === true && host === "codex"
+    ? join(project, ".codex/skills")
+    : await HOSTS[host].skillsFolder(project).then(result => result.ok ? result.value : undefined);
+  if (folder === undefined) return problem("unsafe", reported);
+  const skillFile = join(folder, spec.targetName, "SKILL.md");
   const paths = matchPaths(input, matches, skillFile);
   if (paths.length > 1 || conflictingSpec(input) || conflictingDiscovery(matches, spec.plugin))
     return problem("conflict", paths.length === 0 ? [skillFile] : paths);

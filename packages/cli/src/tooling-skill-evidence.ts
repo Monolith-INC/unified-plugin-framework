@@ -52,10 +52,10 @@ export interface EvidenceInput extends SkillInspection {
   readonly readVerifiedInstallation?: (key: Installation) => Promise<(Installation & { readonly digest: string }) | undefined>;
 }
 type RetainedSource = (input: EvidenceInput, version: string) => Promise<string | undefined>;
-type Evidence = {
-  readonly kind: "incoming" | "previous" | "different" | "insufficient" | "conflict" | "missing" | "unsafe";
-  readonly paths: readonly string[];
-};
+type Evidence = { readonly paths: readonly string[] } & (
+  | { readonly kind: "incoming" | "different" | "insufficient" | "conflict" | "missing" | "unsafe" }
+  | { readonly kind: "previous"; readonly version: string; readonly digest: string }
+);
 
 const verifiedDigest = async (input: EvidenceInput, target: string, version: string) => {
   const key = { project: input.project, host: input.host, plugin: input.spec.plugin, skill: input.spec.sourceSkill, target, version };
@@ -70,9 +70,6 @@ const reconstruct = async (input: EvidenceInput, source: string | undefined): Pr
   const rendering = await skillRendering(source, input.spec, "retained");
   return rendering === null ? [] : digests(source, [rendering.current, ...rendering.previous]);
 };
-
-const compare = (active: string, previous: readonly string[]): Evidence["kind"] =>
-  previous.length === 0 ? "insufficient" : previous.includes(active) ? "previous" : "different";
 
 export const collectSkillEvidence = async (input: EvidenceInput, pin: string, retained: RetainedSource,
   verifiedIncoming: (project: string, source: string, spec: MaterializedSkillSpec) => Promise<boolean>): Promise<Evidence> => {
@@ -90,5 +87,6 @@ export const collectSkillEvidence = async (input: EvidenceInput, pin: string, re
   const previous = proof !== undefined ? [proof] : pin === version
     ? [incoming.value, ...digests(input.source, rendering?.previous ?? [])]
     : await reconstruct(input, await retained(input, version));
-  return { kind: compare(live.value, previous), paths };
+  return previous.includes(live.value) ? { kind: "previous", paths, version, digest: live.value }
+    : { kind: previous.length === 0 ? "insufficient" : "different", paths };
 };

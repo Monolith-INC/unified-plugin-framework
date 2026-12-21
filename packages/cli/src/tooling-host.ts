@@ -16,7 +16,7 @@ import { command, scaled, sequence } from "./tooling-process.js";
 import { HOSTS, type DiscoveredSkill, type HostContext, type HostEnvironment } from "./host-table.js";
 import type { HostName } from "./host-names.js";
 import { selectActiveMatches, skillOwner, versionSegment } from "./tooling-skill-ownership.js";
-import { collectSkillEvidence, matchesRendering, skillRendering, type EvidenceInput, type SkillRendering } from "./tooling-skill-evidence.js";
+import { collectSkillEvidence, matchesRendering, skillRendering, type EvidenceInput } from "./tooling-skill-evidence.js";
 export { selectActiveMatches } from "./tooling-skill-ownership.js";
 import { previousBacklogDraftSkill, projectBacklogDraftSkill } from "./tooling-backlog-projection.js";
 import { KNOWLEDGE_PLUGIN, projectKnowledgeSkill } from "./tooling-knowledge-command.js";
@@ -145,12 +145,14 @@ export interface DriftedSkill {
   readonly status: "upgradeable" | "modified" | "missing" | "uncertain";
 }
 
-const canUpgradeSkill = async (project: string, source: string, target: string, spec: MaterializedSkillSpec,
-  rendering: SkillRendering, python: string): Promise<boolean> => {
-  if (rendering.migration === null) return false;
-  const marker = await readConfinedText(project, join(target, ".upf-source"), python);
-  return marker.ok && marker.value === skillOwner(spec) + pinnedVersion(spec.plugin)
-    && matchesRendering(source, target, rendering.previous);
+const skillStatus = (kind: Awaited<ReturnType<typeof collectSkillEvidence>>["kind"]): DriftedSkill["status"] | "current" => {
+  switch (kind) {
+    case "incoming": return "current";
+    case "previous": return "upgradeable";
+    case "missing": return "missing";
+    case "different": return "modified";
+    case "unsafe": case "insufficient": case "conflict": return "uncertain";
+  }
 };
 
 export const skillDrift = (
@@ -172,22 +174,22 @@ export const skillDrift = (
   return matches.length === 0 ? { name, paths: [], status: "missing" } : mismatched.length > 0 ? { name, paths: mismatched, status: "modified" } : undefined;
 };
 
-/** Report every expected dependency skill whose materialized copy differs from its pinned staged source. */
+/** Compare against the pinned staged source, or the verified incoming roots before staging. */
 export const driftedSkills = async (project: string, input: BootstrapInput, discovered: readonly DiscoveredSkill[]): Promise<readonly DriftedSkill[]> => {
-  const bindings = stagedBindings(project, input);
+  const staged = stagedBindings(project, input);
+  const bindings = staged.ok ? staged : pluginBindings(project, input);
   if (!bindings.ok) return [];
+  const parsed = parseRootArgs(project, input.pluginRoots);
+  const roots = staged.ok || !parsed.ok ? [] : corePluginRoots(NODE_PLUGIN_FACTS_IO, input.workflows, parsed.roots);
+  const incoming = new Map(roots.map(root => [rootPluginName(NODE_PLUGIN_FACTS_IO, root), root.path]));
   const specs = dependencyMaterializations(bindings.value);
   const checked = await Promise.all(specs.map(async (spec) => {
-    const source = join(pluginTarget(project, spec.plugin), "source/skills", spec.sourceSkill);
+    const root = staged.ok ? join(pluginTarget(project, spec.plugin), "source") : incoming.get(spec.plugin);
+    if (root === undefined) return { name: spec.targetName, paths: [], status: "uncertain" as const };
+    const source = join(root, "skills", spec.sourceSkill);
     const evidence = await inspectSkillEvidence({ project, source, host: input.host, python: input.python, discovered, spec, specs });
-    const detail = { name: spec.targetName, paths: evidence.paths };
-    switch (evidence.kind) {
-      case "incoming": return undefined;
-      case "previous": return { ...detail, status: "upgradeable" as const };
-      case "missing": return { ...detail, status: "missing" as const };
-      case "different": return { ...detail, status: "modified" as const };
-      case "unsafe": case "insufficient": case "conflict": return { ...detail, status: "uncertain" as const };
-    }
+    const status = skillStatus(evidence.kind);
+    return status === "current" ? undefined : { name: spec.targetName, paths: evidence.paths, status };
   }));
   return checked.filter((entry): entry is DriftedSkill => entry !== undefined);
 };
@@ -412,8 +414,12 @@ export const installHostPlugins = (project: string, input: BootstrapInput, envir
   const host = HOSTS[input.host];
   const context = hostContext(project, input, environment);
   return host.register(context)
-    .then((registered) => registered.ok ? materializeDependencies(project, input, names) : registered)
-    .then((activated) => activated.ok ? ensureBmadRuntime(project, input, environment, names) : activated);
+    .then((registered) => registered.ok ? materializeDependencies(project, input, environment, names) : registered)
+    .then(async (activated) => {
+      if (!activated.ok) return activated;
+      const runtime = await ensureBmadRuntime(project, input, environment, names);
+      return runtime.ok ? activated : runtime;
+    });
 };
 
 const BMAD_PLUGIN = "bmad-method";
@@ -458,14 +464,51 @@ const ensureBmadRuntime = async (
   return command(input.python, [script, "--project-root", project, "--skill", skillDir, "--root", bareDir], project, scaled(60_000, environment.patience));
 };
 
-const materializeDependencies = async (project: string, input: BootstrapInput, names: readonly string[]): Promise<Result<string>> => {
+type SkillApplication = {
+  readonly name: string;
+  readonly status: DriftedSkill["status"] | "current" | "upgraded" | "installed";
+  readonly result: Result<string>;
+};
+const summarizeSkills = (outcomes: readonly SkillApplication[]): Result<string> => {
+  const affected = outcomes.filter(({ status }) => status !== "current");
+  const summary = affected.map(({ name, status }) => `${name}: ${status}`).join("; ");
+  return outcomes.every(({ result }) => result.ok)
+    ? ok(summary || "Dependency skills are current.")
+    : fail("active-skill-drift", `Dependency skills: ${summary}.`,
+      "Preserve the reported copies and use each skill's recovery before retrying.", affected);
+};
+
+const materializeDependencies = async (project: string, input: BootstrapInput, environment: HostEnvironment,
+  names: readonly string[]): Promise<Result<string>> => {
+  if (!pluginNames(input).some((name) => names.includes(name))) return ok("No dependency skills selected.");
   const bindings = stagedBindings(project, input);
   const fallback = bindings.ok ? bindings : pluginBindings(project, input);
-  const specs = fallback.ok ? dependencyMaterializations(fallback.value).filter(({ plugin }) => names.includes(plugin)) : [];
-  if (new Set(specs.map(spec => spec.targetName)).size !== specs.length)
-    return setupFailure("Multiple dependencies claim the same skill path. Reconcile the selected plugin owners.");
+  if (!fallback.ok) return fallback;
+  const allSpecs = dependencyMaterializations(fallback.value);
+  const specs = allSpecs.filter(({ plugin }) => names.includes(plugin));
   const folder = await HOSTS[input.host].skillsFolder(project);
-  return folder.ok ? sequence(specs, (spec) => materializeSkill(project, folder.value, spec, input.python), "Dependency skills materialized.") : folder;
+  if (!folder.ok) return folder;
+  const discovered = await discoverHost(project, input, environment);
+  if (!discovered.ok) return discovered;
+  const outcomes = await specs.reduce<Promise<readonly SkillApplication[]>>(async (prior, spec) => {
+    const done = await prior;
+    const inspection = { project, host: input.host, python: input.python, spec, specs: allSpecs,
+      discovered: discovered.value, source: join(pluginTarget(project, spec.plugin), "source/skills", spec.sourceSkill) };
+    const evidence = await inspectSkillEvidence(inspection);
+    const result = await applySkill(inspection, folder.value, evidence);
+    const status = skillStatus(evidence.kind);
+    return [...done, { name: spec.targetName, status: applicationStatus(status, result.ok), result }];
+  }, Promise.resolve([]));
+  return summarizeSkills(outcomes);
+};
+
+const applicationStatus = (status: ReturnType<typeof skillStatus>, saved: boolean): SkillApplication["status"] => {
+  switch (status) {
+    case "upgradeable": return saved ? "upgraded" : "upgradeable";
+    case "missing": return saved ? "installed" : "missing";
+    case "current": return saved ? "current" : "uncertain";
+    default: return status;
+  }
 };
 
 type SkillUpgrade = { readonly phase:"pending"|"complete"; readonly target:string; readonly from:string;
@@ -553,47 +596,71 @@ const finishSkillUpgrade = async(project:string,folder:string,spec:MaterializedS
   return done.ok?ok(target):done;
 };
 
+/** Direct callers can also use the older Codex project folder. */
 export const materializeSkill = async (project: string, folder: string, spec: MaterializedSkillSpec, python: string): Promise<Result<string>> => {
-  const source = join(pluginTarget(project, spec.plugin), "source/skills", spec.sourceSkill);
+  const input = { project, spec, python, discovered: [], source: join(pluginTarget(project, spec.plugin), "source/skills", spec.sourceSkill) };
+  if (folder === join(project, ".codex/skills")) return applyInspectedSkill({ ...input, host: "codex", legacyCodex: true }, folder);
+  const codex = await HOSTS.codex.skillsFolder(project);
+  if (codex.ok && folder === codex.value) return applyInspectedSkill({ ...input, host: "codex" }, folder);
+  const claude = await HOSTS.claude.skillsFolder(project);
+  if (claude.ok && folder === claude.value) return applyInspectedSkill({ ...input, host: "claude" }, folder);
+  return setupFailure("The destination is outside the supported project skill folders.");
+};
+
+type InspectedSkill = Awaited<ReturnType<typeof inspectSkillEvidence>>;
+const applyInspectedSkill = async (input: EvidenceInput, folder: string): Promise<Result<string>> =>
+  applySkill(input, folder, await inspectSkillEvidence(input));
+
+const sameSkillTree = (target: string, digest: string): boolean => {
+  const current = readExactSkillTree(target);
+  return current.ok && current.value === digest;
+};
+
+const applySkill = async (input: EvidenceInput, folder: string, evidence: InspectedSkill): Promise<Result<string>> => {
+  const { project, spec, source, python } = input;
   const target = join(folder, spec.targetName);
-  if (!await safePath(project, target)) {
+  if (evidence.kind === "unsafe" || !await safePath(project, target)) {
     return fail("symlink-escape", `Skill directory ${spec.targetName} follows a linked path.`, "Preserve the link and reconcile the active skill directory.");
   }
-  if (!await verifiedIncoming(project, source, spec)) return wrapperConflict(spec.plugin);
-  const ownerPrefix = skillOwner(spec);
-  const expected = `${ownerPrefix}${pinnedVersion(spec.plugin)}`;
-  const overrides = await skillRendering(source, spec);
-  if (overrides === null) return setupFailure(`The pinned ${spec.plugin}/${spec.sourceSkill} cannot be adapted to the UPF draft contract.`);
-  const sourceDigest = readContentTree(source, overrides.current);
-  if (!sourceDigest.ok) return setupFailure(`Staged source for ${spec.plugin}/${spec.sourceSkill} is unreadable.`);
+  if (evidence.kind !== "incoming" && evidence.kind !== "previous" && evidence.kind !== "missing")
+    return fail("modified-file", `Skill ${spec.targetName} is ${skillStatus(evidence.kind)} (${evidence.kind}).`,
+      "Preserve the existing skill and reconcile its content or ownership explicitly.", evidence.paths);
   const recorded=await readSkillUpgrade(project,target,spec,python);
   if (!recorded.ok) return recorded;
   const pending=recorded.value.upgrade?.phase==="pending"?recorded.value.upgrade:null;
+  if (evidence.kind === "incoming" && pending === null) return ok(target);
+  if (!await verifiedIncoming(project, source, spec)) return wrapperConflict(spec.plugin);
+  const ownerPrefix = skillOwner(spec);
+  const pin = pinnedVersion(spec.plugin);
+  const expected = `${ownerPrefix}${pin}`;
+  const overrides = await skillRendering(source, spec);
+  if (overrides === null) return setupFailure(`The pinned ${spec.plugin}/${spec.sourceSkill} cannot be adapted to the UPF draft contract.`);
+  const sourceDigest = readContentTree(source, overrides.current);
+  if (!sourceDigest.ok || !readExactSkillTree(source, overrides.current).ok)
+    return setupFailure(`Staged source for ${spec.plugin}/${spec.sourceSkill} is unreadable.`);
   if (pending!==null&&(pending.to!==expected||pending.after!==sourceDigest.value))
     return setupFailure(`The pending ${spec.targetName} upgrade targets a different dependency; preserve it and reconcile it explicitly.`);
-  const recovered = await recoverRetiredSkill(project, folder, spec, target, recorded.value, python);
-  if (!recovered.ok) return recovered;
-  const marker = await readText(join(target, ".upf-source"));
-  if (!marker.ok) return marker;
-  if (marker.value === expected) {
-    if (matchesRendering(source, target, [overrides.current])) return finishSkillUpgrade(project,folder,spec,target,recorded.value,python);
+  if (evidence.kind === "incoming") return finishSkillUpgrade(project,folder,spec,target,recorded.value,python);
+  if (evidence.kind === "missing") {
+    const recovered = await recoverRetiredSkill(project, folder, spec, target, recorded.value, python);
+    if (!recovered.ok) return recovered;
+    if (recovered.value) return applyInspectedSkill(input, folder);
+  }
+  if (evidence.kind === "previous" && evidence.version === pin) {
     if (pending!==null) return setupFailure(`The ${spec.targetName} replacement differs from the pending upgrade.`);
     const migration = overrides.migration;
     const targetFile = join(target, "SKILL.md");
     const old = migration === null ? null : await readConfinedText(project, targetFile, python);
+    const marker = await readConfinedText(project, join(target, ".upf-source"), python);
     return migration !== null && old?.ok && migration.before.includes(old.value ?? "")
-      && await canUpgradeSkill(project, source, target, spec, overrides, python)
+      && marker.ok && marker.value === expected && sameSkillTree(target, evidence.digest)
       ? writeText(project, targetFile, migration.after, old.value, python, true).then(saved => saved.ok ? ok(target) : saved)
       : fail("modified-file", `Active skill ${spec.targetName} differs from its pinned source.`, "Preserve the edited copy and reconcile it explicitly.");
   }
-  if (marker.value !== null && !marker.value.startsWith(ownerPrefix)) {
-    return fail("modified-file", `Existing skill ${spec.targetName} has different ownership.`, "Preserve the existing skill and reconcile ownership explicitly.");
-  }
-  if (marker.value !== null && marker.value.startsWith(ownerPrefix)) {
-    const version=marker.value.slice(ownerPrefix.length);
-    const original = readExactSkillTree(target);
-    const verified = await verifiedRetiredSkill(project, spec, target, version, python);
-    if (!original.ok || verified === undefined)
+  if (evidence.kind === "previous") {
+    const { version, digest } = evidence;
+    const verified = readContentTree(target);
+    if (!verified.ok || !sameSkillTree(target, digest))
       return fail("modified-file", `Cannot verify ${spec.targetName} against the previous dependency.`,
         "Preserve the skill and check the retained dependency and its release inventory.");
     const backup=skillBackup(project,folder,spec,version);
@@ -609,11 +676,10 @@ export const materializeSkill = async (project: string, folder: string, spec: Ma
         const stagedDigest=readContentTree(staged);
         if (!stagedDigest.ok||stagedDigest.value!==sourceDigest.value) return setupFailure(`The staged ${spec.targetName} skill changed before replacement.`);
         const begun=await beginSkillUpgrade(project,recorded.value,
-          {phase:"pending",target:relative(project,target),from:version,to:expected,before:verified,after:sourceDigest.value},python);
+          {phase:"pending",target:relative(project,target),from:version,to:expected,before:verified.value,after:sourceDigest.value},python);
         if (!begun.ok) return begun;
         const currentMarker=await readConfinedText(project,join(target,".upf-source"),python);
-        const current=readExactSkillTree(target);
-        if (!currentMarker.ok || currentMarker.value!==marker.value || !current.ok || current.value!==original.value)
+        if (!currentMarker.ok || currentMarker.value!==ownerPrefix + version || !sameSkillTree(target, digest))
           return fail("modified-file", `Active skill ${spec.targetName} changed during staging.`, "Preserve the edited copy and reconcile it explicitly.");
         if (!await absent(backup)) return setupFailure(`A previous backup for ${spec.targetName} already exists.`);
         await rename(target,backup);

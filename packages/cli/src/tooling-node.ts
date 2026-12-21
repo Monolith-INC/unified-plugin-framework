@@ -11,7 +11,7 @@ import { configureHostDesktop } from "./tooling-azure-desktop.js";
 import { installedOrientation, needsOrientation, wireOrientation } from "./tooling-orientation.js";
 import { configureBacklogArtifacts, inspectBacklogArtifacts } from "./tooling-backlog.js";
 import { continuityJournalReady, installedAutomaticContinuity, needsAutomaticContinuity, wireAutomaticContinuity } from "./tooling-continuity.js";
-import { bmadRuntimeReady, discoverHost, driftedSkills, FRAMEWORK_PLUGINS, frameworkSkills, frameworkSkillsMatch, expectedDependencySkills, hostRegistered, installHostPlugins, pendingSources, pluginBindings, pluginNames, pluginTarget, registerHost, resolvedInput, stageDependencies, stagedBindings, toolsRoot } from "./tooling-host.js";
+import { bmadRuntimeReady, discoverHost, driftedSkills, FRAMEWORK_PLUGINS, frameworkSkillsMatch, hostRegistered, installHostPlugins, pendingSources, pluginBindings, pluginNames, pluginTarget, registerHost, resolvedInput, stageDependencies, stagedBindings, toolsRoot, type DriftedSkill } from "./tooling-host.js";
 import { maksPath, configureKnowledge, configureReview, hasStagedMaks, installKnowledge, installSkills, installedCli, installedMaks, installedMaksHooks, installedSkills, reviewBindingsValid, wireCli, wireMaks, wireMaksHooks } from "./tooling-runtime.js";
 
 const ready = (evidence: string): Result<ToolingObservation> => ok({ status: "ready", evidence });
@@ -185,8 +185,8 @@ const inspectReview = async (project: string, input: BootstrapInput): Promise<Re
     && raw.value.knowledge.root === input.knowledge.knowledgeRoot
     ? ready("Review bindings are configured for the project's knowledge root. Live work-item and repository reads are not verified by this check.") : missing("Run review-setup for provider bindings if absent, then point review knowledge to the accepted project root.");
 };
-const formatDrift = (drifted: readonly { readonly name: string; readonly paths: readonly string[] }[]): string =>
-  drifted.map(({ name, paths }) => paths.length > 0 ? `${name} (${paths.join(", ")})` : name).join("; ");
+const formatDrift = (drifted: readonly DriftedSkill[]): string =>
+  drifted.map(({ name, status, paths }) => `${name}: ${status}${paths.length > 0 ? ` (${paths.join(", ")})` : ""}`).join("; ");
 
 const inspectDiscovery = async (project: string, input: BootstrapInput, environment: HostEnvironment): Promise<Result<ToolingObservation>> => {
   const specOk = await hostRegistered(project, input, environment);
@@ -194,32 +194,21 @@ const inspectDiscovery = async (project: string, input: BootstrapInput, environm
   if (!specOk.value) return missing("Record the pinned host specification receipt (.agent-plugins/host-specs.json) and materialize host skills.");
   const result = await discoverHost(project, input, environment);
   if (!result.ok) return result;
-  const expected = [...new Set([...frameworkSkills(input.host).map(({ name }) => name), ...requiredSkills(project, input)])];
-  const missingNames = expected.filter((name) => !result.value.some((skill) => skill.name === name));
-  if (missingNames.length > 0) {
-    return missing(`Materialize the pinned project skills for this host: ${missingNames.join(", ")}; then repeat verification.`);
-  }
-  if (!await frameworkSkillsMatch(result.value, input.host)) {
-    return missing("Re-materialize framework skills so active copies match the verified release bundle.");
-  }
+  const frameworkReady = await frameworkSkillsMatch(result.value, input.host);
+  const staged = stagedBindings(project, input);
   const drifted = await driftedSkills(project, input, result.value);
-  if (drifted.length > 0 && drifted.every(entry => entry.status === "upgradeable")) {
-    return missing("Refresh the unchanged preceding dependency skill projection to use the current UPF guidance.");
+  if (!staged.ok) return drifted.length === 0 ? staged : fail(staged.error.code,
+    `${staged.error.message} Dependency skills: ${formatDrift(drifted)}.`, staged.error.recovery, drifted);
+  const repairable = drifted.some(({ status }) => status === "upgradeable" || status === "missing");
+  const frameworkRecovery = frameworkReady ? "" : "Re-materialize framework skills so active copies match the verified release bundle. ";
+  if (repairable || !frameworkReady) {
+    const detail = drifted.length === 0 ? "" : `Dependency skills: ${formatDrift(drifted)}. Apply the safe changes and preserve any modified or uncertain copies.`;
+    return missing(`${frameworkRecovery}${detail}`.trim());
   }
-  return !stagedBindings(project, input).ok || drifted.length > 0
-    ? fail("active-skill-drift",
-        drifted.length > 0
-          ? `Materialized dependency skill(s) differ from the pinned staged source: ${formatDrift(drifted)}.`
-          : "A materialized dependency skill differs from the pinned staged source.",
-        "Preserve any edited skill, reconcile the active copy with its pinned source and repeat verification; names or ownership markers alone are insufficient.")
+  return drifted.length > 0
+    ? fail("active-skill-drift", `Dependency skills: ${formatDrift(drifted)}.`,
+        "Preserve any edited skill, reconcile each active copy with its pinned source and repeat verification.", drifted)
     : ready("Verified the host specification receipt and installed project skill files. To identify the copy used by a host session, run project skill-source with its observed SKILL.md path.");
-};
-const requiredSkills = (project: string, input: BootstrapInput): readonly string[] => {
-  const bindings = pluginBindings(project, input);
-  return !bindings.ok ? [] : [...new Set([
-    ...bindings.value.flatMap(({ adapter }) => Object.keys(adapter.fulfil)),
-    ...expectedDependencySkills(bindings.value),
-  ])];
 };
 const withBacklog = (input: BootstrapInput): boolean => pluginNames(input).includes("agile-backlog-toolkit");
 
