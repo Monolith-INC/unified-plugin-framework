@@ -15,6 +15,8 @@ const groups: readonly LifecycleGroup[] = [
 
 export const needsAutomaticContinuity = (input: BootstrapInput): boolean => input.workflows.includes("continuity");
 
+export const continuityGroups = (project: string, python: string, host: BootstrapInput["host"]) => lifecycleGroups(project, python, bridge, groups, HOSTS[host].continuityArgs);
+
 export const continuityJournalReady = async (project: string, python: string): Promise<boolean> => {
   const raw = await readConfinedText(project, join(project, ".unified-plugin-framework.json"), python);
   const parsed = raw.ok && raw.value !== null ? parseJson(raw.value) : null;

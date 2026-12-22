@@ -51,7 +51,7 @@ Commands:
                                     Check a workflow adapter's readiness (declared, installed, bound)
   upgrade-check <workflow> --framework dir --plugin-root [plugin[@version]=]dir...
                                     Check candidate plugin versions against the adapter and pin them
-  project describe|status|skill-source|setup|request|bootstrap
+  project describe|status|skill-source|setup|request|bootstrap|registration-preview
                                     Use project operations or plan/apply accepted tooling setup
   reconcile preview --input <request.json>
   reconcile apply --input <proposal.json> --approve <approval-id> --chat <chat-id> [--python <executable>]

@@ -12,6 +12,8 @@ const groups: readonly LifecycleGroup[] = [
 export const needsOrientation = (input: BootstrapInput): boolean =>
   input.workflows.some((workflow) => ["discovery", "project-tracking", "implementation", "code-review", "knowledge", "continuity"].includes(workflow));
 
+export const orientationGroups = (project: string, python: string) => lifecycleGroups(project, python, script, groups);
+
 export const installedOrientation = (project: string, python: string, host: BootstrapInput["host"]): Promise<Result<boolean>> =>
   hookGroupsReady(project, host, python, lifecycleGroups(project, python, script, groups));
 

@@ -205,7 +205,7 @@ const maksHookSpecs = (maksCmd: string): Readonly<Record<string, Readonly<Record
   Stop: { matcher: "", hooks: [{ type: "command", command: `${JSON.stringify(maksCmd)} session-end` }] },
 });
 
-const maksGroups = (maksCmd: string): readonly ManagedGroup[] =>
+export const maksGroups = (maksCmd: string): readonly ManagedGroup[] =>
   Object.entries(maksHookSpecs(maksCmd)).map(([event, desired]) => ({ event, desired, owns: isMaksHookEntry }));
 
 /** Inspect and wire the same MAKS groups through the shared hook registry. */
