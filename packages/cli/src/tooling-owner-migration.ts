@@ -4,14 +4,7 @@ import { readConfinedText, writeText } from "./tooling-files.js";
 import { releaseIdentity, type OwnerMigrationIntent, type OwnerMigrationRecord,
   type UpgradeJournal, type VerifyOwnerMigration } from "./tooling-upgrade-journal.js";
 
-type Verification = "absent" | "verified" | "conflict";
-interface OwnerAdapter {
-  readonly id: string;
-  // Verified proves complete owner registration and absence of the legacy bridge.
-  // Conflict covers partial installation, overlap or disputed owner evidence.
-  readonly verify: () => Promise<Result<Verification>>;
-  readonly install: () => Promise<Result<unknown>>;
-}
+import type { OwnerMigrationVerification as Verification, OwnerMigrationPort as OwnerAdapter } from "./tooling-owner-lifecycle.js";
 interface Migration {
   readonly project: string;
   readonly intent: OwnerMigrationIntent;
