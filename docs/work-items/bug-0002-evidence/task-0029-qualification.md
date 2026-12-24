@@ -59,3 +59,14 @@ the recorded outcomes and the reviewer reports.
 | 5 — Controlled fresh installation | Passed in C1–C4 for the recorded configuration cases. |
 | 6 — Missing capabilities | Documented for the reviewed contracts. Keep unsupported or unproven operations out of the migration implementation until the owner supports them. |
 | 7 — Existing pins unchanged | The receipt records unchanged installed pins. The candidate has no change to the two source pin files against `e9fcd4d5fda6a2d382ec1ad117dbc8799aad37ac`. Current fixture versions agree with the receipt. Independent before-and-after runtime bytes from the original qualification were unavailable. |
+
+
+## 24 December foundation acceptance and scope transfer
+
+The independent reviewer confirmed the supported owner-operation qualification is satisfactory and named the remaining second native-host restart matrix as the sole T2 coverage gap. At 20:10 Recife on 24 December, project owner Théo approved transferring the remaining second-restart checks to TASK-0037/TASK-0038, not waiving any proof.
+
+The published Review Toolkit 0.6.1 release also contains two separate review-orchestrator archives with owner drivers and supporting runtime. Actual SHA-256 values: Codex 445b28aec831dc9e92a7cff7028e74c45a9df21fe340228a24bd5f550444cb74, Claude 1901c6e30f838ad4cf4a9746d1bdc8524c1ac776bed3b675e432f820afc843fa. Both match release metadata and every extracted file matches tagged source. Knowledge archive also matches source. Tag-source upstream installer tests (15 Codex, 30 Claude, 22 knowledge) passed. Exact published owner drivers returned 34 expected outcomes across four controlled configuration cells (fresh, verify, repeat, detected missing file/entry, repair, remove, reinstall). Unrelated sentinels survived. Isolated read-only root, writable case, network disabled, no real host trust modifications.
+
+C2 released owner repair was followed by two actual Codex app-server restarts using isolated HOME/CODEX_HOME. SessionStart and Stop were enabled, listed at identical hashes, with no errors/warnings, but both untrusted. Owner receipt and hook registry stayed identical. This proves restart discovery, not journal callback execution. Real fixture scoped fingerprints unchanged.
+
+T2 acceptance is for the seven requirements of controlled contract qualification and documented gaps, including C1 unsupported distinct operations, C2 lower-version unmanaged adoption/upgrade, and exact-match C3 adoption eligibility only. Live target migration eligibility, full activation, native restart matrix, callback execution, and provider/service verification remain requirements in later tasks. No unsupported capability is inferred. No real installed pins changed during qualification. The durable detailed reports are retained under the owner's AI_Codex/Agent_Reports/2026-12-24-BUG-0002-review-owner-qualification.md and 2026-12-24-BUG-0002-corrected-isolation/README.md.

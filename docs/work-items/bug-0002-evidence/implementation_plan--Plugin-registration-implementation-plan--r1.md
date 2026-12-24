@@ -78,7 +78,7 @@ Primary responsibility for C1, C2, C3, C4.
 - C3 — Verify Codex Workflows installer contract
 - C4 — Verify Review Toolkit installer contract
 
-Cover Codex and Claude Code where applicable. For recovery cases verify a second restart without further changes.
+Cover Codex and Claude Code where applicable. Owner decision 24 December 2026: T2 qualifies controlled owner operations. Remaining native second-restart checks are transferred to T10/T11 without waiver, avoiding duplicate qualification before and after migration. C2 Codex native restart readback is already observed (untrusted callbacks were not executed).
 
 ### T3 · Introduce a shared plugin lifecycle interface
 
@@ -368,6 +368,7 @@ BUG-0002 criteria AC4, AC9, AC10
 - [ ] Confirm preservation of user edits, host trust, project data and unrelated services.
 - [ ] Measure actual hook invocations.
 - [ ] Verify both hosts after restart, including one active hook format per layer and no competing registry warning.
+- [ ] For C1–C4 on each applicable Codex/Claude owner/host combination, read back recovered registrations after two independent native host restarts and prove no further changes or duplicate effects. Preserve the C2 Codex readback as historical evidence; qualify the final candidate separately. If trust is withheld or a native readback is unsupported, record the exact limitation and do not claim callback execution.
 - [ ] Report installation success separately from trusted execution readiness.
 
 #### Test coverage
@@ -391,6 +392,7 @@ BUG-0002 criteria AC9, AC10
 - [ ] Qualify the assembled distribution in the designated existing fixture using the repository fixture helper. Start from clean develop and preserve unfinished work and the held review.
 - [ ] Capture before-and-after inventories, owner results, configuration differences, invocation counts, MCP responses, warnings and recovery evidence outside the fixture.
 - [ ] Record results for all 50 scenarios on applicable hosts and distinguish withheld trust from verified execution.
+- [ ] Retain the transferred C1–C4 owner/host second-restart matrix with before/after fingerprints, native result and trust status, including explicitly blocked or unsupported cases; do not close BUG-0002 with unmet acceptance.
 
 #### Test coverage
 
