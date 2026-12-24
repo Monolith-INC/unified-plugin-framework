@@ -1,3 +1,5 @@
+import { rename } from "node:fs/promises";
+import { distributionFiles } from "../dist/distribution.js";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -140,6 +142,19 @@ test("Review receipt proves only unique new TOML hooks with exact current defini
   await writeFile(receipt, JSON.stringify({ schema_version: 1, config_edit: { action: "append", before, after: before + added } }));
   const report = await preview();
   assert.deepEqual(report.entries.map((entry) => entry.decision), ["uncertain", "owner"]);
+  for (const hooks of [{}, { Stop: "invalid" }]) {
+    await writeFile(join(root, ".codex/hooks.json"), JSON.stringify({ hooks }));
+    const mixed = await preview();
+    assert.equal(mixed.competingHookFormatSources.length, 2);
+    assert.ok(mixed.entries.every((entry) => entry.decision === "uncertain"));
+  }
+  await writeFile(join(root, ".codex/hooks.json"), JSON.stringify({}));
+  assert.equal((await preview()).competingHookFormatSources.length, 0);
+  await writeFile(config, before + added + added);
+  const duplicates = await preview();
+  assert.deepEqual(duplicates.duplicateIndexes, [[1, 2]]);
+  assert.ok(duplicates.entries.every((entry) => entry.decision === "uncertain"));
+  await writeFile(config, before + added);
   assert.equal(report.reviewReceipt.status, "parsed");
   assert.equal(await readFile(config, "utf8"), before + added);
   await writeFile(config, before + added.replace('command = "new"', 'command = "changed"'));
@@ -151,7 +166,7 @@ test("Review receipt proves only unique new TOML hooks with exact current defini
   assert.ok((await preview()).entries.every((entry) => entry.decision === "uncertain"));
 });
 
-test("Review receipt identifies only uniquely anchored modified handlers", async () => {
+test("Review receipt retains unique modified handler identity", async () => {
   const root = await mkdtemp(join(tmpdir(), "review-modified-"));
   await mkdir(join(root, ".codex"));
   const config = join(root, ".codex/config.toml");
@@ -171,6 +186,8 @@ test("Review receipt identifies only uniquely anchored modified handlers", async
   assert.deepEqual(await preview(changed.replace("private-command", "other")), ["uncertain"]);
   assert.deepEqual(await preview(changed.replace("Bash", "other")), ["uncertain"]);
   assert.deepEqual(await preview(changed + changed), ["uncertain", "uncertain"]);
+  await writeFile(join(root, ".codex/mcrt-codex-review-adapter-install.json"), JSON.stringify({ schema_version: 1, config_edit: { action: "append", before: "", after: original + original.replace("timeout = 10", "timeout = 11") } }));
+  assert.deepEqual(await preview(changed), ["uncertain"]);
   await writeFile(join(root, ".codex/hooks.json"), JSON.stringify({ hooks: { Stop: [] } }));
   assert.deepEqual(await preview(changed), ["uncertain"]);
 });
@@ -195,9 +212,164 @@ test("Continuity receipt proves only scoped unique live groups without disclosur
     assert.deepEqual(report.entries.filter((item) => item.host === host).map((item) => item.decision), ["owner", "owner"]);
     assert.equal(await readFile(join(root, file), "utf8"), config);
     assert.equal(await readFile(join(root, `.agent-continuity/project-hooks-${host}.json`), "utf8"), marker);
+    if (host === "codex") {
+      const toml = join(root, ".codex/config.toml");
+      await writeFile(toml, "[");
+      const conflict = await preview();
+      assert.equal(conflict.codexHookRegistry.status, "unavailable");
+      assert.ok(conflict.entries.filter((item) => item.host === host).every((item) => item.decision === "uncertain"));
+      await rename(toml, join(root, "malformed-toml-backup"));
+    }
+    await writeFile(join(root, file), JSON.stringify({ hooks: { SessionStart: [{ hooks: [...entry.hooks, ...entry.hooks] }] } }));
+    const repeatedHandlers = await preview();
+    assert.ok(repeatedHandlers.entries.filter((item) => item.host === host).every((item) => item.decision === "uncertain"));
     await writeFile(join(root, file), JSON.stringify({ hooks: { SessionStart: [entry, entry], Stop: [{ hooks: [{ type: "command", command: "changed" }] }] } }));
     assert.ok((await preview()).entries.filter((item) => item.host === host).every((item) => item.decision === "uncertain"));
     await writeFile(join(root, `.agent-continuity/project-hooks-${host}.json`), JSON.stringify({ schema: 1, host, root: "../foreign", entry }));
     assert.equal((await preview()).continuityReceipts.find((item) => item.path.endsWith(`${host}.json`)).status, "malformed");
   }
+});
+
+test("preview reports malformed structures without disclosing their contents", async () => {
+  const root = await mkdtemp(join(tmpdir(), "malformed-registration-"));
+  await mkdir(join(root, ".claude"));
+  await writeFile(join(root, ".claude/settings.json"), JSON.stringify({ hooks: { SecretEvent: [null, { hooks: [null, { type: "command", command: "node" }] }], Other: "private" } }));
+  await writeFile(join(root, ".mcp.json"), JSON.stringify({ mcpServers: { secret: null, valid: { command: "node" } } }));
+  const output = [];
+  assert.equal(await run(["project", "registration-preview", "--python", "python3", "--project", root], { out: (line) => output.push(line), err: (line) => output.push(line), cwd: () => root, claudeState: () => root }), 0);
+  const report = JSON.parse(output[0]).value;
+  assert.deepEqual(report.unavailable.map((item) => item.part).sort(), ["hook-group", "hook-groups", "hook-handler", "mcp-entry"]);
+  assert.ok(report.unavailable.every((item) => item.status === "unavailable"));
+  assert.ok(!JSON.stringify(report.unavailable).includes("SecretEvent"));
+  assert.ok(report.entries.some((entry) => entry.kind === "hook" && entry.command === "node"));
+  assert.ok(report.entries.some((entry) => entry.kind === "mcp" && entry.name === "valid"));
+});
+
+test("Claude Knowledge receipt requires an exact written definition and preserves files across previews", async () => {
+  const root = await mkdtemp(join(tmpdir(), "knowledge-receipt-"));
+  const distribution = join(root, ".upf-tools/distributions/0.99.1");
+  const owner = join(distribution, "dependencies/monolithic-code-review-toolkit@0.6.0");
+  const adapter = join(owner, "adapters/knowledge");
+  await Promise.all([mkdir(join(root, ".claude")), mkdir(adapter, { recursive: true })]);
+  await writeFile(join(adapter, "mcrt_knowledge_mcp.py"), "# installed entry\n");
+  await mkdir(join(owner, "plugins/monolithic-code-review-toolkit"), { recursive: true });
+  await writeFile(join(owner, "plugins/monolithic-code-review-toolkit/plugin.json"), JSON.stringify({ name: "monolithic-code-review-toolkit", version: "0.6.0" }));
+  await writeFile(join(distribution, "distribution.json"), JSON.stringify({ format: "upf-distribution/1", version: "0.99.1", plugins: [{ plugin: "monolithic-code-review-toolkit", version: "0.6.0", files: distributionFiles(owner) }] }));
+  const receiptPath = join(root, ".claude/mcrt-knowledge-adapter-install.json");
+  const configPath = join(root, ".mcp.json");
+  const receipt = { schema_version: 1, config_action: "append", config_path: configPath, adapter_root: adapter, knowledge_root: join(root, "knowledge") };
+  const entry = { command: "python3.12", args: [join(adapter, "mcrt_knowledge_mcp.py")], env: { MCRT_KNOWLEDGE_ROOT: receipt.knowledge_root } };
+  const preview = async () => {
+    const output = [];
+    assert.equal(await run(["project", "registration-preview", "--python", "python3", "--project", root], { out: (line) => output.push(line), err: (line) => output.push(line), cwd: () => root, claudeState: () => root }), 0);
+    return JSON.parse(output[0]).value.entries;
+  };
+  const config = JSON.stringify({ mcpServers: { "mcrt-knowledge": entry, other: { command: "node" } } });
+  const marker = JSON.stringify(receipt);
+  await writeFile(configPath, config);
+  assert.equal((await preview())[0].decision, "uncertain");
+  await writeFile(receiptPath, marker);
+  assert.deepEqual((await preview()).map((item) => item.decision), ["owner", "uncertain"]);
+  assert.deepEqual((await preview()).map((item) => item.decision), ["owner", "uncertain"]);
+  await rename(join(owner, "plugins/monolithic-code-review-toolkit/plugin.json"), join(root, "saved-plugin.json"));
+  assert.equal((await preview())[0].decision, "uncertain");
+  await rename(join(root, "saved-plugin.json"), join(owner, "plugins/monolithic-code-review-toolkit/plugin.json"));
+  const distributionPath = join(distribution, "distribution.json");
+  const distributionRecord = await readFile(distributionPath, "utf8");
+  await writeFile(join(owner, "plugins/monolithic-code-review-toolkit/plugin.json"), JSON.stringify({ name: "monolithic-code-review-toolkit", version: "0.7.0" }));
+  assert.equal((await preview())[0].decision, "uncertain");
+  await writeFile(distributionPath, JSON.stringify({ format: "upf-distribution/1", version: "0.99.1", plugins: [{ plugin: "monolithic-code-review-toolkit", version: "0.6.0", files: distributionFiles(owner) }] }));
+  assert.equal((await preview())[0].decision, "uncertain");
+  await writeFile(join(owner, "plugins/monolithic-code-review-toolkit/plugin.json"), JSON.stringify({ name: "monolithic-code-review-toolkit", version: "0.6.0" }));
+  await writeFile(distributionPath, distributionRecord);
+  assert.equal(await readFile(configPath, "utf8"), config);
+  assert.equal(await readFile(receiptPath, "utf8"), marker);
+  await writeFile(receiptPath, JSON.stringify({ ...receipt, config_action: "replace" }));
+  assert.equal((await preview())[0].decision, "owner");
+  for (const invalid of [{ ...receipt, config_action: "none" }, { ...receipt, config_path: join(root, "elsewhere") }, { ...receipt, adapter_root: join(root, "elsewhere") }, { ...receipt, schema_version: 2 }]) {
+    await writeFile(receiptPath, JSON.stringify(invalid));
+    assert.equal((await preview())[0].decision, "uncertain");
+  }
+  await writeFile(receiptPath, "{");
+  assert.equal((await preview())[0].decision, "uncertain");
+  await writeFile(receiptPath, marker);
+  await writeFile(configPath, JSON.stringify({ mcpServers: { "mcrt-knowledge": { ...entry, env: { ...entry.env, EXTRA: "changed" } } } }));
+  assert.equal((await preview())[0].decision, "uncertain");
+  await writeFile(configPath, JSON.stringify({ mcpServers: {} }));
+  assert.deepEqual(await preview(), []);
+});
+
+test("orientation writer receipt proves only inserted entries on each host", async () => {
+  const { wireOrientation } = await import("../dist/tooling-orientation.js");
+  const { registrationPreview } = await import("../dist/tooling-registration-preview.js");
+  const base = "/tmp/upf-o1-orientation-tests";
+  await mkdir(base, { recursive: true });
+  for (const host of ["codex", "claude"]) {
+    const root = await mkdtemp(join(base, `${host}-`));
+    const registry = host === "codex" ? ".codex/hooks.json" : ".claude/settings.local.json";
+    const result = await wireOrientation(root, "python3", host);
+    assert.equal(result.ok, true);
+    const before = await readFile(join(root, registry), "utf8");
+    const report = await registrationPreview(root, "python3");
+    assert.deepEqual(report.entries.filter((entry) => entry.host === host && entry.kind === "hook").map((entry) => entry.decision), ["upf", "upf"]);
+    assert.equal(await readFile(join(root, registry), "utf8"), before);
+    const old = await mkdtemp(join(base, `${host}-existing-`));
+    await mkdir(join(old, host === "codex" ? ".codex" : ".claude"));
+    const groups = orientationGroups(old, "python3");
+    await writeFile(join(old, registry), JSON.stringify({ hooks: Object.fromEntries(groups.map((group) => [group.event, [group.desired]])) }));
+    assert.equal((await wireOrientation(old, "python3", host)).ok, true);
+    const existing = await registrationPreview(old, "python3");
+    assert.deepEqual(existing.entries.filter((entry) => entry.host === host && entry.kind === "hook").map((entry) => entry.decision), ["uncertain", "uncertain"]);
+  }
+});
+
+
+test("plan-bearing inline Codex hooks resolve expectations and fail closed on competing input", async () => {
+  const root = await mkdtemp(join(tmpdir(), "orientation-plan-toml-"));
+  await Promise.all([".upf-tools", ".codex"].map((dir) => mkdir(join(root, dir))));
+  const config = join(root, ".codex/config.toml");
+  const json = join(root, ".codex/hooks.json");
+  await writeFile(join(root, ".upf-tools/setup-plan.json"), JSON.stringify({ hosts: ["codex"], python: "python3.12", workflows: ["discovery"], pluginRoots: [], consent: {}, knowledge: { knowledgeRoot: "knowledge", documentMode: "shared", docsRoot: "docs", vaultRoot: "docs" } }));
+  await writeFile(config, '[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype = "command"\ncommand = "sentinel"\n');
+  const { wireOrientation } = await import("../dist/tooling-orientation.js");
+  const { registrationPreview } = await import("../dist/tooling-registration-preview.js");
+  assert.equal((await wireOrientation(root, "python3.12", "codex")).ok, true);
+  const valid = await registrationPreview(root, "python3.12");
+  assert.equal(valid.codexHookRegistry.format, "toml");
+  assert.deepEqual(valid.expectedHooks.expectations.map((entry) => entry.state), ["present", "present"]);
+  await writeFile(json, "{");
+  const malformed = await registrationPreview(root, "python3.12");
+  assert.equal(malformed.codexHookRegistry.status, "unavailable");
+  assert.deepEqual(malformed.expectedHooks.expectations.map((entry) => entry.state), ["unavailable", "unavailable"]);
+  assert.ok(malformed.entries.every((entry) => entry.decision === "uncertain"));
+  await writeFile(json, JSON.stringify({ hooks: {} }));
+  const conflict = await registrationPreview(root, "python3.12");
+  assert.equal(conflict.codexHookRegistry.status, "conflict");
+  assert.deepEqual(conflict.expectedHooks.expectations.map((entry) => entry.state), ["unavailable", "unavailable"]);
+  assert.ok(conflict.entries.every((entry) => entry.decision === "uncertain"));
+});
+
+test("orientation receipt cannot attribute unrelated or unsupported group identities", async () => {
+  const root = await mkdtemp(join(tmpdir(), "orientation-forged-"));
+  await mkdir(join(root, ".codex"));
+  const config = join(root, ".codex/hooks.json");
+  const sentinel = { matcher: "startup", hooks: [{ type: "command", command: "unrelated", timeout: 10 }] };
+  await writeFile(config, JSON.stringify({ hooks: { SessionStart: [sentinel], Stop: [sentinel] } }));
+  const { wireOrientation } = await import("../dist/tooling-orientation.js");
+  const { registrationPreview } = await import("../dist/tooling-registration-preview.js");
+  const { orientationDefinitionDigest } = await import("../dist/tooling-registration-receipts.js");
+  const { stableJson } = await import("@agent-plugins/compiler");
+  assert.equal((await wireOrientation(root, "python3.12", "codex")).ok, true);
+  const receiptPath = join(root, ".upf-tools/orientation-receipt-codex.json");
+  const receipt = JSON.parse(await readFile(receiptPath, "utf8"));
+  const definitionDigest = orientationDefinitionDigest(stableJson({ matcher: sentinel.matcher, handler: sentinel.hooks[0] }));
+  await writeFile(receiptPath, JSON.stringify({ ...receipt, entries: [{ event: "SessionStart", groupIndex: 0, handlerIndex: 0, definitionDigest }] }));
+  assert.ok((await registrationPreview(root, "python3.12")).entries.every((entry) => entry.decision === "uncertain"));
+  await writeFile(receiptPath, JSON.stringify({ ...receipt, entries: [...receipt.entries, { event: "Stop", groupIndex: 0, handlerIndex: 0, definitionDigest }] }));
+  assert.ok((await registrationPreview(root, "python3.12")).entries.every((entry) => entry.decision === "uncertain"));
+  await writeFile(receiptPath, JSON.stringify(receipt));
+  await writeFile(join(root, ".codex/config.toml"), "[");
+  const malformed = await registrationPreview(root, "python3.12");
+  assert.equal(malformed.codexHookRegistry.status, "unavailable");
+  assert.ok(malformed.entries.every((entry) => entry.decision === "uncertain"));
 });

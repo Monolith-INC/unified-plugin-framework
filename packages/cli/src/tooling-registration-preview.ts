@@ -1,3 +1,4 @@
+import { orientationDefinitionDigest, readOrientationReceipt } from "./tooling-registration-receipts.js";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { HOSTS } from "./host-table.js";
 import { readContinuityEvidence } from "./tooling-continuity-registration-evidence.js";
@@ -5,18 +6,13 @@ import { object } from "@agent-plugins/project";
 import { stableJson } from "@agent-plugins/compiler";
 import { inventoryRegistrations, type Registration, type Provenance } from "./tooling-registration-inventory.js";
 import { readReviewEvidence } from "./tooling-review-registration-evidence.js";
-import { readRegistrationSources, type RegistrationSource } from "./tooling-registration-sources.js";
+import { readClaudeKnowledgeReceipt, readRegistrationSources, selectHookRegistry, type RegistrationSource } from "./tooling-registration-sources.js";
 import { mcpExpectations, readExpectationPlan, registrationExpectations } from "./tooling-registration-expectations.js";
+import { orientationGroups } from "./tooling-orientation.js";
 
 type Observation = { readonly registration: Registration; readonly display: Record<string, unknown> };
 const record = (value: unknown): Record<string, unknown> => object(value) ? value : {};
 const list = (value: unknown): readonly unknown[] => Array.isArray(value) ? value : [];
-const anchor = (definition: string): string | undefined => {
-  const value = record(JSON.parse(definition));
-  const handler = record(value.handler);
-  return typeof handler.command === "string" && typeof handler.type === "string" && (typeof value.matcher === "string" || value.matcher === null)
-    ? stableJson({ command: handler.command, type: handler.type, matcher: value.matcher }) : undefined;
-};
 const matcher = (value: unknown): string | undefined => typeof value !== "string" ? undefined
   : ["", "startup", "startup|resume", "Bash"].includes(value) ? value : "[redacted]";
 const command = (value: unknown): string | undefined => typeof value !== "string" ? undefined
@@ -62,34 +58,60 @@ const observations = (project: string, source: RegistrationSource): readonly Obs
     return observation(source, "mcp", name, value, { position, command: command(server.command), arguments: Array.isArray(server.args) ? server.args.map((arg) => safeToken(project, arg)) : undefined, argumentCount: Array.isArray(server.args) ? server.args.length : undefined });
   })];
 };
+const unavailable = (source: RegistrationSource): readonly Record<string, unknown>[] => {
+  if (source.status !== "parsed") return [];
+  const issue = (part: string, position: Record<string, number> = {}): Record<string, unknown> => ({ host: source.host, source: source.path, part, status: "unavailable", ...position });
+  if (!object(source.value)) return [issue("document")];
+  const doc = source.value;
+  const hooks = doc.hooks;
+  const hookIssues = hooks === undefined ? [] : !object(hooks) ? [issue("hooks")] : Object.values(hooks).flatMap((groups, eventIndex) =>
+    !Array.isArray(groups) ? [issue("hook-groups", { eventIndex })] : groups.flatMap((group, groupIndex) =>
+      !object(group) || !Array.isArray(group.hooks) ? [issue("hook-group", { eventIndex, groupIndex })] : group.hooks.flatMap((handler, handlerIndex) =>
+        object(handler) ? [] : [issue("hook-handler", { eventIndex, groupIndex, handlerIndex })])));
+  const servers = source.host === "codex" ? doc.mcp_servers : doc.mcpServers;
+  const serverIssues = servers === undefined ? [] : !object(servers) ? [issue("mcp-registry")] : Object.values(servers).flatMap((server, position) => object(server) ? [] : [issue("mcp-entry", { position })]);
+  return [...hookIssues, ...serverIssues];
+};
+const hookIdentity = (definition: string): string | null => {
+  const value = record(JSON.parse(definition));
+  const handler = record(value.handler);
+  return typeof handler.command === "string" && handler.command.length > 0
+    ? stableJson({ matcher: value.matcher, type: handler.type, command: handler.command } as Parameters<typeof stableJson>[0]) : null;
+};
 export const registrationPreview = async (project: string, python: string): Promise<unknown> => {
   const sources = (await Promise.all((["codex", "claude"] as const).map((host) => readRegistrationSources(project, host, python)))).flat();
   const receipt = await readReviewEvidence(project, python);
+  const knowledgeReceipt = await readClaudeKnowledgeReceipt(project, python);
   const continuity = await Promise.all((["codex", "claude"] as const).map((host) => readContinuityEvidence(project, host, python)));
+  const orientation = await Promise.all((["codex", "claude"] as const).map(async (host) => ({ host, entries: await readOrientationReceipt(project, host, python) })));
   const rawEntries = sources.flatMap((source) => observations(project, source));
-  const competing = sources.some((source) => source.host === "codex" && source.format !== "toml" && source.status === "parsed" && Object.keys(record(record(source.value).hooks)).length > 0);
-  const currentGroups = sources.flatMap((source) => source.host === "codex" && source.format === "toml" && source.status === "parsed" ? Object.entries(record(record(source.value).hooks)).flatMap(([event, groups]) => list(groups).map (group => ({ event, group: stableJson(group as Parameters<typeof stableJson>[0]) }))) : []);
+  const codexRegistry = selectHookRegistry(project, "codex", sources);
+  const competingHookFormatSources = codexRegistry.status === "conflict" ? codexRegistry.paths : [];
+  const blockedCodex = codexRegistry.status !== "available";
+  const knownOrientation = orientationGroups(project, python);
   const entries = rawEntries.map((entry) => {
     const { identity, definition } = entry.registration;
-    const matches = receipt.evidence.filter((item) => item.event === identity.name && item.definition === definition && currentGroups.filter((group) => group.event === item.event && group.group === item.group).length === 1);
-    const current = rawEntries.filter((item) => item.registration.identity.host === "codex" && item.registration.identity.format === "toml" && item.registration.identity.kind === "hook" && item.registration.identity.name === identity.name && item.registration.definition === definition);
+    const matches = receipt.evidence.filter((item) => item.event === identity.name && (item.definition === definition || hookIdentity(definition) !== null && hookIdentity(item.definition) === hookIdentity(definition)));
+    const current = rawEntries.filter((item) => item.registration.identity.host === "codex" && item.registration.identity.format === "toml" && item.registration.identity.kind === "hook" && item.registration.identity.name === identity.name && (item.registration.definition === definition || hookIdentity(definition) !== null && hookIdentity(item.registration.definition) === hookIdentity(definition)));
     const scoped = identity.host === "codex" && identity.layer === "project" && identity.format === "toml" && identity.kind === "hook";
-    const token = anchor(definition);
-    const historical = token === undefined || competing ? [] : receipt.evidence.filter((item) => item.event === identity.name && anchor(item.definition) === token);
-    const live = token === undefined ? [] : rawEntries.filter((item) => item.registration.identity.host === "codex" && item.registration.identity.format === "toml" && item.registration.identity.kind === "hook" && item.registration.identity.name === identity.name && anchor(item.registration.definition) === token);
-    const proved = !competing && matches.length === 1 && current.length === 1 ? matches[0] : historical.length === 1 && live.length === 1 ? historical[0] : undefined;
+    const proved = !blockedCodex && matches.length === 1 && current.length === 1 ? matches[0] : undefined;
     const ownerReceipt = continuity.find((item) => item.path === join(project, `.agent-continuity/project-hooks-${identity.host}.json`));
     const source = sources.find((item) => item.path === entry.display.source && item.host === identity.host && item.path === join(project, HOSTS[item.host].hooksFile) && item.status === "parsed");
     const groups = source?.status === "parsed" ? list(record(record(source.value).hooks)[identity.name]) : [];
-    const exact = ownerReceipt?.status === "parsed" && ["SessionStart", "Stop"].includes(identity.name) && identity.kind === "hook" && identity.format === "json" && ownerReceipt.definition === definition && groups.filter((group) => stableJson(group as Parameters<typeof stableJson>[0]) === ownerReceipt.group).length === 1;
-    const provenance = exact ? [{ owner: "owner" as const, definition, receipt: true }] : scoped && proved !== undefined ? [{ owner: "owner" as const, definition: proved.definition, receipt: true }] : [];
+    const exact = !(identity.host === "codex" && blockedCodex) && ownerReceipt?.status === "parsed" && ["SessionStart", "Stop"].includes(identity.name) && identity.kind === "hook" && identity.format === "json" && ownerReceipt.definition === definition && groups.filter((group) => stableJson(group as Parameters<typeof stableJson>[0]) === ownerReceipt.group).length === 1 && rawEntries.filter((item) => item.registration.identity.host === identity.host && item.registration.identity.layer === identity.layer && item.registration.identity.kind === "hook" && item.registration.identity.name === identity.name && item.registration.definition === definition).length === 1;
+    const knowledge = identity.host === "claude" && identity.layer === "project" && identity.format === "json" && identity.kind === "mcp" && identity.name === "mcrt-knowledge" && entry.display.source === join(project, ".mcp.json") && knowledgeReceipt === definition && rawEntries.filter((item) => item.registration.identity.host === "claude" && item.registration.identity.kind === "mcp" && item.registration.identity.name === identity.name).length === 1;
+    const orientationSource = sources.find((item) => item.path === entry.display.source && item.host === identity.host && item.status === "parsed");
+    const orientationRows = orientationSource?.status === "parsed" ? list(record(record(orientationSource.value).hooks)[identity.name]) : [];
+    const orientationGroup = knownOrientation.find((group) => group.event === identity.name);
+    const orientationProof = identity.kind === "hook" && !(identity.host === "codex" && blockedCodex) && typeof entry.display.groupIndex === "number"
+      && orientationGroup?.owns(orientationRows[entry.display.groupIndex]) === true && orientation.find((item) => item.host === identity.host)?.entries.filter((item) => item.format === identity.format && item.registry === entry.display.source && item.event === identity.name && item.groupIndex === entry.display.groupIndex && item.handlerIndex === entry.display.handlerIndex && item.definitionDigest === orientationDefinitionDigest(definition)).length === 1 && rawEntries.filter((item) => item.registration.identity.host === identity.host && item.registration.identity.kind === "hook" && item.registration.identity.name === identity.name && item.registration.definition === definition).length === 1;
+    const provenance = [...(exact || knowledge ? [{ owner: "owner" as const, definition, receipt: true }] : []), ...(scoped && proved !== undefined ? [{ owner: "owner" as const, definition: proved.definition, receipt: true }] : []), ...(orientationProof ? [{ owner: "upf" as const, definition, receipt: true }] : [])];
     return { ...entry, registration: { ...entry.registration, provenance } };
   });
   const inventory = inventoryRegistrations(entries.map((entry) => entry.registration), []);
-  const codexHookSources = sources.filter((source) => source.host === "codex" && source.status === "parsed" && Object.keys(record(record(source.value).hooks)).length > 0);
-  const competingHookFormatSources = new Set(codexHookSources.map((source) => source.format)).size > 1 ? codexHookSources.map((source) => source.path) : [];
   const plan = await readExpectationPlan(project, python);
-  return { expectedHooks: registrationExpectations(project, python, sources, plan), expectedMcp: mcpExpectations(project, python, sources, plan), reviewReceipt: { path: receipt.path, status: receipt.status }, continuityReceipts: continuity.map(({ path, status }) => ({ path, status })), sources: sources.map(({ host, path, format, status, ...rest }) => ({ host, path, format, status, ...(status === "failure" && "reason" in rest ? { reason: rest.reason } : {}) })),
+  return { unavailable: sources.flatMap(unavailable), expectedHooks: registrationExpectations(project, python, sources, plan), expectedMcp: mcpExpectations(project, python, sources, plan), reviewReceipt: { path: receipt.path, status: receipt.status }, continuityReceipts: continuity.map(({ path, status }) => ({ path, status })), sources: sources.map(({ host, path, format, status, ...rest }) => ({ host, path, format, status, ...(status === "failure" && "reason" in rest ? { reason: rest.reason } : {}) })),
     entries: entries.map((entry, index) => ({ ...entry.display, ...inventory.registrations[index] })),
-    duplicateIndexes: inventory.duplicateIndexes, competingHookFormatIndexes: inventory.competingHookFormatIndexes, competingHookFormatSources };
+    duplicateIndexes: inventory.duplicateIndexes, competingHookFormatIndexes: inventory.competingHookFormatIndexes, competingHookFormatSources,
+    codexHookRegistry: codexRegistry.status === "available" ? { status: codexRegistry.status, path: codexRegistry.source.path, format: codexRegistry.source.format } : { status: codexRegistry.status, paths: codexRegistry.paths } };
 };

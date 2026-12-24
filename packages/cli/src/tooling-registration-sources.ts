@@ -1,6 +1,10 @@
+import { readdir } from "node:fs/promises";
+import { bundledRoots } from "./distribution.js";
 import { execFile } from "node:child_process";
-import { join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { HOSTS } from "./host-table.js";
+import { object } from "@agent-plugins/project";
+import { stableJson } from "@agent-plugins/compiler";
 import type { HostName } from "./host-names.js";
 import { readConfinedText } from "./tooling-files.js";
 
@@ -34,3 +38,64 @@ export const readRegistrationSources = (project: string, host: HostName, python 
     ? [["json", HOSTS.codex.hooksFile], ["toml", ".codex/config.toml"]] as const
     : [["json", ".claude/settings.json"], ["json", HOSTS.claude.hooksFile], ["json", ".mcp.json"]] as const)
     .map(([format, path]) => readSource(project, python, host, format, path)));
+
+export type HookRegistrySelection =
+  | { readonly status: "available"; readonly source: RegistrationSource }
+  | { readonly status: "conflict" | "unavailable"; readonly paths: readonly string[] };
+
+const validHookSource = (source: RegistrationSource | undefined): source is RegistrationSource =>
+  source?.status === "absent" || (source?.status === "parsed" && object(source.value)
+    && (source.value.hooks === undefined || object(source.value.hooks)));
+const inlineHooks = (source: RegistrationSource): boolean =>
+  source.status === "parsed" && object(source.value) && Object.hasOwn(source.value, "hooks");
+
+/** Use the same single-registry boundary as the orientation writer. */
+export const selectHookRegistry = (project: string, host: HostName, sources: readonly RegistrationSource[]): HookRegistrySelection => {
+  const json = sources.find((source) => source.host === host && source.path === join(project, HOSTS[host].hooksFile));
+  const toml = sources.find((source) => source.host === "codex" && source.path === join(project, ".codex/config.toml"));
+  const jsonPath = join(project, HOSTS[host].hooksFile);
+  const tomlPath = join(project, ".codex/config.toml");
+  if (!validHookSource(json)) return { status: "unavailable", paths: [jsonPath] };
+  if (host !== "codex") return { status: "available", source: json };
+  if (!validHookSource(toml)) return { status: "unavailable", paths: [tomlPath] };
+  return inlineHooks(toml) && json.status !== "absent"
+    ? { status: inlineHooks(json) ? "conflict" : "unavailable", paths: [jsonPath, tomlPath] }
+    : { status: "available", source: inlineHooks(toml) ? toml : json };
+};
+
+const knowledgeAdapters = async (project: string, python: string): Promise<readonly string[]> => {
+  const base = join(resolve(project), ".upf-tools/distributions");
+  const releases = await readdir(base).catch(() => [] as string[]);
+  const candidates = await Promise.all(releases.filter((version) => /^[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?$/u.test(version)).map(async (version) => {
+    const root = join(base, version);
+    const owner = join(root, "dependencies/monolithic-code-review-toolkit@0.6.0");
+    const [distribution, manifest, entry] = await Promise.all([readConfinedText(project, join(root, "distribution.json"), python), readConfinedText(project, join(owner, "plugins/monolithic-code-review-toolkit/plugin.json"), python), readConfinedText(project, join(owner, "adapters/knowledge/mcrt_knowledge_mcp.py"), python)]);
+    if (!distribution.ok || distribution.value === null || !manifest.ok || manifest.value === null || !entry.ok || entry.value === null) return null;
+    try {
+      const dist: unknown = JSON.parse(distribution.value);
+      const plugin: unknown = JSON.parse(manifest.value);
+      const verified = bundledRoots(root, [{ plugin: "monolithic-code-review-toolkit", version: "0.6.0", path: "", repository: "", ref: "" }]);
+      return object(dist) && dist.format === "upf-distribution/1" && dist.version === version && Array.isArray(dist.plugins) && dist.plugins.filter((item: unknown) => object(item) && item.plugin === "monolithic-code-review-toolkit" && item.version === "0.6.0").length === 1 && object(plugin) && plugin.name === "monolithic-code-review-toolkit" && plugin.version === "0.6.0" && verified?.ok ? join(owner, "adapters/knowledge") : null;
+    } catch { return null; }
+  }));
+  return candidates.filter((candidate): candidate is string => candidate !== null);
+};
+
+/** Recognize only the installed schema-1 Knowledge adapter contract that wrote this registry. */
+export const readClaudeKnowledgeReceipt = async (project: string, python: string): Promise<string | null> => {
+  const path = join(project, ".claude/mcrt-knowledge-adapter-install.json");
+  const raw = await readConfinedText(project, path, python);
+  if (!raw.ok || raw.value === null) return null;
+  try {
+    const receipt: unknown = JSON.parse(raw.value);
+    if (!object(receipt) || receipt.schema_version !== 1 || !["append", "replace"].includes(String(receipt.config_action)) || receipt.config_path !== join(resolve(project), ".mcp.json") || typeof receipt.adapter_root !== "string" || typeof receipt.knowledge_root !== "string" || !isAbsolute(receipt.knowledge_root)) return null;
+    const adapters = await knowledgeAdapters(project, python);
+    const adapter = adapters.find((candidate) => candidate === receipt.adapter_root);
+    if (adapter === undefined) return null;
+    const entry = join(adapter, "mcrt_knowledge_mcp.py");
+    const installed = await readConfinedText(project, entry, python);
+    return installed.ok && installed.value !== null ? stableJson({ command: "python3.12", args: [entry], env: { MCRT_KNOWLEDGE_ROOT: receipt.knowledge_root } }) : null;
+  } catch {
+    return null;
+  }
+};

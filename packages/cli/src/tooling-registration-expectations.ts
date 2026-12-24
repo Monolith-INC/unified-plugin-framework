@@ -1,12 +1,11 @@
 import { join } from "node:path";
 import { object, parseJson } from "@agent-plugins/project";
-import { HOSTS } from "./host-table.js";
 import { readConfinedText } from "./tooling-files.js";
 import { forHost, parseBootstrap } from "./tooling-input.js";
 import { needsOrientation, orientationGroups } from "./tooling-orientation.js";
 import { continuityGroups, needsAutomaticContinuity } from "./tooling-continuity.js";
 import { maksGroups, maksPath } from "./tooling-runtime.js";
-import type { RegistrationSource } from "./tooling-registration-sources.js";
+import { selectHookRegistry, type RegistrationSource } from "./tooling-registration-sources.js";
 import { nativeCodexServers, needsNativeCodex } from "./tooling-native-codex.js";
 import { codexDiscoveryRegistration } from "@agent-plugins/adapter-codex";
 
@@ -37,9 +36,9 @@ export const registrationExpectations = (project: string, python: string, source
   if (!plan?.ok) return { status: "unavailable", expectations: [] };
   return { status: "available", expectations: plan.value.hosts.flatMap((host) => {
     const input = forHost(plan.value, host);
-    const source = sources.find((item) => item.host === host && item.path === join(project, HOSTS[host].hooksFile));
+    const registry = selectHookRegistry(project, host, sources);
+    const source = registry.status === "available" ? registry.source : undefined;
     const hooks = source?.status === "parsed" && object(source.value) && object(source.value.hooks) ? source.value.hooks : {};
-    const validRegistry = source?.status === "absent" || (source?.status === "parsed" && object(source.value) && (source.value.hooks === undefined || object(source.value.hooks)));
     const groups = [
       ...(needsOrientation(input) ? orientationGroups(project, python).map((group) => ({ name: "orientation", group })) : []),
       ...(needsAutomaticContinuity(input) ? continuityGroups(project, python, host).map((group) => ({ name: "continuity", group })) : []),
@@ -47,7 +46,8 @@ export const registrationExpectations = (project: string, python: string, source
     ];
     return groups.map(({ name, group }) => {
       const candidates = hooks[group.event];
-      return { name, host, event: group.event, state: !validRegistry || (candidates !== undefined && !Array.isArray(candidates)) ? "unavailable" : Array.isArray(candidates) && candidates.some(group.owns) ? "present" : "missing" };
+      const matches = Array.isArray(candidates) ? candidates.filter(group.owns).length : 0;
+      return { name, host, event: group.event, state: registry.status !== "available" || (candidates !== undefined && !Array.isArray(candidates)) || matches > 1 ? "unavailable" : matches === 1 ? "present" : "missing" };
     });
   }) };
 };

@@ -215,21 +215,22 @@ def registration(content, requested):
     return choose((content.rstrip('\r\n') + newline * 2 + section + newline,), expected)
 
 try:
-    hooks = tomllib.loads(original).get('hooks', {})
-    if not isinstance(hooks, dict) or hooks:
-        print(json.dumps({'kind': 'hook-conflict'}))
+    parsed = tomllib.loads(original)
+    hooks = parsed.get('hooks', {})
+    if not isinstance(hooks, dict) or any(not isinstance(groups, list) or any(not isinstance(group, dict) or not isinstance(group.get('hooks', []), list) or any(not isinstance(handler, dict) for handler in group.get('hooks', [])) for group in groups) for groups in hooks.values()):
+        print(json.dumps({'kind': 'invalid'}))
     else:
         native = feature(original, 'default_mode_request_user_input') if request.get('questions', True) else original
         requested = request.get('discovery')
         content = native if requested is None else registration(feature(native, requested['feature']), requested)
         for server in request.get('servers', []):
             content = registration(content, server)
-        print(json.dumps({'kind': 'existing' if original == content else 'change', 'content': content}))
+        print(json.dumps({'kind': 'existing' if original == content else 'change', 'content': content, 'hasHooks': 'hooks' in parsed}))
 except (ValueError, TypeError, AttributeError, StopIteration):
     print(json.dumps({'kind': 'invalid'}))
 `;
 
-type ConfigPlan = { readonly kind: "existing" | "change"; readonly content: string };
+type ConfigPlan = { readonly kind: "existing" | "change"; readonly content: string; readonly hasHooks: boolean };
 const configFailure = (): Result<never> => fail("invalid-codex-config", "The Codex configuration cannot be safely updated.", "Preserve the file and resolve its TOML or path before rerunning setup.");
 const codexHookConflict = (): Result<never> =>
   fail("host-configuration-conflict", "Codex project TOML already declares hooks; UPF will not create a competing .codex/hooks.json registry.",
@@ -239,8 +240,8 @@ const planConfig = (python: string, project: string, existing: string | null, di
     try {
       const value: unknown = error === null ? JSON.parse(stdout) : null;
       if (object(value) && value.kind === "hook-conflict") return resolve(codexHookConflict());
-      resolve(object(value) && (value.kind === "existing" || value.kind === "change") && typeof value.content === "string"
-        ? ok({ kind: value.kind, content: value.content }) : configFailure());
+      resolve(object(value) && (value.kind === "existing" || value.kind === "change") && typeof value.content === "string" && typeof value.hasHooks === "boolean"
+        ? ok({ kind: value.kind, content: value.content, hasHooks: value.hasHooks }) : configFailure());
     } catch { resolve(configFailure()); }
   });
   child.stdin?.on("error", () => resolve(configFailure()));
@@ -289,7 +290,10 @@ const checkCodexHookRegistry = async (project: string, python: string): Promise<
   if (!raw.ok) return configFailure();
   if (raw.value === null) return ok(true);
   const plan = await planConfig(python, project, raw.value, undefined, [], false);
-  return plan.ok ? ok(true) : plan;
+  if (!plan.ok) return plan;
+  if (!plan.value.hasHooks) return ok(true);
+  const json = await readConfinedText(project, join(project, ".codex/hooks.json"), python);
+  return !json.ok ? json : json.value === null ? ok(true) : codexHookConflict();
 };
 
 const withCodexHookRegistry = async <A>(context: HostContext, action: () => Promise<Result<A>>): Promise<Result<A>> => {

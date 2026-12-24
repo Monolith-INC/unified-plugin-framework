@@ -47,16 +47,17 @@ export type ManagedGroup = {
   readonly event: string;
   readonly desired: unknown;
   readonly owns: (candidate: unknown) => boolean;
+  readonly preserveExisting?: boolean;
 };
 
-const mergeOne = (rows: HookRows, { event, desired, owns }: ManagedGroup): Result<HookRows> => {
+const mergeOne = (rows: HookRows, { event, desired, owns, preserveExisting }: ManagedGroup): Result<HookRows> => {
   const current = rows[event] === undefined ? [] : rows[event];
   if (!Array.isArray(current)) return setupFailure(`Existing ${event} hooks must be an array.`);
   const indices = current.flatMap((candidate, index) => owns(candidate) ? [index] : []);
   if (indices.length > 1) return setupFailure(`More than one managed UPF group exists for ${event}; preserve and reconcile the groups.`);
   const position = indices[0];
   return ok({ ...rows, [event]: position === undefined ? [...current, desired]
-    : current.map((entry, index) => index === position ? desired : entry) });
+    : current.map((entry, index) => index === position && !preserveExisting ? desired : entry) });
 };
 
 /** Replace only one recognized owned group per event. Unrelated entries keep their order and content. */
@@ -67,6 +68,8 @@ export const mergeHookGroups = (raw: unknown, groups: readonly ManagedGroup[]): 
     mergeOne(rows, spec)), ok(base.hooks ?? {}));
   return flatMap(hooks, (rows) => ok({ ...base, hooks: rows }));
 };
+
+export type HookWriteObservation = { readonly path: string; readonly before: string | null; readonly after: string };
 
 type HookPlan = { readonly path: string; readonly raw: string | null; readonly next: HookRows; readonly ready: boolean };
 const planHookGroups = async (project: string, host: HostName, python: string,
@@ -91,10 +94,16 @@ export const lifecycleGroups = (project: string, python: string, script: string,
   }));
 };
 
-const writeHookPlan = async (project: string, python: string, plan: HookPlan): Promise<Result<string>> => {
+const writeHookPlan = async (project: string, python: string, plan: HookPlan,
+  observe?: (observation: HookWriteObservation) => Promise<Result<string>>): Promise<Result<string>> => {
   if (plan.ready) return ok(plan.path);
   const parent = await directory(project, dirname(plan.path));
-  return parent.ok ? writeText(project, plan.path, JSON.stringify(plan.next, null, 2) + "\n", plan.raw, python, true) : parent;
+  if (!parent.ok) return parent;
+  const after = JSON.stringify(plan.next, null, 2) + "\n";
+  const result = await writeText(project, plan.path, after, plan.raw, python, true);
+  if (!result.ok || observe === undefined) return result;
+  const observed = await observe({ path: plan.path, before: plan.raw, after });
+  return observed.ok ? result : observed;
 };
 
 export const hookGroupsReady = async (project: string, host: HostName, python: string,
@@ -102,7 +111,7 @@ export const hookGroupsReady = async (project: string, host: HostName, python: s
   flatMap(await planHookGroups(project, host, python, groups), (plan) => ok(plan.ready));
 
 export const wireHookGroups = async (project: string, host: HostName, python: string,
-  groups: readonly ManagedGroup[]): Promise<Result<string>> => {
+  groups: readonly ManagedGroup[], observe?: (observation: HookWriteObservation) => Promise<Result<string>>): Promise<Result<string>> => {
   const plan = await planHookGroups(project, host, python, groups);
-  return plan.ok ? writeHookPlan(project, python, plan.value) : plan;
+  return plan.ok ? writeHookPlan(project, python, plan.value, observe) : plan;
 };
