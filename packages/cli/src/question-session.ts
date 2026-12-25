@@ -25,12 +25,19 @@ export const publicationFeature = <T extends { readonly kind: string; readonly p
     && items.slice(offset + 1).every(item => item.kind === 'user_story' && item.parent === feature.ref) ? feature : undefined;
 };
 
+/** Native Agile progress, separate from completed Discovery. The same record owns the
+ * plan revision, choice and verified task receipt; selection alone cannot authorize tracker writes. */
+export type RefinementReceipt = {
+  readonly story: string; readonly planPath: string; readonly planRevision: string;
+  readonly choice: PendingChoice; readonly selected?: readonly string[];
+  readonly tasks?: Readonly<Record<string, string>>;
+};
 export type PublicationRef = {
   readonly session: string; readonly revision: string; readonly approval: string;
   readonly proposal: string; readonly digest: string; readonly stories?: readonly string[]; readonly selectedStory?: string; readonly pending?: true; readonly trackerScope?: string; readonly azureScope?: string; readonly proof?: PublicationProof;
   readonly published?: Readonly<Record<string, string>>;
   readonly scope?: readonly { readonly id: string; readonly kind: 'feature' | 'epic' }[];
-  readonly planning?: { readonly identity: string; readonly choice: PendingChoice; readonly selected?: readonly string[] };
+  readonly planning?: { readonly identity: string; readonly choice: PendingChoice; readonly selected?: readonly string[]; readonly refinement?: RefinementReceipt };
 };
 type DraftTreeRef = { readonly proposal: string; readonly digest: string; readonly revision: string; readonly approval: string };
 type SessionRecord = { readonly state: DiscoveryState; readonly design?: SavedDesign; readonly entry?: DiscoveryEntry; readonly publication?: PublicationRef; readonly draftTree?: DraftTreeRef };
@@ -82,6 +89,16 @@ const decodeProof = (value: unknown): boolean => Array.isArray(value) && value.l
   && (entry.review === undefined || sha(entry.review))
   && (entry.dependencies === undefined || Array.isArray(entry.dependencies) && entry.dependencies.every((ref) => typeof ref === 'string'))
   && object(entry.spec) && typeof entry.spec.title === 'string' && sha(entry.spec.revision));
+const decodeRefinement = (value: unknown): boolean => object(value) && typeof value.story === 'string'
+  && typeof value.planPath === 'string' && sha(value.planRevision)
+  && object(value.choice) && typeof value.choice.instance === 'string' && object(value.choice.question)
+  && value.choice.question.kind === 'several' && object(value.choice.continuation)
+  && Array.isArray(value.choice.displayedKeys) && Array.isArray(value.choice.answerForms)
+  && (value.selected === undefined || Array.isArray(value.selected) && value.selected.every(key => typeof key === 'string')
+    && new Set(value.selected).size === value.selected.length && value.selected.every(key => (value.choice as PendingChoice).displayedKeys.includes(key)))
+  && (value.tasks === undefined || Array.isArray(value.selected) && object(value.tasks)
+    && Object.keys(value.tasks).length === value.selected.length && value.selected.every(key => Object.hasOwn(value.tasks as object,key))
+    && Object.values(value.tasks).every(id => typeof id === 'string') && new Set(Object.values(value.tasks)).size === value.selected.length);
 const decodePublication = (value: unknown): value is PublicationRef => object(value)
   && typeof value.session === "string" && typeof value.revision === "string" && typeof value.approval === "string"
   && typeof value.proposal === "string" && typeof value.digest === "string"
@@ -96,7 +113,8 @@ const decodePublication = (value: unknown): value is PublicationRef => object(va
     && object(value.planning.choice) && typeof value.planning.choice.instance === 'string'
     && object(value.planning.choice.question) && object(value.planning.choice.continuation)
     && Array.isArray(value.planning.choice.displayedKeys) && Array.isArray(value.planning.choice.answerForms)
-    && (value.planning.selected === undefined || Array.isArray(value.planning.selected) && value.planning.selected.every((id) => typeof id === 'string')))
+    && (value.planning.selected === undefined || Array.isArray(value.planning.selected) && value.planning.selected.every((id) => typeof id === 'string'))
+    && (value.planning.refinement === undefined || decodeRefinement(value.planning.refinement)))
   && (value.selectedStory === undefined || typeof value.selectedStory === "string" && Array.isArray(value.stories) && value.stories.includes(value.selectedStory));
 const readSession = (path: string, decode: DecodeState): OpenSession | undefined => {
   const head = readdirSync(path).filter((name) => /^\d{12}\.json$/.test(name))
@@ -230,7 +248,7 @@ export const readLocalApproval = (project: string, record: SessionRecord): Local
 
 export const previewHandoff = (design: { readonly title: string; readonly revision: string; readonly content?: string; readonly approval?: ApprovalReference }) =>
   design.content === undefined ? { instruction: "The approved design must be readable as text before preparing a preview." }
-    : { handoff: { kind: "prepare-work-item-preview" as const, title: design.title, revision: design.revision, content: design.content,
+    : { handoff: { kind: "prepare-work-item-preview" as const, stage: "backlog-refinement" as const, title: design.title, revision: design.revision, content: design.content,
       nextAction: { plugin: "agile-backlog-toolkit", skill: "generate-work-item" } as const,
       skillPath: agileSkillPath("generate-work-item"), nativeSkills: nativeAgileSkills(),
       ...(design.approval === undefined ? {} : { approval: design.approval, draftTree: {
@@ -288,7 +306,7 @@ const checkedDraftHandoff = (project: string, design: LocalDesignApproval, check
   const files = source.value.files;
   if (files !== undefined && !draftFiles(project, files, tree.nodes))
     return { kind: "recovery" as const, instruction: `Restore the exact draft/spec paths named by ${checked.proposal}, then resume the same draft set.` };
-  const handoff = { kind: "resume-work-item-preview" as const, revision: design.revision, approval: design.approval,
+  const handoff = { kind: "resume-work-item-preview" as const, stage: "backlog-refinement" as const, revision: design.revision, approval: design.approval,
     title: design.title, proposal: checked.proposal, nodes: tree.nodes, nativeSkills: nativeAgileSkills(),
     nativeValidation: "not-run" as const, publication: "not-authorized" as const };
   return files === undefined ? { handoff: { ...handoff,

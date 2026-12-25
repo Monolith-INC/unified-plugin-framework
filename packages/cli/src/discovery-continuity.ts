@@ -31,6 +31,7 @@ const pointer = ({ state, message }: DiscoveryDelivery) => {
   return { session: visit.session, occurrence: visit.occurrence, node: visit.node, phase: state.phase,
     ...(entry === undefined ? {} : { entryStep: entry.step, entryOrdinal: entry.ordinal }),
     revision: visit.revision, approval: visit.approvedInstance, hardening,
+    ...(handoff?.stage === 'backlog-refinement' ? { deliveryStage: 'backlog-refinement' } : {}),
     next: object(handoff?.nextAction) && text(handoff.nextAction.skill) ? handoff.nextAction.skill
       : object(handoff?.nextAction) && text(handoff.nextAction.operation) ? handoff.nextAction.operation : 'upf_discovery_entry' };
 };
@@ -107,7 +108,7 @@ export const verifiedPublicationRef = (project: string, session: string): Public
 
 const publicationStage = (ref: PublicationRef) => ref.stories === undefined
   ? { ...ref, node: 'drafts-validated', next: publicationTrackerScope(ref) !== undefined ? 'publication-receipt' : 'publication-approval' }
-  : { ...ref, published: true, node: 'published', next: ref.stories.length === 0 ? 'decompose-backlog' : 'select-published-stories' };
+  : { ...ref, published: true, node: ref.planning?.refinement?.tasks !== undefined ? 'implementation-planning' : 'backlog-refinement', next: ref.planning?.refinement?.tasks !== undefined ? 'plan-implementation' : ref.planning?.refinement?.selected !== undefined ? 'persist-refinement-tasks' : ref.planning?.refinement !== undefined ? 'select-refinement-tasks' : ref.planning?.selected !== undefined ? 'plan-selected-stories' : ref.stories.length === 0 ? 'decompose-backlog' : 'select-published-stories' };
 
 const publicationBase = async (project: string, input: unknown, file: string, digest: string) => {
   if (!object(input) || !identity(input.session) || !text(input.instance) || !text(input.revision)) return null;

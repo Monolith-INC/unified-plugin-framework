@@ -21,7 +21,7 @@ const nonemptyStringMap = (value: unknown): boolean => record(value) && Object.v
 const channel = (value: unknown): boolean => value === "native" || value === "canvas" || value === "text" || value === "needs-input";
 const option = (value: unknown): boolean => record(value) && typeof value.label === "string" && optionalString(value.key)
   && optionalString(value.description) && optionalString(value.group) && optionalBoolean(value.recommended);
-const question = (value: unknown): value is Question => record(value) && typeof value.explanation === "string" && optionalString(value.language) && (
+export const question = (value: unknown): value is Question => record(value) && typeof value.explanation === "string" && optionalString(value.language) && (
   value.kind === "confirm"
     ? typeof value.acceptLabel === "string" && typeof value.declineLabel === "string" && value.safeDefault === "decline"
     : (value.kind === "single" || value.kind === "several" && optionalBoolean(value.allowNone) && optionalString(value.continueLabel)) && value.allowOther === true && Array.isArray(value.options)

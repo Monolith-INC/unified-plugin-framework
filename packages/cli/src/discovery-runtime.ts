@@ -7,6 +7,7 @@ import { readFile } from 'node:fs/promises';
 import { isAbsolute, resolve, relative, sep } from 'node:path';
 import { dispatchCodexClientMessage, dispatchCodexDiscovery, serveCodexDiscovery } from '@agent-plugins/adapter-codex';
 import { knownTrackerAdapter, trackerCapabilities, flatMap, isArtifact, parseSettings, matchesDiscoveryReference, matchesDiscoveryTracker, nodeProjectIO, object, operate, parseJson, text, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, DELIVERY_CHECKPOINT_KIND } from '@agent-plugins/project';
+import { refinementEvent, resumeBacklogRefinement } from './backlog-refinement.js';
 import { verifyDraftSource } from './discovery-draft-source.js';
 import { AGILE_STAGE_HANDOFF, agileSkillPath, nativeAgileSkills, recordDecision, entryChoice, normalizeQuestionAnswer, type DiscoveryDelivery, type DiscoveryMessage, type DiscoveryRuntime, type QuestionCapabilities, type QuestionRecoveryLookup, type QuestionResponse } from '@agent-plugins/workflows';
 import { checkpointDiscovery, checkpointPublishedStage, discoveryChat, savePlanningSelection, saveRecoveredProof, saveRecoveredPublication, verifiedPublicationRef, workflowFromContinuity } from './discovery-continuity.js';
@@ -80,7 +81,7 @@ const isMatchingChildren = (items: readonly unknown[], expected: readonly string
 };
 
 export const resumePublished = async (root: string, original: DiscoveryDelivery, marker: PublicationRef,
-  capabilities: QuestionCapabilities, response?: QuestionResponse, requestedStory?: string, fallback?: string, previous?: PublicationRef): Promise<DiscoveryDelivery> => {
+  capabilities: QuestionCapabilities, response?: QuestionResponse, requestedStory?: string, fallback?: string, previous?: PublicationRef, refinement?: unknown): Promise<DiscoveryDelivery> => {
   const recovery = (instruction: string, reason?: string): DiscoveryDelivery => ({ ...original,
     message: { kind: 'recovery', state: original.state, instruction, ...(reason === undefined ? {} : { reason }) } });
   const resumeOnly = 'Resume the same publication after recovery; do not publish or start again.';
@@ -109,7 +110,7 @@ export const resumePublished = async (root: string, original: DiscoveryDelivery,
       const verified = await verifyNativePublication(root, proposal.value, { approvalDigest: marker.digest, items: marker.published }, io);
       if (!verified.ok) return recovery(`${verified.error.message} ${verified.error.recovery} Restore the original tracker connection and reconcile the existing receipt.`, verified.error.code);
     }
-    if (marker.proof === undefined) return resumePublished(root, original, { ...marker, proof }, capabilities, response, requestedStory, fallback, marker);
+    if (marker.proof === undefined) return resumePublished(root, original, { ...marker, proof }, capabilities, response, requestedStory, fallback, marker, refinement);
   }
   if (marker.proof === undefined || marker.published === undefined || marker.proof.length !== Object.keys(marker.published).length
     || new Set(Object.values(marker.published)).size !== marker.proof.length
@@ -156,8 +157,14 @@ export const resumePublished = async (root: string, original: DiscoveryDelivery,
   if (previous !== undefined) {
     const saved = saveRecoveredProof(root, previous, marker.proof);
     return saved === undefined ? recovery('The publication receipt changed before its evidence could be saved. Reconcile the same IDs.')
-      : resumePublished(root, original, saved, capabilities, response, requestedStory, fallback);
+      : resumePublished(root, original, saved, capabilities, response, requestedStory, fallback, undefined, refinement);
   }
+  // Discovery is terminal. Native Agile decisions use the durable publication/planning receipt.
+  if (marker.planning?.refinement !== undefined && requestedStory !== undefined && requestedStory !== marker.planning.refinement.story)
+    return recovery('Resume the same Story refinement; do not substitute another Story.');
+  if (refinementEvent(refinement) || marker.planning?.refinement !== undefined
+    && (marker.planning.refinement.tasks === undefined || storyRows.some(row => row.id === marker.planning?.refinement?.story && row.state === 'backlog')))
+    return resumeBacklogRefinement(root, original, marker, capabilities, story => pages('list_children', story), refinement, response, fallback);
   const agile = (skill: "decompose-backlog" | "generate-breakdown-work-items", selected: readonly string[]) => ({
     nextAction: { plugin: "agile-backlog-toolkit", skill },
     skillPath: agileSkillPath(skill), nativeSkills: nativeAgileSkills(),
@@ -175,7 +182,9 @@ export const resumePublished = async (root: string, original: DiscoveryDelivery,
     items: checked.flatMap(row => row === null ? [] : [{ ...row,
       spec: marker.proof?.find(proof => marker.published?.[proof.ref] === row.id)?.spec,
       draftRef: marker.proof?.find(proof => marker.published?.[proof.ref] === row.id)?.ref }]),
-    instruction: AGILE_STAGE_HANDOFF,
+    instruction: skill === 'generate-breakdown-work-items'
+      ? ['Agile Backlog Toolkit owns the selected Story and its native breakdown. Use its pinned skill and exact supplied Story, design and artifact references. Do not run another hierarchy, draft or publication cycle.', 'Backlog refinement is active, Discovery is complete. Native Agile owns the complete breakdown including its saved plan, task proposal and persistence. When the native Task list is ready, use next with event {kind:"refinement-task-selection",story:"<existing selected Story ID>",planPath:"<saved project-relative implementation plan>",question:<native several-choice Task list>}. The existing question service records the choice in the refinement receipt, not the Discovery storyboard. Read next to recover the same selection before persisting. After existing authorized publication and actual tracker read-back, provide event {kind:"refinement-complete",story:"<same Story ID>",tasks:{"<selected option key>":"<actual Task ID>"}}. Do not create replacements or mark planning/implementation authorized by this receipt.'].join('\n')
+      : AGILE_STAGE_HANDOFF,
   });
   if (ids.length === 0) {
     const verified = await Promise.all((marker.scope ?? []).map(async ({ id, kind }) => {
@@ -192,7 +201,7 @@ export const resumePublished = async (root: string, original: DiscoveryDelivery,
         workflow: { step: 'published', next: 'decompose-backlog', options: verified, agile: agile('decompose-backlog', []) },
         instruction: 'Choose the existing scope to decompose. Do not publish it again.' } };
   }
-  const active = requestedStory ?? marker.selectedStory;
+  const active = requestedStory ?? marker.selectedStory ?? marker.planning?.refinement?.story;
   if (requestedStory !== undefined && !ids.includes(requestedStory)) return recovery('The requested Story is not in this verified publication. Choose from the current batch.');
   const ref = storyRows.find((row) => row.id === active && row.state !== 'backlog')?.id;
   if (ref === undefined) {
@@ -215,7 +224,7 @@ export const resumePublished = async (root: string, original: DiscoveryDelivery,
     if (existing?.selected !== undefined) return response !== undefined || fallback !== undefined
       ? { ...original, message: { kind: 'ignored', state: original.state } }
       : { ...original, message: { kind: 'ready', state: original.state,
-        workflow: { step: 'published', next: 'plan-selected-stories', ids: existing.selected, authorization: 'planning-only', agile: agile('generate-breakdown-work-items', existing.selected) } } };
+        workflow: { step: 'backlog-refinement', next: 'plan-selected-stories', ids: existing.selected, authorization: 'planning-only', agile: agile('generate-breakdown-work-items', existing.selected) } } };
     const planning = existing ?? { identity, choice: decision };
     if (existing === undefined && savePlanningSelection(root, marker, planning) === undefined) return recovery('The Story selection could not be saved. Retry the same publication.');
     if (fallback !== undefined) {
@@ -223,7 +232,7 @@ export const resumePublished = async (root: string, original: DiscoveryDelivery,
       const replacement = entryChoice(decision.question, decision.instance, { native: null, canvas: null, reply: true });
       const saved = replacement === null ? undefined : savePlanningSelection(root, marker, { identity, choice: replacement });
       return saved === undefined || replacement === null ? recovery('The text selection could not be saved.')
-        : { ...original, decision: replacement, message: { kind: 'waiting', state: original.state, workflow: { step: 'published', next: 'select-published-stories', options: storyRows } } };
+        : { ...original, decision: replacement, message: { kind: 'waiting', state: original.state, workflow: { step: 'backlog-refinement', next: 'select-published-stories', options: storyRows } } };
     }
     if (response !== undefined) {
       const answer = normalizeQuestionAnswer(decision.continuation, response);
@@ -232,10 +241,10 @@ export const resumePublished = async (root: string, original: DiscoveryDelivery,
       const receipt = recordDecision({ project: root, session: marker.session, node: 'planning', revision: identity, pending: decision }, response, answer);
       const saved = current === undefined ? undefined : savePlanningSelection(root, current, { ...planning, selected: answer.keys }, receipt);
       return saved === undefined ? recovery('The Story selection changed before it could be saved.') : { ...original, message: { kind: 'ready', state: original.state,
-        workflow: { step: 'published', next: 'plan-selected-stories', ids: answer.keys, authorization: 'planning-only', agile: agile('generate-breakdown-work-items', answer.keys) } } };
+        workflow: { step: 'backlog-refinement', next: 'plan-selected-stories', ids: answer.keys, authorization: 'planning-only', agile: agile('generate-breakdown-work-items', answer.keys) } } };
     }
     return { ...original, decision, message: { kind: 'waiting', state: original.state,
-      workflow: { step: 'published', next: 'select-published-stories', options: storyRows },
+      workflow: { step: 'backlog-refinement', next: 'select-published-stories', options: storyRows },
       instruction: 'Choose the published Stories to plan; no lifecycle transition is authorized.' } };
   }
   const found = await operate(io, { operation: 'get_work_item', ref })();
@@ -262,13 +271,13 @@ export const resumePublished = async (root: string, original: DiscoveryDelivery,
 };
 
 const resumeValidatedDraft = async (root: string, original: DiscoveryDelivery, marker: PublicationRef | undefined,
-  capabilities: QuestionCapabilities, response?: QuestionResponse, story?: string, fallback?: string) => {
+  capabilities: QuestionCapabilities, response?: QuestionResponse, story?: string, fallback?: string, refinement?: unknown) => {
   const handoff = original.message.handoff;
   if (!object(handoff) || !object(handoff.approval) || marker === undefined ||
       marker.session !== handoff.approval.session || marker.revision !== handoff.revision ||
       marker.approval !== handoff.approval.instance || !text(marker.proposal) || !text(marker.digest)) return original;
   const missingScope = marker.stories?.length === 0 && marker.scope === undefined;
-  if (marker.stories !== undefined && !missingScope && marker.pending !== true) return resumePublished(root, original, marker, capabilities, response, story, fallback);
+  if (marker.stories !== undefined && !missingScope && marker.pending !== true) return resumePublished(root, original, marker, capabilities, response, story, fallback, undefined, refinement);
   const path = resolve(root, marker.proposal);
   const child = relative(root, path);
   const within = child !== '' && child !== '..' && !child.startsWith(`..${sep}`) && !isAbsolute(child);
@@ -312,7 +321,7 @@ const withAgileContext = async (root: string, result: DiscoveryDelivery): Promis
 };
 
 const resolveRecordedDelivery = (root: string, result: DiscoveryDelivery, chat?: string, story?: unknown, read = true,
-  capabilities: QuestionCapabilities = { native: null, canvas: null, reply: true }, response?: QuestionResponse, fallback?: string) => {
+  capabilities: QuestionCapabilities = { native: null, canvas: null, reply: true }, response?: QuestionResponse, fallback?: string, refinement?: unknown) => {
   const handoff = result.message.handoff;
   const session = object(handoff) && object(handoff.approval) ? handoff.approval.session : undefined;
   const marker = read && text(session) ? verifiedPublicationRef(root, session) : undefined;
@@ -320,7 +329,8 @@ const resolveRecordedDelivery = (root: string, result: DiscoveryDelivery, chat?:
   if (savedPublication !== undefined && marker === undefined) return deliver({ ...discoveryRecovery(result.state,
     'The saved publication no longer matches its approved design. Reconcile its original approval and receipt before continuing.'), reason: 'publication-approval-stale' });
   const verify = async (marker: PublicationRef | undefined) => {
-    const recovered = await resumeValidatedDraft(root, result, marker, capabilities, response, text(story) ? story : undefined, fallback);
+    const recovered = await resumeValidatedDraft(root, result, marker, capabilities, response, text(story) ? story : undefined, fallback, refinement);
+    if (refinement !== undefined && recovered === result) return deliver(discoveryRecovery(result.state, 'Restore the verified published Story before recording backlog refinement.'));
     if (chat === undefined) return withAgileContext(root, recovered);
     if (recovered === result) return checkpointDiscovery(root, chat, await withAgileContext(root, result));
     const current = marker === undefined ? undefined : verifiedPublicationRef(root, marker.session);
@@ -361,8 +371,9 @@ const sourceMismatch = (root: string, session: unknown) => {
 };
 
 const continueRecorded = (root: string, message: DiscoveryMessage, capabilities: QuestionCapabilities, chat?: string) => {
-  const read = message.event === undefined || object(message.event) && message.event.kind === 'resume';
-  const next = (request: DiscoveryMessage) => resolveRecordedDelivery(root, deliver(recordedRequest(root, request, capabilities)), chat, request.story, read, capabilities);
+  const refinement = refinementEvent(message.event) ? message.event : undefined;
+  const read = refinement !== undefined || message.event === undefined || object(message.event) && message.event.kind === 'resume';
+  const next = (request: DiscoveryMessage) => resolveRecordedDelivery(root, deliver(recordedRequest(root, refinement === undefined ? request : { ...request, event: undefined }, capabilities)), chat, request.story, read, capabilities, undefined, undefined, refinement);
   const restore = (session: string, request: DiscoveryMessage) => {
     const savedEntry = readSavedDiscovery(root, session, discoveryState)?.record.entry;
     if (savedEntry?.source?.draft !== undefined && !verifyDraftSource(root, savedEntry.ref, savedEntry.source.draft))
