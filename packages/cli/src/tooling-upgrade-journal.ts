@@ -60,6 +60,7 @@ export interface SkillUpgradeProof {
 }
 export interface UpgradeJournal extends SkillUpgradeProof {
   readonly phase: Transaction["phase"];
+  readonly ownerIntents?: readonly OwnerMigrationIntent[];
   readonly record: (resource: UpgradeResource, progress: Progress, localPending?: boolean) => Promise<Result<string>>;
   readonly verify: () => Promise<Result<string>>;
   readonly handoff: () => Promise<Result<HandoffIntent | null>>;
@@ -321,7 +322,7 @@ const forTransaction = (path: string, start: Transaction, approvedOwners: readon
     if (failed !== undefined) return failed;
     return ok({ ...current, phase: "complete", resources: current.resources.map(entry => ({ ...entry, progress: "verified" })) });
   }, "complete");
-  return { phase: start.phase, record, ...skillProof(start), verify: () => verify(start), handoff, stageHandoff, owner, advanceOwner, complete };
+  return { phase: start.phase, ownerIntents: approvedOwners, record, ...skillProof(start), verify: () => verify(start), handoff, stageHandoff, owner, advanceOwner, complete };
 };
 
 const readUpgradeState = async (directory: string, state: string, accept: boolean) => {
@@ -362,6 +363,15 @@ export const readSkillUpgradeProof = async (directory: string, state: string, pl
     return stored.phase === "complete" ? ok(skillProof(stored)) : planConflict();
   const checked = await verifyCurrentInstallation(stored);
   return checked.ok ? ok(skillProof(stored)) : checked;
+};
+
+/** Read only the owner records of this exact accepted transaction for an interrupted migration. */
+export const readBoundOwnerIntents = async (directory: string,state: string,plan: AcceptedPlan,release: string): Promise<Result<readonly OwnerMigrationIntent[]>> => {
+  const loaded = await readUpgradeState(directory,state,false);
+  if (!loaded.ok) return loaded;
+  const stored = loaded.value?.stored;
+  return ok(stored !== null && stored !== undefined && sameInstallation(stored,serialize(planFile(plan)),release)
+    ? ownerRecords(stored).map(record=>record.intent) : []);
 };
 
 export const openUpgradeJournal = async (directory: string, state: string, plan: AcceptedPlan, release: string,

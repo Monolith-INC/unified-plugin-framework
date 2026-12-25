@@ -348,7 +348,7 @@ assert.equal((await host.stageDependencies(project,plan,denied)).ok,true);
 const manifest=JSON.parse(await readFile(join(root,'distribution.json'),'utf8'));
 assert.deepEqual(manifest.plugins.map(({plugin})=>plugin).sort(),
  distManifest.extensions['io.github.monolith-inc.upf'].onboardedPlugins.map(({name})=>name).sort());
-assert.equal((await readFile(join(root,'dependencies/monolithic-agent-knowledge-store@0.4.1/scripts/query.py'),'utf8')).includes('Standalone stdlib Python 3.12+ CLI'),true);
+assert.equal((await readFile(join(root,'dependencies/monolithic-agent-knowledge-store@0.4.3/scripts/query.py'),'utf8')).includes('Standalone stdlib Python 3.12+ CLI'),true);
 assert.equal((await readFile(join(root,'dependencies/monolithic-code-review-toolkit@0.6.0/LICENSE'),'utf8')).length>0,true);
 // Exercise the packaged CLI with its pinned dependency in an isolated checkout.
 const reconcileProject=await mkdtemp(join(tmpdir(),'upf-reconcile-installed-'));

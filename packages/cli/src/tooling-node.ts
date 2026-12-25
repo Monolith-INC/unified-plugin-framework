@@ -12,8 +12,10 @@ import { configureHostDesktop } from "./tooling-azure-desktop.js";
 import { installedOrientation, needsOrientation, wireOrientation } from "./tooling-orientation.js";
 import { configureBacklogArtifacts, inspectBacklogArtifacts } from "./tooling-backlog.js";
 import { continuityJournalReady, installedAutomaticContinuity, needsAutomaticContinuity, wireAutomaticContinuity } from "./tooling-continuity.js";
+import { ensureKnowledgeOwner, verifyKnowledgeInstaller } from "./tooling-owner-knowledge.js";
+import { knowledgeContextFor, knowledgeIntentForHost, migrateKnowledgeOwner } from "./tooling-knowledge-migration.js";
 import { bmadRuntimeReady, discoverHost, driftedSkills, FRAMEWORK_PLUGINS, frameworkSkillsMatch, hostRegistered, installHostPlugins, pendingSources, pluginBindings, pluginNames, pluginTarget, recoverBlockedDependencySkills, registerHost, resolvedInput, stageDependencies, stagedBindings, toolsRoot, type DriftedSkill } from "./tooling-host.js";
-import { maksPath, configureKnowledge, configureReview, hasStagedMaks, installKnowledge, installSkills, installedCli, installedMaks, installedMaksHooks, installedSkills, reviewBindingsValid, wireCli, wireMaks, wireMaksHooks } from "./tooling-runtime.js";
+import { maksPath, configureKnowledge, configureReview, hasStagedMaks, installKnowledge, installSkills, installedCli, installedMaks, installedSkills, reviewBindingsValid, wireCli, wireMaks } from "./tooling-runtime.js";
 
 const ready = (evidence: string): Result<ToolingObservation> => ok({ status: "ready", evidence });
 const missing = (recovery: string): Result<ToolingObservation> => ok({ status: "missing", recovery });
@@ -49,7 +51,7 @@ const inspect = async (project: string, input: BootstrapInput, resolved: Bootstr
       .then((result) => checked(result, "User-provided Python 3.12+ is available for the standalone knowledge store.", "Install Python 3.12 or newer, or pass --python <executable>, then rerun setup."));
     case "knowledge-settings": return knowledgeSettings(project, input);
     case "knowledge-content": return inspectKnowledgeContent(project, input);
-    case "knowledge-server": return inspectServer(project, input, environment);
+    case "knowledge-server": return inspectServer(project, input, environment, proof);
     case "review": return inspectReview(project, input);
     case "host-discovery": return inspectDiscovery(project, resolved, environment, proof);
     case "tracker": {
@@ -79,7 +81,7 @@ const configureStep = (project: string, input: BootstrapInput, resolved: Bootstr
     case "knowledge-server": return registerHost(project, input, environment).then(async (registered) => {
       if (!registered.ok) return registered;
       const knowledge = input.workflows.includes("knowledge") && await hasStagedMaks(project)
-        ? await configureMaks(project, input) : registered;
+        ? await configureMaks(project, input, journal) : registered;
       if (!knowledge.ok) return knowledge;
       const continuity = needsAutomaticContinuity(input) ? await wireAutomaticContinuity(project, input.python, input.host) : knowledge;
       if (!continuity.ok) return continuity;
@@ -139,27 +141,47 @@ export const knowledgeGitVisibility = async (project: string, catalog: string): 
   return ignored.ok && ignored.value.trim() !== "" ? "Catalog is ignored by Git and is not tracked."
     : "Catalog is not tracked by Git; ignore status and team distribution are unverified.";
 };
-const configureMaks = async (project: string, input: BootstrapInput): Promise<Result<string>> => {
-  const hooks = await installedMaksHooks(project, input.host, input.python);
-  if (!hooks.ok) return hooks;
-  const launcher = await installedMaks(project, input.python) ? ok(project) : await wireMaks(project, input.python);
-  return launcher.ok && !hooks.value ? wireMaksHooks(project, input.host, input.python) : launcher;
+const knowledgeContext = (project: string,input: BootstrapInput) => knowledgeContextFor(project,input.host,input.python);
+const configureMaks = async (project: string, input: BootstrapInput, journal?: UpgradeJournal): Promise<Result<string>> => {
+  const context = knowledgeContext(project,input);
+  const intent = knowledgeIntentForHost(journal?.ownerIntents??[],input.host);
+  const observed = intent===undefined ? await ensureKnowledgeOwner(context,false) : await verifyKnowledgeInstaller(context);
+  if (!observed.ok) return observed;
+  const launcher = await installedMaks(project,input.python) ? ok(project) : await wireMaks(project,input.python);
+  if (!launcher.ok) return launcher;
+  if (intent!==undefined && journal!==undefined) {
+    const migrated = await migrateKnowledgeOwner(context,intent,journal);
+    return migrated.ok ? ok("MAKS legacy retirement and owner hooks verified.") : migrated;
+  }
+  const native = await ensureKnowledgeOwner(context,true);
+  return native.ok && native.value ? ok("MAKS owner hooks verified.") : native.ok ? ownerRegistrationFailure() : native;
 };
+const ownerRegistrationFailure = (): Result<never> => fail("owner-registration-pending",
+  "Plugin-owned hook and service registration has not been verified through its owner.",
+  "Use the supported plugin owner installers and verify their registrations before marking this step ready.");
 
-const inspectServer = async (project: string, input: BootstrapInput, environment: HostEnvironment): Promise<Result<ToolingObservation>> => {
+const inspectServer = async (project: string, input: BootstrapInput, environment: HostEnvironment, proof?: SkillUpgradeProof): Promise<Result<ToolingObservation>> => {
   const registered = await hostRegistered(project, input, environment);
   if (!registered.ok) return registered;
   if (!registered.value) return missing("Record the pinned host specification receipt in .agent-plugins/host-specs.json.");
   const needsMaks = input.workflows.includes("knowledge") && await hasStagedMaks(project);
   if (needsMaks) {
-    const [launcher, hooks] = await Promise.all([installedMaks(project, input.python), installedMaksHooks(project, input.host, input.python)]);
-    if (!hooks.ok) return hooks;
-    if (!launcher || !hooks.value) return missing("Wire the .upf-tools/bin/maks launcher and project knowledge host hooks.");
+    if (!await installedMaks(project, input.python)) return missing("Wire the .upf-tools/bin/maks launcher.");
     const catalog=await command(process.execPath,[maksPath(project),"catalog","--project",project],
       project,scaled(10_000,environment.patience));
     if (!catalog.ok) return fail("knowledge-catalog-unavailable","The installed knowledge launcher could not read the configured store.",
       "Reconcile the accepted knowledge locator and rerun the installed read-only catalog check.");
-
+    const journal = proof!==undefined && "ownerIntents" in proof ? proof as UpgradeJournal : undefined;
+    const intent = knowledgeIntentForHost(journal?.ownerIntents??[],input.host);
+    // An approved retirement must reach the journal recovery operation before declaring readiness.
+    if (intent!==undefined && journal!==undefined) {
+      const entry=await journal.owner(intent);
+      if (!entry.ok) return entry;
+      if (entry.value?.phase!=="complete") return missing("Resume the approved MAKS legacy retirement.");
+    }
+    const owner = await ensureKnowledgeOwner(knowledgeContext(project,input),false);
+    if (!owner.ok) return owner;
+    if (!owner.value) return missing("Install the pinned MAKS hooks through its owner installer.");
   }
   if (needsAutomaticContinuity(input)) {
     const hooks = await installedAutomaticContinuity(project, input.python, input.host);
@@ -180,7 +202,8 @@ const inspectServer = async (project: string, input: BootstrapInput, environment
     return fail("continuity-setup-needed", "UPF Continuity hooks are installed, but the project journal is not ready.",
       "Use project-bootstrap to configure the project journal before verifying automatic Continuity.");
   }
-  return ready("Standalone project knowledge uses stdlib Python scripts (no MCP server required), host hooks are wired, and host spec receipt is recorded.");
+  return input.workflows.includes("knowledge") && !needsMaks ? ownerRegistrationFailure()
+    : ready("The host specification and selected owner registrations are verified.");
 };
 const inspectReview = async (project: string, input: BootstrapInput): Promise<Result<ToolingObservation>> => {
   const raw = await nodeProjectFiles.read(join(project, ".monolithic-code-review/sources.json"))();

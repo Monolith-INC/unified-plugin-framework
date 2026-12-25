@@ -146,6 +146,8 @@ Cover Codex and Claude Code where applicable. For recovery cases verify a second
 
 ### T5 · Delegate Knowledge Store hooks to the owner installer
 
+**Release target amendment (2026-12-24):** T5 and T6 use the verified owner patch releases 0.4.3 and 0.15.1, which correct the shared Codex registry-format conflict found during T2. T2 historical evidence remains unchanged. The MAKS maintainer deferred macOS owner CI; Linux and Windows passed. All UPF integration criteria remain required.
+
 Dependencies — BUG-0008 (complete and verified), T4
 
 **BUG-0008 is a mandatory prerequisite for T4–T12.** Complete and verify recovery before changing plugin pins in existing installations or migrating their registrations. Check TASK-0017–TASK-0023 for recovery behavior, TASK-0024 for interrupted owner operations and TASK-0025–TASK-0026 for staging and review. TASK-0027 records the breakdown only.
@@ -154,7 +156,7 @@ BUG-0002 criteria AC2, AC5
 
 #### Acceptance criteria
 
-- [ ] Adopt verified Knowledge Store 0.4.2.
+- [ ] Adopt verified Knowledge Store [0.4.3](https://github.com/Monolith-INC/monolithic-agent-knowledge-store/releases/tag/v0.4.3).
 - [ ] Invoke the hooks-only installer with the absolute project launcher.
 - [ ] Migrate proven registrations without duplicate commands.
 - [ ] Preserve unrelated handlers and matcher behavior.
@@ -196,7 +198,7 @@ BUG-0002 criteria AC2, AC6
 
 #### Acceptance criteria
 
-- [ ] Adopt verified Agent Continuity 0.15.0.
+- [ ] Adopt verified Agent Continuity [0.15.1](https://github.com/Monolith-INC/agent-continuity/releases/tag/v0.15.1).
 - [ ] Detect existing lifecycle hooks and prove UPF ownership.
 - [ ] Back up the legacy registrations and preserve the journal root.
 - [ ] Retire the verified bridge before enabling owner hooks.

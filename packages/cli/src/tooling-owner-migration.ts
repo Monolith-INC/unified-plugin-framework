@@ -28,7 +28,11 @@ const restored = (intent: OwnerMigrationIntent): Result<never> =>
     "Resolve the owner installer failure before attempting another migration.");
 const matches = (a: OwnerMigrationIntent, b: OwnerMigrationIntent): boolean =>
   a.owner === b.owner && a.path === b.path && a.bridge === b.bridge && a.bridgeDigest === b.bridgeDigest && a.retired === b.retired
-  && JSON.stringify(a.receipts ?? []) === JSON.stringify(b.receipts ?? []);
+  && (a.receipts ?? []).length === (b.receipts ?? []).length
+  && (a.receipts ?? []).every((receipt,index) => {
+    const other=b.receipts?.[index];
+    return other!==undefined && receipt.path===other.path && receipt.before===other.before && receipt.digest===other.digest;
+  });
 export const ownerMigrationIntent = (input: Omit<OwnerMigrationIntent, "bridgeDigest">): OwnerMigrationIntent =>
   ({ ...input, bridgeDigest: releaseIdentity(input.bridge) });
 

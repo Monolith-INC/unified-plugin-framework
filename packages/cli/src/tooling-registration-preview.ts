@@ -1,3 +1,5 @@
+import { ensureKnowledgeOwner, knowledgeOwnerGroups } from "./tooling-owner-knowledge.js";
+import { knowledgeContextFor, previewKnowledgeRetirement } from "./tooling-knowledge-migration.js";
 import { orientationDefinitionDigest, readOrientationReceipt } from "./tooling-registration-receipts.js";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { HOSTS } from "./host-table.js";
@@ -84,6 +86,11 @@ export const registrationPreview = async (project: string, python: string): Prom
   const knowledgeReceipt = await readClaudeKnowledgeReceipt(project, python);
   const continuity = await Promise.all((["codex", "claude"] as const).map((host) => readContinuityEvidence(project, host, python)));
   const orientation = await Promise.all((["codex", "claude"] as const).map(async (host) => ({ host, entries: await readOrientationReceipt(project, host, python) })));
+  const knowledgeOwners = await Promise.all((["codex","claude"] as const).map(async host=>{
+    const context=knowledgeContextFor(project,host,python);
+    const result=await ensureKnowledgeOwner(context,false);
+    return {host,verified:result.ok&&result.value,context};
+  }));
   const rawEntries = sources.flatMap((source) => observations(project, source));
   const codexRegistry = selectHookRegistry(project, "codex", sources);
   const competingHookFormatSources = codexRegistry.status === "conflict" ? codexRegistry.paths : [];
@@ -105,12 +112,21 @@ export const registrationPreview = async (project: string, python: string): Prom
     const orientationGroup = knownOrientation.find((group) => group.event === identity.name);
     const orientationProof = identity.kind === "hook" && !(identity.host === "codex" && blockedCodex) && typeof entry.display.groupIndex === "number"
       && orientationGroup?.owns(orientationRows[entry.display.groupIndex]) === true && orientation.find((item) => item.host === identity.host)?.entries.filter((item) => item.format === identity.format && item.registry === entry.display.source && item.event === identity.name && item.groupIndex === entry.display.groupIndex && item.handlerIndex === entry.display.handlerIndex && item.definitionDigest === orientationDefinitionDigest(definition)).length === 1 && rawEntries.filter((item) => item.registration.identity.host === identity.host && item.registration.identity.kind === "hook" && item.registration.identity.name === identity.name && item.registration.definition === definition).length === 1;
-    const provenance = [...(exact || knowledge ? [{ owner: "owner" as const, definition, receipt: true }] : []), ...(scoped && proved !== undefined ? [{ owner: "owner" as const, definition: proved.definition, receipt: true }] : []), ...(orientationProof ? [{ owner: "upf" as const, definition, receipt: true }] : [])];
+    const maks=knowledgeOwners.find(item=>item.host===identity.host&&item.verified);
+    const active=maks===undefined?undefined:selectHookRegistry(project,maks.host,sources);
+    const nativeGroup=maks===undefined?undefined:knowledgeOwnerGroups(maks.context.launcher).find(item=>item.event===identity.name);
+    const nativeProof=identity.kind==="hook" && active?.status==="available" && active.source.path===entry.display.source &&
+      nativeGroup!==undefined && active.source.status==="parsed" && typeof entry.display.groupIndex==="number" &&
+      stableJson(list(record(record(active.source.value).hooks)[identity.name])[entry.display.groupIndex] as Parameters<typeof stableJson>[0])===stableJson(nativeGroup.group);
+    const provenance = [...(exact || knowledge || nativeProof ? [{ owner: "owner" as const, definition, receipt: true }] : []), ...(scoped && proved !== undefined ? [{ owner: "owner" as const, definition: proved.definition, receipt: true }] : []), ...(orientationProof ? [{ owner: "upf" as const, definition, receipt: true }] : [])];
     return { ...entry, registration: { ...entry.registration, provenance } };
   });
   const inventory = inventoryRegistrations(entries.map((entry) => entry.registration), []);
   const plan = await readExpectationPlan(project, python);
-  return { unavailable: sources.flatMap(unavailable), expectedHooks: registrationExpectations(project, python, sources, plan), expectedMcp: mcpExpectations(project, python, sources, plan), reviewReceipt: { path: receipt.path, status: receipt.status }, continuityReceipts: continuity.map(({ path, status }) => ({ path, status })), sources: sources.map(({ host, path, format, status, ...rest }) => ({ host, path, format, status, ...(status === "failure" && "reason" in rest ? { reason: rest.reason } : {}) })),
+  const knowledgeRetirements = (await Promise.all((["codex","claude"] as const).map(host=>previewKnowledgeRetirement(project,host,python)))).filter(value=>value!==null);
+  return { knowledgeRetirements: { candidates: knowledgeRetirements, approvalRequired: true,
+      instruction: "Only if you confirm these exact groups are legacy UPF-generated, add the candidate to knowledgeRetirements in the accepted setup plan. No entries are retired by preview." },
+    unavailable: sources.flatMap(unavailable), expectedHooks: registrationExpectations(project, python, sources, plan), expectedMcp: mcpExpectations(project, python, sources, plan), reviewReceipt: { path: receipt.path, status: receipt.status }, continuityReceipts: continuity.map(({ path, status }) => ({ path, status })), sources: sources.map(({ host, path, format, status, ...rest }) => ({ host, path, format, status, ...(status === "failure" && "reason" in rest ? { reason: rest.reason } : {}) })),
     entries: entries.map((entry, index) => ({ ...entry.display, ...inventory.registrations[index] })),
     duplicateIndexes: inventory.duplicateIndexes, competingHookFormatIndexes: inventory.competingHookFormatIndexes, competingHookFormatSources,
     codexHookRegistry: codexRegistry.status === "available" ? { status: codexRegistry.status, path: codexRegistry.source.path, format: codexRegistry.source.format } : { status: codexRegistry.status, paths: codexRegistry.paths } };

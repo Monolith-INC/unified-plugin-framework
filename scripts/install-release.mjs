@@ -443,7 +443,10 @@ const checkLegacyIntent=async(directory,env,parseBootstrap)=>{
 const openReleaseIntent=async(extracted,module,accepted,env)=>{
  const {openUpgradeJournal,releaseIdentity,upgradeStateRoot}=await import(pathToFileURL(module).href);
  const release=releaseIdentity(await readFile(join(extracted,'distribution.json'),'utf8'));
- return openUpgradeJournal(accepted.project,upgradeStateRoot(env),accepted.plan,release,true);
+ if(!accepted.plan.knowledgeRetirements?.length) return openUpgradeJournal(accepted.project,upgradeStateRoot(env),accepted.plan,release,true);
+ const {knowledgeMigrationIntents}=await import(pathToFileURL(join(extracted,'packages/cli/dist/tooling-knowledge-migration.js')).href);
+ const owners=await knowledgeMigrationIntents(accepted.project,upgradeStateRoot(env),accepted.plan,release);
+ return owners.ok ? openUpgradeJournal(accepted.project,upgradeStateRoot(env),accepted.plan,release,true,owners.value) : owners;
 };
 const chooseInstallation=async(args,extracted,project,io)=>{
  const [wizard,report,{parseBootstrap}]=await Promise.all([

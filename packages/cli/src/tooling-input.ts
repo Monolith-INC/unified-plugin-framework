@@ -11,6 +11,12 @@ export interface Consent {
 }
 export const NO_CONSENT: Consent = Object.freeze({ privatePython: false, installHostClis: false, headlessDiscovery: false, codexQuestions: false });
 
+/** Explicit approval of a single, exact registration-preview retirement. */
+export interface KnowledgeRetirementApproval {
+  readonly host: HostName;
+  readonly beforeDigest: string;
+  readonly retiredDigest: string;
+}
 interface PlanFields {
   readonly python: string;
   readonly workflows: readonly string[];
@@ -20,6 +26,7 @@ interface PlanFields {
   readonly consent: Consent;
   readonly answers?: unknown;
   readonly trackerRef?: string;
+  readonly knowledgeRetirements?: readonly KnowledgeRetirementApproval[];
 }
 export type Hosts = readonly [HostName, ...HostName[]];
 /** The plan the user accepted: every host it sets up. */
@@ -61,8 +68,15 @@ const FIELD_CHECKS: readonly ((value: JsonObject) => Result<true>)[] = [
   (value) => check(knowledgeValid(value.knowledge), "Give project-relative knowledge and document folders, for example \"knowledgeRoot\": \".project-knowledge/knowledge\"; shared documents use one folder for docs and vault."),
   (value) => check(stepsValid(value.steps), `Limit steps to ${TOOLING_STEPS.join(", ")}, or leave them out to run every step.`),
   (value) => check(value.trackerRef === undefined || text(value.trackerRef), "Give the tracker reference as text, for example \"trackerRef\": \"AGE-1\"."),
+  (value) => check(approvedKnowledgeRetirements(value), "Knowledge retirements require explicit project-host approval with the two exact preview digests."),
   (value) => check(consentValid(value.consent), "Give each consent as true or false, for example \"consent\": {\"privatePython\": true}."),
 ];
+const approvedKnowledgeRetirements = (value: JsonObject): boolean => value.knowledgeRetirements === undefined ||
+  Array.isArray(value.knowledgeRetirements) && Array.isArray(value.workflows) && value.workflows.includes("knowledge") &&
+  value.knowledgeRetirements.every(entry=>object(entry) && Object.keys(entry).length===3 && isHostName(entry.host) &&
+    Array.isArray(listedHosts(value)) && (listedHosts(value) as readonly unknown[]).includes(entry.host) &&
+    [entry.beforeDigest,entry.retiredDigest].every(digest=>typeof digest==="string" && /^[a-f0-9]{64}$/u.test(digest))) &&
+  unique(value.knowledgeRetirements.map(entry=>entry.host));
 const railway = (value: JsonObject): Result<true> => FIELD_CHECKS.reduce<Result<true>>((result, next) => flatMap(result, () => next(value)), ok(true));
 
 const consentOf = (value: unknown): Consent => object(value)
@@ -80,6 +94,7 @@ const accepted = (value: JsonObject): AcceptedPlan => {
     consent: consentOf(value.consent),
     ...(value.answers === undefined ? {} : { answers: value.answers }),
     ...(trackerRef === undefined ? {} : { trackerRef }),
+    ...(value.knowledgeRetirements === undefined ? {} : { knowledgeRetirements: value.knowledgeRetirements as unknown as readonly KnowledgeRetirementApproval[] }),
   };
 };
 

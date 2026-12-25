@@ -19,7 +19,7 @@ The inspected fixture has ten Codex hooks in `.codex/hooks.json` and four MCP se
 4. Process one owner at a time in the order below. Check for concurrent edits before each change. Coordinate shared configuration writes and prevent live overlap during replacement. Verify the owner result and functional behavior before retiring the corresponding UPF writer. Keep owner receipts authoritative.
 5. On failure, stop the affected handoff. Restore the last working configuration and receipts automatically when fingerprints show no intervening edits. Otherwise preserve both versions and report the conflict and recovery location. Resume interrupted work from recorded state after checking live entries. Never replay a completed registration blindly. A missing owner capability blocks that handoff and goes back to the owner.
 
-## 1. Monolithic Agent Knowledge Store · 0.4.1 → [0.4.2](https://github.com/Monolith-INC/monolithic-agent-knowledge-store/blob/v0.4.2/README.md)
+## 1. Monolithic Agent Knowledge Store · 0.4.1 → [0.4.3](https://github.com/Monolith-INC/monolithic-agent-knowledge-store/blob/v0.4.3/README.md)
 
 Replace UPF hook generation in `packages/cli/src/tooling-runtime.ts`. Check the existing absolute project launcher is executable. For each selected host run the owner installer with `bash scripts/install.sh --dest "$PROJECT" --target "$HOST" --hooks-only --launcher "$PROJECT/.upf-tools/bin/maks"`. Reconcile recognized entries only after confirming provenance.
 
@@ -32,7 +32,7 @@ Replace UPF hook generation in `packages/cli/src/tooling-runtime.ts`. Check the 
 
 Exercise each eligible event once and check matcher scope, shared handler order and invocation count. Repeat setup. Use the same launcher and hooks-only options with `--uninstall`, then reinstall. Confirm knowledge content survives.
 
-## 2. Agent Continuity · 0.14.0 → [0.15.0](https://github.com/Monolith-INC/agent-continuity/blob/v0.15.0/README.md)
+## 2. Agent Continuity · 0.14.0 → [0.15.1](https://github.com/Monolith-INC/agent-continuity/blob/v0.15.1/README.md)
 
 The owner refuses the legacy `codex-continuity.py` bridge in `packages/cli/src/tooling-continuity.ts`. Verify the selected journal root and back up both lifecycle entries. Suspend event delivery during cutover. Retire only the proven bridge registrations for SessionStart and Stop. Run `python3 scripts/project-hooks.py install --project "$PROJECT" --host "$HOST" --root AI_Codex/Agent_Sessions` with the actual project-relative journal root. Run `inspect`. Restore the previous pair on safe rollback. Never run both lifecycle implementations together.
 

@@ -1,13 +1,15 @@
+import { isDeepStrictEqual } from "node:util";
 import { chmod, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { sha256 } from "@agent-plugins/compiler";
 import { nodeProjectFiles, nodeProjectIO, parseSettings, flatMap, object, ok, fail, type Result } from "@agent-plugins/project";
-import { hookGroupsReady, wireHookGroups, type ManagedGroup } from "./tooling-hook-registry.js";
+import type { ManagedGroup } from "./tooling-hook-registry.js";
 import type { BootstrapInput } from "./tooling-input.js";
 import { command, scaled, sequence } from "./tooling-process.js";
 import { backupOwnedText, directory, readText, safePath, setupFailure, writeText } from "./tooling-files.js";
 import { FRAMEWORK_PLUGINS, frameworkPluginRoot, pluginTarget, toolsRoot } from "./tooling-host.js";
 import type { HostName } from "./host-names.js";
+import { knowledgeOwnerGroups, legacyKnowledgeGroups } from "./tooling-owner-knowledge.js";
 import { KNOWLEDGE_COMMAND, KNOWLEDGE_LAUNCHER } from "./tooling-knowledge-command.js";
 import { HOSTS } from "./host-table.js";
 import { resolveSourceBundle } from "./bundle-source.js";
@@ -188,32 +190,12 @@ export const wireMaks = async (project: string, python: string): Promise<Result<
     .catch(() => setupFailure("Could not write the .upf-tools/bin/maks knowledge launcher."));
 };
 
-const hasMaksMarker = (command: unknown): boolean =>
-  typeof command === "string" && command.replace(/[\\/]+/g, "/").includes(KNOWLEDGE_LAUNCHER);
-
-const isMaksHookEntry = (entry: unknown): boolean => {
-  if (!object(entry)) return false;
-  if (hasMaksMarker(entry.command)) return true;
-  return Array.isArray(entry.hooks) && entry.hooks.length === 1
-    && entry.hooks.some((hook: unknown) => object(hook) && hasMaksMarker(hook.command));
-};
-
-const maksHookSpecs = (maksCmd: string): Readonly<Record<string, Readonly<Record<string, unknown>>>> => ({
-  SessionStart: { matcher: "", hooks: [{ type: "command", command: `${JSON.stringify(maksCmd)} orient` }] },
-  UserPromptSubmit: { matcher: "", hooks: [{ type: "command", command: `${JSON.stringify(maksCmd)} inject` }] },
-  PreToolUse: { matcher: "Read|Edit|Write|MultiEdit|apply_patch|Bash|Grep|Glob", hooks: [{ type: "command", command: `${JSON.stringify(maksCmd)} gate` }] },
-  Stop: { matcher: "", hooks: [{ type: "command", command: `${JSON.stringify(maksCmd)} session-end` }] },
-});
-
+/** Read-only compatibility: historical UPF group definitions and exact owner readback. */
 export const maksGroups = (maksCmd: string): readonly ManagedGroup[] =>
-  Object.entries(maksHookSpecs(maksCmd)).map(([event, desired]) => ({ event, desired, owns: isMaksHookEntry }));
-
-/** Inspect and wire the same MAKS groups through the shared hook registry. */
-export const installedMaksHooks = (project: string, host: HostName, python: string): Promise<Result<boolean>> =>
-  hookGroupsReady(project, host, python, maksGroups(maksPath(project)));
-
-export const wireMaksHooks = (project: string, host: HostName, python: string): Promise<Result<string>> =>
-  wireHookGroups(project, host, python, maksGroups(maksPath(project)));
+  knowledgeOwnerGroups(maksCmd).map(({event,group})=>{
+    const desired=legacyKnowledgeGroups(maksCmd).find(item=>item.event===event)?.group;
+    return {event,desired,owns:candidate=>isDeepStrictEqual(candidate,desired)||isDeepStrictEqual(candidate,group)};
+  });
 
 export const configureReview = async (project: string, input: BootstrapInput): Promise<Result<string>> => {
   const path = join(project, ".monolithic-code-review/sources.json");

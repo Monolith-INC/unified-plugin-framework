@@ -22,6 +22,7 @@ import { setupProgress } from "./tooling-progress.js";
 import { openUpgradeJournal, readSkillUpgradeProof, releaseIdentity, upgradeStateRoot, type SkillUpgradeProof, type UpgradeJournal } from "./tooling-upgrade-journal.js";
 import { acquireProjectLock, releaseProjectLock, verifyProjectLockChild } from "./tooling-installation-lock.js";
 import { distributionFiles } from "./distribution.js";
+import { knowledgeApprovalMatchesIntent, knowledgeContextFor, knowledgeMigrationIntents, knowledgeMigrationPort } from "./tooling-knowledge-migration.js";
 
 const USAGE = "agent-plugin project bootstrap --input <accepted-plan.json> [--apply] [--resume <request.json>] [--project <directory>] [--log <path>]";
 const pairs = (args: readonly string[]): readonly string[] => args.filter((entry) => entry !== "--apply");
@@ -88,7 +89,9 @@ const runAccepted = async (directory: string, plan: AcceptedPlan, apply: boolean
   if (lockId !== undefined) return await verifyProjectLockChild(project, lockId)
     ? applyPlan() : unavailable(`Could not verify launcher ownership of the installer lock for ${project}.`);
   // A release worker without an owning launcher must check intent before creating project files.
-  const intent = release === undefined ? ok(null) : await openUpgradeJournal(project, upgradeStateRoot(), plan, release, false);
+  const owners = release === undefined ? ok([]) : await knowledgeMigrationIntents(project,upgradeStateRoot(),plan,release);
+  if (!owners.ok) return output(io,owners);
+  const intent = release === undefined ? ok(null) : await openUpgradeJournal(project, upgradeStateRoot(), plan, release, false, owners.value);
   if (!intent.ok) return output(io, intent);
   const acquired = await acquireProjectLock(project).then(ok, (error: unknown) => fail("project-busy",
     error instanceof Error ? error.message : `Could not acquire the installer lock for ${project}.`, "Wait for the installer and retry."));
@@ -101,7 +104,9 @@ const runAccepted = async (directory: string, plan: AcceptedPlan, apply: boolean
 };
 const executeAccepted = async (project: string, plan: AcceptedPlan, request: Request | null, io: CliIo,
   logPath: string | undefined, release: string, direct: boolean): Promise<number> => {
-  const journal = await openUpgradeJournal(project, upgradeStateRoot(), plan, release, direct, undefined, direct ? "direct" : undefined);
+  const owners = await knowledgeMigrationIntents(project,upgradeStateRoot(),plan,release);
+  if (!owners.ok) return output(io,owners);
+  const journal = await openUpgradeJournal(project, upgradeStateRoot(), plan, release, direct, owners.value, direct ? "direct" : undefined);
   if (!journal.ok) return output(io, journal);
   if (journal.value.phase === "complete" && request !== null) {
     const { onFailure } = recoveryFor("launcher", "bootstrap-request-unverified");
@@ -237,7 +242,12 @@ const respond = async (project: string, plan: AcceptedPlan, apply: boolean, requ
       : report.status === "action-required" ? "Complete the reported recoveries and rerun this accepted plan. Successful capabilities are reused."
         : complete ? "Installation and configuration checks passed. Verify host and remote capabilities in a live session before relying on them." : "The selected steps passed. Other setup capabilities were not verified." };
   const committed = journal !== undefined && !replay && handoff.ok && report.status === "ready"
-    ? await journal.complete((intent) => verifyPublishedHandoff(project, handoffStateRoot(), intent)) : ok(null);
+    ? await journal.complete((intent) => verifyPublishedHandoff(project, handoffStateRoot(), intent), async intent=>{
+      const approval=plan.knowledgeRetirements?.find(entry=>knowledgeApprovalMatchesIntent(intent,entry));
+      if (intent.owner!=="knowledge" || approval===undefined) return fail("owner-migration-conflict","No matching approved native owner verification.","Preserve the owner migration record.");
+      const state=await knowledgeMigrationPort(knowledgeContextFor(project,approval.host,plan.python),intent).verify();
+      return state.ok && state.value==="verified" ? ok(state.value) : state.ok ? fail("owner-verification-failed","MAKS owner verification did not establish readiness.","Preserve and reconcile the registrations.") : state;
+    }) : ok(null);
   const resumed = committed.ok && handoff.ok && apply && request !== null && report.status === "ready" && report.steps.length > 0
     ? await resumeTooling(report, operate(nodeProjectIO(project), request))() : null;
   const result = !committed.ok ? committed : !handoff.ok ? handoff
