@@ -68,9 +68,9 @@
           "mappingDigest": "18378e31b7564f10d4e0360249d8490a2ae1d213cf2005dfc1c161cb2d6e328b"
         }
       ],
-      "checksum": "d58e5b5352ab1fe800f6ec031f8cc0282f357067dea42da3908b7c1b19bc430f",
+      "checksum": "389bc945bbfb990c7e3a8c067a90a277f5ceb8d8482c8157d60d343a53c818ad",
       "plugin": "monolithic-code-review-toolkit",
-      "version": "0.6.1"
+      "version": "0.6.2"
     },
     {
       "bindings": [

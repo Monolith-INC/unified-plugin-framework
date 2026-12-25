@@ -5,25 +5,28 @@ import { sha256 } from "@agent-plugins/compiler";
 import { fail, ok, type Result } from "@agent-plugins/project";
 import { distributionFiles } from "./distribution.js";
 import { safePath, directory, withSetupStage } from "./tooling-files.js";
-import { REVIEW_RUNTIME_FILES, REVIEW_VERSION } from "./tooling-review-runtime-pin.js";
+import { PRIOR_REVIEW_RUNTIME_FILES, REVIEW_RUNTIME_FILES, REVIEW_VERSION } from "./tooling-review-runtime-pin.js";
 
 export const reviewRuntime = (project:string) => join(project,".upf-tools/native-review-toolkit",REVIEW_VERSION);
 const expected = Object.entries(REVIEW_RUNTIME_FILES).map(([path,sha256])=>({path,sha256}));
-const generatedCache=(path:string):boolean=>{
+const generatedCache=(files:Readonly<Record<string,string>>,path:string):boolean=>{
   const match=/^(.*\/)__pycache__\/([^/]+)\.cpython-[0-9]+(?:\.opt-[12])?\.pyc$/u.exec(path);
-  return match!==null&&Object.hasOwn(REVIEW_RUNTIME_FILES,(match[1]??"")+(match[2]??"")+".py");
+  return match!==null&&Object.hasOwn(files,(match[1]??"")+(match[2]??"")+".py");
 };
 const blocked = () => fail("review-owner-source","Review Toolkit owner runtime is missing or differs from the verified release.","Restore the pinned Review Toolkit source; preserve an existing conflicting runtime.");
-export const reviewRuntimeVerified = async(project:string):Promise<boolean> => {
-  const root=reviewRuntime(project);
+const verifiedRuntime = async(project:string,root:string,files:Readonly<Record<string,string>>):Promise<boolean> => {
   if(!await safePath(project,root))return false;
   try {
     const actual=distributionFiles(root);
-    const cache=actual.filter(item=>generatedCache(item.path));
+    const cache=actual.filter(item=>generatedCache(files,item.path));
     const safe=await Promise.all(cache.map(item=>safePath(root,join(root,item.path))));
-    return safe.every(Boolean)&&isDeepStrictEqual(actual.filter(item=>!generatedCache(item.path)),expected);
+    return safe.every(Boolean)&&isDeepStrictEqual(actual.filter(item=>!generatedCache(files,item.path)),Object.entries(files).map(([path,sha256])=>({path,sha256})));
   } catch {return false;}
 };
+
+export const reviewRuntimeVerified=(project:string)=>verifiedRuntime(project,reviewRuntime(project),REVIEW_RUNTIME_FILES);
+export const priorReviewRuntime=(project:string)=>join(project,".upf-tools/native-review-toolkit","0.6.1");
+export const priorReviewRuntimeVerified=(project:string)=>verifiedRuntime(project,priorReviewRuntime(project),PRIOR_REVIEW_RUNTIME_FILES);
 
 /** Stage only the actual released owner runtime, never rewrite owner code. */
 export const stageReviewRuntime = async(project:string,python:string,source:string):Promise<Result<string>>=>{

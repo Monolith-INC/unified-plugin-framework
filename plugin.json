@@ -25,7 +25,7 @@
         },
         {
           "name": "monolithic-code-review-toolkit",
-          "version": "^0.6.1",
+          "version": "^0.6.2",
           "source": "github:Monolith-INC/monolithic-code-review-toolkit/plugins/monolithic-code-review-toolkit",
           "adapter": "code-review"
         },

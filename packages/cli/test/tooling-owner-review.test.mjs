@@ -25,7 +25,7 @@ const fixture=async()=>{
   await writeFile(join(project,".codex/config.toml"),'model = "synthetic"\n[mcp_servers.sentinel]\ncommand = "echo"\n');
   await writeFile(join(project,".claude/settings.json"),json({hooks:{SessionStart:[{hooks:[{type:"command",command:"echo sentinel"}]}]}}));
   await writeFile(join(project,".mcp.json"),json({mcpServers:{sentinel:{command:"echo"}}}));
-  const sources={version:2,scm:{provider:"github",owner:"synthetic",repo:"synthetic",capabilities:{
+  const sources={version:2,quota_used_threshold:95,scm:{provider:"github",owner:"synthetic",repo:"synthetic",capabilities:{
     post_inline_comment:{kind:"mcp_tool",server:"github",tool:"post_comment",access:"write",effect:"scm.comment.create"}},
     unsupported:["get_pull_request","get_pull_request_diff"]},tracker:{capabilities:{},unsupported:["fetch_work_item","fetch_parent","list_linked_artifacts"]},knowledge:{root:"knowledge",committed:false}};
   await writeFile(join(project,".monolithic-code-review/sources.json"),json(sources));
@@ -42,7 +42,7 @@ test("actual pinned owners: fresh multi-host bootstrap, exact repeat, held state
   const held=join(project,".monolithic-code-review","held-sentinel.json");
   await writeFile(held,json({status:"held",finding:"synthetic"}));
   const bindings=await readFile(join(project,".monolithic-code-review/sources.json"),"utf8");
-  const input={host:"codex",reviewHosts:["codex","claude"],python,workflows:["code-review"],pluginRoots:[`monolithic-code-review-toolkit@0.6.1=${join(source,"plugins/monolithic-code-review-toolkit")}`],knowledge:{knowledgeRoot:"knowledge",documentMode:"shared",docsRoot:"docs",vaultRoot:"docs"},steps:["review"]};
+  const input={host:"codex",reviewHosts:["codex","claude"],python,workflows:["code-review"],pluginRoots:[`monolithic-code-review-toolkit@0.6.2=${join(source,"plugins/monolithic-code-review-toolkit")}`],knowledge:{knowledgeRoot:"knowledge",documentMode:"shared",docsRoot:"docs",vaultRoot:"docs"},steps:["review"]};
   const io=nodeToolingIO(project,input,{});
   assert.equal((await io.inspect("review")()).value.status,"missing");
   const applied=await io.configure("review")();assert.equal(applied.ok,true,JSON.stringify(applied));
@@ -254,7 +254,7 @@ test("operator-confirmed relocated legacy hook and duplicate knowledge reconcili
   const registry=join(project,".codex/hooks.json");const sentinel={hooks:{SessionStart:[{hooks:[{type:"command",command:"echo sentinel"}]}]}};
   await writeFile(registry,json({hooks:{...sentinel.hooks,...relocated}}));
   assert.equal((await ensureReviewOwner(context("codex"),true)).ok,false,"relocated entries require operator reconciliation");
-  // Exact approved fixture retirement alone is not a replacement writer; 0.6.1 owns the repair.
+  // Exact approved fixture retirement alone is not a replacement writer; 0.6.2 owns the repair.
   await writeFile(registry,json(sentinel));
   const migrated=await ensureReviewOwner(context("codex"),true);
   assert.equal(migrated.ok,true,JSON.stringify(migrated));
@@ -273,4 +273,61 @@ test("operator-confirmed relocated legacy hook and duplicate knowledge reconcili
   await writeFile(codex,orig);
   const result=await ensureReviewOwner(context("codex","knowledge"),true);
   assert.equal(result.ok,true,JSON.stringify(result));await active(context("codex","knowledge"));
+});
+
+test("native quota choice is required and explicit, with no UPF default or registry writes", {skip:!source},async()=>{
+  const {project,sources,context}=await fixture();
+  const settings=join(project,".monolithic-code-review/sources.json");
+  const {quota_used_threshold:_,...withoutQuota}=sources;
+  await writeFile(settings,json(withoutQuota));
+  const files=[".codex/config.toml",".claude/settings.json",".mcp.json",".monolithic-code-review/sources.json"];
+  const before=await Promise.all(files.map(path=>readFile(join(project,path),"utf8")));
+  const input={host:"claude",reviewHosts:["claude","codex"],python,workflows:["code-review"],pluginRoots:[`monolithic-code-review-toolkit@0.6.2=${join(source,"plugins/monolithic-code-review-toolkit")}`],knowledge:{knowledgeRoot:"knowledge",documentMode:"shared",docsRoot:"docs",vaultRoot:"docs"},steps:["review"]};
+  const io=nodeToolingIO(project,input,{});
+  const missing=await io.configure("review")();
+  assert.equal(missing.ok,false);assert.equal(missing.error.code,"review-setup-needed");
+  assert.deepEqual(await Promise.all(files.map(path=>readFile(join(project,path),"utf8"))),before);
+  for(const host of ["codex","claude"])await assert.rejects(readFile(join(project,relativeReceipt(host,"review"))),{code:"ENOENT"});
+  const runtime=reviewRuntime(project),driver=join(runtime,"adapters/codex/install_codex_adapter.py");
+  const args=["-B","-I",driver,"--scope","project","--project",project];
+  assert.deepEqual(JSON.parse(run(python,[...args,"--quota-status"],project).stdout),{status:"required"});
+  const choice=run(python,[...args,"--quota-used-threshold","73.5"],project);
+  assert.equal(choice.status,0,choice.stderr);
+  assert.equal((await io.configure("review")()).ok,true);
+  assert.deepEqual(JSON.parse(run(python,[...args,"--quota-status"],project).stdout),{status:"configured",quota_used_threshold:73.5});
+  const guard=join(runtime,"adapters/codex/mcrt_review_guards.py"),signal=join(project,"signal.json");
+  for(const [kind,percent,state] of [["used",73.49,"available"],["used",73.5,"paused"],["remaining",26.51,"available"],["remaining",26.5,"paused"]]){
+    await writeFile(signal,json({workspace:project,quota_signal:{kind,percent}}));
+    const result=run(python,["-B","-I",guard,"quota",signal],project);
+    assert.equal(result.status,0,result.stderr);assert.equal(JSON.parse(result.stdout).state,state);
+  }
+  const saved=await readFile(settings,"utf8");
+  assert.equal(run(python,[...args,"--quota-used-threshold","50"],project).status,2);
+  assert.equal(await readFile(settings,"utf8"),saved);
+  await active(context("codex"));
+});
+
+const priorSource=process.env.UPF_TEST_REVIEW_PRIOR_SOURCE;
+test("current owner upgrades exact prior 0.6.1 staged runtime receipts", {skip:!source||!priorSource},async()=>{
+  const {project,context}=await fixture();
+  const {PRIOR_REVIEW_RUNTIME_FILES}=await import("../dist/tooling-review-runtime-pin.js");
+  const {priorReviewRuntime,priorReviewRuntimeVerified}=await import("../dist/tooling-review-runtime.js");
+  const prior=priorReviewRuntime(project);
+  for(const [relative] of Object.entries(PRIOR_REVIEW_RUNTIME_FILES)){
+    const target=join(prior,relative);
+    await mkdir(join(target,".."),{recursive:true});
+    await cp(join(priorSource,relative),target);
+  }
+  assert.equal(await priorReviewRuntimeVerified(project),true);
+  const installer=run(python,["-B","-I",join(prior,"adapters/codex/install_codex_adapter.py"),"--scope","project","--project",project],project);
+  assert.equal(installer.status,0,installer.stderr);
+  const owner=await read(join(project,relativeReceipt("codex","review")));
+  assert.equal(owner.schema_version,2);assert.equal(owner.config.entries.PreToolUse.handler.command,"python3.12 "+join(prior,"adapters/codex/mcrt_review_hook.py"));
+  const sources=await readFile(join(project,".monolithic-code-review/sources.json"),"utf8");
+  await stage(project);
+  const result=await ensureReviewOwner(context("codex"),true);
+  assert.equal(result.ok,true,JSON.stringify(result));
+  await active(context("codex"));
+  assert.equal(await readFile(join(project,".monolithic-code-review/sources.json"),"utf8"),sources);
+  assert.equal(await priorReviewRuntimeVerified(project),true);
 });

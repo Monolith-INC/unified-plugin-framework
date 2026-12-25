@@ -91,7 +91,7 @@ const BY_CODE: ReadonlyMap<string, Recovery> = new Map<string, Recovery>([
   ["owner-capability-unavailable", PRESERVE],
   ["review-owner-conflict", final({ class: "preserve", instruction: "Preserve existing review handlers and knowledge registrations. Reconcile their native owner receipts; the Review Toolkit supports only one project knowledge registration." })],
   ["review-owner-source", final({ class: "preserve", instruction: "Restore the verified Review Toolkit release runtime before retrying. Preserve conflicting files." })],
-  ["review-setup-needed", handOff("review-setup", "Review provider bindings will be set up in your first session: say \"Use the project-bootstrap skill to finish setup\".")],
+  ["review-setup-needed", handOff("review-setup", "Review provider bindings and native setup will be completed in your first session: say \"Use the project-bootstrap skill to finish setup\".")],
   ["continuity-setup-needed", handOff("continuity-setup", "Session continuity will be initialized in your first session: say \"Use the project-bootstrap skill to finish setup\".")],
   ...trackerRecoveryCodes.map(code=>[code,final({class:"user-action",instruction:trackerRecovery(code)??RERUN})] as const),
   ["knowledge-catalog-unavailable", final({ class: "user-action", instruction: "Reconcile the accepted knowledge locator and rerun the installed read-only catalog check." })],

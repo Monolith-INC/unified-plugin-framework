@@ -2,7 +2,7 @@ import type { SkillUpgradeProof, UpgradeJournal } from "./tooling-upgrade-journa
 import { dirname, join, resolve } from "node:path";
 import { parseRootArgs } from "./plugin-facts.js";
 import { NODE_PLUGIN_FACTS_IO } from "./plugin-reader.js";
-import { ensureReviewOwner, reviewKnowledgeHost, type ReviewOwnerContext } from "./tooling-owner-review.js";
+import { ensureReviewOwner, reviewKnowledgeHost, reviewQuotaReady, type ReviewOwnerContext } from "./tooling-owner-review.js";
 import { REVIEW_VERSION, REVIEW_PLUGIN_SHA256 } from "./tooling-review-runtime-pin.js";
 import { reviewRuntimeVerified, stageReviewRuntime } from "./tooling-review-runtime.js";
 import { configure, fail, nodeProjectFiles, nodeProjectIO, object, ok, parseSettings, probeProjectRead, setup, withProjectInstallerProbe, type Result, type ToolingIO, type ToolingObservation, type ToolingStep } from "@agent-plugins/project";
@@ -279,13 +279,16 @@ const reviewSource=(project:string,input:BootstrapInput):string|null=>{
   return root===undefined?null:dirname(dirname(root.path));
 };
 const configureReviewOwners=async(project:string,input:BootstrapInput,resolved:BootstrapInput):Promise<Result<string>>=>{
-  const bindings=await configureReview(project,input);
-  if(!bindings.ok||!input.workflows.includes("code-review"))return bindings;
+  if(!input.workflows.includes("code-review"))return configureReview(project,input);
   const source=reviewSource(project,resolved);
   const staged=await reviewRuntimeVerified(project)?ok(project):source===null?
     fail("review-owner-source","The verified Review Toolkit release source is missing.","Stage the pinned dependency before retrying review setup."):
     await stageReviewRuntime(project,input.python,source);
   if(!staged.ok)return staged;
+  const quota=await reviewQuotaReady({project,python:input.python,host:(input.reviewHosts??[input.host]).includes("codex")?"codex":"claude",root:resolve(project,input.knowledge.knowledgeRoot),kind:"review"});
+  if(!quota.ok)return quota;
+  const bindings=await configureReview(project,input);
+  if(!bindings.ok)return bindings;
   const owners=await reviewOwnerStatus(project,input,true);
   return owners.ok&&owners.value?bindings:owners.ok?setupFailure("Native Review Toolkit registration is not verified."):owners;
 };

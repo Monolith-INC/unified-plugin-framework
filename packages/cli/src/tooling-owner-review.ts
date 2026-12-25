@@ -9,7 +9,7 @@ import { NODE_PLUGIN_FACTS_IO } from "./plugin-reader.js";
 import { readConfinedText, safePath } from "./tooling-files.js";
 import { parseStrictJson, parseToml, readRegistrationSources, selectHookRegistry } from "./tooling-registration-sources.js";
 import { command, selectEnvironment } from "./tooling-process.js";
-import { reviewRuntime, reviewRuntimeVerified } from "./tooling-review-runtime.js";
+import { priorReviewRuntime, priorReviewRuntimeVerified, reviewRuntime, reviewRuntimeVerified } from "./tooling-review-runtime.js";
 import { LEGACY_REVIEW_OWNER_FILES, REVIEW_RUNTIME_FILES } from "./tooling-review-runtime-pin.js";
 import type { HostName } from "./host-names.js";
 import { OWNER_CAPABILITIES, runOwnerLifecycle, type OwnerLifecycleAdapter, type OwnerObservation, type OwnerOperation } from "./tooling-owner-lifecycle.js";
@@ -28,7 +28,7 @@ const knowledgeRegistry=(context:ReviewOwnerContext)=>join(context.project,conte
 const quote=(value:string)=>/^[A-Za-z0-9_@%+=:,./-]+$/u.test(value)?value:"'"+value.replaceAll("'","'\"'\"'")+"'";
 const hookCommand=(context:ReviewOwnerContext,root:string)=>`python3.12 ${quote(join(root,script(context)))}`;
 const nativeArgs=(context:ReviewOwnerContext)=>context.kind==="review"?["--scope","project","--project",context.project]:["--host",context.host,"--project",context.project,"--knowledge-root",context.root];
-const nativeCall=async(context:ReviewOwnerContext,operation:"install"|"verify"|"repair"|"remove",dry=false):Promise<Result<string>>=>{
+const nativeCall=async(context:ReviewOwnerContext,operation:"install"|"verify"|"repair"|"remove"|"quota-status",dry=false):Promise<Result<string>>=>{
   if(!await reviewRuntimeVerified(context.project))return blocked();
   const name=adapter(context);
   return command(context.python,["-B","-I","-X","pycache_prefix="+join(context.project,".upf-tools","review-cache-"+randomUUID()),join(currentPath(context),`install_${name}_adapter.py`),...nativeArgs(context),
@@ -36,10 +36,23 @@ const nativeCall=async(context:ReviewOwnerContext,operation:"install"|"verify"|"
     selectEnvironment(process.env,["PATH","HOME","USERPROFILE","SYSTEMROOT","SystemRoot","TEMP","TMP","TMPDIR","LANG","LC_ALL"]));
 };
 
+/** The native owner decides whether a project has a valid quota choice. UPF never interprets the value. */
+export const reviewQuotaReady=async(context:ReviewOwnerContext):Promise<Result<boolean>>=>{
+  if(context.host!=="codex"||context.kind!=="review")return ok(true);
+  const status=await nativeCall(context,"quota-status");
+  if(!status.ok)return blocked();
+  const parsed=await parseStrictJson(context.python,status.value).catch(()=>null);
+  if(rec(parsed).status==="configured")return ok(true);
+  return rec(parsed).status==="required"
+    ?fail("review-setup-needed","The Review Toolkit needs a project quota choice.",
+      "Run the installed review-setup skill to choose the project's seven-day quota threshold, then resume bootstrap.")
+    :blocked();
+};
 const legacyRoots=async(context:ReviewOwnerContext):Promise<readonly string[]>=>{
   const parent=join(context.project,".upf-tools/distributions");
   const releases=await readdir(parent).catch(()=>[] as string[]);
-  return (await Promise.all(releases.filter(v=>/^[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?$/u.test(v)).map(async version=>{
+  const prior=await priorReviewRuntimeVerified(context.project)?[join(priorReviewRuntime(context.project),"adapters",adapter(context))]:[];
+  return [...prior,...(await Promise.all(releases.filter(v=>/^[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?$/u.test(v)).map(async version=>{
     const root=join(parent,version);
     const owner=join(root,"dependencies/monolithic-code-review-toolkit@0.6.0");
     if(!await safePath(context.project,owner))return null;
@@ -50,7 +63,7 @@ const legacyRoots=async(context:ReviewOwnerContext):Promise<readonly string[]>=>
     const origin=raw.ok&&raw.value!==null&&sha256(Buffer.from(raw.value))===LEGACY_REVIEW_OWNER_FILES[entry];
     return origin&&bundle?.ok&&plugin.ok&&plugin.value.checksum==="fb6ce6fa82be37782146a46d8b17f1bdb1f4982a9b49621d637a4dca10828395"
       ?join(owner,"adapters",adapter(context)):null;
-  }))).filter((value):value is string=>value!==null);
+  }))).filter((value):value is string=>value!==null)];
 };
 const hookEntries=(doc:unknown,context:ReviewOwnerContext)=>Object.entries(rec(rec(doc).hooks)).flatMap(([event,rows])=>
   list(rows).flatMap(group=>list(rec(group).hooks).filter(handler=>typeof rec(handler).command==="string"&&String(rec(handler).command).includes(script(context)))
@@ -169,6 +182,8 @@ const lifecycle:OwnerLifecycleAdapter<ReviewOwnerContext>={id:"review",capabilit
 }};
 export const reviewLifecycle=(context:ReviewOwnerContext,operation:OwnerOperation,authorized:boolean)=>runOwnerLifecycle(lifecycle,context,operation,authorized);
 export const ensureReviewOwner=async(context:ReviewOwnerContext,apply:boolean):Promise<Result<boolean>>=>{
+  const quota=await reviewQuotaReady(context);
+  if(!quota.ok)return quota;
   const observation=await inspect(context);
   if(!observation.ok)return observation;
   switch(observation.value.state){
