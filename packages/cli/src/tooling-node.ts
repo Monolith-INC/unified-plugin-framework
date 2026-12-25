@@ -1,5 +1,4 @@
 import type { SkillUpgradeProof, UpgradeJournal } from "./tooling-upgrade-journal.js";
-import { chmod } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { parseRootArgs } from "./plugin-facts.js";
 import { NODE_PLUGIN_FACTS_IO } from "./plugin-reader.js";
@@ -13,7 +12,7 @@ import { command, scaled } from "./tooling-process.js";
 import { readText, setupFailure } from "./tooling-files.js";
 import { DISCOVERY_MARKER } from "./tooling-recovery.js";
 import { migrateWorkflowsOwner, workflowsIntentForHost } from "./tooling-workflows-migration.js";
-import { nativeOwnerApplicable, ownerNativeCodex } from "./tooling-native-codex.js";
+import { nativeOwnerApplicable, ownerNativeCodex, requestsNativeWorkflows } from "./tooling-native-codex.js";
 import { configureHostDesktop } from "./tooling-azure-desktop.js";
 import { installedOrientation, needsOrientation, wireOrientation } from "./tooling-orientation.js";
 import { configureBacklogArtifacts, inspectBacklogArtifacts } from "./tooling-backlog.js";
@@ -80,7 +79,7 @@ const configureStep = (project: string, input: BootstrapInput, resolved: Bootstr
   switch (step) {
     case "settings": return input.answers === undefined ? inputNeeded("answers-required", "Project choices are incomplete.", "Collect missing choices and include accepted answers; do not infer a tracker.")
       : setup(nodeProjectIO(project), input.answers)().then((result) => result.ok ? ok("Settings saved.") : result);
-    case "cli": return wireCli(project, undefined, input.python).then((written) => written.ok ? chmod(written.value, 0o755).then(() => written) : written);
+    case "cli": return wireCli(project, undefined, input.python);
     case "skills": return installSkills(project, input.host).then((installed) => installed.ok ? installHostPlugins(project, input, environment, FRAMEWORK_PLUGINS, journal) : installed);
     case "dependencies": return installDependencies(project, input, resolved, environment, journal);
     case "knowledge-runtime": return installKnowledge(project, input, environment.patience);
@@ -103,7 +102,8 @@ const configureStep = (project: string, input: BootstrapInput, resolved: Bootstr
         ? await migrateWorkflowsOwner(project,input.python,workflowApproval,workflowIntent,journal).then(result=>result.ok?ok(true):result)
         : await ownerNativeCodex(project,input.python,input.host,true);
       if (!workflows.ok) return workflows;
-      return workflows.value && (!input.workflows.includes("knowledge") || await hasStagedMaks(project)) ? orientation : ownerRegistrationFailure();
+      return !workflows.value ? ownerRegistrationFailure() : input.workflows.includes("knowledge") && !await hasStagedMaks(project)
+        ? missingMaksOwner() : requestsNativeWorkflows(input) && !applicable.value ? unqualifiedWorkflows() : orientation;
     });
     case "review": return configureReviewOwners(project, input, resolved);
     case "host-discovery": return stagedBindings(project, input).ok
@@ -186,6 +186,8 @@ const configureContinuity = async(project:string,input:BootstrapInput,journal?:U
   const owner=await ensureContinuityOwner(context.value,true);
   return owner.ok&&owner.value?ok("Agent Continuity native lifecycle verified."):owner.ok?ownerRegistrationFailure():owner;
 };
+const missingMaksOwner=():Result<never>=>fail("knowledge-owner-script-unverified","The selected MAKS owner runtime is not staged.","Stage the exact pinned MAKS release, then install and verify its native hooks.");
+const unqualifiedWorkflows=():Result<never>=>fail("workflows-owner-unqualified","Native Codex Workflows registration is not qualified for the selected tracker or platform.","Keep the existing tracker binding unchanged. Use a qualified native owner configuration before treating implementation setup as ready.");
 const ownerRegistrationFailure = (): Result<never> => fail("owner-registration-pending",
   "Plugin-owned hook and service registration has not been verified through its owner.",
   "Use the supported plugin owner installers and verify their registrations before marking this step ready.");
@@ -246,8 +248,8 @@ const inspectServer = async (project: string, input: BootstrapInput, environment
     if (!workflows.ok) return workflows;
     if (!workflows.value) return missing("Install and verify the owner Workflows services for the selected project tracker.");
   }
-  return (input.workflows.includes("knowledge") && !needsMaks) ? ownerRegistrationFailure()
-    : ready("The host specification receipt and selected UPF orientation are verified.");
+  return input.workflows.includes("knowledge") && !needsMaks ? missingMaksOwner() : requestsNativeWorkflows(input) && !applicable.value ? unqualifiedWorkflows()
+    : ready("Verified selected host registration, native owner registrations and UPF orientation; live host trust and dispatch are not verified.");
 };
 const reviewContexts = async(project:string,input:BootstrapInput):Promise<Result<readonly ReviewOwnerContext[]>>=>{
   const hosts=input.reviewHosts??[input.host];

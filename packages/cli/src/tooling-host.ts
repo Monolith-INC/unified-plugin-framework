@@ -468,12 +468,12 @@ const pinnedVersion = (name: string): string => {
 };
 
 /** The selected host's view of this project's setup. */
-const hostContext = (project: string, input: BootstrapInput, environment: HostEnvironment, knowledgeCommand?: string): HostContext => ({ project,
+const hostContext = (project: string, input: BootstrapInput, environment: HostEnvironment): HostContext => ({ project,
   canonical: realProject(project), claudeState: environment.claudeState, tools: toolsRoot(project), python: input.python, codexQuestions: input.consent.codexQuestions,
   ...(input.host === "codex" && input.workflows.includes("discovery") && input.consent.codexQuestions
     ? { discoveryRegistration: codexDiscoveryRegistration(project, process.execPath, join(toolsRoot(project), "bin/agent-plugin"), input.python) } : {}), // fp-allow: no-ambient-effect -- installer program edge
   ...(environment.hostCli?.kind === "available" ? { program: environment.hostCli.program } : {}),
-  ...(knowledgeCommand === undefined ? {} : { knowledgeCommand }), ...(environment.patience === undefined ? {} : { patience: environment.patience }) });
+  ...(environment.patience === undefined ? {} : { patience: environment.patience }) });
 const realProject = (project: string): string => {
   try { return realpathSync(project); } catch { return resolve(project); }
 };
@@ -481,10 +481,10 @@ const realProject = (project: string): string => {
 /** Legacy host payload path helper retained for compatibility. */
 export const frameworkTarget = (project: string, host: HostName, name: string): string => join(toolsRoot(project), HOSTS[host].frameworkDir, name);
 
-export const registerHost = (project: string, input: BootstrapInput, environment: HostEnvironment, knowledgeCommand?: string): Promise<Result<string>> =>
-  HOSTS[input.host].register(hostContext(project, input, environment, knowledgeCommand));
-export const hostRegistered = (project: string, input: BootstrapInput, environment: HostEnvironment, knowledgeCommand?: string): Promise<Result<boolean>> =>
-  HOSTS[input.host].registered(hostContext(project, input, environment, knowledgeCommand));
+export const registerHost = (project: string, input: BootstrapInput, environment: HostEnvironment): Promise<Result<string>> =>
+  HOSTS[input.host].register(hostContext(project, input, environment));
+export const hostRegistered = (project: string, input: BootstrapInput, environment: HostEnvironment): Promise<Result<boolean>> =>
+  HOSTS[input.host].registered(hostContext(project, input, environment));
 
 /**
  * Deterministic, zero-CLI host plugin activation: records the pinned host spec receipt, materializes all required

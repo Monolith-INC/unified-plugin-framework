@@ -26,8 +26,8 @@ const gated = (message:string):Result<never>=>fail("host-configuration-conflict"
 const unavailable = ():Result<never>=>fail("distribution-incomplete","The verified Codex Workflows release asset is unavailable.",
   "Use a full UPF distribution containing the pinned native release.");
 const pairs = (values: readonly string[])=>Object.fromEntries(values.map((value)=>[value,value]));
-export const needsNativeCodex = (input:BootstrapInput):boolean => process.platform==="linux"
-  && input.workflows.includes("project-tracking") && input.workflows.includes("implementation");
+export const requestsNativeWorkflows = (input:BootstrapInput):boolean => input.workflows.includes("project-tracking") && input.workflows.includes("implementation");
+export const needsNativeCodex = (input:BootstrapInput):boolean => process.platform==="linux" && requestsNativeWorkflows(input);
 export const nativeOwnerApplicable=async(project:string,input:BootstrapInput):Promise<Result<boolean>>=>{
   if(!needsNativeCodex(input))return ok(false);
   const settings=flatMap(await nodeProjectIO(project).readSettings(),parseSettings);

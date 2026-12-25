@@ -97,7 +97,7 @@ const legacyFixture=async(host)=>{
  await mkdir(previous,{recursive:true});await mkdir(join(archived,".."),{recursive:true});await cp(oldArchive,archived);
  const unpack=spawnSync(python,["-c","import zipfile,sys,hashlib; assert hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest()=='f8491d632337ddcebf97e347c07e900c77d75356c9a76f33c253fa2b963654d2'; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])",archived,previous],{encoding:"utf8"});
  assert.equal(unpack.status,0,unpack.stderr);
- await cp(fileURLToPath(new URL("../scripts/native-codex-gateway.py",import.meta.url)),join(previous,"upf-gateway.py"));
+ await cp(fileURLToPath(new URL("./fixtures/legacy-registration/native-codex-gateway.py",import.meta.url)),join(previous,"upf-gateway.py"));
  const interpreter=spawnSync(python,["-c","import sys;print(sys.executable)"],{encoding:"utf8"}).stdout.trim();
  await writeFile(join(previous,"upf-python.json"),JSON.stringify({python:interpreter}));
  await writeFile(join(previous,"upf-integrations.json"),JSON.stringify(nativeOwnerConfiguration(project)));
@@ -196,7 +196,8 @@ for(const adapter of ["azure_devops","linear"]){
   const parsed=parseBootstrap({hosts:["codex"],python,workflows:["project-tracking","implementation"],pluginRoots:[],steps:["knowledge-server"],knowledge:{knowledgeRoot:"knowledge",documentMode:"shared",docsRoot:"docs",vaultRoot:"docs"}});
   assert.equal(parsed.ok,true);
   const ready=await bootstrapHosts(h=>nodeToolingIO(project,forHost(parsed.value,h),{}),true,parsed.value)();
-  assert.equal(ready.value.hosts[0].tooling.steps[0].status,"ready",JSON.stringify(ready));
+  assert.equal(ready.value.hosts[0].tooling.steps[0].status,"action-required",JSON.stringify(ready));
+  assert.equal(ready.value.hosts[0].tooling.steps[0].failure.code,"workflows-owner-unqualified");
   assert.equal(await readFile(path,"utf8"),before);
   await assert.rejects(readFile(join(project,".codex-workflows/integrations.json")),{code:"ENOENT"});
   await assert.rejects(readFile(join(workflowRuntime(project),"codex-workflows-plugin.json")),{code:"ENOENT"});
@@ -215,7 +216,9 @@ test("non-local selection retaining an exact former local gateway is not forced 
  const plan=parseBootstrap({hosts:["codex"],python,workflows:["project-tracking","implementation"],pluginRoots:[],steps:["knowledge-server"],knowledge:{knowledgeRoot:"knowledge",documentMode:"shared",docsRoot:"docs",vaultRoot:"docs"}}).value;
  const state=await mkdtemp(join(tmpdir(),"upf-workflows-remote-preflight-"));
  assert.deepEqual(await ownerMigrationIntents(project,state,plan,releaseIdentity("remote")), {ok:true,value:[]});
- assert.equal((await bootstrapHosts(h=>nodeToolingIO(project,forHost(plan,h),{}),true,plan)()).value.hosts[0].tooling.steps[0].status,"ready");
+ const result=await bootstrapHosts(h=>nodeToolingIO(project,forHost(plan,h),{}),true,plan)();
+ assert.equal(result.value.hosts[0].tooling.steps[0].status,"action-required");
+ assert.equal(result.value.hosts[0].tooling.steps[0].failure.code,"workflows-owner-unqualified");
  assert.equal(await readFile(path,"utf8"),before);
  await assert.rejects(readFile(join(workflowRuntime(project),"codex-workflows-plugin.json")),{code:"ENOENT"});
 });

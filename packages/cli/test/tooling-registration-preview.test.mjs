@@ -31,7 +31,7 @@ test("expected MCP servers reflect selection and registry availability", async (
   await writeFile(join(root, ".mcp.json"), mcp);
   const present = await preview();
   assert.ok(present.expectations.some((item) => item.name === "upf_discovery" && item.state === "present"));
-  if (process.platform === "linux") assert.ok(present.expectations.some((item) => item.host === "claude" && item.name === "agentic-orchestrator" && item.state === "present"));
+  if (process.platform === "linux") assert.ok(present.expectations.some((item) => item.host === "claude" && item.name === "agentic-orchestrator" && item.state === "present" && item.ownerVerified === false));
   assert.equal(await readFile(join(root, ".codex/config.toml"), "utf8"), config);
   assert.equal(await readFile(join(root, ".mcp.json"), "utf8"), mcp);
   await writeFile(join(root, ".codex/config.toml"), "[");
@@ -68,6 +68,8 @@ test("preview identifies expected groups without changing configuration", async 
   assert.equal(state("codex", "orientation", "UserPromptSubmit"), "present");
   assert.equal(state("codex", "knowledge", "Stop"), "present");
   assert.equal(state("claude", "continuity", "Stop"), "present");
+  assert.equal(expected.expectations.find(item=>item.host==="codex"&&item.name==="knowledge"&&item.event==="Stop").ownerVerified,false);
+  assert.equal(expected.expectations.find(item=>item.host==="claude"&&item.name==="continuity"&&item.event==="Stop").ownerVerified,false);
   await Promise.all(Object.entries(files).map(async ([path, content]) => assert.equal(await readFile(join(root, path), "utf8"), content)));
   assert.equal(await readFile(planPath, "utf8"), plan);
   await writeFile(join(root, ".codex/hooks.json"), JSON.stringify({ hooks: { SessionStart: "invalid" } }));

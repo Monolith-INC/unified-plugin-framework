@@ -306,6 +306,10 @@ assert.equal(unattended.status,1);
 assert.equal(JSON.parse(unattended.stdout).outcome,'needs-input');
 
 const root=join(project,'.upf-tools/distributions',version);
+for (const retired of ['packages/cli/scripts/codex-continuity.py','packages/cli/scripts/native-codex-gateway.py',
+ 'packages/cli/dist/project-server.js','packages/cli/dist/tooling-claude-mcp.js']) {
+ await assert.rejects(readFile(join(root,retired)),{code:'ENOENT'});
+}
 const markdownBoard=join(root,'packages/cli/scripts/markdown-board');
 const markdownBoardHelp=execFileSync(planFields.python,['-B',join(markdownBoard,'run-markdown-board.py'),'--help'],{encoding:'utf8'});
 assert.match(markdownBoardHelp,/--import-preview/);

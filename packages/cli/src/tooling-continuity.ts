@@ -4,6 +4,7 @@ import type { BootstrapInput } from "./tooling-input.js";
 import { lifecycleGroups, type LifecycleGroup } from "./tooling-hook-registry.js";
 import { readContinuityRoot } from "./tooling-owner-continuity.js";
 
+// Historical path identity only: the bridge is no longer shipped or executed.
 const bridge = fileURLToPath(new URL("../scripts/codex-continuity.py", import.meta.url));
 const groups: readonly LifecycleGroup[] = [
   { event: "SessionStart", matcher: "startup|resume" },

@@ -1,3 +1,5 @@
+import { readWorkflowOwnerRegistration, requestsNativeWorkflows, prepareWorkflowRuntime } from "./tooling-native-codex.js";
+import { forHost } from "./tooling-input.js";
 import { reviewOwnerProof } from "./tooling-owner-review.js";
 import { readConfinedText } from "./tooling-files.js";
 import { parseStrictJson } from "./tooling-registration-sources.js";
@@ -141,13 +143,21 @@ export const registrationPreview = async (project: string, python: string): Prom
   const plan = await readExpectationPlan(project, python);
   const settings=flatMap(await nodeProjectIO(project).readSettings(),parseSettings);
   const nativeApplicable=!settings.ok||settings.value.tracker.adapter==="local";
+  const prepared=plan?.ok&&settings.ok&&nativeApplicable&&plan.value.hosts.some(host=>requestsNativeWorkflows(forHost(plan.value,host)))?await prepareWorkflowRuntime(project,python,false):null;
+  const preparedPython=prepared?.ok&&typeof prepared.value==="string"?prepared.value:null;
+  const workflowProof=plan?.ok&&preparedPython!==null?await Promise.all(plan.value.hosts.filter(host=>requestsNativeWorkflows(forHost(plan.value,host))).map(async host=>{
+    const observed=await readWorkflowOwnerRegistration(project,preparedPython,host);
+    return observed.ok&&Object.values(observed.value.states).every(state=>state==="verified")?host:null;
+  })):[];
+  const verifiedWorkflowHosts=workflowProof.filter((host):host is NonNullable<typeof host>=>host!==null);
+
   const knowledgeRetirements = (await Promise.all((["codex","claude"] as const).map(host=>previewKnowledgeRetirement(project,host,python)))).filter(value=>value!==null);
   const continuityRetirements=(await Promise.all((["codex","claude"] as const).map(host=>previewContinuityRetirement(project,host,python)))).filter(value=>value!==null);
   const workflowsRetirements=!nativeApplicable?[]:(await Promise.all((["codex","claude"] as const).map(host=>previewWorkflowsRetirement(project,host,python)))).filter(value=>value!==null);
   return { workflowsRetirements:{candidates:workflowsRetirements,approvalRequired:true,instruction:"Confirm the exact legacy service definitions and specify a known item ref for read-only old/new identity equivalence."},continuityRetirements: {candidates:continuityRetirements,approvalRequired:true,instruction:"Confirm the exact legacy bridge and the existing journal root before accepting retirement."},
     knowledgeRetirements: { candidates: knowledgeRetirements, approvalRequired: true,
       instruction: "Only if you confirm these exact groups are legacy UPF-generated, add the candidate to knowledgeRetirements in the accepted setup plan. No entries are retired by preview." },
-    unavailable: sources.flatMap(unavailable), expectedHooks: registrationExpectations(project, python, sources, plan, continuityOwners.flatMap(item=>item.verified&&item.context!==null?[item.context]:[])), expectedMcp: mcpExpectations(project, python, sources, plan, nativeApplicable), reviewReceipt: { path: receipt.path, status: receipt.status, nativeVerified: nativeReview.map(({host,kind,name,path})=>({host,kind,name,path})) }, continuityReceipts: continuity.map(({ path, status }) => ({ path, status })), sources: sources.map(({ host, path, format, status, ...rest }) => ({ host, path, format, status, ...(status === "failure" && "reason" in rest ? { reason: rest.reason } : {}) })),
+    unavailable: sources.flatMap(unavailable), expectedHooks: registrationExpectations(project, python, sources, plan, continuityOwners.flatMap(item=>item.verified&&item.context!==null?[item.context]:[]), knowledgeOwners.filter(item=>item.verified).map(item=>item.host)), expectedMcp: mcpExpectations(project, python, sources, plan, nativeApplicable, verifiedWorkflowHosts), reviewReceipt: { path: receipt.path, status: receipt.status, nativeVerified: nativeReview.map(({host,kind,name,path})=>({host,kind,name,path})) }, continuityReceipts: continuity.map(({ path, status }) => ({ path, status })), sources: sources.map(({ host, path, format, status, ...rest }) => ({ host, path, format, status, ...(status === "failure" && "reason" in rest ? { reason: rest.reason } : {}) })),
     entries: entries.map((entry, index) => ({ ...entry.display, ...inventory.registrations[index] })),
     duplicateIndexes: inventory.duplicateIndexes, competingHookFormatIndexes: inventory.competingHookFormatIndexes, competingHookFormatSources,
     codexHookRegistry: codexRegistry.status === "available" ? { status: codexRegistry.status, path: codexRegistry.source.path, format: codexRegistry.source.format } : { status: codexRegistry.status, paths: codexRegistry.paths } };

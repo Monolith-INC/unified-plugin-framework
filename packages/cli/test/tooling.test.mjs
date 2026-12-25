@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdtemp,writeFile,readFile,mkdir,readdir,rename,rm,stat,symlink} from 'node:fs/promises';
+import {mkdtemp,writeFile,readFile,mkdir,readdir,rename,rm,stat,symlink,chmod} from 'node:fs/promises';
 import {homedir,tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync,spawn,spawnSync} from 'node:child_process';
@@ -317,6 +317,12 @@ test('wireMaks creates the absolute project launcher without writing host hooks'
   assert.equal(await installedMaks(project,python),false);
   assert.equal((await wireMaks(project,python)).ok,true);
   assert.equal(await installedMaks(project,python),true);
+  if(process.platform!=="win32"){
+    await chmod(join(project,".upf-tools/bin/maks"),0o600);
+    assert.equal(await installedMaks(project,python),false);
+    assert.equal((await wireMaks(project,python)).ok,true);
+    assert.equal(await installedMaks(project,python),true);
+  }
   await assert.rejects(readFile(join(project,'.claude/settings.local.json')),{code:'ENOENT'});
   await assert.rejects(readFile(join(project,'.codex/hooks.json')),{code:'ENOENT'});
 });
@@ -406,6 +412,10 @@ test('owned CLI can move to a new release while unmanaged or edited launchers ar
   const first=new URL('file:///first-release/index.js');const second=new URL('file:///second-release/index.js');
   assert.equal((await wireCli(project,first)).ok,true);
   const old=await readFile(join(project,'.upf-tools/bin/agent-plugin'));
+  assert.equal(await installedCli(project,first),true);
+  await chmod(join(project,".upf-tools/bin/agent-plugin"),0o600);
+  assert.equal(await installedCli(project,first),false);
+  assert.equal((await wireCli(project,first)).ok,true);
   assert.equal(await installedCli(project,first),true);
   assert.equal(await installedCli(project,second),false);
   assert.equal((await wireCli(project,second)).ok,true);

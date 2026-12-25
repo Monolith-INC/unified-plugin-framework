@@ -1,3 +1,4 @@
+import type { HostName } from "./host-names.js";
 import { isDeepStrictEqual } from "node:util";
 import { continuityOwnerGroup, type ContinuityOwnerContext } from "./tooling-owner-continuity.js";
 import { join } from "node:path";
@@ -8,7 +9,7 @@ import { needsOrientation, orientationGroups } from "./tooling-orientation.js";
 import { continuityGroups, needsAutomaticContinuity } from "./tooling-continuity.js";
 import { maksGroups, maksPath } from "./tooling-runtime.js";
 import { selectHookRegistry, type RegistrationSource } from "./tooling-registration-sources.js";
-import { WORKFLOW_SERVERS, needsNativeCodex } from "./tooling-native-codex.js";
+import { WORKFLOW_SERVERS, needsNativeCodex, requestsNativeWorkflows } from "./tooling-native-codex.js";
 import { codexDiscoveryRegistration } from "@agent-plugins/adapter-codex";
 
 export const readExpectationPlan = async (project: string, python: string) => {
@@ -19,22 +20,27 @@ export const readExpectationPlan = async (project: string, python: string) => {
 
 type ExpectationPlan = Awaited<ReturnType<typeof readExpectationPlan>>;
 
-export const mcpExpectations = (project: string, python: string, sources: readonly RegistrationSource[], plan: ExpectationPlan, applicable = true) => {
+export const mcpExpectations = (project: string, python: string, sources: readonly RegistrationSource[], plan: ExpectationPlan, applicable = true, verifiedWorkflowHosts: readonly HostName[] = []) => {
   if (!plan?.ok) return { status: "unavailable", expectations: [] };
   return { status: "available", expectations: plan.value.hosts.flatMap((host) => {
     const input = forHost(plan.value, host);
-    const names = [...(applicable && needsNativeCodex(input) ? WORKFLOW_SERVERS : []),
+    const names = [...(requestsNativeWorkflows(input) ? WORKFLOW_SERVERS : []),
       ...(host === "codex" && input.workflows.includes("discovery") && input.consent.codexQuestions ? [codexDiscoveryRegistration(project, process.execPath, join(project, ".upf-tools/bin/agent-plugin"), python).name] : [])];
     const source = sources.find((item) => item.host === host && item.path === join(project, host === "codex" ? ".codex/config.toml" : ".mcp.json"));
     const key = host === "codex" ? "mcp_servers" : "mcpServers";
     const document = source?.status === "parsed" && object(source.value) ? source.value : null;
     const registry = document && object(document[key]) ? document[key] : {};
     const valid = source?.status === "absent" || (document !== null && (document[key] === undefined || object(document[key])));
-    return names.map((name) => ({ host, name, state: !valid ? "unavailable" : Object.hasOwn(registry, name) ? "present" : "missing" }));
+    return names.map((name) => {
+      const owner=WORKFLOW_SERVERS.some(server=>server===name);
+      const supported=!owner||applicable&&needsNativeCodex(input);
+      const state=!supported?"not-supported":!valid?"unavailable":Object.hasOwn(registry,name)?"present":"missing";
+      return {host,name,state,...(owner?{ownerVerified:supported&&state==="present"&&verifiedWorkflowHosts.includes(host)}:{})};
+    });
   }) };
 };
 
-export const registrationExpectations = (project: string, python: string, sources: readonly RegistrationSource[], plan: ExpectationPlan, nativeContinuity: readonly ContinuityOwnerContext[] = []) => {
+export const registrationExpectations = (project: string, python: string, sources: readonly RegistrationSource[], plan: ExpectationPlan, nativeContinuity: readonly ContinuityOwnerContext[] = [], verifiedKnowledgeHosts: readonly HostName[] = []) => {
   if (!plan?.ok) return { status: "unavailable", expectations: [] };
   return { status: "available", expectations: plan.value.hosts.flatMap((host) => {
     const input = forHost(plan.value, host);
@@ -52,7 +58,8 @@ export const registrationExpectations = (project: string, python: string, source
     return groups.map(({ name, group }) => {
       const candidates = hooks[group.event];
       const matches = Array.isArray(candidates) ? candidates.filter(group.owns).length : 0;
-      return { name, host, event: group.event, state: registry.status !== "available" || (candidates !== undefined && !Array.isArray(candidates)) || matches > 1 ? "unavailable" : matches === 1 ? "present" : "missing" };
+      const state=registry.status !== "available" || (candidates !== undefined && !Array.isArray(candidates)) || matches > 1 ? "unavailable" : matches === 1 ? "present" : "missing";
+      return {name,host,event:group.event,state,...(name==="orientation"?{}:{ownerVerified:state==="present"&&(name==="knowledge"?verifiedKnowledgeHosts.includes(host):nativeContinuity.some(context=>context.host===host))})};
     });
   }) };
 };

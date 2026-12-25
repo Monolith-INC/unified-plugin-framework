@@ -85,6 +85,7 @@ const BY_CODE: ReadonlyMap<string, Recovery> = new Map<string, Recovery>([
   ["dependency-fetch", auto({ kind: "retry" }, 3, stop(`A pinned dependency could not be fetched. Check the network connection, then ${RERUN.toLowerCase()}`))],
   ["knowledge-discovery-needed", auto({ kind: "acquire-knowledge" }, 1, { class: "hand-off", instruction: "Project knowledge will be collected in your first session: say \"Use the project-bootstrap skill to finish setup\"." })],
   ["tooling-missing", auto({ kind: "retry" }, 1, stop("Follow the reported recovery for this setup capability, then run the installer again."))],
+  ["workflows-owner-unqualified", final({ class: "user-action", instruction: "Preserve the selected tracker and existing registrations. Native Workflows setup is qualified only for the local UPF binding on Linux; use a qualified native owner configuration before implementation." })],
   ["owner-registration-pending", final({ class: "preserve", instruction: "Preserve the current owner registration and complete the verified native setup." })],
   ["owner-verification-failed", PRESERVE],
   ["owner-capability-unavailable", PRESERVE],

@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
-import { chmod, readdir, rm, writeFile } from "node:fs/promises";
+import { access, chmod, readdir, rm, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
 import { dirname, join } from "node:path";
 import { sha256 } from "@agent-plugins/compiler";
 import { nodeProjectFiles, nodeProjectIO, parseSettings, flatMap, object, ok, fail, type Result } from "@agent-plugins/project";
@@ -170,10 +171,15 @@ const maksContent = (project: string, python: string): string =>
 export const hasStagedMaks = (project: string): Promise<boolean> =>
   readText(knowledgeQueryScript(project)).then((read) => read.ok && read.value !== null);
 
+const executable=async(project:string,path:string):Promise<boolean>=>await safePath(project,path)&&
+  (process.platform==="win32"||await access(path,constants.X_OK).then(()=>true).catch(()=>false));
+const ensureExecutable=async(project:string,path:string):Promise<Result<string>>=>!await safePath(project,path)?setupFailure("The launcher path is not confined to the project."):
+  process.platform==="win32"?ok(path):chmod(path,0o755).then(()=>ok(path)).catch(()=>setupFailure("Could not make the project launcher executable."));
+
 /** Whether the executable `.upf-tools/bin/maks` launcher matches the project's Python and staged query.py. */
 export const installedMaks = async (project: string, python: string): Promise<boolean> => {
   const current = await readText(maksPath(project));
-  return current.ok && current.value === maksContent(project, python);
+  return current.ok && current.value === maksContent(project, python) && await executable(project,maksPath(project));
 };
 
 /** Create or refresh the cross-platform `.upf-tools/bin/maks` launcher for the standalone knowledge store. */
@@ -186,7 +192,7 @@ export const wireMaks = async (project: string, python: string): Promise<Result<
   const dir = await directory(project, dirname(target));
   if (!dir.ok) return dir;
   return writeFile(target, maksContent(project, python), { encoding: "utf8" })
-    .then(() => process.platform === "win32" ? ok(target) : chmod(target, 0o755).then(() => ok(target)))
+    .then(() => ensureExecutable(project,target))
     .catch(() => setupFailure("Could not write the .upf-tools/bin/maks knowledge launcher."));
 };
 
@@ -299,7 +305,7 @@ const cliPath = (project: string): string => join(toolsRoot(project), "bin/agent
 /** The launcher must point at this release, rather than merely run an older CLI successfully. */
 export const installedCli = async (project: string, entry = new URL("./index.js", import.meta.url)): Promise<boolean> => {
   const current = await readText(cliPath(project));
-  return current.ok && current.value === cliContent(entry);
+  return current.ok && current.value === cliContent(entry) && await executable(project,cliPath(project));
 };
 const CLI_ENTRY = ".upf-tools/bin/agent-plugin";
 /** A digest receipt permits replacing only a previously owned, unmodified CLI launcher. */
@@ -307,8 +313,8 @@ export const wireCli = async (project: string, entry = new URL("./index.js", imp
   const path = cliPath(project);
   const [old, legacy, ledger] = await Promise.all([readText(path), readText(`${path}.sha256`), readOwnership(project)]);
   const content = cliContent(entry);
-  return !old.ok ? old : !legacy.ok ? legacy : !ledger.ok ? ledger
-    : replaceOwnedCli(project, path, content, old.value, legacy.value, ledger.value, python);
+  const written=!old.ok?old:!legacy.ok?legacy:!ledger.ok?ledger:await replaceOwnedCli(project,path,content,old.value,legacy.value,ledger.value,python);
+  return written.ok?ensureExecutable(project,written.value):written;
 };
 
 const replaceOwnedCli = (project: string, path: string, content: string, old: string | null, legacy: string | null, ledger: OwnershipLedger, python: string): Promise<Result<string>> => {
