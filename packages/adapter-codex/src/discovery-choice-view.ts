@@ -19,6 +19,8 @@ export const choiceHtml = `<!doctype html>
   * { box-sizing: border-box; }
   body { margin: 0; color: CanvasText; background: Canvas; }
   main { max-width: 42rem; padding: .8rem 1rem; margin: auto; }
+  body[data-collapsed] { background: transparent; }
+  body[data-collapsed] main { display: none; }
   h1 { margin: 0 0 .5rem; font-size: 1.24rem; }
   fieldset { border: 0; padding: 0; display: grid; gap: .15rem; }
   fieldset fieldset { margin: .3rem 0; }
@@ -49,14 +51,19 @@ export const choiceHtml = `<!doctype html>
   });
   const node = (tag, text) => { const el = document.createElement(tag); if (text !== undefined) el.textContent = text; return el; };
   const say = message => { status.hidden = false; status.textContent = message; };
+  const collapse = () => {
+    view.replaceChildren();
+    status.hidden = true;
+    document.body.dataset.collapsed = 'true';
+    send('ui/notifications/size-changed', { height: 1 });
+  };
   const render = payload => {
     const { choice, state, entry } = payload || {};
     if (!choice || !state) {
-      view.replaceChildren();
-      status.hidden = true;
-      send('ui/notifications/size-changed', { height: 1 });
+      collapse();
       return;
     }
+    delete document.body.dataset.collapsed;
     const title = node('h1', choice.title);
     const form = node('form');
     const list = node('fieldset');
@@ -125,10 +132,12 @@ export const choiceHtml = `<!doctype html>
     };
     const finish = async data => {
       if (data.answerRecorded) {
-        view.replaceChildren();
-        say('Choice saved.');
-        send('ui/notifications/size-changed', { height: document.documentElement.scrollHeight });
-        await call('ui/message', { role: 'user', content: [{ type: 'text', text: 'Continue Discovery with my saved choices.' }] }).catch(() => {});
+        collapse();
+        await call('ui/message', { role: 'user', content: [{ type: 'text', text: 'Continue Discovery with my saved choices.' }] }).catch(() => {
+          delete document.body.dataset.collapsed;
+          say('Choice saved. Continue Discovery with your saved choices in chat.');
+          send('ui/notifications/size-changed', { height: document.documentElement.scrollHeight });
+        });
         return;
       }
       if (data.choice) {

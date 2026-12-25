@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -629,4 +629,89 @@ test('post-design native hierarchy choice uses the real saved Discovery route',{
   assert.equal(resumed.handoff.approval.instance,f.proposal.instance);
   assert.deepEqual(resumed.state.decisionAnswer.answer.keys,['feature']);
   assert.equal(existsSync(f.store),false);
+});
+
+test('prepare-publication captures exact native stdout, persists compact preview, rejects stale evidence, and resumes one approved create', {skip:process.platform==='win32'}, async(t)=>{
+  const f=makeFixture(t);
+  const title='See weekly tasks when they are due';
+  const ref='draft:standalone';
+  const item={ref,kind:'story',title,parent:null};
+  const raw='---\ntype: ticket\nwork_item_type: User Story\n---\n\n# See weekly tasks when they are due\n\n## Requirements\n- See weekly tasks when they are due.\n';
+  const refined='---\ndate: 2026-12-25\ntype: ticket\nwork_item_type: User Story\nprovider: local\nstory_points: 3\nlanguage: en\n---\n\n# See weekly tasks when they are due\n\n'+
+    '[[Specs/standalone-spec]]\n\n## 🎯 What\n\nAs a user, I want to see weekly tasks when due.\n\n## 💡 Why\n\nAvoid missing a recurring task.\n\n## 📋 Expected Behavior\n\n- Show the task once when due.\n\n## ✅ Acceptance Criteria\n\n- [ ] Show exactly one due task.\n- [ ] Hide tasks outside the due window.\n\n## 🔧 Technical Notes\n\nUse the existing task list.\n\n## 📊 Complexity\n\n**3 points** — Largest driver: Scope=3, Uncertainty=1, Integrations=1, Data=1, QA=3, Rollout=1 → 3 points\n\n## Definition of Done\n\n- [ ] Verify the visible tasks.\n\n## 📄 Original Description\n\n'+raw;
+  const staging='.upf-tools/staging';
+  const rawDraft=staging+'/standalone-raw.md';
+  mkdirSync(join(f.root,staging),{recursive:true});
+  writeFileSync(join(f.root,rawDraft),raw);
+  writeFileSync(join(f.root,'docs/story-standalone.md'),refined);
+  writeFileSync(join(f.root,'docs/story-spec.md'),'# Spec\n\nApproved revision: '+f.proposal.revision+'\n');
+  const launcher=join(f.root,'.upf-tools/plugins/agile-backlog-toolkit/source/bin/agile-backlog-toolkit');
+  const nativeSource=process.env.UPF_NATIVE_AGILE_TEST_SOURCE;
+  const stubStdout='Summary: 15 passed · 0 failed · 0 warnings\nOutcome: PASS\n\n';
+  if (nativeSource) cpSync(nativeSource,join(f.root,'.upf-tools/plugins/agile-backlog-toolkit/source'),{recursive:true});
+  else writeFileSync(launcher,'#!/bin/sh\n[ "$1" = validate ] && [ "$2" = --file ] && test -f "$3" && ! grep -q FAIL_NATIVE "$3" && printf "%s" '+JSON.stringify(stubStdout).replaceAll('\\n','\n')+'\n');
+  const stdout=nativeSource ? execFileSync(launcher,['validate','--file','docs/story-standalone.md'],{cwd:f.root,encoding:'utf8',env:{PATH:process.env.PATH,HOME:process.env.HOME,PYTHONDONTWRITEBYTECODE:'1'}}) : stubStdout;
+  assert.ok(stdout.endsWith('\n'));
+  const request={...f.proposal,items:[item],files:{[ref]:{draft:'docs/story-standalone.md',spec:'docs/story-spec.md'}},
+    review:{[ref]:{rawDraft,evidence:{sizing:'standalone',coverage:'approved design'}}}};
+  const input=join(f.root,'review-request.json');
+  const run=(action,file,accepted)=>JSON.parse(spawnSync(process.execPath,[cli,'project',action,'--input',file,
+    ...(accepted===undefined?[]:['--approve-digest',accepted])],{cwd:f.root,encoding:'utf8'}).stdout);
+  writeFileSync(input,JSON.stringify(request));
+  const checked=run('draft-tree','review-request.json');
+  assert.equal(checked.ok,true,JSON.stringify(checked));
+  const preview=run('prepare-publication','review-request.json');
+  assert.equal(preview.ok,true,JSON.stringify(preview));
+  assert.equal(preview.value.kind,'publication-preview');
+  assert.equal(preview.value.items[0].refinedBody,undefined);
+  assert.equal(preview.value.items[0].rawBody,undefined);
+  assert.equal(preview.value.items[0].evidence.validation.status,'verified');
+  assert.equal(preview.value.items[0].evidence.validation.output,undefined);
+  const file=preview.value.proposal;
+  const canonical=JSON.parse(readFileSync(join(f.root,file),'utf8'));
+  assert.equal(canonical.review[ref].rawBody,raw);
+  assert.deepEqual(canonical.review[ref].evidence.validation,{checker:'agile-backlog-toolkit',version:'0.13.1',
+    input:'sha256:'+createHash('sha256').update(refined).digest('hex'),output:stdout});
+  assert.equal(existsSync(f.store),false);
+  const next=f.question('next',{session:f.proposal.session});
+  assert.equal(next.workflow.preview.approvalDigest,preview.value.approvalDigest);
+  assert.equal(next.workflow.preview.items[0].rawBody,undefined);
+  assert.equal(run('draft-publication',file,preview.value.approvalDigest).ok,false);
+  const event=preview.value.approvalEvent;
+  assert.equal(event.question.explanation,'Approve publication:\n'+preview.value.approvalDigest);
+  assert.deepEqual(next.workflow.approvalEvent,event);
+  const shown=f.question('route',{operation:'next',session:f.proposal.session,event:{...event,capabilities:{native:null,canvas:null,reply:true}}});
+  assert.equal(shown.kind,'waiting');
+  const approval=shown.state.pending.instance;
+  f.question('route',{operation:'next',session:f.proposal.session,event:{kind:'answer',revision:f.proposal.revision,
+    response:{channel:'text',instance:approval,value:'1'}}});
+  const after=f.question('next',{session:f.proposal.session});
+  assert.equal(after.workflow.next,'apply-publication');
+  assert.equal(after.workflow.publicationApprovalInstance,approval);
+  assert.deepEqual(after.workflow.transport.args,['--input',file,'--approve-digest',preview.value.approvalDigest]);
+  const approved=canonical;
+  const tampered={...approved,review:{[ref]:{...approved.review[ref],evidence:{...approved.review[ref].evidence,
+    validation:{...approved.review[ref].evidence.validation,output:stdout.trim()}}}}};
+  writeFileSync(join(f.root,file),JSON.stringify(tampered));
+  assert.match(run('draft-publication',file).error.message,/Native draft validation/);
+  assert.equal(run('draft-publication',file,preview.value.approvalDigest).ok,false);
+  assert.equal(existsSync(f.store),false);
+  writeFileSync(join(f.root,file),JSON.stringify(approved));
+  writeFileSync(join(f.root,'docs/story-standalone.md'),refined+'\nchanged\n');
+  assert.equal(run('draft-publication',file,preview.value.approvalDigest).ok,false);
+  assert.equal(existsSync(f.store),false);
+  writeFileSync(join(f.root,'docs/story-standalone.md'),refined);
+  let checks=0;
+  const pending=(digest,proof,scope)=>savePendingPublication(f.root,approved,file,digest,proof,scope);
+  const stopped=await draftPublication(f.root,approved,preview.value.approvalDigest,pending,async()=>++checks===1);
+  assert.equal(stopped.ok,false);
+  const [created]=JSON.parse(readFileSync(f.store,'utf8'));
+  assert.equal(created.artifacts.length,0);
+  const resumed=run('draft-publication',file,preview.value.approvalDigest);
+  assert.equal(resumed.ok,true,JSON.stringify(resumed));
+  assert.equal(resumed.value.items[0].id,created.id);
+  assert.equal(resumed.value.items.length,1);
+  assert.equal(resumed.value.items[0].parent,'');
+  assert.deepEqual(run('draft-publication',file,preview.value.approvalDigest),resumed);
+  assert.equal(JSON.parse(readFileSync(f.store,'utf8')).length,1);
 });

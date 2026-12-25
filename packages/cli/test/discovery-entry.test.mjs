@@ -419,7 +419,9 @@ test('canvas approval separates its prompt from its revision-bound material', as
   assert.deepEqual(restored.handoff.files, files);
   assert.deepEqual(restored.handoff.transport.input.files, files);
   assert.equal(restored.handoff.transport.input.session, session);
-  assert.match(restored.handoff.transport.command, /project draft-publication/);
+  assert.match(restored.handoff.transport.command, /project prepare-publication/);
+  assert.deepEqual(Object.keys(restored.handoff.transport.input.review).sort(), Object.keys(files).sort());
+  assert.match(restored.handoff.transport.input.review['draft:due-dates'].rawDraft, /snapshot/);
   const freshHost = await connect(appExtension);
   assert.deepEqual((await call(freshHost, 'upf_discovery_entry', {
     project: root, operation: 'next', session,

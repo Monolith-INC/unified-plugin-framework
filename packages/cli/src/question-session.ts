@@ -42,6 +42,19 @@ const object = (value: unknown): value is Readonly<Record<string, unknown>> => t
 const missing = (error: unknown): boolean => object(error) && error.code === "ENOENT";
 const fileName = (version: number): string => `${String(version).padStart(12, "0")}.json`;
 const stateOf = (state: DiscoveryState) => state.phase === "paused" ? state.previous : state;
+
+const publicationQuestion = (digest: string) => `Approve publication:\n${digest}`;
+export const publicationApprovalEvent = (digest: string) => ({
+  kind: 'ask-choice', scope: 'delegated', question: { kind: 'confirm', explanation: publicationQuestion(digest),
+    acceptLabel: 'Publish reviewed work items', declineLabel: 'Keep drafts locally', safeDefault: 'decline' },
+} as const);
+
+/** A stored consent authorizes only its exact publication digest; a later decline wins. */
+export const publicationConsent = (state: DiscoveryState | undefined, digest: string): string | undefined => {
+  const decision = state === undefined ? undefined : stateOf(state).decisions?.filter(entry =>
+    entry.question.kind === 'confirm' && entry.question.explanation === publicationQuestion(digest)).at(-1);
+  return decision?.answer.consent === 'accepted' ? decision.instance : undefined;
+};
 const initialState = (session: string) => ({ session, node: "context", occurrence: 0, phase: "active" } as const);
 export const discoveryRecovery = (state: DiscoveryState | undefined, instruction: string): Recovery => ({ kind: "recovery", state, instruction });
 const stale = (state: DiscoveryState) =>
@@ -285,11 +298,11 @@ const checkedDraftHandoff = (project: string, design: LocalDesignApproval, check
       instruction: "The hierarchy is checked, but draft/spec paths were not supplied. Use existing native drafts when available; complete only missing native drafts. Supply the exact paths for each ref in files, then recheck this same proposal." } }
     : { handoff: { ...handoff, files, nextAction: { plugin: "agile-backlog-toolkit", skill: "validate-artifact" } as const,
       skillPath: agileSkillPath("validate-artifact"),
-      transport: { command: "node .upf-tools/bin/agent-plugin project draft-publication --input <publication-proposal.json>",
+      transport: { command: "node .upf-tools/bin/agent-plugin project prepare-publication --input <review-request.json>",
         input: { session: design.approval.session, instance: design.approval.instance, revision: design.revision,
-          items: source.value.items, files, review: {} },
-        instruction: "Use the existing publication contract. Include the permitted publication subset, its raw native draft and validation evidence, and any required recorded split decision. Preview first; the check is not authority to apply the digest." },
-      instruction: "Continue native Agile review, enrichment and validation of these exact drafts. Reuse matching native evidence already obtained; otherwise call the original native validator. Do not generate these drafts again. A checked hierarchy is not native validation or tracker authorization. When native evidence is complete, prepare publication using the returned transport and required decisions." } };
+          items: source.value.items, files, review: Object.fromEntries(tree.nodes.map(({ref,kind}) => [ref, { rawDraft: "<exact raw Markdown snapshot under .upf-tools/staging>", evidence: kind === "story" ? { sizing: "<native sizing evidence>", coverage: "<native requirements coverage>" } : {} }])) },
+        instruction: "Supply the preserved raw snapshot path and native sizing/coverage (where required). Retain any already reviewed prefix and recorded split unchanged. The command captures exact pinned validator stdout, writes the complete proposal, and returns the preview. Do not assemble validation JSON, trim stdout or edit the generated evidence. Preview is not tracker authorization." },
+      instruction: "Use these exact drafts. If raw drafts still await user feedback, show them; preserve their exact bytes in .upf-tools/staging before native enrichment. If already enriched and a raw snapshot exists, do not enrich or ask again. Use the returned prepare-publication transport on the managed drafts to run the pinned validator and record its output. Do not manually assemble validation evidence, regenerate reviewed drafts or validate raw drafts against the managed template. A checked hierarchy is not tracker authorization." } };
 };
 
 /** Publication receipts already have a verified continuation in the host runtime. */

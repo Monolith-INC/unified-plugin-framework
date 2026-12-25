@@ -14,7 +14,7 @@ Turn an approved design into enriched, validated work items, implementation plan
 | `generate-breakdown-work-items` | Produce an implementation plan and atomic, verifiable tasks |
 | `track-amend` | Apply agreed corrections across affected items, plans and tasks |
 
-After Discovery approval, Agile Backlog Toolkit generates draft work items. The user reviews the drafts before authorizing tracker publication. Separately requested planning of an existing item can proceed through enrichment, validation, decomposition or splitting, and breakdown. Entry points can also run independently. A small deliverable can begin from one approved design; the workflow does not require a Vision Doc, PRD, UI specification and ADR for every change.
+After Discovery approval, Agile Backlog Toolkit generates raw drafts and specs. Show them for feedback, preserve the raw snapshot, enrich according to the native managed template, and validate only the enriched draft. The user reviews the final artifacts before authorizing tracker publication. Separately requested planning of an existing item can proceed through enrichment, validation, decomposition or splitting, and breakdown. Entry points can also run independently. A small deliverable can begin from one approved design; the workflow does not require a Vision Doc, PRD, UI specification and ADR for every change.
 
 The four native Agile skills are loaded from the exact pinned staged dependency, not compiled as UPF skills. UPF provides context, continuation and the verified tracker transport; the Toolkit conducts its own work. Existing logical operation IDs remain only for binding and recovery compatibility. All entry points share a project context and receipt protocol. Read project settings and the relevant knowledge, item tree and artifacts; reuse accepted facts and completed sections; ask only about material gaps. Use the project's supplied template or an accepted example. Prepare a reviewable change set and a requirement-to-story-to-task coverage report under `artifactsPath`. Existing authorization is sufficient when it covers the proposed writes. Use `project-operations` for every tracker action. Read back the results and save their refs before reporting completion.
 
@@ -22,9 +22,7 @@ On resume, read saved refs and existing children/artifacts first. Resolve uncert
 
 ## Publish an approved draft
 
-Preview the exact draft hierarchy, destination and specification revisions with
-`project draft-publication --input <proposal.json>`. Apply only after the user
-approves that preview’s digest. Follow the configured adapter’s handoff, if it
+Use the checked proposal and the returned `project prepare-publication --input <review-request.json>` contract. Give each new draft ref its exact raw Markdown snapshot path under `.upf-tools/staging` and its native sizing/coverage evidence. The command runs the pinned validator, preserves its version, exact body digest and stdout, and saves the complete proposal without tracker writes. It returns exact draft/spec paths and revisions, destination and preview digest; read those files for the review rather than reconstructing validator evidence. Apply the saved proposal with `project draft-publication --input <proposal.json> --approve-digest <digest>` only after the user approves that preview’s digest. Discovery next returns the exact apply command when it finds the matched saved approval. Do not edit the generated proposal or ask again. Follow the configured adapter’s handoff, if it
 returns one; do not choose a different connector or create a substitute item.
 Record returned IDs as soon as they are confirmed. If a create is uncertain,
 reconcile it through the same adapter before retrying. Complete only after the

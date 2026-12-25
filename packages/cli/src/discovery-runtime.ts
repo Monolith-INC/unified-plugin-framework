@@ -10,7 +10,7 @@ import { knownTrackerAdapter, trackerCapabilities, flatMap, isArtifact, parseSet
 import { verifyDraftSource } from './discovery-draft-source.js';
 import { AGILE_STAGE_HANDOFF, agileSkillPath, nativeAgileSkills, recordDecision, entryChoice, normalizeQuestionAnswer, type DiscoveryDelivery, type DiscoveryMessage, type DiscoveryRuntime, type QuestionCapabilities, type QuestionRecoveryLookup, type QuestionResponse } from '@agent-plugins/workflows';
 import { checkpointDiscovery, checkpointPublishedStage, discoveryChat, savePlanningSelection, saveRecoveredProof, saveRecoveredPublication, verifiedPublicationRef, workflowFromContinuity } from './discovery-continuity.js';
-import { draftPublication, recoverDraftPublication, restorePublicationProof, verifyNativePublication } from './draft-publication.js';
+import { compactPublicationPreview, draftPublication, recoverDraftPublication, restorePublicationProof, verifyNativePublication } from './draft-publication.js';
 import { safePath } from './tooling-files.js';
 import { command } from './tooling-process.js';
 import { callNativeWorkflow } from './native-workflow-client.js';
@@ -19,7 +19,7 @@ import { continueEntry, entryRequest } from './discovery-entry.js';
 import { hostDiscoveryReads } from './discovery-host-read.js';
 import { isDiscoveryEntry } from './discovery-entry-state.js';
 import { discoveryState, questionCapabilities, questionResponse, recordedRequest } from './question-command.js';
-import { DESIGN_RECOVERY, discoveryRecovery, openDiscovery, readSavedDiscovery, savedDesign, type PublicationRef } from './question-session.js';
+import { DESIGN_RECOVERY, discoveryRecovery, openDiscovery, publicationApprovalEvent, publicationConsent, readSavedDiscovery, savedDesign, type PublicationRef } from './question-session.js';
 
 const scoped = (root: string, project: unknown): boolean => {
   if (!text(project) || !isAbsolute(project)) return false;
@@ -292,8 +292,14 @@ const resumeValidatedDraft = async (root: string, original: DiscoveryDelivery, m
     return { ...original, message: { kind: 'recovery', state: original.state,
       instruction: 'The recorded draft preview could not be verified. Reconcile the same proposal before requesting publication approval.' } };
   }
+  const consent = publicationConsent(original.state, marker.digest);
   return { ...original, message: { kind: 'ready', state: original.state,
-    workflow: { step: 'drafts-validated', next: 'publication-approval', proposal: child, preview: preview.value } } };
+    workflow: { step: 'drafts-validated', next: consent === undefined ? 'publication-approval' : 'apply-publication',
+      proposal: child, preview: compactPublicationPreview(preview.value), ...(consent === undefined ? { approvalEvent: publicationApprovalEvent(marker.digest) } : {
+        publicationApprovalInstance: consent, approvalDigest: marker.digest,
+        transport: { command: 'node .upf-tools/bin/agent-plugin project draft-publication', args: ['--input', child, '--approve-digest', marker.digest] },
+        instruction: 'The exact publication consent is saved. Apply the original proposal using this command and arguments; do not request approval again or edit the proposal.',
+      }) } } };
 };
 
 const withAgileContext = async (root: string, result: DiscoveryDelivery): Promise<DiscoveryDelivery> => {

@@ -8,10 +8,10 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import { sha256 } from "@agent-plugins/compiler";
 import { trackerCapabilities, route, collect, fail, flatMap, isArtifact, keyedCreationDigest, matchesLocalCreation, nodeProjectIO, object, ok, parseJson, parseSettings, readLocalCreates, text,
   type Artifact, type Kind, type ProjectIO, type PublicationDestination, type Request, type Result, type Settings, type WorkItem } from "@agent-plugins/project";
-import { readSavedDiscovery, type PublicationProof, type PublicationRef, publicationTrackerScope, publicationFeature } from "./question-session.js";
+import { readSavedDiscovery, type PublicationProof, type PublicationRef, publicationTrackerScope, publicationFeature, publicationConsent } from "./question-session.js";
 import { discoveryState, draftTreeRequest } from "./question-command.js";
 import { command, selectEnvironment } from "./tooling-process.js";
-import { readConfinedText, safePath } from "./tooling-files.js";
+import { directory, readConfinedText, safePath, writeText } from "./tooling-files.js";
 
 type CheckedTree = Extract<ReturnType<typeof draftTreeRequest>, { nodes: unknown }>;
 type DraftNode = CheckedTree["nodes"][number];
@@ -66,10 +66,10 @@ const verifyDraft = (body: string, node: DraftNode): boolean => {
     && !fields.some((line) => /^(?:provider_id|parent_id)\s*:/u.test(line) && line.split(":").slice(1).join(":").trim().replace(/^(['"])\1$/u,"") !== "")
     && body.split(/\r?\n/u).find((line) => line.startsWith("# ")) === `# ${node.title}`;
 };
-const readNode = async (project: string, artifacts: string, revision: string, node: DraftNode, source: unknown, review: unknown, legacy = false): Promise<Result<PlannedItem>> => {
-  if (!legacy && (!object(review) || !text(review.rawBody) || !object(review.evidence) || !object(review.evidence.validation)
+const readNode = async (project: string, artifacts: string, revision: string, node: DraftNode, source: unknown, review: unknown, legacy = false, capture = false): Promise<Result<PlannedItem>> => {
+  if (!legacy && (!object(review) || !text(review.rawBody) || !object(review.evidence) || !capture && (!object(review.evidence.validation)
     || !text(review.evidence.validation.checker) || !text(review.evidence.validation.version)
-    || !text(review.evidence.validation.input) || typeof review.evidence.validation.output !== 'string'
+    || !text(review.evidence.validation.input) || typeof review.evidence.validation.output !== 'string')
     || node.kind === 'story' && (!text(review.evidence.sizing) || !text(review.evidence.coverage))))
     return invalid("Supply the full raw draft and distinct validation, sizing and coverage evidence for review.");
   const rawBody = object(review) && text(review.rawBody) ? review.rawBody : '';
@@ -77,13 +77,13 @@ const readNode = async (project: string, artifacts: string, revision: string, no
   const pair = paths(source);
   if (!pair.ok) return pair;
   const reads = collect(await Promise.all([readArtifact(project, artifacts, pair.value.draft), readArtifact(project, artifacts, pair.value.spec)]));
-  return flatMap(reads, ([body, spec]) => body !== undefined && spec !== undefined && verifyDraft(body, node) && spec.includes(revision)
+  return flatMap(reads, ([body, spec]) => body !== undefined && spec !== undefined && verifyDraft(body, node) && (!capture || evidence.validation !== undefined || verifyDraft(rawBody, node)) && spec.includes(revision)
     ? ok({ ref: node.ref, parent: node.parent?.ref ?? null, kind: workKind(node.kind), title: node.title, body,
       artifact: { kind: "draft-spec", title: pair.value.spec, revision: digest(spec), content: spec }, files: pair.value, rawBody, evidence })
     : invalid("A draft title or specification’s Discovery revision differs from the checked proposal."));
 };
 
-const prepare = async (io: ProjectIO, project: string, raw: unknown, legacy = false): Promise<Result<Plan>> => {
+const prepare = async (io: ProjectIO, project: string, raw: unknown, legacy = false, capture = false): Promise<Result<Plan>> => {
   const tree = draftTreeRequest(project, raw);
   if (tree.kind !== "draft-tree-checked" || tree.nodes === undefined || tree.approval === undefined || tree.revision === undefined || !object(raw) || !object(raw.files) || !legacy && !object(raw.review))
     return invalid("A verified Discovery approval, checked draft tree and draft/spec files are required.");
@@ -101,7 +101,7 @@ const prepare = async (io: ProjectIO, project: string, raw: unknown, legacy = fa
   const review = object(raw.review) ? raw.review : {};
   const { nodes,revision,approval } = tree;
   if (Object.keys(files).length !== nodes.length) return invalid("Each checked draft needs exactly one draft/spec file pair.");
-  const items = collect(await Promise.all(nodes.map((node) => readNode(project, artifacts, revision, node, files[node.ref], review[node.ref], legacy))));
+  const items = collect(await Promise.all(nodes.map((node) => readNode(project, artifacts, revision, node, files[node.ref], review[node.ref], legacy, capture))));
   const references = new Set(nodes.map((node) => node.ref));
   if (!legacy && Object.entries(review).some(([ref, entry]) => object(entry) && object(entry.evidence) && entry.evidence.dependencies !== undefined
     && (!Array.isArray(entry.evidence.dependencies) || new Set(entry.evidence.dependencies).size !== entry.evidence.dependencies.length
@@ -199,7 +199,8 @@ const duplicateSearch = async (io: ProjectIO, settings: Settings, node: PlannedI
 // The verified destination is local. Keep these reads and writes bound to it even if settings change mid-call.
 const operateExact = (io: ProjectIO, request: Request): Promise<Result<unknown>> => io.local(request)();
 
-const verifyNative = async (project: string, plan: Plan): Promise<Result<true>> => {
+type NativeValidator = { readonly launcher: string; readonly version: string };
+const nativeValidator = async (project: string): Promise<Result<NativeValidator>> => {
   const base = resolve(project, ".upf-tools/plugins/agile-backlog-toolkit");
   const launcher = resolve(base, "source/bin/agile-backlog-toolkit");
   const lockRaw = NODE_PLUGIN_FACTS_IO.readJson(resolve(FRAMEWORK_ROOT, LOCK_FILE));
@@ -209,21 +210,95 @@ const verifyNative = async (project: string, plan: Plan): Promise<Result<true>> 
   const manifestText = await readConfinedText(project, resolve(base, 'source/.plugin/plugin.json'), 'python3');
   const marker = markerText.ok && markerText.value !== null ? parseJson(markerText.value) : undefined;
   const manifest = manifestText.ok && manifestText.value !== null ? parseJson(manifestText.value) : undefined;
-  if (!text(version) || !marker?.ok || !object(marker.value) || marker.value.version !== version
-    || !manifest?.ok || !object(manifest.value) || manifest.value.name !== 'agile-backlog-toolkit' || manifest.value.version !== version
-    || plan.items.some((item) => !object(item.evidence.validation) || item.evidence.validation.checker !== 'agile-backlog-toolkit' || item.evidence.validation.version !== version))
-    return invalid('The staged Agile Backlog Toolkit and review evidence must match the framework pin.');
-  if (!await safePath(project, launcher)) return invalid("The native backlog validator is unavailable or follows a symbolic link.");
-  const env = selectEnvironment(process.env, ["PATH","HOME","SYSTEMROOT","WINDIR","TMP","TEMP","TMPDIR"]);
-  const checked = await plan.items.reduce<Promise<Result<true>>>((pending,item) => pending.then(async (result) => {
-    if (!result.ok) return result;
-    const native = await command(launcher,["validate","--file",item.files.draft],project,30_000,
-      { ...env, PYTHONDONTWRITEBYTECODE:"1" });
-    return native.ok && object(item.evidence.validation) && item.evidence.validation.input === digest(item.body) && item.evidence.validation.output === native.value
-      ? ok(true) : invalid(`Native draft validation or its exact recorded input/output failed for ${item.ref}. No tracker items were written.`);
-  }),Promise.resolve(ok(true)));
-  return checked;
+  switch (true) {
+    case !text(version) || !marker?.ok || !object(marker.value) || marker.value.version !== version
+      || !manifest?.ok || !object(manifest.value) || manifest.value.name !== 'agile-backlog-toolkit' || manifest.value.version !== version:
+      return invalid('The staged Agile Backlog Toolkit and review evidence must match the framework pin.');
+    case !await safePath(project, launcher):
+      return invalid("The native backlog validator is unavailable or follows a symbolic link.");
+    default: return ok({ launcher, version });
+  }
 };
+const nativeValidation = async (project: string, validator: NativeValidator, item: PlannedItem) => {
+  const env = selectEnvironment(process.env, ["PATH","HOME","SYSTEMROOT","WINDIR","TMP","TEMP","TMPDIR"]);
+  const native = await command(validator.launcher, ["validate", "--file", item.files.draft], project, 30_000,
+    { ...env, PYTHONDONTWRITEBYTECODE: "1" });
+  return native.ok ? ok({ checker: 'agile-backlog-toolkit', version: validator.version, input: digest(item.body), output: native.value })
+    : invalid(`Native draft validation failed for ${item.ref}. ${native.error.message} Follow the pinned validator and correct only the reported issue. No tracker items were written.`);
+};
+const verifyNative = async (project: string, plan: Plan): Promise<Result<true>> => {
+  const validator = await nativeValidator(project);
+  if (!validator.ok) return validator;
+  return plan.items.reduce<Promise<Result<true>>>((pending, item) => pending.then(async (result) => {
+    if (!result.ok) return result;
+    const current = await nativeValidation(project, validator.value, item);
+    const evidence = item.evidence.validation;
+    return current.ok && object(evidence) && evidence.checker === current.value.checker && evidence.version === current.value.version
+      && evidence.input === current.value.input && evidence.output === current.value.output
+      ? ok(true) : invalid(`Native draft validation or its exact recorded input/output failed for ${item.ref}. No tracker items were written.`);
+  }), Promise.resolve(ok(true)));
+};
+
+/** The raw draft is an exact, separate snapshot. Semantic coverage and sizing remain native Agile evidence. */
+const captureRaw = async (project: string, review: unknown): Promise<Result<unknown>> => {
+  if (!object(review) || !object(review.evidence)) return invalid("Provide each native raw snapshot and its review evidence.");
+  if (text(review.rawBody) && object(review.evidence.validation)) return ok(review);
+  if (!artifactPath(review.rawDraft) || review.evidence.validation !== undefined)
+    return invalid("Provide rawDraft as a preserved Markdown snapshot under .upf-tools/staging; omit validator fields.");
+  const raw = await readArtifact(project, resolve(project, ".upf-tools/staging"), review.rawDraft);
+  return flatMap(raw, rawBody => ok({ rawBody, evidence: review.evidence }));
+};
+const captureReviews = async (project: string, raw: unknown): Promise<Result<Readonly<Record<string, unknown>>>> => {
+  if (!object(raw) || !object(raw.review)) return invalid("Provide review entries for the checked native drafts.");
+  const reviews = collect(await Promise.all(Object.entries(raw.review).map(async ([ref, review]) =>
+    flatMap(await captureRaw(project, review), value => ok([ref, value] as const)))));
+  return flatMap(reviews, entries => ok({ ...raw, review: Object.fromEntries(entries) }));
+};
+const captureNative = async (project: string, plan: Plan): Promise<Result<Readonly<Record<string, unknown>>>> => {
+  const validator = await nativeValidator(project);
+  if (!validator.ok) return validator;
+  const reviews = collect(await Promise.all(plan.items.map(async item => {
+    const validation = item.evidence.validation === undefined
+      ? await nativeValidation(project, validator.value, item) : ok(item.evidence.validation);
+    return flatMap(validation, value => ok([item.ref, { rawBody: item.rawBody, evidence: { ...item.evidence, validation: value } }] as const));
+  })));
+  return flatMap(reviews, entries => ok(Object.fromEntries(entries)));
+};
+const saveCapturedProposal = async (project: string, input: Readonly<Record<string, unknown>>): Promise<Result<{ readonly file: string; readonly input: unknown }>> => {
+  const bytes = JSON.stringify(input, null, 2) + "\n";
+  const file = `.upf-tools/staging/publication-${sha256(bytes)}.json`;
+  const target = resolve(project, file);
+  const parent = await directory(project, resolve(project, ".upf-tools/staging"));
+  if (!parent.ok) return parent;
+  const existing = await readConfinedText(project, target, "python3");
+  if (!existing.ok) return existing;
+  const saved = existing.value === bytes ? ok(target) : await writeText(project, target, bytes, null);
+  return flatMap(saved, () => ok({ file, input }));
+};
+
+/** Construct the existing publication contract from native results, without granting tracker authority. */
+export const capturePublicationEvidence = async (project: string, raw: unknown): Promise<Result<{ readonly file: string; readonly input: unknown }>> => {
+  const captured = await captureReviews(project, raw);
+  if (!captured.ok) return captured;
+  const plan = await prepare(nodeProjectIO(project), project, captured.value, false, true);
+  if (!plan.ok) return plan;
+  const review = await captureNative(project, plan.value);
+  return review.ok ? saveCapturedProposal(project, { ...captured.value, review: review.value }) : review;
+};
+
+/** The actual reviewed files and exact revisions are authoritative; do not echo raw documents or stdout into every turn. */
+export const compactPublicationPreview = (preview: Readonly<Record<string, unknown>>) => ({
+  ...preview,
+  items: Array.isArray(preview.items) ? preview.items.map(item => {
+    if (!object(item)) return item;
+    const { rawBody: _raw, refinedBody: _refined, spec: _spec, evidence, ...summary } = item;
+    return { ...summary, ...(object(evidence) ? { evidence: { sizing: evidence.sizing, coverage: evidence.coverage,
+      dependencies: evidence.dependencies, validation: object(evidence.validation) ? {
+        checker: evidence.validation.checker, version: evidence.validation.version, input: evidence.validation.input, status: 'verified',
+      } : undefined } } : {}) };
+  }) : preview.items,
+});
+
 const rawDescription = (actual:string,expected:string):boolean=>actual===expected;
 const identity = (item: unknown, plan: PlannedItem, parent: string, description=rawDescription): item is WorkItem => object(item) && text(item.id)
   && item.kind === plan.kind && item.parent === parent && item.title === plan.title && typeof item.description==="string"
@@ -315,10 +390,9 @@ export const draftPublication = async (project: string, raw: unknown, accepted?:
   if (accepted === undefined) return ok({kind:"publication-preview",approvalDigest,destination:plan.destination,revision:plan.revision,
     items:plan.items.map(({body,artifact,...node})=>({...node,refinedBody:body,spec:artifact.content,draftRevision:digest(body),specRevision:artifact.revision})), ...(plan.split === undefined ? {} : { split: plan.split }), codexWorkflowQualification: await inspectCodexWorkflowPublication(root, plan.destination.adapter)});
   const session = readSavedDiscovery(root, plan.approval.session, discoveryState)?.record.state;
-  const active = session?.phase === 'paused' ? session.previous : session;
-  const authority = object(raw) && text(raw.publicationApprovalInstance) && active?.decisions?.some((decision) =>
-    decision.instance === raw.publicationApprovalInstance && decision.question.kind === 'confirm'
-    && decision.question.explanation === `Approve publication:\n${approvalDigest}` && decision.answer.consent === 'accepted');
+  const consent = publicationConsent(session, approvalDigest);
+  const authority = object(raw) && consent !== undefined && (raw.publicationApprovalInstance === undefined
+    ? prior?.digest === approvalDigest : raw.publicationApprovalInstance === consent);
   if (!authority) return conflict('Show the exact publication preview and record its separate matched approval before writing.');
   if (beforeApply === undefined || liveInput === undefined || !await beforeApply(accepted, publicationProof(plan), plan.destination.scope))
     return conflict("The exact publication recovery reference could not be saved. No tracker writes were made.");

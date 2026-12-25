@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { withProjectTrackerSession, fail, flatMap, nodeProjectIO, object, ok, operate, parseJson, parseRequest, setup, type ProjectIO, type Request, type Result } from "@agent-plugins/project";
+import { withProjectTrackerSession, fail, flatMap, nodeProjectIO, object, ok, operate, parseJson, parseRequest, setup, text, type ProjectIO, type Request, type Result } from "@agent-plugins/project";
 import type { CliIo } from "./index.js";
 import { serveLocalTrackerReads } from "./local-tracker-reader.js";
 import { checkpointGrantEnv, parseCheckpointGrant } from "./checkpoint-capability.js";
@@ -8,8 +8,9 @@ import { activateNativeTicket, startNativeStory } from "./native-start.js";
 import { closeoutDelivery, closeoutLocalDelivery, verifyDeliveryReceipt } from "./delivery-closeout.js";
 import { recoverStoryStart, verifyStoryReadiness } from "./story-readiness.js";
 import { checkpointDraftDelivery, discoveryChat, matchesPublicationInput, savePendingPublication } from "./discovery-continuity.js";
-import { draftPublication, verifyNativePublication } from "./draft-publication.js";
+import { capturePublicationEvidence, compactPublicationPreview, draftPublication, verifyNativePublication } from "./draft-publication.js";
 import { recordDraftTreeRequest } from "./question-command.js";
+import { publicationApprovalEvent } from "./question-session.js";
 import { runTooling } from "./tooling-command.js";
 import { skillSource } from "./skill-source.js";
 import { isHostName } from "./host-names.js";
@@ -17,7 +18,7 @@ import { readLastInstallLog } from "./install-log.js";
 import { handoffReady, handoffStateRoot, isTaskKind, manageHandoffs, type HandoffAction } from "./tooling-handoffs.js";
 import { registrationPreview } from "./tooling-registration-preview.js";
 
-const USAGE = "agent-plugin project describe | serve-local-tracker-reads | status | skill-source <codex|claude> <absolute SKILL.md path> | handoffs | draft-tree --input <draft-proposal.json> | draft-publication --input <proposal.json> [--approve-digest <preview-digest>] | publication-receipt --input <proposal.json> --receipt <receipt.json> | story-readiness --input <ready.json> [--approve-digest <preview-digest>] | native-activate --input <activation.json> [--approve-digest <preview-digest>] | native-start --input <start.json> [--approve-digest <preview-digest>] | recover-story-start --input <start.json> | closeout-delivery --input <delivery.json> [--approve-digest <preview-digest>] | verify-delivery --id <story> | request --input <request.json> | setup --input <answers.json> [--resume <request.json>] [--project <directory>]";
+const USAGE = "agent-plugin project describe | serve-local-tracker-reads | status | skill-source <codex|claude> <absolute SKILL.md path> | handoffs | draft-tree --input <draft-proposal.json> | prepare-publication --input <review.json> | draft-publication --input <proposal.json> [--approve-digest <preview-digest>] | publication-receipt --input <proposal.json> --receipt <receipt.json> | story-readiness --input <ready.json> [--approve-digest <preview-digest>] | native-activate --input <activation.json> [--approve-digest <preview-digest>] | native-start --input <start.json> [--approve-digest <preview-digest>] | recover-story-start --input <start.json> | closeout-delivery --input <delivery.json> [--approve-digest <preview-digest>] | verify-delivery --id <story> | request --input <request.json> | setup --input <answers.json> [--resume <request.json>] [--project <directory>]";
 const option = (args: readonly string[], name: string): string | undefined => args[args.indexOf(name) + 1];
 const argument = (args: readonly string[], name: string): string | undefined => args.includes(name) ? option(args, name) : undefined;
 
@@ -106,6 +107,28 @@ const runHandoff = async (args: readonly string[], io: CliIo): Promise<number> =
     "Use agent-plugin project handoffs [--project <directory>] [--claim <task> | --task <task> --finish <token>]."))
     : respond(io, await manageHandoffs(project, handoffStateRoot(), action, handoffReady(project, { claudeState: io.claudeState() })));
 };
+/** Both the new receipt producer and existing resume/apply use the same publication boundary. */
+const publicationCommand = async (root: string, input: unknown, file: string, accepted: string | undefined, io: CliIo, compact = false): Promise<number> => {
+  const result = await draftPublication(root, input, accepted,
+    (digest, proof, trackerScope) => savePendingPublication(root, input, file, digest, proof, trackerScope),
+    () => matchesPublicationInput(root, file, input));
+  const chat = discoveryChat(object(input) ? input.chat : undefined) ?? discoveryChat(process.env["CODEX_THREAD_ID"]);
+  if (!result.ok || !object(result.value) || (result.value.kind !== "publication-preview" && result.value.kind !== "publication-read-back"))
+    return respond(io, result);
+  if (result.value.kind === "publication-preview" && !await matchesPublicationInput(root, file, input))
+    return respond(io, fail("create-request-conflict", "The preview input changed during verification.", "Restore the exact original proposal before previewing again."));
+  const saved = await checkpointDraftDelivery(root, chat, input, file, result.value);
+  if (!saved.recorded) return respond(io, fail("create-request-conflict",
+    "Reconcile the original publication attempt and existing tracker records before retrying.",
+    "Use next for the same saved Discovery session; preserve the proposal and its approval digest.", result.value));
+  const value = compact && result.value.kind === "publication-preview" ? {
+    ...compactPublicationPreview(result.value), proposal: file,
+    ...(text(result.value.approvalDigest) ? { approvalEvent: publicationApprovalEvent(result.value.approvalDigest) } : {}),
+    instruction: "Show the exact draft and spec files linked here then pass the returned approvalEvent to Discovery next for the same session (localize labels if needed). Preserve this proposal. After consent, call Discovery next and follow the exact apply-publication transport. Do not edit the proposal or ask again.",
+  } : result.value;
+  return respond(io, chat === undefined ? ok(value) : ok({ ...value, continuity: saved.continuity }));
+};
+
 const runAction = (args: readonly string[], io: CliIo): Promise<number> => {
   const root = resolve(io.cwd(), argument(args, "--project") ?? ".");
   const runtime = nodeProjectIO(root);
@@ -129,20 +152,15 @@ const runAction = (args: readonly string[], io: CliIo): Promise<number> => {
       return respond(io,fail("invalid-request","The draft proposal or approval could not be checked.",
         "Reconcile the exact approved design and local parent references.",result));
     });
-    case "draft-publication": return readInput(root, argument(args, "--input")).then(async (raw) => {
+    case "prepare-publication": return readInput(root, argument(args, "--input")).then(async raw => {
       if (!raw.ok) return respond(io, raw);
-      const file = argument(args, "--input") ?? "";
-      const result = await draftPublication(root, raw.value, argument(args, "--approve-digest"),
-        (digest, proof, trackerScope) => savePendingPublication(root, raw.value, file, digest, proof, trackerScope),
-        () => matchesPublicationInput(root, file, raw.value));
-      const chat = discoveryChat(object(raw.value) ? raw.value.chat : undefined) ?? discoveryChat(process.env["CODEX_THREAD_ID"]);
-      if (!result.ok || !object(result.value) || (result.value.kind !== "publication-preview" && result.value.kind !== "publication-read-back")) return respond(io, result);
-      const saved = await checkpointDraftDelivery(root, chat, raw.value, file, result.value);
-      if (!saved.recorded) return respond(io, fail("create-request-conflict",
-        "Reconcile the original publication attempt and existing tracker records before retrying.",
-        "Use next for the same saved Discovery session; preserve the proposal and its approval digest.", result.value));
-      return respond(io, chat === undefined ? result : ok({ ...result.value, continuity: saved.continuity }));
+      if (!await matchesPublicationInput(root, argument(args, "--input") ?? "", raw.value))
+        return respond(io, fail("invalid-request", "Use a project-confined review request.", "Restore the exact native draft paths."));
+      const captured = await capturePublicationEvidence(root, raw.value);
+      return captured.ok ? publicationCommand(root, captured.value.input, captured.value.file, undefined, io, true) : respond(io, captured);
     });
+    case "draft-publication": return readInput(root, argument(args, "--input")).then(raw =>
+      raw.ok ? publicationCommand(root, raw.value, argument(args, "--input") ?? "", argument(args, "--approve-digest"), io) : respond(io, raw));
     case "publication-receipt": return readInput(root, argument(args,"--input")).then(async (raw) => {
       if (!raw.ok) return respond(io,raw);
       const receipt = await readInput(root,argument(args,"--receipt"));
