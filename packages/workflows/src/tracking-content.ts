@@ -29,7 +29,7 @@ export const TRACKING_CONTENT = [
     "skill": "auto-fix-artifact",
     "path": "skills/auto-fix-artifact/SKILL.md",
     "heading": "Minimum descriptive repairs",
-    "sourceDigest": "d3c26600670485d3bfc91727e206675dce10014f257c259c5b65d241c7f941a9",
+    "sourceDigest": "2cc8c43228ecfb6b244a5f0a3d5bd02d766c286373aba14aed7d41b74ead47ed",
     "content": "### d) DoR Fixes\n- Expand title if too short.\n- Generate a description body if absent.\n\n---"
   },
   {
@@ -37,7 +37,7 @@ export const TRACKING_CONTENT = [
     "skill": "decompose-backlog",
     "path": "references/decomposition-rules.md",
     "heading": "Right-sized deliverables",
-    "sourceDigest": "d4830c0b291a8d0f952509a37a0f7c9c677a4439f35a3d0e9d84a09972e2b5e5",
+    "sourceDigest": "e38130bb81920f8cc38b19d2f9160d2c3f5b4a0e61259b957ec59e706d21c1c4",
     "content": "## The sizing rule (the core judgment)\n\n**1 Story = 1 sprint = 1 PR.** Split the parent so each Story honors this. If a candidate Story\nwould exceed the team's story-point ceiling (default ceiling: **5 points** — confirm with the host\nteam), split it further, or stage it into phases and carry later phases as separate Stories.\n\nEach Story must trace to a **verbatim slice of the parent text**. If a slice has no Story, it is a\ndropped requirement (caught in AUDIT). If a Story has no parent slice, it is scope creep."
   },
   {
@@ -77,7 +77,7 @@ export const TRACKING_CONTENT = [
     "skill": "generate-breakdown-work-items",
     "path": "skills/generate-breakdown-work-items/references/plan-generation.md",
     "heading": "Plan coverage",
-    "sourceDigest": "8c73af0ec3bd83f6b5a55968b440829f589a0150b77941024a595ad6774563e5",
+    "sourceDigest": "5b11f12e846da9d6280846c0a74ce0f898530e28f310c9b95a80afbdf5dc98e4",
     "content": "### Coverage rule\n\nThe Implementation Plan must **address every** entry in `acceptance_criteria`. Each AC maps to at\nleast one plan step or checklist item. Extra clarifying steps are allowed; dropping an AC is not."
   },
   {
@@ -85,7 +85,7 @@ export const TRACKING_CONTENT = [
     "skill": "generate-breakdown-work-items",
     "path": "skills/generate-breakdown-work-items/references/atomic-tasks.md",
     "heading": "Atomic tasks",
-    "sourceDigest": "82abe08326b430e23278c99e6b6b850d673d64afab8dbc8dd40717111ce6f382",
+    "sourceDigest": "220702af8081c616b66a2a1618abd58ec4d23510e263eff69f4fd5f22aa1b445",
     "content": "## Atomic-commit definition\n\nEach AC-derived Task must be:\n\n- **Atomic** — one self-contained change to the project\n- **Testable** — can be verified with a unit test (or an equally narrow automated check)\n- **Scoped** — maps to a single delivery step from the Implementation Plan (or a clear sub-step)\n\nDo not merge unrelated plan steps into one Task. Do not invent scope beyond the plan / ACs."
   },
   {

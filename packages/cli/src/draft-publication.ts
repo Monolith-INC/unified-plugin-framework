@@ -114,7 +114,7 @@ const prepare = async (io: ProjectIO, project: string, raw: unknown, legacy = fa
   const splitValid = object(split) && text(split.material) && text(split.approvalInstance)
     && visit?.decisions?.some((entry) => entry.instance === split.approvalInstance && entry.question.kind === 'confirm'
       && entry.question.explanation === `Approve Story split:\n${split.material as string}` && entry.answer.consent === 'accepted');
-  if (!legacy && nodes.some((node) => node.kind === 'story') && !splitValid) return invalid("Show and obtain approval for the complete Story split before Story publication.");
+  if (!legacy && nodes.some((node) => node.kind === 'story' && node.parent !== null) && !splitValid) return invalid("Show and obtain approval for the complete Story split before Story publication.");
   return flatMap(items, (items) => new Set(items.flatMap(({files}) => [resolve(project,files.draft),resolve(project,files.spec)])).size === items.length * 2
     ? ok({ destination, approval, revision, items, ...(splitValid && object(split) ? { split: { material: split.material as string, approvalInstance: split.approvalInstance as string } } : {}), ...(capability.publicationInstruction===undefined?{}:{instruction:capability.publicationInstruction}) })
     : invalid("A draft or spec file was reused across multiple proposal items."));
@@ -134,7 +134,9 @@ const priorPlan = (plan: Plan, prior: PublicationRef | undefined, replay = false
   const parsedSplit = plan.split === undefined ? undefined : parseJson(plan.split.material);
   const splitBody = parsedSplit?.ok && object(parsedSplit.value) ? parsedSplit.value : undefined;
   const stories = Array.isArray(splitBody?.stories) ? splitBody.stories : [];
-  const generic = plan.items.length === 2 && first?.kind === 'epic' && feature !== undefined && (proofs.length === 0 || replay && added.length === 0);
+  const singleton = plan.items.length === 1 && first?.parent === null && (first.kind === 'epic' || first.kind === 'user_story');
+  const generic = (singleton || plan.items.length === 2 && first?.kind === 'epic' && feature !== undefined)
+    && (proofs.length === 0 || replay && added.length === 0);
   const safe = (generic || feature !== undefined && (replay && added.length === 0 || added.length === 1
     && (proofs.length === 0 ? first?.kind === 'feature' && added[0]?.ref === feature.ref : added[0]?.kind === 'user_story' && added[0].parent === feature.ref))
     && (replay || proofs.length === 0 || splitBody !== undefined && splitBody.featureId === ids[feature.ref]

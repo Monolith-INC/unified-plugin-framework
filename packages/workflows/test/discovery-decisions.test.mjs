@@ -118,3 +118,21 @@ test('a post-design confirmation retains the original design approval', () => {
   assert.equal(nextDiscovery(approved.state).kind, 'ready');
   assert.equal(approved.state.decisions.at(-1).answer.consent, 'accepted');
 });
+
+test('an approved design accepts a delegated single-choice hierarchy without changing the design approval', () => {
+  const start = { session: 'trial-3', occurrence: 0, node: 'review', phase: 'active', revision: 'r1', material: 'design', work: { mode: 'discover-quick', selected: [], results: [{ step: 'brainstorming', status: 'completed', evidence: 'done' }] } };
+  const shown = nextDiscovery(start, { kind: 'ask', capabilities }).state;
+  const done = nextDiscovery(shown, { kind: 'answer', revision: 'r1', response: { channel: 'text', instance: shown.pending.instance, value: '2' } }).state;
+  const question = { kind: 'single', explanation: 'Which hierarchy fits the approved design?', allowOther: true, options: [{ key: 'feature', label: 'Feature only' }, { key: 'story', label: 'Story only' }] };
+  const event = { kind: 'ask-choice', scope: 'delegated', capabilities, question };
+  const pending = nextDiscovery(done, event);
+  assert.equal(pending.kind, 'waiting');
+  const answered = nextDiscovery(pending.state, { kind: 'answer', revision: 'r1', response: { channel: 'text', instance: pending.state.pending.instance, value: '1' } });
+  assert.equal(answered.kind, 'ready');
+  assert.equal(answered.state.approvedInstance, done.approvedInstance);
+  assert.equal(answered.state.revision, done.revision);
+  assert.deepEqual(answered.state.decisionAnswer.answer.keys, ['feature']);
+  assert.equal(nextDiscovery(answered.state).kind, 'ready');
+  assert.equal(nextDiscovery(answered.state, { ...event, scope: 'elicitation-review' }).kind, 'invalid-event');
+  assert.equal(nextDiscovery(answered.state, { kind: 'answer', response: { channel: 'text', instance: pending.state.pending.instance, value: '2' } }).kind, 'invalid-event');
+});

@@ -174,7 +174,7 @@ const prepareChoice = (state: DiscoveryActive, node: DiscoveryNode, event: Extra
     channel: 'needs-input', ...(question.kind === 'confirm' ? { acceptKey: acceptKey ?? 'apply' } : {}) };
   const offered = offeredMethods(state, scope, question);
   const pending = prepareRenderedQuestion(continuation, event.capabilities, true);
-  return !validChoiceScope(node.id, scope) || node.id === 'complete' && (scope !== 'delegated' || question.kind !== 'confirm') || !offered.ok || pending.kind === 'invalid'
+  return !validChoiceScope(node.id, scope) || node.id === 'complete' && (scope !== 'delegated' || (question.kind !== 'confirm' && question.kind !== 'single') || event.ideaGroup !== undefined) || !offered.ok || pending.kind === 'invalid'
     || event.ideaGroup !== undefined && (scope !== 'delegated' || question.kind !== 'several' || displayedKeys.length > 4
       || !validGroup(event.ideaGroup, displayedKeys) || state.revision !== undefined && event.ideaGroup?.designRevision !== state.revision)
     ? unchanged(state, node, 'invalid-event')

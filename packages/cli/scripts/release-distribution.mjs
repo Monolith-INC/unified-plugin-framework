@@ -20,11 +20,19 @@ const version=process.env.UPF_RELEASE_VERSION ?? '0.0.0-dev';
 const output=resolve(process.argv[2] ?? join(repository,'release-assets'));
 const workflows=Object.keys(WORKFLOWS);
 const framework=repository;
+// Operator-supplied source export for local qualification only; fetchSources still verifies the exact pin.
+const localAgile=process.env.UPF_LOCAL_AGILE_SOURCE;
+const localQualification=localAgile===undefined || /-dev\.[0-9]+$/u.test(version);
+const fetcher=localAgile===undefined ? GIT_FETCHER : {
+ fetch:(source,into)=>source.plugin==='agile-backlog-toolkit'
+  ? cp(resolve(localAgile),into,{recursive:true,verbatimSymlinks:true}).then(()=>ok(into))
+  : GIT_FETCHER.fetch(source,into)
+};
 const build=async()=>{
  const scratch=await mkdtemp(join(tmpdir(),'upf-release-distribution-'));
  const root=join(scratch,`unified-plugin-framework-${version}`);
  const sources=sourcesFor(NODE_PLUGIN_FACTS_IO,framework,workflows,[]);
- const fetched=sources.ok ? await fetchSources({project:scratch,cache:join(scratch,'fetched'),verify:verifySource(NODE_PLUGIN_FACTS_IO,framework,workflows),fetcher:GIT_FETCHER},sources.value) : sources;
+ const fetched=sources.ok ? await fetchSources({project:scratch,cache:join(scratch,'fetched'),verify:verifySource(NODE_PLUGIN_FACTS_IO,framework,workflows),fetcher},sources.value) : sources;
  return (fetched.ok ? deploy(root,scratch,sources.value) : Promise.resolve(fetched)).finally(()=>rm(scratch,{recursive:true,force:true}));
 };
 const deploy=async(root,scratch,sources)=>{
@@ -88,7 +96,9 @@ const finish=async(name,pluginCount)=>{
  await writeFile(join(output,'SHA256SUMS'),`${[...retained,...entries].join('\n')}\n`);
  return ok({archive:join(output,name),plugins:pluginCount});
 };
-const result=/^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$/.test(version)
+const result=!localQualification
+ ? fail('distribution-local-source','Local Agile source exports require a dev qualification version.','Use published pinned dependencies for release distribution.')
+ : /^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$/.test(version)
  ? await build().catch(error=>fail('distribution-build',String(error),'Correct the build failure before publishing.'))
  : fail('distribution-version','Invalid UPF_RELEASE_VERSION.','Use a semantic release version without the v prefix.');
 process.stdout.write(`${JSON.stringify(result,null,2)}\n`);
