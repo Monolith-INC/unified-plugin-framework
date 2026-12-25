@@ -336,7 +336,8 @@ assert.deepEqual(parsed.value.hosts,hosts);
 assert.deepEqual(legacy.value.hosts,['codex']);
 const plans=parsed.value.hosts.map(name=>forHost(parsed.value,name));
 const [plan]=plans;
-assert.deepEqual(forHost(legacy.value,'codex'),plan);
+assert.deepEqual(plan.reviewHosts,['codex','claude']);
+assert.deepEqual(forHost(legacy.value,'codex'),{...plan,reviewHosts:['codex']});
 const host=await load('tooling-host');const runtime=await load('tooling-runtime');
 const denied={fetch:async()=>assert.fail('An installed distribution must never fetch plugin repositories')};
 await Promise.all(plans.map(async hostPlan=>{
