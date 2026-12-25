@@ -69,6 +69,14 @@ export const copyFrameworkAllowlist = (dest, { unpinned = false } = {}) => {
 /** A copy of the framework plugin whose lock pins `toolkit` against the current code review mapping. */
 export const frameworkPinning = (toolkit, canvas = fakeCanvas()) => {
   const root = copyFrameworkAllowlist(join(mkdtempSync(join(tmpdir(), "upf-framework-")), "unified-plugin-framework"), { unpinned: true });
+  // This synthetic toolkit has its own version contract; keep production-pin changes
+  // from turning adapter behavior tests into incidental version-mismatch tests.
+  const version=JSON.parse(readFileSync(join(toolkit,"plugin.json"),"utf8")).version;
+  const manifestPath=join(root,"plugin.json");
+  const manifest=JSON.parse(readFileSync(manifestPath,"utf8"));
+  const declaration=manifest.extensions["io.github.monolith-inc.upf"].onboardedPlugins.find(plugin=>plugin.name==="monolithic-code-review-toolkit");
+  declaration.version="^"+version;
+  writeJson(manifestPath,manifest);
   writeJson(join(root, "io.github.monolith-inc.upf", "onboarded.lock.json"), {
     lockVersion: 1,
     plugins: [
@@ -83,7 +91,7 @@ export const frameworkPinning = (toolkit, canvas = fakeCanvas()) => {
       },
       {
         plugin: "monolithic-code-review-toolkit",
-        version: JSON.parse(readFileSync(join(toolkit, "plugin.json"), "utf8")).version,
+        version,
         checksum: digestOf(toolkit),
         adapter: "code-review",
         contractVersion: "1.0.0",
