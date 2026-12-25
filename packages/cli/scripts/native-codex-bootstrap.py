@@ -52,7 +52,7 @@ def main():
                 if name in owned and owned[name] != str(runtime.resolve()):
                     states[name] = "conflict"
                     continue
-                plan = lambda operation: mcp._plan(operation, project, known, servers, owned, (name,), runtime.resolve())
+                plan = lambda operation: mcp._plan(operation, project, known, servers, owned, (name,), runtime.resolve(), host=host)
                 operations = ("verify", "install", "adopt", "repair")
                 labels = ("verified", "absent", "adoptable", "repairable")
                 states[name] = next((label for operation, label in zip(operations, labels)

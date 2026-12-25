@@ -1,7 +1,7 @@
-/** Immutable native release asset, verified before bundling or executing it. */
+/** Local-only qualification pin; supply the checksum-matching archive via UPF_NATIVE_CODEX_ARCHIVE. */
 export const NATIVE_CODEX_RELEASE = Object.freeze({
-  version:"0.5.34",
-  file:"codex-workflows-plugin-0.5.34.zip",
-  sha256:"63f3e42cc6035d646f047eb4147fdb2757b7bfdc7930457edea839e49541be6e",
-  url:"https://github.com/Monolith-INC/codex-workflows-plugin/releases/download/v0.5.34/codex-workflows-plugin-0.5.34.zip",
+  version:"0.5.35-dev.1",
+  file:"codex-workflows-plugin-0.5.35-dev.1.zip",
+  sha256:"bf2baefa072463fae4d4ff1f4e8b13ccf0ad829034830f8ec5adb6db3653adbd",
+  url:"https://github.com/Monolith-INC/codex-workflows-plugin/releases/download/v0.5.35-dev.1/codex-workflows-plugin-0.5.35-dev.1.zip",
 });

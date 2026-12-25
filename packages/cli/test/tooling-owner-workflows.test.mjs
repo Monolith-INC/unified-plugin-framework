@@ -41,8 +41,17 @@ for(const host of ["codex","claude"]){
   assert.deepEqual(state.value.states,{"agentic-orchestrator":"verified","workflow-integrations":"verified"});
   const config=await readFile(path,"utf8");assert.doesNotMatch(config,/upf-gateway\.py/);
   assert.match(config,/other/);
+  const configWithApprovals=host==="codex"?config+
+    '\n[mcp_servers.workflow-integrations.tools.tracker_get_work_item]\napproval_mode = "approve"\n'+
+    '\n[mcp_servers.workflow-integrations.tools.tracker_search_work_items]\napproval_mode = "approve"\n':config;
+  if(host==="codex")await writeFile(path,configWithApprovals);
+  const receiptPath=join(project,`.codex-workflows/mcp-${host}.json`);
+  const receiptBefore=await readFile(receiptPath);
+  const ownedWithPolicy=await readWorkflowOwnerRegistration(project,python,host);
+  assert.deepEqual(ownedWithPolicy.value.states,{"agentic-orchestrator":"verified","workflow-integrations":"verified"});
   assert.equal((await bootstrap()).value.hosts[0].tooling.steps[0].status,"ready");
-  assert.equal(await readFile(path,"utf8"),config);
+  assert.equal(await readFile(path,"utf8"),configWithApprovals);
+  assert.deepEqual(await readFile(receiptPath),receiptBefore);
   await assert.rejects(readFile(join(workflowRuntime(project),"upf-gateway.py")),{code:"ENOENT"});
   await assert.rejects(readFile(join(workflowRuntime(project),"upf-integrations.json")),{code:"ENOENT"});
   const invocation=await nativeCodexInvocation(project);assert.equal(invocation.ok,true,JSON.stringify(invocation));assert.match(invocation.value.gateway[0],/scripts\/integrations\/run_gateway\.py$/);assert.equal(invocation.value.env.CODEX_PROJECT_ROOT,project);
@@ -76,6 +85,15 @@ printf '%s\n' '{"number":7,"title":"fixture","url":"https://github.com/example/u
     assert.equal(scm.ok,true,JSON.stringify(scm));assert.match(JSON.stringify(scm.value),/upf-owner-test\/pull\/7/);
   }finally{process.env.PATH=previous;}
   assert.equal(spawnSync("git",["remote","get-url","origin"],{cwd:project,encoding:"utf8"}).stdout.trim(),"https://github.com/example/upf-owner-test");
+  if(host==="codex"){
+    // Removal remains a separate ownership decision; synthetic policy must not be silently lost.
+    const removed=await ownerNativeCodex(project,python,host,true,true);
+    assert.equal(removed.ok,false);
+    assert.equal(await readFile(path,"utf8"),configWithApprovals);
+    assert.deepEqual(await readFile(receiptPath),receiptBefore);
+    // Restore the synthetic fixture's original metadata-free configuration for the existing removal test.
+    await writeFile(path,config);
+  }
   assert.equal((await ownerNativeCodex(project,python,host,true,true)).value,true);
   assert.doesNotMatch(await readFile(path,"utf8"),/agentic-orchestrator|workflow-integrations/);
   assert.match(await readFile(path,"utf8"),/other/);
