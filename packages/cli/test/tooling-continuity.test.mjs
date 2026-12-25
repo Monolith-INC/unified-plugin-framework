@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile, cp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { continuityJournalReady } from "../dist/tooling-continuity.js";
 import { fileURLToPath } from "node:url";
 
+const ownerSource=process.env.UPF_TEST_CONTINUITY_SOURCE;
 const cli = fileURLToPath(new URL("../dist/index.js", import.meta.url));
 const unrelated = {
   hooks: {
@@ -27,6 +28,13 @@ const setup = async (workflow, hasJournal = true) => {
     await mkdir(journal, { recursive: true });
     await writeFile(join(project, ".unified-plugin-framework.json"), JSON.stringify({ continuity: { journalRoot: "tracker/sessions" } }));
   }
+  if(workflow==="continuity"&&ownerSource){
+    const staged=join(project,".upf-tools/plugins/agent-continuity/source");
+    await mkdir(staged,{recursive:true});
+    await cp(join(ownerSource,"scripts"),join(staged,"scripts"),{recursive:true});
+    await cp(join(ownerSource,"skills"),join(staged,"skills"),{recursive:true});
+  }
+  const state=await mkdtemp(join(tmpdir(),"upf-continuity-test-state-"));
   const apply = async (python = "python3.12") => {
     await writeFile(plan, JSON.stringify({
       host: "codex", python, workflows: [workflow], pluginRoots: [],
@@ -34,15 +42,15 @@ const setup = async (workflow, hasJournal = true) => {
       knowledge: { knowledgeRoot: "knowledge", documentMode: "shared", docsRoot: "docs", vaultRoot: "docs" },
     }));
     const result = spawnSync(process.execPath,
-      [cli, "project", "bootstrap", "--input", plan, "--project", project, "--apply"], { encoding: "utf8" });
+      [cli, "project", "bootstrap", "--input", plan, "--project", project, "--apply"], { encoding: "utf8",env:{...process.env,XDG_STATE_HOME:state} });
     assert.ok(result.stdout, result.stderr);
     return { code: result.status, ...JSON.parse(result.stdout) };
   };
   return { path, apply };
 };
 
-test("Codex Continuity setup appends both hooks in place and preserves bytes on re-entry",
-  { skip: process.platform === "win32" }, async () => {
+test("Codex native Continuity setup appends both hooks and preserves bytes on re-entry",
+  { skip: process.platform === "win32" || !ownerSource }, async () => {
     const { path, apply } = await setup("continuity");
     assert.equal((await apply()).value.tooling.status, "ready");
     const installed = await readFile(path, "utf8");
@@ -52,10 +60,9 @@ test("Codex Continuity setup appends both hooks in place and preserves bytes on 
     assert.deepEqual(hooks.PreToolUse, unrelated.hooks.PreToolUse);
     assert.equal(hooks.SessionStart.length, 3);
     assert.equal(hooks.Stop.length, 2);
-    assert.equal(hooks.SessionStart[1].matcher, "startup|resume");
-    assert.equal(hooks.Stop[1].matcher, "");
-    assert.equal(hooks.Stop[1].hooks[0].timeout, 10);
-    assert.match(hooks.Stop[1].hooks[0].command, /codex-continuity\.py/);
+    assert.equal(hooks.SessionStart[1].matcher, undefined);
+    assert.equal(hooks.Stop[1].matcher, undefined);
+    assert.match(hooks.Stop[1].hooks[0].command, /skills\/session-continue\/scripts\/lifecycle\.py/);
     assert.equal((await apply()).value.tooling.status, "ready");
     assert.equal(await readFile(path, "utf8"), installed);
   });
@@ -83,12 +90,11 @@ test("Codex setup issues the existing Continuity hand-off while the journal is m
     assert.equal(result.code, 2);
     assert.deepEqual(result.value.handoffs, ["continuity-setup"]);
     const { hooks } = JSON.parse(await readFile(path, "utf8"));
-    assert.equal(hooks.SessionStart.length, 3);
-    assert.equal(hooks.Stop.length, 2);
+    assert.deepEqual(hooks,unrelated.hooks);
   });
 
-test("reinstalling with another Python path replaces the managed hooks in place",
-  { skip: process.platform === "win32" }, async () => {
+test("reinstalling with another Python path preserves owner-managed hook commands",
+  { skip: process.platform === "win32" || !ownerSource }, async () => {
     const { path, apply } = await setup("continuity");
     assert.equal((await apply()).value.tooling.status, "ready");
     const before = JSON.parse(await readFile(path, "utf8")).hooks;
@@ -101,7 +107,7 @@ test("reinstalling with another Python path replaces the managed hooks in place"
     assert.equal(after.Stop.length, 2);
     assert.deepEqual(after.SessionStart[0], before.SessionStart[0]);
     assert.deepEqual(after.Stop[0], before.Stop[0]);
-    assert.ok(after.Stop[1].hooks[0].command.startsWith("'" + python + "'"));
+    assert.equal(after.Stop[1].hooks[0].command,before.Stop[1].hooks[0].command);
   });
 
 
@@ -120,29 +126,4 @@ test("a missing safe journal path is ready, while a file or escaping path is rej
   assert.equal(await readFile(join(project, "file"), "utf8"), "preserve");
 });
 
-test("Claude uses its adapter's local hook registry and keeps unrelated hook groups and permissions",
-  { skip: process.platform === "win32" }, async (t) => {
-    const { wireAutomaticContinuity, installedAutomaticContinuity } = await import("../dist/tooling-continuity.js");
-    const { rm } = await import("node:fs/promises");
-    const project = await mkdtemp(join(tmpdir(), "upf-claude-continuity-"));
-    t.after(() => rm(project, { recursive: true, force: true }));
-    const path = join(project, ".claude", "settings.local.json");
-    await mkdir(join(project, ".claude"));
-    const permissions = { deny: ["Bash(example)"] };
-    await writeFile(path, JSON.stringify({ ...unrelated, permissions }));
-    assert.equal((await wireAutomaticContinuity(project, "python3", "claude")).value,
-      join(await realpath(project), ".claude", "settings.local.json"));
-    const bytes = await readFile(path, "utf8");
-    const config = JSON.parse(bytes);
-    assert.deepEqual(config.permissions, permissions);
-    assert.deepEqual(config.hooks.PreToolUse, unrelated.hooks.PreToolUse);
-    for (const event of ["SessionStart", "Stop"]) {
-      const commands = config.hooks[event].flatMap(({ hooks }) => hooks.map(({ command }) => command));
-      assert.equal(commands.filter((command) => /codex-continuity\.py.* 'claude'$/.test(command)).length, 1);
-      assert.deepEqual(config.hooks[event][0], unrelated.hooks[event][0]);
-    }
-    assert.deepEqual(await installedAutomaticContinuity(project, "python3", "claude"), {ok:true,value:true});
-    await wireAutomaticContinuity(project, "python3", "claude");
-    assert.equal(await readFile(path, "utf8"), bytes);
-    await assert.rejects(readFile(join(project, ".codex", "hooks.json")));
-  });
+// Native Claude lifecycle, permissions and unrelated groups are exercised in tooling-owner-continuity.test.mjs.

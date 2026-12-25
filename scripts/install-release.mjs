@@ -443,9 +443,17 @@ const checkLegacyIntent=async(directory,env,parseBootstrap)=>{
 const openReleaseIntent=async(extracted,module,accepted,env)=>{
  const {openUpgradeJournal,releaseIdentity,upgradeStateRoot}=await import(pathToFileURL(module).href);
  const release=releaseIdentity(await readFile(join(extracted,'distribution.json'),'utf8'));
- if(!accepted.plan.knowledgeRetirements?.length) return openUpgradeJournal(accepted.project,upgradeStateRoot(env),accepted.plan,release,true);
- const {knowledgeMigrationIntents}=await import(pathToFileURL(join(extracted,'packages/cli/dist/tooling-knowledge-migration.js')).href);
- const owners=await knowledgeMigrationIntents(accepted.project,upgradeStateRoot(env),accepted.plan,release);
+ const migrationModule=join(extracted,'packages/cli/dist/tooling-owner-approvals.js');
+ const currentOwners=await entryOrMissing(migrationModule)===null?null:await import(pathToFileURL(migrationModule).href);
+ if(currentOwners===null){
+  if(accepted.plan.knowledgeRetirements?.length){
+   const {knowledgeMigrationIntents}=await import(pathToFileURL(join(extracted,'packages/cli/dist/tooling-knowledge-migration.js')).href);
+   const owners=await knowledgeMigrationIntents(accepted.project,upgradeStateRoot(env),accepted.plan,release);
+   return owners.ok ? openUpgradeJournal(accepted.project,upgradeStateRoot(env),accepted.plan,release,true,owners.value) : owners;
+  }
+  return openUpgradeJournal(accepted.project,upgradeStateRoot(env),accepted.plan,release,true);
+ }
+ const owners=await currentOwners.ownerMigrationIntents(accepted.project,upgradeStateRoot(env),accepted.plan,release);
  return owners.ok ? openUpgradeJournal(accepted.project,upgradeStateRoot(env),accepted.plan,release,true,owners.value) : owners;
 };
 const chooseInstallation=async(args,extracted,project,io)=>{

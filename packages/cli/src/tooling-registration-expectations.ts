@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+import { continuityOwnerGroup, type ContinuityOwnerContext } from "./tooling-owner-continuity.js";
 import { join } from "node:path";
 import { object, parseJson } from "@agent-plugins/project";
 import { readConfinedText } from "./tooling-files.js";
@@ -32,7 +34,7 @@ export const mcpExpectations = (project: string, python: string, sources: readon
   }) };
 };
 
-export const registrationExpectations = (project: string, python: string, sources: readonly RegistrationSource[], plan: ExpectationPlan) => {
+export const registrationExpectations = (project: string, python: string, sources: readonly RegistrationSource[], plan: ExpectationPlan, nativeContinuity: readonly ContinuityOwnerContext[] = []) => {
   if (!plan?.ok) return { status: "unavailable", expectations: [] };
   return { status: "available", expectations: plan.value.hosts.flatMap((host) => {
     const input = forHost(plan.value, host);
@@ -41,7 +43,10 @@ export const registrationExpectations = (project: string, python: string, source
     const hooks = source?.status === "parsed" && object(source.value) && object(source.value.hooks) ? source.value.hooks : {};
     const groups = [
       ...(needsOrientation(input) ? orientationGroups(project, python).map((group) => ({ name: "orientation", group })) : []),
-      ...(needsAutomaticContinuity(input) ? continuityGroups(project, python, host).map((group) => ({ name: "continuity", group })) : []),
+      ...(needsAutomaticContinuity(input) ? continuityGroups(project, python, host).map((group) => {
+        const native=nativeContinuity.find(context=>context.host===host);
+        return {name:"continuity",group:native===undefined?group:{...group,owns:(candidate:unknown)=>isDeepStrictEqual(candidate,continuityOwnerGroup(native))}};
+      }) : []),
       ...(input.workflows.includes("knowledge") ? maksGroups(maksPath(project)).map((group) => ({ name: "knowledge", group })) : []),
     ];
     return groups.map(({ name, group }) => {

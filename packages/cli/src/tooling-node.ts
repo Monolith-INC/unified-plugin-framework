@@ -11,7 +11,9 @@ import { configureNativeCodex, nativeCodexReady, needsNativeCodex } from "./tool
 import { configureHostDesktop } from "./tooling-azure-desktop.js";
 import { installedOrientation, needsOrientation, wireOrientation } from "./tooling-orientation.js";
 import { configureBacklogArtifacts, inspectBacklogArtifacts } from "./tooling-backlog.js";
-import { continuityJournalReady, installedAutomaticContinuity, needsAutomaticContinuity, wireAutomaticContinuity } from "./tooling-continuity.js";
+import { needsAutomaticContinuity } from "./tooling-continuity.js";
+import { continuityContext, ensureContinuityOwner, verifyContinuityDriver } from "./tooling-owner-continuity.js";
+import { continuityIntentForHost, migrateContinuityOwner } from "./tooling-continuity-migration.js";
 import { ensureKnowledgeOwner, verifyKnowledgeInstaller } from "./tooling-owner-knowledge.js";
 import { knowledgeContextFor, knowledgeIntentForHost, migrateKnowledgeOwner } from "./tooling-knowledge-migration.js";
 import { bmadRuntimeReady, discoverHost, driftedSkills, FRAMEWORK_PLUGINS, frameworkSkillsMatch, hostRegistered, installHostPlugins, pendingSources, pluginBindings, pluginNames, pluginTarget, recoverBlockedDependencySkills, registerHost, resolvedInput, stageDependencies, stagedBindings, toolsRoot, type DriftedSkill } from "./tooling-host.js";
@@ -83,7 +85,7 @@ const configureStep = (project: string, input: BootstrapInput, resolved: Bootstr
       const knowledge = input.workflows.includes("knowledge") && await hasStagedMaks(project)
         ? await configureMaks(project, input, journal) : registered;
       if (!knowledge.ok) return knowledge;
-      const continuity = needsAutomaticContinuity(input) ? await wireAutomaticContinuity(project, input.python, input.host) : knowledge;
+      const continuity = needsAutomaticContinuity(input) ? await configureContinuity(project,input,journal) : knowledge;
       if (!continuity.ok) return continuity;
       const orientation=needsOrientation(input) ? await wireOrientation(project,input.python,input.host) : continuity;
       if (!orientation.ok || !needsNativeCodex(input)) return orientation;
@@ -156,6 +158,21 @@ const configureMaks = async (project: string, input: BootstrapInput, journal?: U
   const native = await ensureKnowledgeOwner(context,true);
   return native.ok && native.value ? ok("MAKS owner hooks verified.") : native.ok ? ownerRegistrationFailure() : native;
 };
+const configureContinuity = async(project:string,input:BootstrapInput,journal?:UpgradeJournal):Promise<Result<string>>=>{
+  const context=await continuityContext(project,input.host,input.python);
+  if(!context.ok)return context;
+  const intent=continuityIntentForHost(journal?.ownerIntents??[],input.host);
+  if(intent!==undefined&&journal!==undefined){
+    const approval=input.continuityRetirements?.find(entry=>entry.host===input.host);
+    if(approval?.journalRoot!==context.value.root)return fail("owner-migration-conflict","The approved Continuity journal root changed.","Preserve the current journal and registrations.");
+    const driver=await verifyContinuityDriver(context.value);
+    if(!driver.ok)return driver;
+    const migrated=await migrateContinuityOwner(context.value,intent,journal);
+    return migrated.ok?ok("Agent Continuity legacy retirement and native registrations verified."):migrated;
+  }
+  const owner=await ensureContinuityOwner(context.value,true);
+  return owner.ok&&owner.value?ok("Agent Continuity native lifecycle verified."):owner.ok?ownerRegistrationFailure():owner;
+};
 const ownerRegistrationFailure = (): Result<never> => fail("owner-registration-pending",
   "Plugin-owned hook and service registration has not been verified through its owner.",
   "Use the supported plugin owner installers and verify their registrations before marking this step ready.");
@@ -183,10 +200,19 @@ const inspectServer = async (project: string, input: BootstrapInput, environment
     if (!owner.ok) return owner;
     if (!owner.value) return missing("Install the pinned MAKS hooks through its owner installer.");
   }
-  if (needsAutomaticContinuity(input)) {
-    const hooks = await installedAutomaticContinuity(project, input.python, input.host);
-    if (!hooks.ok) return hooks;
-    if (!hooks.value) return missing("Install the project-scoped UPF Continuity hooks, then review them through the host’s normal hook trust flow.");
+  if(needsAutomaticContinuity(input)){
+    const context=await continuityContext(project,input.host,input.python);
+    if(!context.ok)return context;
+    const journal=proof!==undefined&&"ownerIntents" in proof?proof as UpgradeJournal:undefined;
+    const intent=continuityIntentForHost(journal?.ownerIntents??[],input.host);
+    if(intent!==undefined&&journal!==undefined){
+      const entry=await journal.owner(intent);
+      if(!entry.ok)return entry;
+      if(entry.value?.phase!=="complete")return missing("Resume the approved Agent Continuity legacy retirement.");
+    }
+    const owner=await ensureContinuityOwner(context.value,false);
+    if(!owner.ok)return owner;
+    if(!owner.value)return missing("Install or repair the pinned Agent Continuity owner hooks.");
   }
   if (needsOrientation(input)) {
     const hooks = await installedOrientation(project, input.python, input.host);
@@ -197,10 +223,6 @@ const inspectServer = async (project: string, input: BootstrapInput, environment
     const native=await nativeCodexReady(project,input.python,HOSTS[input.host].registerProjectServers);
     if (!native.ok) return native;
     if (!native.value) return missing("Install the pinned Codex Workflows runtime and verify its read-only UPF binding.");
-  }
-  if (needsAutomaticContinuity(input) && !await continuityJournalReady(project, input.python)) {
-    return fail("continuity-setup-needed", "UPF Continuity hooks are installed, but the project journal is not ready.",
-      "Use project-bootstrap to configure the project journal before verifying automatic Continuity.");
   }
   return input.workflows.includes("knowledge") && !needsMaks ? ownerRegistrationFailure()
     : ready("The host specification and selected owner registrations are verified.");

@@ -1,3 +1,5 @@
+import { continuityContext, ensureContinuityOwner, continuityOwnerGroup } from "./tooling-owner-continuity.js";
+import { previewContinuityRetirement } from "./tooling-continuity-migration.js";
 import { ensureKnowledgeOwner, knowledgeOwnerGroups } from "./tooling-owner-knowledge.js";
 import { knowledgeContextFor, previewKnowledgeRetirement } from "./tooling-knowledge-migration.js";
 import { orientationDefinitionDigest, readOrientationReceipt } from "./tooling-registration-receipts.js";
@@ -91,6 +93,11 @@ export const registrationPreview = async (project: string, python: string): Prom
     const result=await ensureKnowledgeOwner(context,false);
     return {host,verified:result.ok&&result.value,context};
   }));
+  const continuityOwners=await Promise.all((["codex","claude"] as const).map(async host=>{
+    const context=await continuityContext(project,host,python);
+    const result=context.ok?await ensureContinuityOwner(context.value,false):context;
+    return {host,context:context.ok?context.value:null,verified:result.ok&&result.value===true};
+  }));
   const rawEntries = sources.flatMap((source) => observations(project, source));
   const codexRegistry = selectHookRegistry(project, "codex", sources);
   const competingHookFormatSources = codexRegistry.status === "conflict" ? codexRegistry.paths : [];
@@ -102,10 +109,6 @@ export const registrationPreview = async (project: string, python: string): Prom
     const current = rawEntries.filter((item) => item.registration.identity.host === "codex" && item.registration.identity.format === "toml" && item.registration.identity.kind === "hook" && item.registration.identity.name === identity.name && (item.registration.definition === definition || hookIdentity(definition) !== null && hookIdentity(item.registration.definition) === hookIdentity(definition)));
     const scoped = identity.host === "codex" && identity.layer === "project" && identity.format === "toml" && identity.kind === "hook";
     const proved = !blockedCodex && matches.length === 1 && current.length === 1 ? matches[0] : undefined;
-    const ownerReceipt = continuity.find((item) => item.path === join(project, `.agent-continuity/project-hooks-${identity.host}.json`));
-    const source = sources.find((item) => item.path === entry.display.source && item.host === identity.host && item.path === join(project, HOSTS[item.host].hooksFile) && item.status === "parsed");
-    const groups = source?.status === "parsed" ? list(record(record(source.value).hooks)[identity.name]) : [];
-    const exact = !(identity.host === "codex" && blockedCodex) && ownerReceipt?.status === "parsed" && ["SessionStart", "Stop"].includes(identity.name) && identity.kind === "hook" && identity.format === "json" && ownerReceipt.definition === definition && groups.filter((group) => stableJson(group as Parameters<typeof stableJson>[0]) === ownerReceipt.group).length === 1 && rawEntries.filter((item) => item.registration.identity.host === identity.host && item.registration.identity.layer === identity.layer && item.registration.identity.kind === "hook" && item.registration.identity.name === identity.name && item.registration.definition === definition).length === 1;
     const knowledge = identity.host === "claude" && identity.layer === "project" && identity.format === "json" && identity.kind === "mcp" && identity.name === "mcrt-knowledge" && entry.display.source === join(project, ".mcp.json") && knowledgeReceipt === definition && rawEntries.filter((item) => item.registration.identity.host === "claude" && item.registration.identity.kind === "mcp" && item.registration.identity.name === identity.name).length === 1;
     const orientationSource = sources.find((item) => item.path === entry.display.source && item.host === identity.host && item.status === "parsed");
     const orientationRows = orientationSource?.status === "parsed" ? list(record(record(orientationSource.value).hooks)[identity.name]) : [];
@@ -118,15 +121,22 @@ export const registrationPreview = async (project: string, python: string): Prom
     const nativeProof=identity.kind==="hook" && active?.status==="available" && active.source.path===entry.display.source &&
       nativeGroup!==undefined && active.source.status==="parsed" && typeof entry.display.groupIndex==="number" &&
       stableJson(list(record(record(active.source.value).hooks)[identity.name])[entry.display.groupIndex] as Parameters<typeof stableJson>[0])===stableJson(nativeGroup.group);
-    const provenance = [...(exact || knowledge || nativeProof ? [{ owner: "owner" as const, definition, receipt: true }] : []), ...(scoped && proved !== undefined ? [{ owner: "owner" as const, definition: proved.definition, receipt: true }] : []), ...(orientationProof ? [{ owner: "upf" as const, definition, receipt: true }] : [])];
+    const continuityOwner=continuityOwners.find(item=>item.host===identity.host&&item.verified);
+    const continuityActive=continuityOwner===undefined?undefined:selectHookRegistry(project,continuityOwner.host,sources);
+    const continuityNative=identity.kind==="hook"&&["SessionStart","Stop"].includes(identity.name)&&continuityOwner?.context!==null&&continuityOwner?.context!==undefined&&
+      continuityActive?.status==="available"&&continuityActive.source.path===entry.display.source&&continuityActive.source.status==="parsed"&&typeof entry.display.groupIndex==="number"&&
+      stableJson(list(record(record(continuityActive.source.value).hooks)[identity.name])[entry.display.groupIndex] as Parameters<typeof stableJson>[0])===stableJson(continuityOwnerGroup(continuityOwner.context));
+    const provenance = [...(knowledge || nativeProof || continuityNative ? [{ owner: "owner" as const, definition, receipt: true }] : []), ...(scoped && proved !== undefined ? [{ owner: "owner" as const, definition: proved.definition, receipt: true }] : []), ...(orientationProof ? [{ owner: "upf" as const, definition, receipt: true }] : [])];
     return { ...entry, registration: { ...entry.registration, provenance } };
   });
   const inventory = inventoryRegistrations(entries.map((entry) => entry.registration), []);
   const plan = await readExpectationPlan(project, python);
   const knowledgeRetirements = (await Promise.all((["codex","claude"] as const).map(host=>previewKnowledgeRetirement(project,host,python)))).filter(value=>value!==null);
-  return { knowledgeRetirements: { candidates: knowledgeRetirements, approvalRequired: true,
+  const continuityRetirements=(await Promise.all((["codex","claude"] as const).map(host=>previewContinuityRetirement(project,host,python)))).filter(value=>value!==null);
+  return { continuityRetirements: {candidates:continuityRetirements,approvalRequired:true,instruction:"Confirm the exact legacy bridge and the existing journal root before accepting retirement."},
+    knowledgeRetirements: { candidates: knowledgeRetirements, approvalRequired: true,
       instruction: "Only if you confirm these exact groups are legacy UPF-generated, add the candidate to knowledgeRetirements in the accepted setup plan. No entries are retired by preview." },
-    unavailable: sources.flatMap(unavailable), expectedHooks: registrationExpectations(project, python, sources, plan), expectedMcp: mcpExpectations(project, python, sources, plan), reviewReceipt: { path: receipt.path, status: receipt.status }, continuityReceipts: continuity.map(({ path, status }) => ({ path, status })), sources: sources.map(({ host, path, format, status, ...rest }) => ({ host, path, format, status, ...(status === "failure" && "reason" in rest ? { reason: rest.reason } : {}) })),
+    unavailable: sources.flatMap(unavailable), expectedHooks: registrationExpectations(project, python, sources, plan, continuityOwners.flatMap(item=>item.verified&&item.context!==null?[item.context]:[])), expectedMcp: mcpExpectations(project, python, sources, plan), reviewReceipt: { path: receipt.path, status: receipt.status }, continuityReceipts: continuity.map(({ path, status }) => ({ path, status })), sources: sources.map(({ host, path, format, status, ...rest }) => ({ host, path, format, status, ...(status === "failure" && "reason" in rest ? { reason: rest.reason } : {}) })),
     entries: entries.map((entry, index) => ({ ...entry.display, ...inventory.registrations[index] })),
     duplicateIndexes: inventory.duplicateIndexes, competingHookFormatIndexes: inventory.competingHookFormatIndexes, competingHookFormatSources,
     codexHookRegistry: codexRegistry.status === "available" ? { status: codexRegistry.status, path: codexRegistry.source.path, format: codexRegistry.source.format } : { status: codexRegistry.status, paths: codexRegistry.paths } };

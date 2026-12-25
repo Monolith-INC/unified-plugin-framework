@@ -9,9 +9,9 @@
           "mappingDigest": "2b56059b5a1eb7bd62b3d0fb975b0d2e732103f44f675f0a53eac8795787e80a"
         }
       ],
-      "checksum": "6c4244fa963d251dde78664171de84fed9661174e917a166d03d74bdc3f6e4cd",
+      "checksum": "19c29c0bf4cd830ab9bfcf41b4a1e9eb7a7aff38bedbd206c5a7e8aa6e37de25",
       "plugin": "agent-continuity",
-      "version": "0.14.0"
+      "version": "0.15.1"
     },
     {
       "bindings": [

@@ -192,7 +192,7 @@ test("Review receipt retains unique modified handler identity", async () => {
   assert.deepEqual(await preview(changed), ["uncertain"]);
 });
 
-test("Continuity receipt proves only scoped unique live groups without disclosure or writes", async () => {
+test("unverified external Continuity receipt is not proof of ownership and does not disclose its path", async () => {
   const root = await mkdtemp(join(tmpdir(), "continuity-receipt-"));
   await Promise.all([".codex", ".claude", ".agent-continuity", "journal"].map((dir) => mkdir(join(root, dir))));
   const preview = async () => {
@@ -209,7 +209,7 @@ test("Continuity receipt proves only scoped unique live groups without disclosur
     await writeFile(join(root, `.agent-continuity/project-hooks-${host}.json`), marker);
     await writeFile(join(root, file), config);
     const report = await preview();
-    assert.deepEqual(report.entries.filter((item) => item.host === host).map((item) => item.decision), ["owner", "owner"]);
+    assert.deepEqual(report.entries.filter((item) => item.host === host).map((item) => item.decision), ["uncertain", "uncertain"]);
     assert.equal(await readFile(join(root, file), "utf8"), config);
     assert.equal(await readFile(join(root, `.agent-continuity/project-hooks-${host}.json`), "utf8"), marker);
     if (host === "codex") {

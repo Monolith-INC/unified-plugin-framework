@@ -353,7 +353,7 @@ assert.equal((await readFile(join(root,'dependencies/monolithic-code-review-tool
 // Exercise the packaged CLI with its pinned dependency in an isolated checkout.
 const reconcileProject=await mkdtemp(join(tmpdir(),'upf-reconcile-installed-'));
 const reconcileInputs=await mkdtemp(join(tmpdir(),'upf-reconcile-inputs-'));
-const continuity=join(root,'dependencies/agent-continuity@0.14.0');
+const continuity=join(root,'dependencies/agent-continuity@0.15.1');
 assert.equal((await readFile(join(continuity,'skills/session-continue/scripts/session.py'),'utf8')).length>0,true);
 await cp(continuity,join(reconcileProject,'.upf-tools/plugins/agent-continuity/source'),{recursive:true});
 await writeFile(join(reconcileProject,'.unified-plugin-framework.json'),JSON.stringify({schemaVersion:1,language:'en',artifactsPath:'docs',tracker:{adapter:'local',values:{}},continuity:{journalRoot:'sessions',sourceRoots:['notes']}}));
