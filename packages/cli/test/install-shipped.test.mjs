@@ -62,12 +62,8 @@ test("the framework plugin installs each host's assembled skills, naming the onb
       "review-story",
       "review-task",
       "track-amend",
-      "track-breakdown",
-      "track-decompose",
-      "track-enrich",
       "track-from-design",
       "track-split",
-      "track-validate",
       "using-upf",
     ]);
     readdirSync(join(target, "skills")).map((skill) => {
@@ -80,6 +76,7 @@ test("the framework plugin installs each host's assembled skills, naming the onb
           : skill.startsWith("project-") ? /agent-plugin project/
             : skill === "repair-workflow" ? /agent-plugin adapter-check/
               : skill === "implement-work" ? /selected at request time/
+              : skill === "track-from-design" ? /Follow the original pinned Agile generator/
               : skill.startsWith("track-") || skill.startsWith("implement-") ? /reviewed content excerpts/
                 : skill.startsWith("continuity-") ? /`session-/ : /`(?:monolithic-code-review-toolkit-review-|review-story-)/);
       assert.doesNotMatch(text, /\{\{/);

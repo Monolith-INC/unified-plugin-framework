@@ -4,7 +4,7 @@ import { linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { sha256 } from "@agent-plugins/compiler";
-import { DESIGN_DRAFT_HANDOFF, nextDiscovery, type DiscoveryState, type PendingChoice } from "@agent-plugins/workflows";
+import { AGILE_STAGE_HANDOFF, agileSkillPath, nativeAgileSkills, DESIGN_DRAFT_HANDOFF, nextDiscovery, type DiscoveryState, type PendingChoice } from "@agent-plugins/workflows";
 
 import { isDiscoveryEntry, type DiscoveryEntry } from "./discovery-entry-state.js";
 
@@ -16,6 +16,15 @@ export type PublicationProof = readonly {
   readonly dependencies?: readonly string[];
   readonly spec: { readonly title: string; readonly revision: string };
 }[];
+/** One approved Feature, optionally under an Epic, followed only by its own Stories. */
+export const publicationFeature = <T extends { readonly kind: string; readonly parent: string | null; readonly ref: string }>(items: readonly T[]): T | undefined => {
+  const first = items[0];
+  const offset = first?.kind === 'epic' ? 1 : 0;
+  const feature = items[offset];
+  return feature?.kind === 'feature' && (offset === 0 ? feature.parent === null : first?.parent === null && feature.parent === first.ref)
+    && items.slice(offset + 1).every(item => item.kind === 'user_story' && item.parent === feature.ref) ? feature : undefined;
+};
+
 export type PublicationRef = {
   readonly session: string; readonly revision: string; readonly approval: string;
   readonly proposal: string; readonly digest: string; readonly stories?: readonly string[]; readonly selectedStory?: string; readonly pending?: true; readonly trackerScope?: string; readonly azureScope?: string; readonly proof?: PublicationProof;
@@ -205,8 +214,9 @@ export const previewHandoff = (design: { readonly title: string; readonly revisi
   design.content === undefined ? { instruction: "The approved design must be readable as text before preparing a preview." }
     : { handoff: { kind: "prepare-work-item-preview" as const, title: design.title, revision: design.revision, content: design.content,
       nextAction: { plugin: "agile-backlog-toolkit", skill: "generate-work-item" } as const,
+      skillPath: agileSkillPath("generate-work-item"), nativeSkills: nativeAgileSkills(),
       ...(design.approval === undefined ? {} : { approval: design.approval }),
-      instruction: DESIGN_DRAFT_HANDOFF } };
+      instruction: [DESIGN_DRAFT_HANDOFF, AGILE_STAGE_HANDOFF].join("\n") } };
 
 type LocalDesignRecord =
   | { readonly kind: "approved"; readonly design: LocalDesignApproval }

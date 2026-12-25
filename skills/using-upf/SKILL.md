@@ -21,4 +21,6 @@ When Discovery returns a verified `workflow`, follow its `next` step for the sam
 
 If intake reports a delivery capability limit, state it before planning an end-to-end run. Continue allowed Discovery or drafting without swapping trackers or promising unsupported delivery.
 
+For an Agile handoff or a published workflow with an `agile` entry, follow the exact native `skillPath` and the supplied IDs, linked specs, approved revision and saved tracker context. Agile owns drafting, enrichment, validation, decomposition and breakdown. The main session keeps the checkpoint and communicates decisions, not a second implementation. When Agile returns its results, advance the same checkpoint; do not rediscover UPF internals or repeat an unchanged approval.
+
 Check the actual result after every handoff. Follow the named native skill, not a new imitation of it. If a prerequisite, approval, or tool is missing, pause at that step. Reconcile uncertain writes before retrying. For unrelated or completed work, do not invoke a workflow.

@@ -10,7 +10,7 @@ import type { OnboardedLock } from "./lock.js";
 import { reviewToolkitAdapter } from "./code-review.js";
 import { backlogTrackingAdapter } from "./project-tracking.js";
 
-export { backlogTrackingAdapter, TRACKING_OPERATIONS, TRACKING_CONTRACT_VERSION, type TrackingAdapter, type TrackingOperation } from "./project-tracking.js";
+export { backlogTrackingAdapter, TRACKING_OPERATIONS, NATIVE_TRACKING_OPERATIONS, isNativeTrackingOperation, nativeAgileSkills, TRACKING_CONTRACT_VERSION, type TrackingAdapter, type TrackingOperation } from "./project-tracking.js";
 export { resolveDraftTree } from "./tracking-draft-tree.js";
 export { selectContent, providerLeak, type ContentSelection } from "./content-view.js";
 
@@ -213,7 +213,7 @@ export { entryChoice, extrasQuestion, isDiscoveryOperation, modeQuestion } from 
 export { bindChoice, choiceBlueprint, type ChoiceCanvasPort, type ChoiceView, type PendingChoice } from './presentation/blueprints/choice.js';
 export { projectDiscoveryRequirementIds, type RequirementProjection } from './discovery-requirement-ids.js';
 
-export { DESIGN_DRAFT_HANDOFF } from "./tracking-protocol.js";
+export { DESIGN_DRAFT_HANDOFF, AGILE_STAGE_HANDOFF, agileSkillPath } from "./tracking-protocol.js";
 export { recordDecision, type DiscoveryDecision } from './discovery-decisions.js';
 
 export { MANAGEMENT_POLICY, extensionRoleDefaults, type ExtensionRole, type ManagementAccess, type ManagementEffort, type ManagementOperation, type ManagementRoleId, type ManagementRolePolicy, type ManagementTier } from "./management-policy.js";

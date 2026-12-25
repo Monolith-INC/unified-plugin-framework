@@ -1,3 +1,5 @@
+import { AGILE_STAGE_HANDOFF } from "./tracking-protocol.js";
+import { isNativeTrackingOperation } from "./project-tracking.js";
 import {
   PROJECT_KNOWLEDGE_DISCOVER,
   PROJECT_KNOWLEDGE_SETUP,
@@ -234,9 +236,11 @@ const sections = ({ adapter, operation, served, offered, pins }: Inputs): Readon
   return new Map([
     ["generated", generated(adapter, operation)],
     ["readiness", readiness(adapter, qualify, checked, pins.filter(({ plugin }) => readinessPlugins.includes(plugin)))],
-    ["delegate", delegate(adapter, qualify, served, operation)],
+    ["delegate", adapter.workflow === "project-tracking" && operation === "track-from-design"
+      ? "Follow the original pinned Agile generator and subsequent native skill paths from the returned handoff; no framework content view."
+      : delegate(adapter, qualify, served, operation)],
     ["catalog", catalogBlock(qualify, offered, adapter.workflow === "discovery")],
-    ...(adapter.protocol === undefined ? [] : [["protocol", adapter.protocol] as const]),
+    ...(adapter.protocol === undefined ? [] : [["protocol", adapter.workflow === "project-tracking" && operation === "track-from-design" ? AGILE_STAGE_HANDOFF : adapter.protocol] as const]),
   ]);
 };
 
@@ -277,7 +281,9 @@ export const renderSkill = (template: string, adapter: WorkflowAdapter<string>, 
   const inputs = served === undefined ? undefined : { adapter, operation, served, offered, pins };
   const known = inputs === undefined ? undefined : sections(inputs);
   const problem = inputs === undefined || known === undefined ? undefined : templateProblem(template, inputs, known, unpinned);
-  return inputs === undefined || known === undefined
+  return isNativeTrackingOperation(operation) && adapter.workflow === "project-tracking"
+    ? { ok: false, message: `Operation "${operation}" uses the original pinned Agile skill, not a framework template.` }
+    : inputs === undefined || known === undefined
     ? { ok: false, message: `The ${adapter.workflow} adapter has no operation "${operation}".` }
     : problem !== undefined
       ? { ok: false, message: problem }

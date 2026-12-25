@@ -1,4 +1,4 @@
-import { publicationTrackerScope } from "./question-session.js";
+import { publicationTrackerScope, publicationFeature } from "./question-session.js";
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -106,7 +106,7 @@ export const verifiedPublicationRef = (project: string, session: string): Public
 
 const publicationStage = (ref: PublicationRef) => ref.stories === undefined
   ? { ...ref, node: 'drafts-validated', next: publicationTrackerScope(ref) !== undefined ? 'publication-receipt' : 'publication-approval' }
-  : { ...ref, published: true, node: 'published', next: ref.stories.length === 0 ? 'track-decompose' : 'select-published-stories' };
+  : { ...ref, published: true, node: 'published', next: ref.stories.length === 0 ? 'decompose-backlog' : 'select-published-stories' };
 
 const publicationBase = async (project: string, input: unknown, file: string, digest: string) => {
   if (!object(input) || !identity(input.session) || !text(input.instance) || !text(input.revision)) return null;
@@ -140,7 +140,7 @@ export const savePendingPublication = async (project: string, input: unknown, fi
     if (last.digest === digest) return publicationTrackerScope(last) === trackerScope
       && storePublicationRef(verified, { ...last, proposal: ref.proposal });
     const prior = last.proof;
-    const feature = prior?.find((row) => row.kind === 'feature' && row.parent === null);
+    const feature = prior === undefined ? undefined : publicationFeature(prior);
     const added = proof.at(-1);
     if (last.pending === true || last.revision !== ref.revision || publicationTrackerScope(last) !== trackerScope
       || prior === undefined || feature === undefined || proof.length !== prior.length + 1 || proof.some((row) => row.review === undefined)

@@ -46,7 +46,7 @@ The portable core has no declared runtime package dependencies but does perform 
 | Workflow | Contract | Composition | Operations |
 | --- | --- | --- | --- |
 | discovery | 1.0.0 | lead-and-layers | `discover-quick`, `discover-thorough`, `discover-comprehensive`, `discover-research` |
-| project-tracking | 1.0.0 | content-view | `track-from-design`, `track-enrich`, `track-validate`, `track-decompose`, `track-split`, `track-breakdown`, `track-amend` |
+| project-tracking | 1.0.0 | native Agile for decomposition, enrichment, validation and breakdown; compatibility content-view entries remain | `track-from-design`, `track-enrich`, `track-validate`, `track-decompose`, `track-split`, `track-breakdown`, `track-amend` |
 | implementation | 1.0.0 | content-view | `implement-work`, `implement-verify` |
 | code-review | 1.0.0 | one-of | `review-task`, `review-story`, `review-feature` |
 | continuity | 1.0.0 | one-of | `continuity-continue`, `continuity-checkpoint`, `continuity-recover` |

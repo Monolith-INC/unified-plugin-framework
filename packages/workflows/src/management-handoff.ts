@@ -1,3 +1,4 @@
+import { isNativeTrackingOperation } from "./project-tracking.js";
 import { projectSkillName, type WorkflowAdapter } from "./adapter.js";
 
 const ROUTING: Readonly<Record<string, string>> = Object.freeze({
@@ -24,7 +25,9 @@ export const managedHandoff = (operation: string, adapters: readonly WorkflowAda
   const adapter = matches.length === 1 ? matches[0] : undefined;
   const refs = adapter?.fulfil[operation];
   const route = adapter === undefined ? undefined : ROUTING[adapter.workflow];
-  return adapter === undefined || refs === undefined || route === undefined
+  return isNativeTrackingOperation(operation)
+    ? { ok: false, message: "Run the original pinned Agile skill inline. Managed workers do not conduct the Agile workflow." }
+    : adapter === undefined || refs === undefined || route === undefined
     ? { ok: false, message: `No unique managed workflow binding for ${operation}.` }
     : { ok: true, guidance: [
       `Managed operation: ${operation}; workflow: ${adapter.workflow}.`,

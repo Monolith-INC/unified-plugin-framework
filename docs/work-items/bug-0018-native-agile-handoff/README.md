@@ -17,3 +17,12 @@
 - [ ] Théo runs the normal installer and live fixture test; record result (not yet qualified).
 
 Focused source verification: workflows and CLI builds passed; 21 source tests plus the live adapter canvas approval regression passed (22/22). Historical renderings are used solely for comparison/archive by the existing upgrade machinery. Full live acceptance remains pending.
+
+## Second local candidate — native Agile continuation
+
+Agreed following the failed dev.1 qualification (25 December). Initial generator routing passed, but UPF re-entered content-view tracking skills and its local publication guard refused a Story beneath a Feature with an Epic parent.
+
+- Remove the four active framework templates for decomposition, enrichment, validation and breakdown. Keep the logical binding identifiers solely for pinned dependency materialization and legacy recovery. Prevent assembling or dispatching those names as framework-managed skills.
+- Return the native skill path, saved approved design revision, tracker, language, artifacts, verified IDs and linked specifications from continuation. Preserve existing decisions; a new publication authorization remains distinct from an already accepted design or split. Native skills own the content work; the existing local publication adapter transports reviewed documents and receipts.
+- Repair the adapter's append guard for the actual Epic → Feature → Story route while preserving exact verified predecessor proofs, single-child approval, duplicate protection and replay. No changes to Agile's upstream hierarchy rules yet.
+- Verify fresh host payload omission, exact native materialization, resume handoff and local keyed publication before user-controlled fixture qualification. No live agent claim without that run.

@@ -127,7 +127,7 @@ test('finalized legacy local receipt rebuilds proof only after exact readback', 
   assert.equal(next().kind,'recovery');
   assert.equal(readSavedDiscovery(f.root,proposal.session,discoveryState).record.publication.proof,undefined);
   writeFileSync(draft,body);
-  assert.equal(next().workflow.next,'track-decompose');
+  assert.equal(next().workflow.next,'decompose-backlog');
   assert.deepEqual(readSavedDiscovery(f.root,proposal.session,discoveryState).record.publication.proof,proof);
   assert.equal(readFileSync(f.store,'utf8'),original);
 });
@@ -225,6 +225,36 @@ test('generic Epic and Feature share the governed writer and recover between cre
   assert.equal(result.value.items[1].parent,epic.id);
   assert.equal(JSON.parse(readFileSync(f.store,'utf8')).length,2);
   assert.equal(f.publish(preview.value.approvalDigest).ok,true);
+
+  // The actual stopped qualification had a Feature under an Epic. Reuse its verified
+  // prefix, direct the agent to the native skill, then attach one approved Story.
+  const feature = result.value.items[1];
+  const handoff = f.question('next', {session:proposal.session}).workflow;
+  assert.equal(handoff.next,'decompose-backlog');
+  assert.equal(handoff.agile.skillPath,'.upf-tools/plugins/agile-backlog-toolkit/source/skills/decompose-backlog/SKILL.md');
+  assert.equal(handoff.agile.nativeSkills['enrich-work-item'],'.upf-tools/plugins/agile-backlog-toolkit/source/skills/enrich-work-item/SKILL.md');
+  assert.match(handoff.agile.publication.transport.preview, /project draft-publication/);
+  assert.equal(handoff.agile.items.find(row=>row.id===feature.id).spec.title,'docs/feature-spec.md');
+  const story={ref:'draft:story',kind:'story',title:'Show current task totals in the header',parent:'draft:feature'};
+  const draft='docs/story.md',spec='docs/story-spec.md';
+  const body=`---\nwork_item_type: User Story\n---\n\n# ${story.title}\n`;
+  writeFileSync(join(f.root,draft),body);
+  writeFileSync(join(f.root,spec),`Spec for ${proposal.revision}`);
+  const material=JSON.stringify({featureId:feature.id,stories:[{ref:story.ref,title:story.title}]});
+  const split={material,approvalInstance:confirm(f,`Approve Story split:\n${material}`)};
+  const batch={...proposal,items:[...proposal.items,story],files:{...proposal.files,[story.ref]:{draft,spec}},
+    review:{...review,[story.ref]:{rawBody:'# Raw Story',evidence:{validation:{checker:'agile-backlog-toolkit',version:'0.13.0',
+      input:'sha256:'+createHash('sha256').update(body).digest('hex'),output:''},sizing:'small',coverage:'feature requirement'}}},split};
+  saveProposal(f,batch);
+  const childPreview=f.publish();
+  assert.equal(childPreview.ok,true,JSON.stringify(childPreview));
+  approve(f,batch,childPreview.value.approvalDigest);
+  const child=f.publish(childPreview.value.approvalDigest);
+  assert.equal(child.ok,true,JSON.stringify(child));
+  assert.equal(child.value.items.find(item=>item.kind==='user_story').parent,feature.id);
+  assert.equal(JSON.parse(readFileSync(f.store,'utf8')).length,3);
+  assert.deepEqual(f.publish(childPreview.value.approvalDigest),child);
+  assert.equal(JSON.parse(readFileSync(f.store,'utf8')).length,3);
 });
 
 test('a fresh chat recovers the exact approved design, then the validated draft preview without tracker writes',
@@ -277,7 +307,7 @@ print(json.dumps({'ok':True,'revision':'a'*64,'session':session}))
     const preview=publish().value;
     assert.equal(preview.continuity,'not-saved');
     const resumed=next({chat:'third',event:{kind:'resume'}});
-    assert.equal(resumed.workflow.next,'track-decompose');
+    assert.equal(resumed.workflow.next,'decompose-backlog');
     assert.equal(resumed.workflow.id,featureId);
     assert.equal(resumed.handoff,undefined);
     const saved=JSON.parse(readFileSync(join(root,'test-journal.json'),'utf8'));

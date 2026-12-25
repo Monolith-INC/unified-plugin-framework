@@ -13,7 +13,7 @@ Start with the workflow that matches your task. You can bring an idea, a proposa
 | Workflow | Use it to | Entry skills |
 | --- | --- | --- |
 | Discovery | Shape an idea into an approved design, with quick, thorough, comprehensive or research-led treatment. | `discover-quick`, `discover-thorough`, `discover-comprehensive`, `discover-research` |
-| Project tracking | Turn an approved design into work items, refine their requirements and break them into implementable tasks. | `track-from-design`, `track-enrich`, `track-validate`, `track-breakdown` |
+| Project tracking | Turn an approved design into work items, refine their requirements and break them into implementable tasks. | `track-from-design` → native Agile Toolkit skills |
 | Implementation | Execute or resume an authorized plan, then check the result against its acceptance criteria. | `implement-work`, `implement-verify` |
 | Code review | Review a task, story or feature against its requirements and the project's recorded decisions. | `review-task`, `review-story`, `review-feature` |
 | Continuity | Restore project context, save observed progress and recover usable context from readable records. | `continuity-continue`, `continuity-checkpoint`, `continuity-recover` |

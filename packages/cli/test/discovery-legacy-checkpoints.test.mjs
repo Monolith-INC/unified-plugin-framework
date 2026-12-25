@@ -113,7 +113,7 @@ test('verified published Stories require a persisted selection for planning and 
   writeFileSync(file,JSON.stringify([items[0]]));
   const featureOnly = {...marker,stories:[],proof:[proof[0]],published:{feature:'F-1'}};
   const withoutStories = await resumePublished(root,original,featureOnly,capabilities);
-  assert.equal(withoutStories.message.workflow.next,'track-decompose');
+  assert.equal(withoutStories.message.workflow.next,'decompose-backlog');
   assert.equal(withoutStories.message.workflow.id,'F-1');
   writeFileSync(join(root, '.unified-plugin-framework.json'), JSON.stringify({language:'en',artifactsPath:'docs',tracker:{adapter:'azure_devops',values:{organization:'org',project:'project'}}}));
   const unavailable = await resumePublished(root,original,marker,capabilities);

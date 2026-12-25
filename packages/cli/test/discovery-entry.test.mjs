@@ -353,6 +353,7 @@ test('canvas approval separates its prompt from its revision-bound material', as
   assert.doesNotMatch(approved.handoff.instruction, /complete raw Feature|only Tasks require a parent|projection/);
   assert.match(approved.handoff.instruction, /obtain explicit approval for the actual items and destination/);
   assert.deepEqual(approved.handoff.nextAction, { plugin: 'agile-backlog-toolkit', skill: 'generate-work-item' });
+  assert.equal(approved.handoff.skillPath, '.upf-tools/plugins/agile-backlog-toolkit/source/skills/generate-work-item/SKILL.md');
   assert.deepEqual(approved.handoff.approval, { session, instance: approval.choice.instance });
 
   const proposalPath = join(root, 'draft-proposal.json');

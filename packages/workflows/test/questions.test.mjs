@@ -5,6 +5,7 @@ import test from "node:test";
 import {
   SHARED_INTERACTION_SECTION,
   WORKFLOWS,
+  isNativeTrackingOperation,
   brainstormingDiscoveryAdapter,
   checkAdapterReadiness,
   checkQuestionWording,
@@ -206,13 +207,13 @@ test("ask-user version recoveries carry a clean structured single-choice Questio
 
 test("every template-assembled skill and pass-through interactive skill carries interaction presentation rules", () => {
   const assembledOperations = Object.values(WORKFLOWS).flatMap((adapter) =>
-    Object.keys(adapter.fulfil).map((operation) => ({
+    Object.keys(adapter.fulfil).filter(operation => !isNativeTrackingOperation(operation)).map((operation) => ({
       adapter,
       operation,
       path: new URL(`skills/${operation}/SKILL.md`, framework),
     })),
   );
-  assert.equal(assembledOperations.length, 25);
+  assert.equal(assembledOperations.length, 21);
   assembledOperations.map(({ adapter, operation, path }) => {
     const result = renderSkill(readFileSync(path, "utf8"), adapter, operation, lock);
     assert.equal(result.ok, true, `${operation}: ${result.message}`);

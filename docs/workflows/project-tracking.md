@@ -4,19 +4,19 @@ Turn an approved design into enriched, validated work items, implementation plan
 
 ## Contract v1
 
-| Framework skill | Outcome |
+| Entry or native Agile skill | Outcome |
 | --- | --- |
 | `track-from-design` | Hand an approved design to the original toolkit to draft work items for review |
-| `track-enrich` | Fill gaps using the team's template and known source facts |
-| `track-validate` | Check template, hierarchy and source/AC coverage; repair supported issues |
-| `track-decompose` | Derive correctly parented features or deliverable stories |
+| `enrich-work-item` | Fill gaps using the team's template and known source facts |
+| `validate-artifact` | Check template, hierarchy and source/AC coverage; repair supported issues |
+| `decompose-backlog` | Derive correctly parented features or deliverable stories |
 | `track-split` | Split an oversized story while preserving its criteria and source |
-| `track-breakdown` | Produce an implementation plan and atomic, verifiable tasks |
+| `generate-breakdown-work-items` | Produce an implementation plan and atomic, verifiable tasks |
 | `track-amend` | Apply agreed corrections across affected items, plans and tasks |
 
 After Discovery approval, Agile Backlog Toolkit generates draft work items. The user reviews the drafts before authorizing tracker publication. Separately requested planning of an existing item can proceed through enrichment, validation, decomposition or splitting, and breakdown. Entry points can also run independently. A small deliverable can begin from one approved design; the workflow does not require a Vision Doc, PRD, UI specification and ADR for every change.
 
-All entry points share one protocol. Read project settings and the relevant knowledge, item tree and artifacts; reuse accepted facts and completed sections; ask only about material gaps. Use the project's supplied template or an accepted example. Prepare a reviewable change set and a requirement-to-story-to-task coverage report under `artifactsPath`. Existing authorization is sufficient when it covers the proposed writes. Use `project-operations` for every tracker action. Read back the results and save their refs before reporting completion.
+The four native Agile skills are loaded from the exact pinned staged dependency, not compiled as UPF skills. UPF provides context, continuation and the verified tracker transport; the Toolkit conducts its own work. Existing logical operation IDs remain only for binding and recovery compatibility. All entry points share a project context and receipt protocol. Read project settings and the relevant knowledge, item tree and artifacts; reuse accepted facts and completed sections; ask only about material gaps. Use the project's supplied template or an accepted example. Prepare a reviewable change set and a requirement-to-story-to-task coverage report under `artifactsPath`. Existing authorization is sufficient when it covers the proposed writes. Use `project-operations` for every tracker action. Read back the results and save their refs before reporting completion.
 
 On resume, read saved refs and existing children/artifacts first. Resolve uncertain writes by search and read-back before retrying. A failed connection uses the adapter's recovery and retains the draft. Missing project setup invokes `project-bootstrap` through the existing operation boundary. Missing template information or unresolved validation decisions produce a draft with a concrete next question, not another setup process.
 

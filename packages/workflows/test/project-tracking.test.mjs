@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { loadPluginRoot } from "@agent-plugins/core";
 import { fileURLToPath } from "node:url";
 import {
-  backlogTrackingAdapter as adapter, TRACKING_OPERATIONS, checkPluginBinding,
+  backlogTrackingAdapter as adapter, TRACKING_OPERATIONS, NATIVE_TRACKING_OPERATIONS, checkPluginBinding,
   checkAdapterReadiness, findWorkflow, mappingDigest, renderSkill, selectContent, providerLeak, pinFor,
 } from "../dist/index.js";
 
@@ -32,12 +32,17 @@ test("tracking contract is total, registered, declared and pinned at the reviewe
 });
 
 test("all entry points use provider-free reviewed content and the same project lifecycle", () => {
-  TRACKING_OPERATIONS.map((operation) => {
-    assert.doesNotMatch(template(operation), /agile-backlog-toolkit|generate-work-item|auto-fix-artifact|Azure|Linear|Jira|Confluence/i);
+  TRACKING_OPERATIONS.filter(operation => !NATIVE_TRACKING_OPERATIONS.includes(operation)).map((operation) => {
+    assert.doesNotMatch(template(operation), /Azure|Linear|Jira|Confluence/i);
     const result = renderSkill(template(operation), adapter, operation, lock);
     assert.equal(result.ok, true, result.message);
     assert.doesNotMatch(result.text, /\{\{/);
     assert.equal(providerLeak(result.text), false);
+    if (operation === "track-from-design") {
+      assert.match(result.text, /Follow the original pinned Agile generator/);
+      assert.doesNotMatch(result.text, /They are content guidance, not calls to native workflow conductors/);
+      return operation;
+    }
     assert.match(result.text, /reviewed content excerpts/);
     assert.doesNotMatch(result.text, /Run `agile-backlog-toolkit:|Use `agile-backlog-toolkit:/);
     assert.match(result.text, /team template/);
@@ -67,8 +72,11 @@ test("all entry points use provider-free reviewed content and the same project l
   assert.match(readiness, /project story-readiness.*Codex Workflows can determine Ready eligibility/);
   assert.match(readiness, /Start requires separate implementation authorization through `implement-work`/);
   const full = template("track-from-design");
-  ["track-enrich", "track-validate", "track-decompose", "track-split", "track-breakdown"].map((op) => assert.ok(full.includes(op)));
-  assert.match(template("track-breakdown"), /Never declare the plan ready for review or ask for implementation approval while the plan exists only in chat/);
+  ["enrich-work-item", "validate-artifact", "decompose-backlog", "track-split", "generate-breakdown-work-items"].map((op) => assert.ok(full.includes(op)));
+  NATIVE_TRACKING_OPERATIONS.forEach(operation => {
+    assert.equal(existsSync(new URL(`skills/${operation}/SKILL.md`, root)), false);
+    assert.equal(renderSkill("{{generated}} {{readiness}} {{delegate}} {{protocol}}", adapter, operation, lock).ok, false);
+  });
   assert.match(template("track-from-design"), /Never ask for implementation approval when a plan exists only as a chat outline/);
 });
 
@@ -106,8 +114,8 @@ test("selection expansion accepts unchanged source while any previously pinned s
 });
 
 test("an incomplete content view or missing lifecycle cannot assemble", () => {
-  assert.equal(renderSkill(template("track-enrich"), { ...adapter, contentViews: [] }, "track-enrich", lock).ok, false);
-  assert.equal(renderSkill(template("track-enrich").replace("{{protocol}}", ""), adapter, "track-enrich", lock).ok, false);
+  assert.equal(renderSkill(template("track-split"), { ...adapter, contentViews: [] }, "track-split", lock).ok, false);
+  assert.equal(renderSkill(template("track-split").replace("{{protocol}}", ""), adapter, "track-split", lock).ok, false);
 });
 
 test("content selection rejects missing, ambiguous and provider-specific source sections", () => {

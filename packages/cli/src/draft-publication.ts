@@ -8,7 +8,7 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import { sha256 } from "@agent-plugins/compiler";
 import { trackerCapabilities, route, collect, fail, flatMap, isArtifact, keyedCreationDigest, matchesLocalCreation, nodeProjectIO, object, ok, parseJson, parseSettings, readLocalCreates, text,
   type Artifact, type Kind, type ProjectIO, type PublicationDestination, type Request, type Result, type Settings, type WorkItem } from "@agent-plugins/project";
-import { readSavedDiscovery, type PublicationProof, type PublicationRef, publicationTrackerScope } from "./question-session.js";
+import { readSavedDiscovery, type PublicationProof, type PublicationRef, publicationTrackerScope, publicationFeature } from "./question-session.js";
 import { discoveryState, draftTreeRequest } from "./question-command.js";
 import { command, selectEnvironment } from "./tooling-process.js";
 import { readConfinedText, safePath } from "./tooling-files.js";
@@ -127,14 +127,16 @@ const priorPlan = (plan: Plan, prior: PublicationRef | undefined, replay = false
   const proofs = prior?.proof?.filter((row) => ids[row.ref] !== undefined) ?? [];
   const prefix = publicationProof(plan).slice(0, proofs.length);
   const added = plan.items.slice(proofs.length);
-  const feature = plan.items[0];
+  // The native parent policy permits an approved Feature under an Epic. Preserve
+  // precisely that already verified prefix, just as for a root Feature.
+  const first = plan.items[0];
+  const feature = publicationFeature(plan.items);
   const parsedSplit = plan.split === undefined ? undefined : parseJson(plan.split.material);
   const splitBody = parsedSplit?.ok && object(parsedSplit.value) ? parsedSplit.value : undefined;
   const stories = Array.isArray(splitBody?.stories) ? splitBody.stories : [];
-  const generic = plan.items.length === 2 && feature?.kind === 'epic' && feature.parent === null
-    && plan.items[1]?.kind === 'feature' && plan.items[1].parent === feature.ref && (proofs.length === 0 || replay && added.length === 0);
-  const safe = (generic || feature?.kind === 'feature' && feature.parent === null && (replay && added.length === 0 || added.length === 1
-    && (proofs.length === 0 ? added[0]?.ref === feature.ref : added[0]?.kind === 'user_story' && added[0].parent === feature.ref))
+  const generic = plan.items.length === 2 && first?.kind === 'epic' && feature !== undefined && (proofs.length === 0 || replay && added.length === 0);
+  const safe = (generic || feature !== undefined && (replay && added.length === 0 || added.length === 1
+    && (proofs.length === 0 ? first?.kind === 'feature' && added[0]?.ref === feature.ref : added[0]?.kind === 'user_story' && added[0].parent === feature.ref))
     && (replay || proofs.length === 0 || splitBody !== undefined && splitBody.featureId === ids[feature.ref]
       && stories.length > 0 && stories.every((story: unknown) => object(story) && text(story.ref) && text(story.title))
       && new Set(stories.map((story: unknown) => object(story) ? story.ref : null)).size === stories.length

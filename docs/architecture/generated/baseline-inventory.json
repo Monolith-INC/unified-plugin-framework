@@ -306,12 +306,8 @@
     "review-story",
     "review-task",
     "track-amend",
-    "track-breakdown",
-    "track-decompose",
-    "track-enrich",
     "track-from-design",
-    "track-split",
-    "track-validate"
+    "track-split"
   ],
   "schemaVersion": "1.0",
   "sourceCommit": "d844975a1c20ff6a6842a0c4159c0d4c84b799d3",
