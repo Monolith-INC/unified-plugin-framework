@@ -36,7 +36,7 @@ export type Hosts = readonly [HostName, ...HostName[]];
 /** The plan the user accepted: every host it sets up. */
 export interface AcceptedPlan extends PlanFields { readonly hosts: Hosts }
 /** One host's view of the accepted plan; per-host setup code only ever sees this. */
-export interface BootstrapInput extends PlanFields { readonly host: HostName }
+export interface BootstrapInput extends PlanFields { readonly host: HostName; readonly reviewHosts?: Hosts }
 
 const RECOVERY = "Correct the setup plan and run the installer again; existing configuration is preserved.";
 const invalid = (message: string): Result<never> => fail("invalid-bootstrap", message, RECOVERY);
@@ -123,7 +123,7 @@ export const parseBootstrap = (value: unknown): Result<AcceptedPlan> => object(v
   ? flatMap(railway(value), () => ok(accepted(value)))
   : invalid("The setup plan must be a JSON object.");
 
-export const forHost = ({ hosts: _hosts, ...plan }: AcceptedPlan, host: HostName): BootstrapInput => ({ ...plan, host });
+export const forHost = ({ hosts: _hosts, ...plan }: AcceptedPlan, host: HostName): BootstrapInput => ({ ...plan, host, reviewHosts: _hosts });
 
 /** The saved plan keeps `host` beside `hosts` so installers that read only `host` still accept it. */
 export const planFile = (plan: AcceptedPlan): JsonObject => ({ ...plan, host: plan.hosts[0] });

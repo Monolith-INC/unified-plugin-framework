@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { stableJson } from "@agent-plugins/compiler";
 import { object } from "@agent-plugins/project";
 import { readConfinedText } from "./tooling-files.js";
-import { parseToml } from "./tooling-registration-sources.js";
+import { parseStrictJson, parseToml } from "./tooling-registration-sources.js";
 
 const record = (value: unknown): Record<string, unknown> => object(value) ? value : {};
 const list = (value: unknown): readonly unknown[] => Array.isArray(value) ? value : [];
@@ -18,7 +18,8 @@ export const readReviewEvidence = async (project: string, python: string): Promi
   if (!read.ok) return { path, status: "unreadable", evidence: [] };
   if (read.value === null) return { path, status: "absent", evidence: [] };
   try {
-    const receipt = record(JSON.parse(read.value));
+    const receipt = record(await parseStrictJson(python,read.value));
+    if(receipt.schema_version===2)return {path,status:"native-receipt",evidence:[]};
     const edit = record(receipt.config_edit);
     if (receipt.schema_version !== 1 || edit.action !== "append" || typeof edit.before !== "string" || typeof edit.after !== "string") return { path, status: "malformed", evidence: [] };
     const [before, after] = await Promise.all([parseToml(python, edit.before), parseToml(python, edit.after)]);

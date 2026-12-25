@@ -1,3 +1,6 @@
+import { reviewOwnerProof } from "./tooling-owner-review.js";
+import { readConfinedText } from "./tooling-files.js";
+import { parseStrictJson } from "./tooling-registration-sources.js";
 import { previewWorkflowsRetirement } from "./tooling-workflows-migration.js";
 import { continuityContext, ensureContinuityOwner, continuityOwnerGroup } from "./tooling-owner-continuity.js";
 import { previewContinuityRetirement } from "./tooling-continuity-migration.js";
@@ -28,7 +31,7 @@ const safeToken = (project: string, value: unknown): string => {
   const path = resolve(project, value);
   if (path === resolve(project)) return "<project>";
   const rel = relative(resolve(project), path).replaceAll("\\", "/");
-  const allowed = /^(?:\.upf-tools\/bin\/maks|\.upf-tools\/distributions\/[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?\/(?:packages\/cli\/scripts\/codex-(?:orientation|continuity)\.py|dependencies\/(?:monolithic-code-review-toolkit@[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?\/adapters\/codex\/mcrt_review_hook\.py|agent-continuity@[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?\/skills\/session-continue\/scripts\/lifecycle\.py))|\.upf-tools\/native-codex-workflows\/[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?\/(?:upf-gateway\.py|upf-integrations\.json|scripts\/(?:orchestrator\/run_mcp_server|integrations\/run_gateway)\.py))$/u;
+  const allowed = /^(?:\.upf-tools\/bin\/maks|\.upf-tools\/native-review-toolkit\/0\.6\.1\/adapters\/(?:codex\/mcrt_review_hook|claude\/mcrt_poster_guard_hook|knowledge\/mcrt_knowledge_mcp)\.py|\.upf-tools\/distributions\/[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?\/(?:packages\/cli\/scripts\/codex-(?:orientation|continuity)\.py|dependencies\/(?:monolithic-code-review-toolkit@[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?\/adapters\/codex\/mcrt_review_hook\.py|agent-continuity@[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?\/skills\/session-continue\/scripts\/lifecycle\.py))|\.upf-tools\/native-codex-workflows\/[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?\/(?:upf-gateway\.py|upf-integrations\.json|scripts\/(?:orchestrator\/run_mcp_server|integrations\/run_gateway)\.py))$/u;
   return !rel.startsWith("../") && !isAbsolute(rel) && allowed.test(rel) ? `<project>/${rel}` : "[redacted]";
 };
 const hookDetail = (project: string, value: unknown): Record<string, unknown> => {
@@ -99,6 +102,9 @@ export const registrationPreview = async (project: string, python: string): Prom
     const result=context.ok?await ensureContinuityOwner(context.value,false):context;
     return {host,context:context.ok?context.value:null,verified:result.ok&&result.value===true};
   }));
+  const reviewSources=await readConfinedText(project,join(project,".monolithic-code-review/sources.json"),python);
+  const reviewRoot=reviewSources.ok&&reviewSources.value!==null?record(record(await parseStrictJson(python,reviewSources.value).catch(()=>null)).knowledge).root:undefined;
+  const nativeReview=typeof reviewRoot!=="string"?[]:(await Promise.all((["codex","claude"] as const).flatMap(host=>(["review","knowledge"] as const).map(kind=>reviewOwnerProof({project,python,host,kind,root:resolve(project,reviewRoot)}))))).flat();
   const rawEntries = sources.flatMap((source) => observations(project, source));
   const codexRegistry = selectHookRegistry(project, "codex", sources);
   const competingHookFormatSources = codexRegistry.status === "conflict" ? codexRegistry.paths : [];
@@ -127,7 +133,8 @@ export const registrationPreview = async (project: string, python: string): Prom
     const continuityNative=identity.kind==="hook"&&["SessionStart","Stop"].includes(identity.name)&&continuityOwner?.context!==null&&continuityOwner?.context!==undefined&&
       continuityActive?.status==="available"&&continuityActive.source.path===entry.display.source&&continuityActive.source.status==="parsed"&&typeof entry.display.groupIndex==="number"&&
       stableJson(list(record(record(continuityActive.source.value).hooks)[identity.name])[entry.display.groupIndex] as Parameters<typeof stableJson>[0])===stableJson(continuityOwnerGroup(continuityOwner.context));
-    const provenance = [...(knowledge || nativeProof || continuityNative ? [{ owner: "owner" as const, definition, receipt: true }] : []), ...(scoped && proved !== undefined ? [{ owner: "owner" as const, definition: proved.definition, receipt: true }] : []), ...(orientationProof ? [{ owner: "upf" as const, definition, receipt: true }] : [])];
+    const reviewNative=nativeReview.some(item=>item.host===identity.host&&item.path===entry.display.source&&item.kind===identity.kind&&item.name===identity.name&&stableJson(item.definition as Parameters<typeof stableJson>[0])===definition)&&rawEntries.filter(item=>item.display.source===entry.display.source&&item.registration.identity.name===identity.name&&item.registration.definition===definition).length===1;
+    const provenance = [...(knowledge || nativeProof || continuityNative || reviewNative ? [{ owner: "owner" as const, definition, receipt: true }] : []), ...(scoped && proved !== undefined ? [{ owner: "owner" as const, definition: proved.definition, receipt: true }] : []), ...(orientationProof ? [{ owner: "upf" as const, definition, receipt: true }] : [])];
     return { ...entry, registration: { ...entry.registration, provenance } };
   });
   const inventory = inventoryRegistrations(entries.map((entry) => entry.registration), []);
@@ -140,7 +147,7 @@ export const registrationPreview = async (project: string, python: string): Prom
   return { workflowsRetirements:{candidates:workflowsRetirements,approvalRequired:true,instruction:"Confirm the exact legacy service definitions and specify a known item ref for read-only old/new identity equivalence."},continuityRetirements: {candidates:continuityRetirements,approvalRequired:true,instruction:"Confirm the exact legacy bridge and the existing journal root before accepting retirement."},
     knowledgeRetirements: { candidates: knowledgeRetirements, approvalRequired: true,
       instruction: "Only if you confirm these exact groups are legacy UPF-generated, add the candidate to knowledgeRetirements in the accepted setup plan. No entries are retired by preview." },
-    unavailable: sources.flatMap(unavailable), expectedHooks: registrationExpectations(project, python, sources, plan, continuityOwners.flatMap(item=>item.verified&&item.context!==null?[item.context]:[])), expectedMcp: mcpExpectations(project, python, sources, plan, nativeApplicable), reviewReceipt: { path: receipt.path, status: receipt.status }, continuityReceipts: continuity.map(({ path, status }) => ({ path, status })), sources: sources.map(({ host, path, format, status, ...rest }) => ({ host, path, format, status, ...(status === "failure" && "reason" in rest ? { reason: rest.reason } : {}) })),
+    unavailable: sources.flatMap(unavailable), expectedHooks: registrationExpectations(project, python, sources, plan, continuityOwners.flatMap(item=>item.verified&&item.context!==null?[item.context]:[])), expectedMcp: mcpExpectations(project, python, sources, plan, nativeApplicable), reviewReceipt: { path: receipt.path, status: receipt.status, nativeVerified: nativeReview.map(({host,kind,name,path})=>({host,kind,name,path})) }, continuityReceipts: continuity.map(({ path, status }) => ({ path, status })), sources: sources.map(({ host, path, format, status, ...rest }) => ({ host, path, format, status, ...(status === "failure" && "reason" in rest ? { reason: rest.reason } : {}) })),
     entries: entries.map((entry, index) => ({ ...entry.display, ...inventory.registrations[index] })),
     duplicateIndexes: inventory.duplicateIndexes, competingHookFormatIndexes: inventory.competingHookFormatIndexes, competingHookFormatSources,
     codexHookRegistry: codexRegistry.status === "available" ? { status: codexRegistry.status, path: codexRegistry.source.path, format: codexRegistry.source.format } : { status: codexRegistry.status, paths: codexRegistry.paths } };

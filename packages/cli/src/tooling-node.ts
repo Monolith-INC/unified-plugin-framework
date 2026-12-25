@@ -1,6 +1,11 @@
 import type { SkillUpgradeProof, UpgradeJournal } from "./tooling-upgrade-journal.js";
 import { chmod } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { parseRootArgs } from "./plugin-facts.js";
+import { NODE_PLUGIN_FACTS_IO } from "./plugin-reader.js";
+import { ensureReviewOwner, reviewKnowledgeHost, type ReviewOwnerContext } from "./tooling-owner-review.js";
+import { REVIEW_VERSION, REVIEW_PLUGIN_SHA256 } from "./tooling-review-runtime-pin.js";
+import { reviewRuntimeVerified, stageReviewRuntime } from "./tooling-review-runtime.js";
 import { configure, fail, nodeProjectFiles, nodeProjectIO, object, ok, parseSettings, probeProjectRead, setup, withProjectInstallerProbe, type Result, type ToolingIO, type ToolingObservation, type ToolingStep } from "@agent-plugins/project";
 import type { HostEnvironment } from "./host-table.js";
 import { requireHost, type BootstrapInput } from "./tooling-input.js";
@@ -100,7 +105,7 @@ const configureStep = (project: string, input: BootstrapInput, resolved: Bootstr
       if (!workflows.ok) return workflows;
       return workflows.value && (!input.workflows.includes("knowledge") || await hasStagedMaks(project)) ? orientation : ownerRegistrationFailure();
     });
-    case "review": return configureReview(project, input);
+    case "review": return configureReviewOwners(project, input, resolved);
     case "host-discovery": return stagedBindings(project, input).ok
       ? installHostPlugins(project, resolved, environment, [...FRAMEWORK_PLUGINS, ...pluginNames(input)], journal)
       : recoverBlockedDependencySkills(project, resolved, environment, fail("host-activation-needed", "Pinned dependencies have not been staged successfully.", "Complete the dependency source recovery, then repeat fresh host discovery; configuration alone is not proof."), journal);
@@ -244,11 +249,55 @@ const inspectServer = async (project: string, input: BootstrapInput, environment
   return (input.workflows.includes("knowledge") && !needsMaks) ? ownerRegistrationFailure()
     : ready("The host specification receipt and selected UPF orientation are verified.");
 };
+const reviewContexts = async(project:string,input:BootstrapInput):Promise<Result<readonly ReviewOwnerContext[]>>=>{
+  const hosts=input.reviewHosts??[input.host];
+  const knowledge=await reviewKnowledgeHost(project,input.python,hosts);
+  if(!knowledge.ok)return knowledge;
+  const root=resolve(project,input.knowledge.knowledgeRoot);
+  return ok([...hosts.map(host=>({project,python:input.python,host,root,kind:"review" as const})),
+    {project,python:input.python,host:knowledge.value,root,kind:"knowledge" as const}]);
+};
+const reviewOwnerStatus = async(project:string,input:BootstrapInput,apply:boolean):Promise<Result<boolean>>=>{
+  const contexts=await reviewContexts(project,input);
+  if(!contexts.ok)return contexts;
+  return contexts.value.reduce<Promise<Result<boolean>>>((pending,context)=>pending.then(async previous=>{
+    if(!previous.ok)return previous;
+    const observed=await ensureReviewOwner(context,apply);
+    return observed.ok?ok(previous.value&&observed.value):observed;
+  }),Promise.resolve(ok(true)));
+};
+const reviewSource=(project:string,input:BootstrapInput):string|null=>{
+  const roots=parseRootArgs(project,input.pluginRoots);
+  if(!roots.ok)return null;
+  const root=roots.roots.find(item=>{
+    const plugin=NODE_PLUGIN_FACTS_IO.readPlugin(item.path);
+    return plugin.ok&&plugin.value.name==="monolithic-code-review-toolkit"&&plugin.value.version===REVIEW_VERSION&&
+      plugin.value.checksum===REVIEW_PLUGIN_SHA256;
+  });
+  return root===undefined?null:dirname(dirname(root.path));
+};
+const configureReviewOwners=async(project:string,input:BootstrapInput,resolved:BootstrapInput):Promise<Result<string>>=>{
+  const bindings=await configureReview(project,input);
+  if(!bindings.ok||!input.workflows.includes("code-review"))return bindings;
+  const source=reviewSource(project,resolved);
+  const staged=await reviewRuntimeVerified(project)?ok(project):source===null?
+    fail("review-owner-source","The verified Review Toolkit release source is missing.","Stage the pinned dependency before retrying review setup."):
+    await stageReviewRuntime(project,input.python,source);
+  if(!staged.ok)return staged;
+  const owners=await reviewOwnerStatus(project,input,true);
+  return owners.ok&&owners.value?bindings:owners.ok?setupFailure("Native Review Toolkit registration is not verified."):owners;
+};
 const inspectReview = async (project: string, input: BootstrapInput): Promise<Result<ToolingObservation>> => {
   const raw = await nodeProjectFiles.read(join(project, ".monolithic-code-review/sources.json"))();
-  return raw.ok && reviewBindingsValid(raw.value) && object(raw.value.knowledge)
-    && raw.value.knowledge.root === input.knowledge.knowledgeRoot
-    ? ready("Review bindings are configured for the project's knowledge root. Live work-item and repository reads are not verified by this check.") : missing("Run review-setup for provider bindings if absent, then point review knowledge to the accepted project root.");
+  if(!raw.ok||!reviewBindingsValid(raw.value)||!object(raw.value.knowledge)||raw.value.knowledge.root!==input.knowledge.knowledgeRoot)
+    return missing("Run review-setup for provider bindings if absent, then point review knowledge to the accepted project root.");
+  if(!input.workflows.includes("code-review"))return ready("Review bindings are configured for the project's knowledge root.");
+  if(!await reviewRuntimeVerified(project))return missing("Stage the pinned Review Toolkit native owner runtime before verifying review registration.");
+  const owners=await reviewOwnerStatus(project,input,false);
+  if(!owners.ok)return owners;
+  if(!owners.value)return missing("Run the Review Toolkit native installers for missing or repairable registrations.");
+  const knowledge=await reviewKnowledgeHost(project,input.python,input.reviewHosts??[input.host]);
+  return knowledge.ok?ready(`Review Toolkit native review adapters verified; one project knowledge registration on ${knowledge.value}. Host trust, agent loading and live provider reads remain unverified.`):knowledge;
 };
 const formatDrift = (drifted: readonly DriftedSkill[]): string =>
   drifted.map(({ name, status, paths }) => `${name}: ${status}${paths.length > 0 ? ` (${paths.join(", ")})` : ""}`).join("; ");
