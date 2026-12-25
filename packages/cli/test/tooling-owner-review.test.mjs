@@ -210,7 +210,7 @@ test("forged receipt subset, edited agent hash and weakened guard matcher cannot
   assert.equal((await ensureReviewOwner(context("codex"),false)).ok,false);
   assert.equal((await ensureReviewOwner(context("codex"),true)).ok,false);
   assert.equal(await readFile(receipt,"utf8"),json(subset));
-  await writeFile(target,content+"\n# user edit\n"); 
+  await writeFile(target,content+"\n# user edit\n");
   const {createHash}=await import("node:crypto");
   const forged=JSON.parse(original);
   forged.file_hashes[managed]=createHash("sha256").update(await readFile(target)).digest("hex");forged.agent_hashes[managed.slice(7)]=forged.file_hashes[managed];
