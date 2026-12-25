@@ -298,7 +298,7 @@ const resumeValidatedDraft = async (root: string, original: DiscoveryDelivery, m
 
 const withAgileContext = async (root: string, result: DiscoveryDelivery): Promise<DiscoveryDelivery> => {
   const handoff = result.message.handoff;
-  if (!object(handoff) || handoff.kind !== 'prepare-work-item-preview') return result;
+  if (!object(handoff) || handoff.kind !== 'prepare-work-item-preview' && handoff.kind !== 'resume-work-item-preview') return result;
   const settings = flatMap(await nodeProjectIO(root).readSettings(), parseSettings);
   return settings.ok ? { ...result, message: { ...result.message, handoff: { ...handoff,
     language: settings.value.language, artifactsPath: settings.value.artifactsPath,

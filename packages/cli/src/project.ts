@@ -9,7 +9,7 @@ import { closeoutDelivery, closeoutLocalDelivery, verifyDeliveryReceipt } from "
 import { recoverStoryStart, verifyStoryReadiness } from "./story-readiness.js";
 import { checkpointDraftDelivery, discoveryChat, matchesPublicationInput, savePendingPublication } from "./discovery-continuity.js";
 import { draftPublication, verifyNativePublication } from "./draft-publication.js";
-import { draftTreeRequest } from "./question-command.js";
+import { recordDraftTreeRequest } from "./question-command.js";
 import { runTooling } from "./tooling-command.js";
 import { skillSource } from "./skill-source.js";
 import { isHostName } from "./host-names.js";
@@ -124,7 +124,7 @@ const runAction = (args: readonly string[], io: CliIo): Promise<number> => {
     });
     case "draft-tree": return readInput(root, argument(args, "--input")).then((raw) => {
       if (!raw.ok) return respond(io, raw);
-      const result = draftTreeRequest(root, raw.value);
+      const result = recordDraftTreeRequest(root, raw.value, argument(args, "--input") ?? "");
       if (result.kind==="draft-tree-checked") return respond(io,ok(result));
       return respond(io,fail("invalid-request","The draft proposal or approval could not be checked.",
         "Reconcile the exact approved design and local parent references.",result));

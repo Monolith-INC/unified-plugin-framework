@@ -6,7 +6,7 @@ import { sha256 } from "@agent-plugins/compiler";
 import { readyRequirementsView } from "./discovery-ready-requirements.js";
 import { isDiscoveryChoiceScope, isDiscoveryWork, isSelection, isSkillEvidence, nextDiscovery, normalizeQuestionAnswer, prepareQuestion, resolveDraftTree, type DecisionContext, type DiscoveryEvent, type DiscoveryState, type Question, type QuestionCapabilities, type QuestionResponse, type QuestionWording } from "@agent-plugins/workflows";
 
-import { DESIGN_RECOVERY, discoveryRecovery, openDiscovery, previewHandoff, readLocalApproval, readSavedDiscovery, reviewRecord, savedDesign, saveDiscovery, verifyCompanions, verifyDesign, type OpenSession } from "./question-session.js";
+import { DESIGN_RECOVERY, discoveryRecovery, openDiscovery, checkpointDraftTree, resumePreviewHandoff, readLocalApproval, readSavedDiscovery, reviewRecord, savedDesign, saveDiscovery, verifyCompanions, verifyDesign, type OpenSession } from "./question-session.js";
 import { FORGE_RECORD_RECOVERY, hasCompletedForgeRecord } from "./question-forge-record.js";
 
 type RecordValue = Readonly<Record<string, unknown>>;
@@ -159,7 +159,7 @@ const nextFromDisk = (root: string, session: string | undefined, supplied: Disco
   const delivered = progress === null ? result : { ...result, progress };
   if (result.kind !== "ready" || next.state.phase !== "active" || next.state.node !== "complete" || next.design === undefined) return delivered;
   const approved = readLocalApproval(root, next);
-  return approved === undefined ? discoveryRecovery(next.state, DESIGN_RECOVERY) : { ...delivered, ...previewHandoff(approved) };
+  return approved === undefined ? discoveryRecovery(next.state, DESIGN_RECOVERY) : { ...delivered, ...resumePreviewHandoff(root, approved, next) };
 };
 
 /** Parse one recorded-runtime request with capabilities selected by the host adapter. */
@@ -189,6 +189,18 @@ export const draftTreeRequest = (root: string, value: unknown) => {
   return tree.ok ? { kind: "draft-tree-checked" as const, revision: approved.revision, approval: approved.approval,
     nodes: tree.nodes, nativeValidation: "not-run", publication: "not-authorized" }
     : { kind: "invalid-draft-tree", ...tree };
+};
+
+/** Record only the explicit checked proposal, without invoking native validation or tracker transport. */
+export const recordDraftTreeRequest = (root: string, value: unknown, file: string) => {
+  const checked = draftTreeRequest(root, value);
+  if (checked.kind !== "draft-tree-checked" || checked.approval === undefined || checked.nodes === undefined) return checked;
+  const saved = readSavedDiscovery(root, checked.approval.session, discoveryState);
+  const approved = saved === undefined ? undefined : readLocalApproval(root, saved.record);
+  return saved === undefined || approved === undefined || approved.revision !== checked.revision
+    || !isDeepStrictEqual(approved.approval, checked.approval)
+    ? discoveryRecovery(undefined, DESIGN_RECOVERY)
+    : checkpointDraftTree(root, saved, approved, file, value, checked.nodes, discoveryState) ?? checked;
 };
 
 type Input = { readonly ok: true; readonly value: unknown } | { readonly ok: false };

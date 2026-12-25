@@ -355,9 +355,20 @@ test('canvas approval separates its prompt from its revision-bound material', as
   assert.deepEqual(approved.handoff.nextAction, { plugin: 'agile-backlog-toolkit', skill: 'generate-work-item' });
   assert.equal(approved.handoff.skillPath, '.upf-tools/plugins/agile-backlog-toolkit/source/skills/generate-work-item/SKILL.md');
   assert.deepEqual(approved.handoff.approval, { session, instance: approval.choice.instance });
+  assert.deepEqual(approved.handoff.draftTree.input, {
+    session, instance: approval.choice.instance, revision: receipt.revision, items: [], files: {},
+  });
+  assert.match(approved.handoff.draftTree.command, /project draft-tree/);
 
   const proposalPath = join(root, 'draft-proposal.json');
+  mkdirSync(join(root, 'docs', 'work-items'), { recursive: true });
+  const files = {
+    'draft:due-dates': { draft: 'docs/work-items/dates.md', spec: 'docs/work-items/dates-spec.md' },
+    'draft:planning': { draft: 'docs/work-items/planning.md', spec: 'docs/work-items/planning-spec.md' },
+  };
+  Object.values(files).flatMap(Object.values).forEach((path) => writeFileSync(join(root, path), '# Native artifact'));
   const proposal = {
+    files,
     session, instance: approval.choice.instance, revision: receipt.revision,
     items: [
       { ref: 'draft:due-dates', kind: 'feature', title: 'Add due dates', parent: 'draft:planning' },
@@ -373,29 +384,50 @@ test('canvas approval separates its prompt from its revision-bound material', as
     assert.equal(executed.status, envelope.ok ? 0 : 1);
     return output;
   };
+  const { files: _files, ...hierarchyOnly } = proposal;
+  assert.equal(checkDrafts(hierarchyOnly).kind, 'draft-tree-checked');
+  const incomplete = question(root, 'route', { operation: 'next', session });
+  assert.equal(incomplete.handoff.nextAction.operation, 'record-draft-artifacts');
+  assert.equal(incomplete.handoff.publication, 'not-authorized');
+  assert.deepEqual(incomplete.handoff.input.items, proposal.items);
   const draftResult = checkDrafts(proposal);
   assert.equal(draftResult.kind, 'draft-tree-checked');
   assert.deepEqual(draftResult.nodes[1].parent, { ref: 'draft:planning', kind: 'epic', title: 'Task planning' });
   assert.equal(draftResult.nativeValidation, 'not-run');
   assert.equal(draftResult.publication, 'not-authorized');
+  const saved = latestDiscoveryRecord(root);
+  assert.equal(saved.draftTree.proposal, 'draft-proposal.json');
+  assert.equal(checkDrafts(proposal).kind, 'draft-tree-checked');
+  assert.deepEqual(latestDiscoveryRecord(root), saved);
   assert.equal(checkDrafts({ ...proposal, instance: 'stale' }).kind, 'recovery');
   assert.equal(checkDrafts({ ...proposal, items: proposal.items.slice(0, 1) }).reason, 'missing-draft-parent');
+  assert.equal(checkDrafts({ ...proposal, files: { ...files, 'draft:due-dates': { ...files['draft:due-dates'], draft: '../outside.md' } } }).kind, 'recovery');
+  assert.deepEqual(latestDiscoveryRecord(root), saved);
+  assert.equal(question(root, 'route', { operation: 'next', session }).kind, 'recovery');
+  writeFileSync(proposalPath, JSON.stringify(proposal));
 
   const tracker = join(root, '.unified-plugin-framework', 'items.json');
   const before = readFileSync(tracker);
-  const saved = latestDiscoveryRecord(root);
   // Each CLI invocation runs in a fresh process and receives no prior state.
   const restored = question(root, 'route', { operation: 'next', session });
   assert.equal(restored.state.node, 'complete');
-  assert.deepEqual(restored.handoff, approved.handoff);
+  assert.equal(restored.handoff.kind, 'resume-work-item-preview');
+  assert.equal(restored.handoff.proposal, 'draft-proposal.json');
+  assert.equal(restored.handoff.nativeValidation, 'not-run');
+  assert.equal(restored.handoff.publication, 'not-authorized');
+  assert.equal(restored.handoff.skillPath, '.upf-tools/plugins/agile-backlog-toolkit/source/skills/validate-artifact/SKILL.md');
+  assert.deepEqual(restored.handoff.files, files);
+  assert.deepEqual(restored.handoff.transport.input.files, files);
+  assert.equal(restored.handoff.transport.input.session, session);
+  assert.match(restored.handoff.transport.command, /project draft-publication/);
   const freshHost = await connect(appExtension);
   assert.deepEqual((await call(freshHost, 'upf_discovery_entry', {
     project: root, operation: 'next', session,
-  })).handoff, approved.handoff);
+  })).handoff, restored.handoff);
   const reopened = entry(root, { ref: item.id });
   assert.equal(reopened.kind, 'linked-design');
   assert.equal(reopened.design.revision, receipt.revision);
-  assert.deepEqual(reopened.handoff, approved.handoff);
+  assert.deepEqual(reopened.handoff, restored.handoff);
   assert.deepEqual(latestDiscoveryRecord(root), saved);
   assert.deepEqual(readFileSync(tracker), before);
 
@@ -404,7 +436,7 @@ test('canvas approval separates its prompt from its revision-bound material', as
   assert.equal(paused.kind, 'recovery');
   assert.equal(paused.session, session);
   assert.equal(paused.handoff, undefined);
-  assert.deepEqual((await step({ kind: 'resume' })).handoff, approved.handoff);
+  assert.deepEqual((await step({ kind: 'resume' })).handoff, restored.handoff);
 
   // A stale linked receipt must not mask a changed local design.
   const oldDesign = { kind: 'approved-design', title: 'Due dates', revision: receipt.revision, content: '# Due dates' };

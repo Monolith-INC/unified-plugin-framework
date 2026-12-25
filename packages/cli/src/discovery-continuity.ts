@@ -31,7 +31,8 @@ const pointer = ({ state, message }: DiscoveryDelivery) => {
   return { session: visit.session, occurrence: visit.occurrence, node: visit.node, phase: state.phase,
     ...(entry === undefined ? {} : { entryStep: entry.step, entryOrdinal: entry.ordinal }),
     revision: visit.revision, approval: visit.approvedInstance, hardening,
-    next: handoff === null ? 'upf_discovery_entry' : 'generate-work-item' };
+    next: object(handoff?.nextAction) && text(handoff.nextAction.skill) ? handoff.nextAction.skill
+      : object(handoff?.nextAction) && text(handoff.nextAction.operation) ? handoff.nextAction.operation : 'upf_discovery_entry' };
 };
 const journalConfig = async (project: string) => {
   const settings = await nodePreviewRuntime(project).settings(project);

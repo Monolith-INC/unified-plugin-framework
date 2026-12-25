@@ -4,7 +4,7 @@ import { linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { sha256 } from "@agent-plugins/compiler";
-import { AGILE_STAGE_HANDOFF, agileSkillPath, nativeAgileSkills, DESIGN_DRAFT_HANDOFF, nextDiscovery, type DiscoveryState, type PendingChoice } from "@agent-plugins/workflows";
+import { AGILE_STAGE_HANDOFF, agileSkillPath, nativeAgileSkills, DESIGN_DRAFT_HANDOFF, nextDiscovery, resolveDraftTree, type DiscoveryState, type PendingChoice } from "@agent-plugins/workflows";
 
 import { isDiscoveryEntry, type DiscoveryEntry } from "./discovery-entry-state.js";
 
@@ -32,7 +32,8 @@ export type PublicationRef = {
   readonly scope?: readonly { readonly id: string; readonly kind: 'feature' | 'epic' }[];
   readonly planning?: { readonly identity: string; readonly choice: PendingChoice; readonly selected?: readonly string[] };
 };
-type SessionRecord = { readonly state: DiscoveryState; readonly design?: SavedDesign; readonly entry?: DiscoveryEntry; readonly publication?: PublicationRef };
+type DraftTreeRef = { readonly proposal: string; readonly digest: string; readonly revision: string; readonly approval: string };
+type SessionRecord = { readonly state: DiscoveryState; readonly design?: SavedDesign; readonly entry?: DiscoveryEntry; readonly publication?: PublicationRef; readonly draftTree?: DraftTreeRef };
 export type OpenSession = { readonly path: string; readonly version: number; readonly record: SessionRecord };
 type SavedDesign = { readonly designPath: string; readonly revision: string; readonly material: string };
 type DecodeState = (value: unknown) => value is DiscoveryState;
@@ -59,6 +60,8 @@ const sessionDirectory = (project: string, session: string): string =>
 const decodeDesign = (value: unknown): value is SavedDesign => object(value)
   && typeof value.designPath === "string" && typeof value.material === "string" && typeof value.revision === "string";
 const sha = (value: unknown): boolean => typeof value === 'string' && /^sha256:[a-f0-9]{64}$/u.test(value);
+const decodeDraftTree = (value: unknown): value is DraftTreeRef => object(value)
+  && typeof value.proposal === "string" && sha(value.digest) && sha(value.revision) && typeof value.approval === "string";
 const decodeProof = (value: unknown): boolean => Array.isArray(value) && value.length > 0 && value.length <= 256 && value.every((entry) =>
   object(entry) && typeof entry.ref === 'string' && typeof entry.key === 'string' && /^[a-f0-9]{64}$/u.test(entry.key)
   && ['epic', 'feature', 'user_story', 'task', 'bug'].some((kind) => kind === entry.kind)
@@ -91,14 +94,16 @@ const readSession = (path: string, decode: DecodeState): OpenSession | undefined
   const record: unknown = JSON.parse(readFileSync(file, "utf8"));
   if (!object(record) || !decode(record.state) || record.design !== undefined && !decodeDesign(record.design)
       || record.entry !== undefined && !isDiscoveryEntry(record.entry)
-      || record.publication !== undefined && !decodePublication(record.publication))
+      || record.publication !== undefined && !decodePublication(record.publication)
+      || record.draftTree !== undefined && !decodeDraftTree(record.draftTree))
     throw new Error("Discovery record is unreadable.");
   const visit = stateOf(record.state);
   if (sha256(visit.session) !== basename(path) || visit.project !== undefined && visit.project !== resolve(path, "../../.."))
     throw new Error("Discovery record belongs to a different project or session.");
   return { path, version: Number(head.slice(0, 12)), record: { state: record.state, ...(record.design === undefined ? {} : { design: record.design }),
     ...(record.entry === undefined ? {} : { entry: record.entry }),
-    ...(record.publication === undefined ? {} : { publication: record.publication }) } };
+    ...(record.publication === undefined ? {} : { publication: record.publication }),
+    ...(record.draftTree === undefined ? {} : { draftTree: record.draftTree }) } };
 };
 
 /** Read an existing session without creating a directory or writing a new checkpoint. */
@@ -215,8 +220,83 @@ export const previewHandoff = (design: { readonly title: string; readonly revisi
     : { handoff: { kind: "prepare-work-item-preview" as const, title: design.title, revision: design.revision, content: design.content,
       nextAction: { plugin: "agile-backlog-toolkit", skill: "generate-work-item" } as const,
       skillPath: agileSkillPath("generate-work-item"), nativeSkills: nativeAgileSkills(),
-      ...(design.approval === undefined ? {} : { approval: design.approval }),
+      ...(design.approval === undefined ? {} : { approval: design.approval, draftTree: {
+        command: "node .upf-tools/bin/agent-plugin project draft-tree --input <proposal.json>",
+        input: { session: design.approval.session, instance: design.approval.instance, revision: design.revision, items: [], files: {} },
+        itemSchema: { ref: "draft:<unique-slug>", kind: "epic | feature | story | task", title: "<exact draft title>", parent: "null for root, otherwise exact draft ref" },
+        fileSchema: { "<draft ref>": { draft: "<project-relative draft Markdown path>", spec: "<project-relative spec Markdown path>" } },
+        instruction: "Populate items and files with the native drafts and specs, save this JSON inside the project, and run the command. Reuse its checked proposal on next; it does not authorize publication." } }),
       instruction: [DESIGN_DRAFT_HANDOFF, AGILE_STAGE_HANDOFF].join("\n") } };
+
+type DraftFiles = Readonly<Record<string, { readonly draft: string; readonly spec: string }>>;
+type DraftNode = Extract<ReturnType<typeof resolveDraftTree>, { readonly ok: true }>["nodes"][number];
+const draftProposalSource = (project: string, file: string) => {
+  try {
+    const saved = savedDesign(project, file);
+    if (saved === undefined) return undefined;
+    const bytes = readFileSync(join(project, saved.designPath));
+    if (`sha256:${sha256(bytes)}` !== saved.revision) return undefined;
+    const value: unknown = JSON.parse(bytes.toString("utf8"));
+    return object(value) ? { path: saved.designPath, digest: saved.revision, value } : undefined;
+  } catch {
+    return undefined;
+  }
+};
+const draftFile = (project: string, path: unknown): path is string =>
+  typeof path === "string" && path.endsWith(".md") && !isAbsolute(path) && savedDesign(project, path)?.designPath === path;
+const draftFiles = (project: string, files: unknown, nodes: readonly DraftNode[]): files is DraftFiles =>
+  object(files) && Object.keys(files).length === nodes.length && nodes.every(({ ref }) => {
+    const pair = files[ref];
+    return object(pair) && draftFile(project, pair.draft) && draftFile(project, pair.spec) && pair.draft !== pair.spec;
+  }) && new Set(Object.values(files).flatMap(pair => object(pair) ? [pair.draft, pair.spec] : [])).size === nodes.length * 2;
+const draftTreeRecovery = (proposal: string) =>
+  `Restore or explicitly recheck the exact draft proposal at ${proposal}. Do not regenerate the draft set or infer publication consent.`;
+
+/** The explicit draft-tree command records progress; the resolver used by publication remains read-only. */
+export const checkpointDraftTree = (project: string, opened: OpenSession, design: LocalDesignApproval, file: string,
+    input: unknown, nodes: readonly DraftNode[], decode: DecodeState): Recovery | undefined => {
+  const source = draftProposalSource(project, file);
+  return source === undefined || !isDeepStrictEqual(source.value, input)
+    ? discoveryRecovery(opened.record.state, draftTreeRecovery(file))
+    : source.value.files !== undefined && !draftFiles(project, source.value.files, nodes)
+      ? discoveryRecovery(opened.record.state, `Supply distinct existing project-relative draft and spec Markdown paths for every ref in ${source.path}.`)
+      : opened.record.publication !== undefined ? undefined
+        : saveDiscovery(opened, { ...opened.record, draftTree: { proposal: source.path, digest: source.digest,
+          revision: design.revision, approval: design.approval.instance } }, decode);
+};
+
+const checkedDraftHandoff = (project: string, design: LocalDesignApproval, checked: DraftTreeRef) => {
+  const source = draftProposalSource(project, checked.proposal);
+  const tree = resolveDraftTree(source?.value.items);
+  if (source?.digest !== checked.digest || source.value.session !== design.approval.session
+    || source.value.instance !== design.approval.instance || source.value.revision !== design.revision || !tree.ok
+    || checked.revision !== design.revision || checked.approval !== design.approval.instance)
+    return { kind: "recovery" as const, instruction: draftTreeRecovery(checked.proposal) };
+  const files = source.value.files;
+  if (files !== undefined && !draftFiles(project, files, tree.nodes))
+    return { kind: "recovery" as const, instruction: `Restore the exact draft/spec paths named by ${checked.proposal}, then resume the same draft set.` };
+  const handoff = { kind: "resume-work-item-preview" as const, revision: design.revision, approval: design.approval,
+    title: design.title, proposal: checked.proposal, nodes: tree.nodes, nativeSkills: nativeAgileSkills(),
+    nativeValidation: "not-run" as const, publication: "not-authorized" as const };
+  return files === undefined ? { handoff: { ...handoff,
+      nextAction: { operation: "record-draft-artifacts" } as const,
+      input: { ...source.value, files: {} },
+      command: "node .upf-tools/bin/agent-plugin project draft-tree --input <proposal.json>",
+      instruction: "The hierarchy is checked, but draft/spec paths were not supplied. Use existing native drafts when available; complete only missing native drafts. Supply the exact paths for each ref in files, then recheck this same proposal." } }
+    : { handoff: { ...handoff, files, nextAction: { plugin: "agile-backlog-toolkit", skill: "validate-artifact" } as const,
+      skillPath: agileSkillPath("validate-artifact"),
+      transport: { command: "node .upf-tools/bin/agent-plugin project draft-publication --input <publication-proposal.json>",
+        input: { session: design.approval.session, instance: design.approval.instance, revision: design.revision,
+          items: source.value.items, files, review: {} },
+        instruction: "Use the existing publication contract. Include the permitted publication subset, its raw native draft and validation evidence, and any required recorded split decision. Preview first; the check is not authority to apply the digest." },
+      instruction: "Continue native Agile review, enrichment and validation of these exact drafts. Reuse matching native evidence already obtained; otherwise call the original native validator. Do not generate these drafts again. A checked hierarchy is not native validation or tracker authorization. When native evidence is complete, prepare publication using the returned transport and required decisions." } };
+};
+
+/** Publication receipts already have a verified continuation in the host runtime. */
+export const resumePreviewHandoff = (project: string, design: LocalDesignApproval, record: SessionRecord) =>
+  record.publication !== undefined || record.draftTree === undefined
+    ? previewHandoff(design)
+    : checkedDraftHandoff(project, design, record.draftTree);
 
 type LocalDesignRecord =
   | { readonly kind: "approved"; readonly design: LocalDesignApproval }
@@ -276,7 +356,9 @@ export const verifyDesign = (project: string, record: SessionRecord): boolean =>
 export const reviewRecord = (state: DiscoveryState, previous: SessionRecord, design = previous.design): SessionRecord =>
   ({ state, ...(design !== undefined && stateOf(state).revision === design.revision ? { design } : {}),
     ...(previous.entry === undefined ? {} : { entry: previous.entry }),
-    ...(previous.publication === undefined ? {} : { publication: previous.publication }) });
+    ...(previous.publication === undefined ? {} : { publication: previous.publication }),
+    ...(previous.draftTree !== undefined && stateOf(state).revision === previous.draftTree.revision
+      && stateOf(state).approvedInstance === previous.draftTree.approval ? { draftTree: previous.draftTree } : {}) });
 
 /** Older saved publications used a provider-named wire key. Read it without rewriting the journal. */
 export const publicationTrackerScope = (ref:PublicationRef):string|undefined=>ref.trackerScope??ref.azureScope;
