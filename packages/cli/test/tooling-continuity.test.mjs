@@ -127,3 +127,20 @@ test("a missing safe journal path is ready, while a file or escaping path is rej
 });
 
 // Native Claude lifecycle, permissions and unrelated groups are exercised in tooling-owner-continuity.test.mjs.
+
+
+test("fresh project without configured journal root hands off rather than reporting ownership conflict",async()=>{
+  const {readContinuityRoot}=await import("../dist/tooling-owner-continuity.js");
+  const project=await mkdtemp(join(tmpdir(),"upf-continuity-fresh-root-"));
+  const path=join(project,".unified-plugin-framework.json");
+  for(const settings of [{schemaVersion:1},{schemaVersion:1,continuity:{}}]){
+    await writeFile(path,JSON.stringify(settings));
+    assert.equal((await readContinuityRoot(project,"python3.12")).error.code,"continuity-setup-needed");
+  }
+  for(const settings of [{continuity:null},{continuity:{journalRoot:"../outside"}},{continuity:{journalRoot:null}}]){
+    await writeFile(path,JSON.stringify(settings));
+    assert.equal((await readContinuityRoot(project,"python3.12")).error.code,"continuity-owner-conflict");
+  }
+  await writeFile(path,"{");
+  assert.equal((await readContinuityRoot(project,"python3.12")).error.code,"continuity-owner-conflict");
+});

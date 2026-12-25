@@ -37,9 +37,15 @@ export const continuityUnrelated=(value:unknown):string=>{
 };
 export const readContinuityRoot=async(project:string,python:string):Promise<Result<string>>=>{
   const settings=await readConfinedText(project,join(project,".unified-plugin-framework.json"),python);
-  if(!settings.ok||settings.value===null)return fail("continuity-setup-needed","The project journal root has not been configured.","Set the journal root in project setup before enabling owner hooks.");
+  if(!settings.ok)return blocked();
+  const notConfigured=()=>fail("continuity-setup-needed","The project journal root has not been configured.","Set the journal root in project setup before enabling owner hooks.");
+  if(settings.value===null)return notConfigured();
   const parsed=await parseStrictJson(python,settings.value).catch(()=>null);
-  const root=rec(rec(parsed).continuity).journalRoot;
+  if(!object(parsed))return blocked();
+  if(parsed.continuity===undefined)return notConfigured();
+  if(!object(parsed.continuity))return blocked();
+  const root=parsed.continuity.journalRoot;
+  if(root===undefined)return notConfigured();
   if(typeof root!=="string"||root.trim()===""||isAbsolute(root)||root.includes("\\")||root.split("/").some(part=>!part||part===".."||part==="."))return blocked();
   const path=join(project,root);
   const valid=await safePath(project,path)&&await lstat(path).then(stat=>stat.isDirectory()).catch(error=>rec(error).code==="ENOENT");
