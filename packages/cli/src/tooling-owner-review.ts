@@ -108,7 +108,7 @@ const receipt=async(context:ReviewOwnerContext):Promise<Result<Readonly<Record<s
   const parsed=await parseStrictJson(context.python,raw.value).catch(()=>null);
   return object(parsed)&&(parsed.schema_version===1||parsed.schema_version===2)?ok(parsed):blocked();
 };
-const allowedReceipt=async(context:ReviewOwnerContext,record:Readonly<Record<string,unknown>>,activeFormat:string):Promise<Result<boolean>>=>{
+const allowedReceipt=async(context:ReviewOwnerContext,record:Readonly<Record<string,unknown>>,activeFormat:string,existing:boolean):Promise<Result<boolean>>=>{
   if(context.kind==="knowledge"){
     const root=record.adapter_root;
     const expected={command:"python3.12",args:[join(String(root),script(context))],env:{MCRT_KNOWLEDGE_ROOT:context.root}};
@@ -122,7 +122,8 @@ const allowedReceipt=async(context:ReviewOwnerContext,record:Readonly<Record<str
   const matches=(root:string)=>entries.length===events.length&&events.every(event=>entries.filter(item=>item.event===event&&isDeepStrictEqual(item.handler,{type:"command",command:hookCommand(context,root),timeout:5})&&item.matcher===defaultMatcher(context)).length===1);
   const matching=matches(currentPath(context))?currentPath(context):(await legacyRoots(context)).find(matches);
   return matching!==undefined&&(context.host==="claude"?
-    record.adapter_root===matching&&(record.schema_version===1||rec(record.options).matcher===defaultMatcher(context)):format===activeFormat)&&await managedProof(context,matching,record)
+    record.adapter_root===matching&&(record.schema_version===1||rec(record.options).matcher===defaultMatcher(context)):
+    format===activeFormat||record.schema_version===1&&format==="toml"&&activeFormat==="json"&&!existing)&&await managedProof(context,matching,record)
     ?ok(record.schema_version===2&&matching===currentPath(context)):blocked();
 };
 const registryState=async(context:ReviewOwnerContext):Promise<Result<{readonly activeFormat:string;readonly existing:boolean}>>=>{
@@ -150,7 +151,7 @@ const inspect=async(context:ReviewOwnerContext):Promise<Result<OwnerObservation>
     const files=context.kind==="review"?await Promise.all(managedFiles(context).map(file=>readConfinedText(context.project,file,context.python))):[];
     return ok({state:registry.value.existing||files.some(file=>!file.ok||file.value!==null)?"conflict":"absent",evidence});
   }
-  const allowed=await allowedReceipt(context,proof.value,registry.value.activeFormat);
+  const allowed=await allowedReceipt(context,proof.value,registry.value.activeFormat,registry.value.existing);
   if(!allowed.ok)return allowed;
   const verified=await nativeCall(context,"verify");
   return ok({state:allowed.value&&verified.ok?"verified":"repairable",evidence});

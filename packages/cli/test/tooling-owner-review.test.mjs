@@ -228,3 +228,49 @@ test("forged receipt subset, edited agent hash and weakened guard matcher cannot
   assert.equal((await ensureReviewOwner(context("codex"),true)).ok,false);
   assert.equal(await readFile(registry,"utf8"),json(config));
 });
+
+test("operator-confirmed relocated legacy hook and duplicate knowledge reconciliation uses native repair", {skip:!source||!old},async()=>{
+  const {project,context}=await fixture();await stage(project);
+  const release=join(project,".upf-tools/distributions/0.14.10");
+  const owner=join(release,"dependencies/monolithic-code-review-toolkit@0.6.0");
+  await mkdir(join(release,"dependencies"),{recursive:true});
+  await cp(join(old,"dependencies/monolithic-code-review-toolkit@0.6.0"),owner,{recursive:true});
+  await cp(join(old,"distribution.json"),join(release,"distribution.json"));
+  const driver=run(python,["-B","-I",join(owner,"adapters/codex/install_codex_adapter.py"),"--scope","project","--project",project],project);
+  assert.equal(driver.status,0,driver.stderr);
+  const knowledge=run(python,["-B","-I",join(owner,"adapters/knowledge/install_knowledge_adapter.py"),"--project",project,"--knowledge-root",join(project,"knowledge")],project);
+  assert.equal(knowledge.status,0,knowledge.stderr);
+  const codex=join(project,".codex/config.toml");
+  const receipt=await read(join(project,relativeReceipt("codex","review")));
+  const oldHooks=run(python,["-I","-c","import json,sys,tomllib;print(json.dumps(tomllib.loads(sys.stdin.read())['hooks']))"],project,receipt.config_edit.after);
+  assert.equal(oldHooks.status,0,oldHooks.stderr);
+  const groups=JSON.parse(oldHooks.stdout);
+  const relocated=Object.fromEntries(Object.entries(groups).map(([event,rows])=>[event,rows.map(group=>({...group,hooks:group.hooks.map(h=>({...h,command:h.command.replace("python3.12 ","python3.12 -B ")}))}))]));
+  // This is a deliberate synthetic reproduction of the real fixture's user-modified registration.
+  const inline=await readFile(codex,"utf8");
+  const stripped=inline.replace(/\[\[hooks\.(?:PreToolUse|PostToolUse)\]\][\s\S]*?(?=\[\[hooks\.(?:PreToolUse|PostToolUse)\]\]|$)/gu,"");
+  assert.notEqual(stripped,inline);
+  await writeFile(codex,stripped);
+  const registry=join(project,".codex/hooks.json");const sentinel={hooks:{SessionStart:[{hooks:[{type:"command",command:"echo sentinel"}]}]}};
+  await writeFile(registry,json({hooks:{...sentinel.hooks,...relocated}}));
+  assert.equal((await ensureReviewOwner(context("codex"),true)).ok,false,"relocated entries require operator reconciliation");
+  // Exact approved fixture retirement alone is not a replacement writer; 0.6.1 owns the repair.
+  await writeFile(registry,json(sentinel));
+  const migrated=await ensureReviewOwner(context("codex"),true);
+  assert.equal(migrated.ok,true,JSON.stringify(migrated));
+  await active(context("codex"));
+  assert.equal((await read(registry)).hooks.SessionStart[0].hooks[0].command,"echo sentinel");
+  const orig=await readFile(codex,"utf8");
+  const knowledgePath=join(owner,"adapters/knowledge/mcrt_knowledge_mcp.py");
+  const duplicate=orig+ `\n[mcp_servers.mcrt-knowledge]\ncommand = "python3.12"\nargs = [${JSON.stringify(knowledgePath)}]\nenv = { MCRT_KNOWLEDGE_ROOT = ${JSON.stringify(join(project,"knowledge"))}, PYTHONDONTWRITEBYTECODE = "1" }\n`;
+  await writeFile(codex,duplicate);
+  assert.equal((await reviewKnowledgeHost(project,python,["codex","claude"])).ok,false);
+  const removed=await reviewLifecycle(context("claude","knowledge"),"remove",true);
+  assert.equal(removed.ok,true,JSON.stringify(removed));
+  assert.equal(await readFile(codex,"utf8"),duplicate);
+  assert.equal((await read(join(project,".mcp.json"))).mcpServers.sentinel.command,"echo");
+  // Operator confirmed the exact unreceipted duplicate, then native owner handles setup.
+  await writeFile(codex,orig);
+  const result=await ensureReviewOwner(context("codex","knowledge"),true);
+  assert.equal(result.ok,true,JSON.stringify(result));await active(context("codex","knowledge"));
+});
