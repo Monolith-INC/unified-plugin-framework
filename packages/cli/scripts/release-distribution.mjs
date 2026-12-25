@@ -41,7 +41,7 @@ const localizeSelfLink=async(root)=>{
 };
 // Incremental TypeScript builds can retain outputs of deleted source files.
  // Remove only the exact retired writer outputs from this disposable deployment.
-const retireStaleCompiledWriters=root=>Promise.all(['project-server','tooling-claude-mcp'].flatMap(name=>
+const retireStaleCompiledWriters=root=>Promise.all(['project-server','tooling-claude-mcp','tooling-backlog-projection'].flatMap(name=>
  ['.js','.js.map','.d.ts','.d.ts.map'].map(ext=>unlink(join(root,'packages/cli/dist',name+ext)).catch(error=>{
   if(error.code!=='ENOENT')throw error;
  }))));

@@ -347,8 +347,11 @@ test('canvas approval separates its prompt from its revision-bound material', as
   assert.equal(approved.handoff.kind, 'prepare-work-item-preview');
   assert.equal(approved.handoff.revision, receipt.revision);
   assert.equal(approved.handoff.content, '# Due dates');
-  assert.match(approved.handoff.instruction, /project-local generate-work-item skill/);
-  assert.match(approved.handoff.instruction, /Show the complete raw Feature and complete refined Feature.*Verify the published Feature.*wait for its approval before drafting Stories.*own publication approval/);
+  assert.match(approved.handoff.instruction, /\.upf-tools\/plugins\/agile-backlog-toolkit\/source\/skills\/generate-work-item\/SKILL\.md/);
+  assert.match(approved.handoff.instruction, /Follow Agile Backlog Toolkit's own sequencing, drafting, enrichment, validation and creation instructions/);
+  assert.match(approved.handoff.instruction, /do not use a global skill or generic orchestrator MCP/);
+  assert.doesNotMatch(approved.handoff.instruction, /complete raw Feature|only Tasks require a parent|projection/);
+  assert.match(approved.handoff.instruction, /obtain explicit approval for the actual items and destination/);
   assert.deepEqual(approved.handoff.nextAction, { plugin: 'agile-backlog-toolkit', skill: 'generate-work-item' });
   assert.deepEqual(approved.handoff.approval, { session, instance: approval.choice.instance });
 
