@@ -26,7 +26,7 @@ const configSteps: Readonly<Record<string, readonly ToolingStep[]>> = {
 
 export const pluginEvidence = (plugin: string, steps: readonly ToolingOutcome[], nativeTracker: boolean): PluginCheck => {
   if (plugin === native && !nativeTracker) return { plugin, installed: "not-verified", configured: "not-supported", live: "not-verified",
-    reason: "This tracker does not yet support UPF’s native Start binding." };
+    reason: "Owner-managed Workflows service registration is verified only for the local UPF binding; other trackers are not qualified by this step." };
   const pass = (step: ToolingStep) => steps.some((check) => check.step === step && check.status === "ready");
   return {
     plugin,

@@ -8,7 +8,7 @@ import { needsOrientation, orientationGroups } from "./tooling-orientation.js";
 import { continuityGroups, needsAutomaticContinuity } from "./tooling-continuity.js";
 import { maksGroups, maksPath } from "./tooling-runtime.js";
 import { selectHookRegistry, type RegistrationSource } from "./tooling-registration-sources.js";
-import { nativeCodexServers, needsNativeCodex } from "./tooling-native-codex.js";
+import { WORKFLOW_SERVERS, needsNativeCodex } from "./tooling-native-codex.js";
 import { codexDiscoveryRegistration } from "@agent-plugins/adapter-codex";
 
 export const readExpectationPlan = async (project: string, python: string) => {
@@ -19,11 +19,11 @@ export const readExpectationPlan = async (project: string, python: string) => {
 
 type ExpectationPlan = Awaited<ReturnType<typeof readExpectationPlan>>;
 
-export const mcpExpectations = (project: string, python: string, sources: readonly RegistrationSource[], plan: ExpectationPlan) => {
+export const mcpExpectations = (project: string, python: string, sources: readonly RegistrationSource[], plan: ExpectationPlan, applicable = true) => {
   if (!plan?.ok) return { status: "unavailable", expectations: [] };
   return { status: "available", expectations: plan.value.hosts.flatMap((host) => {
     const input = forHost(plan.value, host);
-    const names = [...(needsNativeCodex(input) ? nativeCodexServers(project, python).map((server) => server.name) : []),
+    const names = [...(applicable && needsNativeCodex(input) ? WORKFLOW_SERVERS : []),
       ...(host === "codex" && input.workflows.includes("discovery") && input.consent.codexQuestions ? [codexDiscoveryRegistration(project, process.execPath, join(project, ".upf-tools/bin/agent-plugin"), python).name] : [])];
     const source = sources.find((item) => item.host === host && item.path === join(project, host === "codex" ? ".codex/config.toml" : ".mcp.json"));
     const key = host === "codex" ? "mcp_servers" : "mcpServers";

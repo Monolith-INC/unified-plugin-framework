@@ -13,7 +13,7 @@ export const callNativeWorkflow = async(project:string,name:string,args:Readonly
   const invocation=await nativeCodexInvocation(project);
   if (!invocation.ok) return invocation;
   const client=new Client({name:"upf-workflow-gateway",version:"1"});
-  const transport=new StdioClientTransport({command:invocation.value.python,args:[...invocation.value.gateway],cwd:project,stderr:"pipe"});
+  const transport=new StdioClientTransport({command:invocation.value.command,args:[...invocation.value.gateway],cwd:project,env:invocation.value.env,stderr:"pipe"});
   try {
     await client.connect(transport);
     const response=await client.callTool({name,arguments:args},undefined,{timeout:90_000});

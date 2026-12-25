@@ -13,7 +13,7 @@ import { knowledgeOwnerGroups, legacyKnowledgeGroups } from "./tooling-owner-kno
 import { KNOWLEDGE_COMMAND, KNOWLEDGE_LAUNCHER } from "./tooling-knowledge-command.js";
 import { HOSTS } from "./host-table.js";
 import { resolveSourceBundle } from "./bundle-source.js";
-import { nativeCodexReady, needsNativeCodex } from "./tooling-native-codex.js";
+import { ownerNativeCodex, needsNativeCodex } from "./tooling-native-codex.js";
 import { readOwnership, recordOwnership, type OwnershipLedger } from "./tooling-ownership.js";
 
 /** Path to the staged standalone knowledge store's zero-MCP stdlib Python query/curate CLI. */
@@ -268,7 +268,7 @@ const nativeReviewBindings = async(project:string,input:BootstrapInput):Promise<
   if (!configured.ok || configured.value.tracker.adapter!=="local") return undefined;
   const remotes=await command("git",["remote"],project,10_000);
   if (!remotes.ok || remotes.value.trim()!=="") return undefined;
-  const native=await nativeCodexReady(project,input.python,HOSTS[input.host].registerProjectServers);
+  const native=await ownerNativeCodex(project,input.python,input.host,false);
   if (!native.ok || !native.value) return undefined;
   const binding=(tool:string,effect:string)=>({kind:"mcp_tool",server:"workflow-integrations",tool,access:"read",effect});
   return {version:2,scm:{provider:"local",capabilities:{},unsupported:Object.keys(scmEffects)},

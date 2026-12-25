@@ -2,12 +2,13 @@ import type { SkillUpgradeProof, UpgradeJournal } from "./tooling-upgrade-journa
 import { chmod } from "node:fs/promises";
 import { join } from "node:path";
 import { configure, fail, nodeProjectFiles, nodeProjectIO, object, ok, parseSettings, probeProjectRead, setup, withProjectInstallerProbe, type Result, type ToolingIO, type ToolingObservation, type ToolingStep } from "@agent-plugins/project";
-import { HOSTS, type HostEnvironment } from "./host-table.js";
+import type { HostEnvironment } from "./host-table.js";
 import { requireHost, type BootstrapInput } from "./tooling-input.js";
 import { command, scaled } from "./tooling-process.js";
 import { readText, setupFailure } from "./tooling-files.js";
 import { DISCOVERY_MARKER } from "./tooling-recovery.js";
-import { configureNativeCodex, nativeCodexReady, needsNativeCodex } from "./tooling-native-codex.js";
+import { migrateWorkflowsOwner, workflowsIntentForHost } from "./tooling-workflows-migration.js";
+import { nativeOwnerApplicable, ownerNativeCodex } from "./tooling-native-codex.js";
 import { configureHostDesktop } from "./tooling-azure-desktop.js";
 import { installedOrientation, needsOrientation, wireOrientation } from "./tooling-orientation.js";
 import { configureBacklogArtifacts, inspectBacklogArtifacts } from "./tooling-backlog.js";
@@ -87,10 +88,17 @@ const configureStep = (project: string, input: BootstrapInput, resolved: Bootstr
       if (!knowledge.ok) return knowledge;
       const continuity = needsAutomaticContinuity(input) ? await configureContinuity(project,input,journal) : knowledge;
       if (!continuity.ok) return continuity;
-      const orientation=needsOrientation(input) ? await wireOrientation(project,input.python,input.host) : continuity;
-      if (!orientation.ok || !needsNativeCodex(input)) return orientation;
-      const native=await configureNativeCodex(project,input.python,HOSTS[input.host].registerProjectServers);
-      return native.ok && native.value ? orientation : native.ok ? setupFailure("The native Codex Workflows binding is not ready.") : native;
+      const orientation = needsOrientation(input) ? await wireOrientation(project, input.python, input.host) : continuity;
+      if (!orientation.ok) return orientation;
+      const applicable=await nativeOwnerApplicable(project,input);
+      if(!applicable.ok)return applicable;
+      const workflowIntent=workflowsIntentForHost(journal?.ownerIntents??[],input.host);
+      const workflowApproval=input.workflowsRetirements?.find(entry=>entry.host===input.host);
+      const workflows = !applicable.value?workflowIntent===undefined?ok(true):ownerRegistrationFailure():workflowIntent!==undefined&&workflowApproval!==undefined&&journal!==undefined
+        ? await migrateWorkflowsOwner(project,input.python,workflowApproval,workflowIntent,journal).then(result=>result.ok?ok(true):result)
+        : await ownerNativeCodex(project,input.python,input.host,true);
+      if (!workflows.ok) return workflows;
+      return workflows.value && (!input.workflows.includes("knowledge") || await hasStagedMaks(project)) ? orientation : ownerRegistrationFailure();
     });
     case "review": return configureReview(project, input);
     case "host-discovery": return stagedBindings(project, input).ok
@@ -219,13 +227,22 @@ const inspectServer = async (project: string, input: BootstrapInput, environment
     if (!hooks.ok) return hooks;
     if (!hooks.value) return missing("Wire the guidance-only UPF SessionStart hook, then review it through normal host hook trust.");
   }
-  if (needsNativeCodex(input)) {
-    const native=await nativeCodexReady(project,input.python,HOSTS[input.host].registerProjectServers);
-    if (!native.ok) return native;
-    if (!native.value) return missing("Install the pinned Codex Workflows runtime and verify its read-only UPF binding.");
+  const applicable=await nativeOwnerApplicable(project,input);
+  if(!applicable.ok)return applicable;
+  if (applicable.value) {
+    const journal=proof!==undefined&&"ownerIntents" in proof?proof as UpgradeJournal:undefined;
+    const intent=workflowsIntentForHost(journal?.ownerIntents??[],input.host);
+    if(intent!==undefined&&journal!==undefined){
+      const entry=await journal.owner(intent);
+      if(!entry.ok)return entry;
+      if(entry.value?.phase!=="complete")return missing("Resume the approved Workflows legacy MCP retirement.");
+    }
+    const workflows = await ownerNativeCodex(project,input.python,input.host,false);
+    if (!workflows.ok) return workflows;
+    if (!workflows.value) return missing("Install and verify the owner Workflows services for the selected project tracker.");
   }
-  return input.workflows.includes("knowledge") && !needsMaks ? ownerRegistrationFailure()
-    : ready("The host specification and selected owner registrations are verified.");
+  return (input.workflows.includes("knowledge") && !needsMaks) ? ownerRegistrationFailure()
+    : ready("The host specification receipt and selected UPF orientation are verified.");
 };
 const inspectReview = async (project: string, input: BootstrapInput): Promise<Result<ToolingObservation>> => {
   const raw = await nodeProjectFiles.read(join(project, ".monolithic-code-review/sources.json"))();

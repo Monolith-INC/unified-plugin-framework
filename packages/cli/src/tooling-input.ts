@@ -17,6 +17,7 @@ export interface KnowledgeRetirementApproval {
   readonly beforeDigest: string;
   readonly retiredDigest: string;
 }
+export interface WorkflowsRetirementApproval extends KnowledgeRetirementApproval { readonly ref: string }
 export interface ContinuityRetirementApproval extends KnowledgeRetirementApproval { readonly journalRoot: string }
 interface PlanFields {
   readonly python: string;
@@ -29,6 +30,7 @@ interface PlanFields {
   readonly trackerRef?: string;
   readonly knowledgeRetirements?: readonly KnowledgeRetirementApproval[];
   readonly continuityRetirements?: readonly ContinuityRetirementApproval[];
+  readonly workflowsRetirements?: readonly WorkflowsRetirementApproval[];
 }
 export type Hosts = readonly [HostName, ...HostName[]];
 /** The plan the user accepted: every host it sets up. */
@@ -70,6 +72,7 @@ const FIELD_CHECKS: readonly ((value: JsonObject) => Result<true>)[] = [
   (value) => check(knowledgeValid(value.knowledge), "Give project-relative knowledge and document folders, for example \"knowledgeRoot\": \".project-knowledge/knowledge\"; shared documents use one folder for docs and vault."),
   (value) => check(stepsValid(value.steps), `Limit steps to ${TOOLING_STEPS.join(", ")}, or leave them out to run every step.`),
   (value) => check(value.trackerRef === undefined || text(value.trackerRef), "Give the tracker reference as text, for example \"trackerRef\": \"AGE-1\"."),
+  (value) => check(approvedWorkflowsRetirements(value), "Workflows retirement requires exact preview digests and a known tracker reference for read-only equivalence."),
   (value) => check(approvedContinuityRetirements(value), "Continuity retirements require exact preview digests and the existing journal root."),
   (value) => check(approvedKnowledgeRetirements(value), "Knowledge retirements require explicit project-host approval with the two exact preview digests."),
   (value) => check(consentValid(value.consent), "Give each consent as true or false, for example \"consent\": {\"privatePython\": true}."),
@@ -86,6 +89,12 @@ const approvedContinuityRetirements = (value:JsonObject):boolean=>value.continui
     Array.isArray(listedHosts(value))&&(listedHosts(value) as readonly unknown[]).includes(entry.host)&&relativeRoot(entry.journalRoot)&&
     [entry.beforeDigest,entry.retiredDigest].every(digest=>typeof digest==="string"&&/^[a-f0-9]{64}$/u.test(digest)))&&
   unique(value.continuityRetirements.map(entry=>entry.host));
+const approvedWorkflowsRetirements = (value:JsonObject):boolean=>value.workflowsRetirements===undefined||
+  Array.isArray(value.workflowsRetirements)&&Array.isArray(value.workflows)&&value.workflows.includes("project-tracking")&&value.workflows.includes("implementation")&&
+  value.workflowsRetirements.every(entry=>object(entry)&&Object.keys(entry).length===4&&isHostName(entry.host)&&
+    Array.isArray(listedHosts(value))&&(listedHosts(value) as readonly unknown[]).includes(entry.host)&&text(entry.ref)&&
+    [entry.beforeDigest,entry.retiredDigest].every(digest=>typeof digest==="string"&&/^[a-f0-9]{64}$/u.test(digest)))&&
+  unique(value.workflowsRetirements.map(entry=>entry.host));
 const railway = (value: JsonObject): Result<true> => FIELD_CHECKS.reduce<Result<true>>((result, next) => flatMap(result, () => next(value)), ok(true));
 
 const consentOf = (value: unknown): Consent => object(value)
@@ -105,6 +114,7 @@ const accepted = (value: JsonObject): AcceptedPlan => {
     ...(trackerRef === undefined ? {} : { trackerRef }),
     ...(value.knowledgeRetirements === undefined ? {} : { knowledgeRetirements: value.knowledgeRetirements as unknown as readonly KnowledgeRetirementApproval[] }),
     ...(value.continuityRetirements === undefined ? {} : { continuityRetirements: value.continuityRetirements as unknown as readonly ContinuityRetirementApproval[] }),
+    ...(value.workflowsRetirements === undefined ? {} : { workflowsRetirements: value.workflowsRetirements as unknown as readonly WorkflowsRetirementApproval[] }),
   };
 };
 

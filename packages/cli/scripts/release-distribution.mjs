@@ -45,7 +45,7 @@ const copyContents=async(root,scratch,sources)=>{
  if(!assembled.ok) return fail('distribution-assembly',assembled.problems.join('; '),'Fix plugin assembly errors before publishing.');
  await Promise.all(['io.github.monolith-inc.upf','packages/cli/scripts/setup-write.py','packages/cli/scripts/codex-continuity.py','packages/cli/scripts/codex-orientation.py','skills/using-upf/SKILL.md','packages/cli/scripts/native-codex-bootstrap.py','packages/cli/scripts/native-codex-gateway.py','packages/cli/scripts/setup-write-windows.py','packages/cli/scripts/reconcile-read.py','packages/cli/scripts/reconcile-journal.py','LICENSE','NOTICE','scripts/install-release.mjs','scripts/install.sh','packages/cli/scripts/installer-wizard.mjs','packages/cli/scripts/install-report.mjs','packages/cli/scripts/installer-picker.mjs'].map(path=>
   cp(join(repository,path),join(root,path),{recursive:true,filter:path=>!['node_modules','.venv','__pycache__','build','dist'].some(part=>path.split(/[\\/]/).includes(part))})));
- const native=await readNativeCodexRelease();
+ const native=await readNativeCodexRelease(process.env.UPF_NATIVE_CODEX_ARCHIVE);
  if(!native.ok) return native;
  await mkdir(join(root,'native-dependencies'),{recursive:true});
  await writeFile(join(root,'native-dependencies',NATIVE_CODEX_RELEASE.file),native.value);

@@ -1,4 +1,3 @@
-import { supportsNativeTracker } from "./story-readiness.js";
 import { lstat, readFile, readdir, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -215,7 +214,7 @@ const respond = async (project: string, plan: AcceptedPlan, apply: boolean, requ
   const report = summarizeSteps([...setup.project.steps, ...setup.hosts.flatMap(({ tooling }) => tooling.steps)]);
   const backups = await backupPaths(project);
   const settings = flatMap(await nodeProjectIO(project).readSettings(), parseSettings);
-  const nativeTracker = settings.ok && supportsNativeTracker(settings.value.tracker.adapter);
+  const nativeTracker = settings.ok && settings.value.tracker.adapter==="local";
   const complete = TOOLING_STEPS.every((step) => plan.steps.includes(step));
   const reportedHandoffs = apply ? pendingTasks(report) : [];
   const tasks = apply && complete && plan.workflows.includes("continuity") && plan.workflows.includes("knowledge")
