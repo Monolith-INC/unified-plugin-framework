@@ -147,6 +147,34 @@ const strict=await interactive(wizardProject,pick(wizardProject,selected),['--st
 assert.equal(strict.code,1,strict.text);
 assert.match(strict.text,/setup needs attention/);
 
+// Finish the pending review setup against the actual bundled owner sources.
+// Registration is verified here, not a live host trust or provider operation.
+await mkdir(join(wizardProject,'.monolithic-code-review'),{recursive:true});
+await writeFile(join(wizardProject,'.monolithic-code-review/sources.json'),JSON.stringify({version:2,
+ scm:{provider:'local',capabilities:{},unsupported:['get_pull_request','get_pull_request_diff']},
+ tracker:{capabilities:{},unsupported:['fetch_work_item','fetch_parent','list_linked_artifacts']},
+ knowledge:{root:planFields.knowledge.knowledgeRoot,committed:false},
+}));
+const reviewSettings=join(wizardProject,'.monolithic-code-review/sources.json');
+const unchanged=await readFile(reviewSettings,'utf8');
+const needsQuota=await interactive(wizardProject,pick(wizardProject,selected));
+assert.match(needsQuota.text,/Needs setup in your next session: code review/);
+assert.equal(await readFile(reviewSettings,'utf8'),unchanged);
+await assert.rejects(readFile(join(wizardProject,'.codex/mcrt-codex-review-adapter-install.json')),{code:'ENOENT'});
+// Test operator selects 95 explicitly through the native owner installer.
+const ownerSetup=spawnSync(planFields.python,['-B','-I',join(wizardProject,'.upf-tools/native-review-toolkit/0.6.2/adapters/codex/install_codex_adapter.py'),'--scope','project','--project',wizardProject,'--quota-used-threshold','95'],{encoding:'utf8'});
+assert.equal(ownerSetup.status,0,ownerSetup.stderr);
+const nativeReview=await interactive(wizardProject,pick(wizardProject,selected));
+assert.equal(nativeReview.code,0,nativeReview.text);
+const nativeReceipt=(host,name)=>readFile(join(wizardProject,host==='codex'?'.codex':'.claude',name),'utf8').then(JSON.parse);
+assert.equal((await nativeReceipt('codex','mcrt-codex-review-adapter-install.json')).schema_version,2);
+assert.equal((await nativeReceipt('claude','mcrt-claude-review-adapter-install.json')).schema_version,2);
+const mcrtKnowledge=await nativeReceipt('codex','mcrt-knowledge-adapter-install.json');
+assert.equal(mcrtKnowledge.schema_version,2);
+assert.equal(mcrtKnowledge.knowledge_root,join(wizardProject,planFields.knowledge.knowledgeRoot));
+assert.match(mcrtKnowledge.entry.args[0],/native-review-toolkit[\\/]0\.6\.2[\\/]/);
+
+
 // Exercise the actual first-session knowledge commands before rerunning the packaged installer.
 const knowledgeProject=await fixture();
 const knowledgePlan=join(knowledgeProject,'plan.json');
@@ -287,6 +315,10 @@ assert.equal(unattended.status,1);
 assert.equal(JSON.parse(unattended.stdout).outcome,'needs-input');
 
 const root=join(project,'.upf-tools/distributions',version);
+for (const retired of ['packages/cli/scripts/codex-continuity.py','packages/cli/scripts/native-codex-gateway.py',
+ 'packages/cli/dist/project-server.js','packages/cli/dist/tooling-claude-mcp.js']) {
+ await assert.rejects(readFile(join(root,retired)),{code:'ENOENT'});
+}
 const markdownBoard=join(root,'packages/cli/scripts/markdown-board');
 const markdownBoardHelp=execFileSync(planFields.python,['-B',join(markdownBoard,'run-markdown-board.py'),'--help'],{encoding:'utf8'});
 assert.match(markdownBoardHelp,/--import-preview/);
@@ -304,7 +336,8 @@ assert.deepEqual(parsed.value.hosts,hosts);
 assert.deepEqual(legacy.value.hosts,['codex']);
 const plans=parsed.value.hosts.map(name=>forHost(parsed.value,name));
 const [plan]=plans;
-assert.deepEqual(forHost(legacy.value,'codex'),plan);
+assert.deepEqual(plan.reviewHosts,['codex','claude']);
+assert.deepEqual(forHost(legacy.value,'codex'),{...plan,reviewHosts:['codex']});
 const host=await load('tooling-host');const runtime=await load('tooling-runtime');
 const denied={fetch:async()=>assert.fail('An installed distribution must never fetch plugin repositories')};
 await Promise.all(plans.map(async hostPlan=>{
@@ -348,12 +381,12 @@ assert.equal((await host.stageDependencies(project,plan,denied)).ok,true);
 const manifest=JSON.parse(await readFile(join(root,'distribution.json'),'utf8'));
 assert.deepEqual(manifest.plugins.map(({plugin})=>plugin).sort(),
  distManifest.extensions['io.github.monolith-inc.upf'].onboardedPlugins.map(({name})=>name).sort());
-assert.equal((await readFile(join(root,'dependencies/monolithic-agent-knowledge-store@0.4.1/scripts/query.py'),'utf8')).includes('Standalone stdlib Python 3.12+ CLI'),true);
-assert.equal((await readFile(join(root,'dependencies/monolithic-code-review-toolkit@0.6.0/LICENSE'),'utf8')).length>0,true);
+assert.equal((await readFile(join(root,'dependencies/monolithic-agent-knowledge-store@0.4.3/scripts/query.py'),'utf8')).includes('Standalone stdlib Python 3.12+ CLI'),true);
+assert.equal((await readFile(join(root,'dependencies/monolithic-code-review-toolkit@0.6.2/LICENSE'),'utf8')).length>0,true);
 // Exercise the packaged CLI with its pinned dependency in an isolated checkout.
 const reconcileProject=await mkdtemp(join(tmpdir(),'upf-reconcile-installed-'));
 const reconcileInputs=await mkdtemp(join(tmpdir(),'upf-reconcile-inputs-'));
-const continuity=join(root,'dependencies/agent-continuity@0.14.0');
+const continuity=join(root,'dependencies/agent-continuity@0.15.1');
 assert.equal((await readFile(join(continuity,'skills/session-continue/scripts/session.py'),'utf8')).length>0,true);
 await cp(continuity,join(reconcileProject,'.upf-tools/plugins/agent-continuity/source'),{recursive:true});
 await writeFile(join(reconcileProject,'.unified-plugin-framework.json'),JSON.stringify({schemaVersion:1,language:'en',artifactsPath:'docs',tracker:{adapter:'local',values:{}},continuity:{journalRoot:'sessions',sourceRoots:['notes']}}));

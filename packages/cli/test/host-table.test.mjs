@@ -213,3 +213,15 @@ test('Codex detects competing hooks before a fresh receipt or consented question
   assert.equal(await readFile(hooks,'utf8'),json);
   await assert.rejects(readFile(join(ctx.project,HOST_SPECS_FILE)),{code:'ENOENT'});
 });
+
+test('Codex rejects malformed TOML hook shapes without changing configuration', async()=>{
+  const ctx=await context({codexQuestions:true});
+  const config=join(ctx.project,'.codex/config.toml');
+  await mkdir(join(ctx.project,'.codex'),{recursive:true});
+  const original='[hooks]\nSessionStart = "invalid"\n';
+  await writeFile(config,original);
+  assert.equal((await HOSTS.codex.registered(ctx)).error.code,'invalid-codex-config');
+  assert.equal((await HOSTS.codex.register(ctx)).error.code,'invalid-codex-config');
+  assert.equal(await readFile(config,'utf8'),original);
+  await assert.rejects(readFile(join(ctx.project,HOST_SPECS_FILE)),{code:'ENOENT'});
+});

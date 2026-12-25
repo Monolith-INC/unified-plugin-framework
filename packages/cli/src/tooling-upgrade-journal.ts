@@ -22,13 +22,20 @@ type Installation = {
   readonly release: string;
   readonly plan: string;
   readonly resources: readonly Resource[];
+  readonly ownerHistory?: readonly OwnerMigrationRecord[];
 };
+export interface OwnerMigrationReceipt {
+  readonly path: string;
+  readonly before: string | null;
+  readonly digest: string | null;
+}
 export interface OwnerMigrationIntent {
   readonly owner: string;
   readonly path: string;
   readonly bridge: string;
   readonly bridgeDigest: string;
   readonly retired: string;
+  readonly receipts?: readonly OwnerMigrationReceipt[];
 }
 type OwnerPhase = "prepared" | "installing" | "restoring" | "restored" | "complete";
 export interface OwnerMigrationRecord {
@@ -43,7 +50,9 @@ type Transaction = Installation & {
   readonly phase: "intent" | "complete";
   readonly previous: Installation | null;
   readonly handoff?: HandoffIntent;
-  readonly owner?: OwnerMigrationRecord;
+  readonly owner?: OwnerMigrationRecord; // legacy single-record journal; read-only compatibility
+  readonly owners?: readonly OwnerMigrationRecord[];
+  readonly ownerPlan?: readonly OwnerApproval[];
 };
 export interface SkillUpgradeProof {
   readonly proof: (target: string, owner: string) => string | undefined;
@@ -51,11 +60,12 @@ export interface SkillUpgradeProof {
 }
 export interface UpgradeJournal extends SkillUpgradeProof {
   readonly phase: Transaction["phase"];
+  readonly ownerIntents?: readonly OwnerMigrationIntent[];
   readonly record: (resource: UpgradeResource, progress: Progress, localPending?: boolean) => Promise<Result<string>>;
   readonly verify: () => Promise<Result<string>>;
   readonly handoff: () => Promise<Result<HandoffIntent | null>>;
   readonly stageHandoff: (intent: HandoffIntent, expected: HandoffIntent | null) => Promise<Result<string>>;
-  readonly owner: () => Promise<Result<OwnerMigrationRecord | null>>;
+  readonly owner: (intent?: OwnerMigrationIntent) => Promise<Result<OwnerMigrationRecord | null>>;
   readonly advanceOwner: (next: OwnerMigrationRecord, expected: OwnerMigrationRecord | null) => Promise<Result<string>>;
   readonly complete: (verifyHandoff?: (intent: HandoffIntent) => Promise<Result<unknown>>, verifyOwner?: VerifyOwnerMigration) => Promise<Result<string>>;
 }
@@ -71,7 +81,7 @@ const ownerRequired = (): Result<never> => fail("upgrade-owner-required", "The a
   "Resume the original accepted plan with the owner migration adapter and preserve the private upgrade journal.");
 const enoent = (error: unknown): boolean => object(error) && error.code === "ENOENT";
 const fingerprint = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{64}$/u.test(value);
-const projectPath = (path: unknown): path is string => typeof path === "string" && !isAbsolute(path)
+export const projectPath = (path: unknown): path is string => typeof path === "string" && !isAbsolute(path)
   && path.split(/[\\/]/u).every((segment) => segment !== "" && segment !== ".." && segment !== ".");
 const snapshot = (value: unknown): value is Snapshot => object(value) && typeof value.owner === "string" && fingerprint(value.digest);
 const resource = (value: unknown): value is Resource => object(value) && projectPath(value.target) && snapshot(value.incoming)
@@ -84,7 +94,9 @@ const validPlan = (value: unknown): value is string => typeof value === "string"
 })();
 const installation = (value: unknown): value is Installation => object(value) && fingerprint(value.release) && validPlan(value.plan)
   && Array.isArray(value.resources) && value.resources.every(resource)
-  && new Set(value.resources.map(({ target }) => target)).size === value.resources.length;
+  && new Set(value.resources.map(({ target }) => target)).size === value.resources.length
+  && (value.ownerHistory === undefined || Array.isArray(value.ownerHistory) && value.ownerHistory.every(validOwner)
+    && uniqueOwners(value.ownerHistory) && value.ownerHistory.every(record => record.phase === "complete"));
 const ownerTransitions: Readonly<Record<OwnerPhase, readonly OwnerPhase[]>> = {
   prepared: ["installing"],
   installing: ["complete", "restoring"],
@@ -97,19 +109,45 @@ const validOwnerPhase = (phase: unknown): phase is OwnerPhase =>
 const validOwnerIntent = (value: unknown): value is OwnerMigrationIntent =>
   object(value) && typeof value.owner === "string" && value.owner !== "" && projectPath(value.path)
   && typeof value.bridge === "string" && releaseIdentity(value.bridge) === value.bridgeDigest
-  && typeof value.retired === "string" && value.retired !== value.bridge;
+  && typeof value.retired === "string" && value.retired !== value.bridge
+  && (value.receipts === undefined || Array.isArray(value.receipts) && value.receipts.every(receipt =>
+    object(receipt) && projectPath(receipt.path) && receipt.path !== value.path
+    && (receipt.before === null ? receipt.digest === null : typeof receipt.before === "string" && releaseIdentity(receipt.before) === receipt.digest))
+    && new Set(value.receipts.map(receipt => receipt.path)).size === value.receipts.length);
 const validOwner = (value: unknown): value is OwnerMigrationRecord =>
   object(value) && validOwnerPhase(value.phase) && validOwnerIntent(value.intent);
 const ownerAdvanceAllowed = (next: OwnerMigrationRecord, previous: OwnerMigrationRecord | null): boolean =>
   validOwner(next) && (previous === null ? next.phase === "prepared"
     : serialize(next.intent) === serialize(previous.intent) && ownerTransitions[previous.phase].includes(next.phase));
+const ownerKey = (intent: OwnerMigrationIntent): string => JSON.stringify([intent.owner, intent.path]);
+type OwnerApproval = { readonly key: string; readonly digest: string };
+const ownerApproval = (intent: OwnerMigrationIntent): OwnerApproval => ({ key: ownerKey(intent), digest: releaseIdentity(serialize(intent)) });
+const ownerPlanOf = (intents: readonly OwnerMigrationIntent[]): readonly OwnerApproval[] =>
+  intents.map(ownerApproval).sort((a, b) => a.key.localeCompare(b.key));
+const validOwnerPlan = (value: unknown): value is readonly OwnerApproval[] =>
+  Array.isArray(value) && value.every(entry => object(entry) && typeof entry.key === "string" && fingerprint(entry.digest))
+  && new Set(value.map(entry => entry.key)).size === value.length;
+const ownerRecords = (transaction: Pick<Transaction, "owner" | "owners">): readonly OwnerMigrationRecord[] =>
+  transaction.owners ?? (transaction.owner === undefined ? [] : [transaction.owner]);
+const uniqueOwners = (records: readonly OwnerMigrationRecord[]): boolean =>
+  new Set(records.map(({ intent }) => ownerKey(intent))).size === records.length;
+const validOwners = (value: Record<string, unknown>): boolean => {
+  const records = value.owners === undefined ? value.owner === undefined ? [] : [value.owner] : value.owners;
+  const plan = value.ownerPlan;
+  return !(value.owner !== undefined && value.owners !== undefined)
+    && Array.isArray(records) && records.every(validOwner) && uniqueOwners(records)
+    && (plan === undefined || validOwnerPlan(plan)
+      && records.every(record => plan.some(approval => serialize(approval) === serialize(ownerApproval(record.intent))))
+      && (value.phase !== "complete" || plan.length === records.length))
+    && (value.phase !== "complete" || records.every(record => record.phase === "complete"));
+};
 const decode = (raw: string): Transaction | null => {
   const parsed = parseJson(raw);
   const value = parsed.ok ? parsed.value : null;
   if (!object(value) || value.version !== 1 || typeof value.project !== "string" || typeof value.identity !== "string"
     || (value.phase !== "intent" && value.phase !== "complete")
     || (value.handoff !== undefined && !validHandoffIntent(value.handoff))
-    || (value.owner !== undefined && (!validOwner(value.owner) || value.phase === "complete" && value.owner.phase !== "complete"))
+    || !validOwners(value)
     || (value.previous !== null && !installation(value.previous)) || !installation(value)) return null;
   return value as unknown as Transaction;
 };
@@ -146,14 +184,18 @@ const persist = async (path: string, next: Transaction, expected: string | null,
 };
 const skipTo = (entries: readonly Resource[], target: string): Resource | undefined => entries.find(entry => entry.target === target);
 const facts = ({ progress: _progress, ...facts }: Resource): UpgradeResource => facts;
-const installationOf = (transaction: Transaction): Installation => ({
-  release: transaction.release,
-  plan: transaction.plan,
-  resources: [
-    ...(transaction.previous?.resources ?? []).filter(previous => skipTo(transaction.resources, previous.target) === undefined),
-    ...transaction.resources,
-  ],
-});
+const installationOf = (transaction: Transaction): Installation => {
+  const currentOwners = ownerRecords(transaction);
+  const history = [...(transaction.previous?.ownerHistory ?? []).filter(previous =>
+    !currentOwners.some(record => ownerKey(record.intent) === ownerKey(previous.intent))), ...currentOwners];
+  return { release: transaction.release, plan: transaction.plan,
+    resources: [
+      ...(transaction.previous?.resources ?? []).filter(previous => skipTo(transaction.resources, previous.target) === undefined),
+      ...transaction.resources,
+    ],
+    ...(history.length === 0 ? {} : { ownerHistory: history }),
+  };
+};
 const observed = async (project: string, target: string, expected: Snapshot, canonical: boolean): Promise<boolean> => {
   const folder = join(project, target);
   const marker = join(folder, ".upf-source");
@@ -217,7 +259,7 @@ const skillProof = (start: Transaction): SkillUpgradeProof => ({
 });
 const noSkillProof: SkillUpgradeProof = { proof: () => undefined, pendingSkill: () => undefined };
 
-const forTransaction = (path: string, start: Transaction): UpgradeJournal => {
+const forTransaction = (path: string, start: Transaction, approvedOwners: readonly OwnerMigrationIntent[]): UpgradeJournal => {
   const read = async () => {
     const raw = await load(path);
     if (!raw.ok) return raw;
@@ -246,11 +288,23 @@ const forTransaction = (path: string, start: Transaction): UpgradeJournal => {
     current.phase === "complete" || serialize(current.handoff ?? null) !== serialize(expected)
       ? conflict("The private handoff intent changed while staging publication.")
       : ok({ ...current, handoff: intent }), "handoff");
-  const owner = () => read().then(loaded => loaded.ok ? ok(loaded.value.current.owner ?? null) : loaded).catch(access);
-  const advanceOwner: UpgradeJournal["advanceOwner"] = (next, expected) => update(async current =>
-    current.phase === "intent" && serialize(current.owner ?? null) === serialize(expected) && ownerAdvanceAllowed(next, expected)
-      ? ok({ ...current, owner: next })
-      : conflict("The private owner migration cannot advance from its recorded state."), `owner-${next.phase}`);
+  const owner: UpgradeJournal["owner"] = (intent) => read().then(loaded => {
+    if (!loaded.ok) return loaded;
+    const records = ownerRecords(loaded.value.current);
+    if (intent === undefined) return records.length <= 1 ? ok(records[0] ?? null) : ownerRequired();
+    const matched = records.find(record => ownerKey(record.intent) === ownerKey(intent));
+    return matched === undefined || serialize(matched.intent) === serialize(intent) ? ok(matched ?? null) : ownerRequired();
+  }).catch(access);
+  const advanceOwner: UpgradeJournal["advanceOwner"] = (next, expected) => update(async current => {
+    const records = ownerRecords(current);
+    const key = ownerKey(next.intent);
+    const matched = records.find(record => ownerKey(record.intent) === key) ?? null;
+    const competing = records.some(record => ownerKey(record.intent) !== key && record.intent.path === next.intent.path && record.phase !== "complete");
+    if (current.phase !== "intent" || competing || !approvedOwners.some(intent => serialize(intent) === serialize(next.intent))
+      || serialize(matched) !== serialize(expected) || !ownerAdvanceAllowed(next, expected)) return conflict("The private owner migration cannot advance from its recorded state.");
+    const { owner: _legacy, owners: _prior, ...rest } = current;
+    return ok({ ...rest, owners: [...records.filter(record => ownerKey(record.intent) !== key), next] });
+  }, `owner-${next.phase}`);
   const complete: UpgradeJournal["complete"] = (verifyHandoff, verifyOwner) => update(async current => {
     const checked = await verify(current);
     if (!checked.ok) return checked;
@@ -259,14 +313,16 @@ const forTransaction = (path: string, start: Transaction): UpgradeJournal => {
       const pair = await verifyHandoff(current.handoff);
       if (!pair.ok) return pair;
     }
-    if (current.owner !== undefined) {
-      if (current.owner.phase !== "complete" || verifyOwner === undefined) return ownerRequired();
-      const ownerCheck = await verifyOwner(current.owner.intent);
-      if (!ownerCheck.ok) return ownerCheck;
-    }
+    const owners = ownerRecords(current);
+    if (owners.length !== approvedOwners.length || owners.some(record => record.phase !== "complete")
+      || approvedOwners.some(intent => !owners.some(record => serialize(record.intent) === serialize(intent)))) return ownerRequired();
+    if (owners.length > 0 && verifyOwner === undefined) return ownerRequired();
+    const checks = verifyOwner === undefined ? [] : await Promise.all(owners.map(record => verifyOwner(record.intent)));
+    const failed = checks.find(result => !result.ok);
+    if (failed !== undefined) return failed;
     return ok({ ...current, phase: "complete", resources: current.resources.map(entry => ({ ...entry, progress: "verified" })) });
   }, "complete");
-  return { phase: start.phase, record, ...skillProof(start), verify: () => verify(start), handoff, stageHandoff, owner, advanceOwner, complete };
+  return { phase: start.phase, ownerIntents: approvedOwners, record, ...skillProof(start), verify: () => verify(start), handoff, stageHandoff, owner, advanceOwner, complete };
 };
 
 const readUpgradeState = async (directory: string, state: string, accept: boolean) => {
@@ -309,8 +365,17 @@ export const readSkillUpgradeProof = async (directory: string, state: string, pl
   return checked.ok ? ok(skillProof(stored)) : checked;
 };
 
+/** Read only the owner records of this exact accepted transaction for an interrupted migration. */
+export const readBoundOwnerIntents = async (directory: string,state: string,plan: AcceptedPlan,release: string): Promise<Result<readonly OwnerMigrationIntent[]>> => {
+  const loaded = await readUpgradeState(directory,state,false);
+  if (!loaded.ok) return loaded;
+  const stored = loaded.value?.stored;
+  return ok(stored !== null && stored !== undefined && sameInstallation(stored,serialize(planFile(plan)),release)
+    ? ownerRecords(stored).map(record=>record.intent) : []);
+};
+
 export const openUpgradeJournal = async (directory: string, state: string, plan: AcceptedPlan, release: string,
-  accept: boolean, ownerMigration?: OwnerMigrationIntent, mode?: "direct"): Promise<Result<UpgradeJournal>> => {
+  accept: boolean, ownerMigration?: OwnerMigrationIntent | readonly OwnerMigrationIntent[], mode?: "direct"): Promise<Result<UpgradeJournal>> => {
   try {
     if (!fingerprint(release)) return conflict("The intended release has no valid fingerprint.");
     const loaded = await readUpgradeState(directory, state, accept);
@@ -319,18 +384,30 @@ export const openUpgradeJournal = async (directory: string, state: string, plan:
     const { project, identity, path, stored, previous } = loaded.value;
     const accepted = serialize(planFile(plan));
     const same = stored !== null && sameInstallation(stored, accepted, release);
-    if (stored?.owner !== undefined && (serialize(stored.owner.intent) !== serialize(ownerMigration)
-      || !same)) return ownerRequired();
+    const approvedOwners: readonly OwnerMigrationIntent[] = ownerMigration === undefined ? [] : Array.isArray(ownerMigration) ? ownerMigration : [ownerMigration as OwnerMigrationIntent];
+    if (!approvedOwners.every(validOwnerIntent) || new Set(approvedOwners.map(ownerKey)).size !== approvedOwners.length) return ownerRequired();
+    const approvedPlan = ownerPlanOf(approvedOwners);
+    const storedOwners = stored === null ? [] : ownerRecords(stored);
+    if (same && stored?.ownerPlan !== undefined && serialize(stored.ownerPlan) !== serialize(approvedPlan)) return ownerRequired();
+    if (same && storedOwners.some(record => !approvedOwners.some(intent => serialize(intent) === serialize(record.intent)))) return ownerRequired();
     if (same) {
       const checked = await verifyCurrentInstallation(stored);
-      return checked.ok ? ok(forTransaction(path, stored)) : checked;
+      if (!checked.ok) return checked;
+      if (stored.ownerPlan === undefined && approvedPlan.length > 0) {
+        const legacyPlan = ownerPlanOf(storedOwners.map(record => record.intent));
+        if (!accept || (storedOwners.length > 0 && serialize(legacyPlan) !== serialize(approvedPlan))) return ownerRequired();
+        const bound = { ...stored, ownerPlan: approvedPlan };
+        const saved = await persist(path, bound, previous, "owner-plan");
+        return saved.ok ? ok(forTransaction(path, bound, approvedOwners)) : saved;
+      }
+      return ok(forTransaction(path, stored, approvedOwners));
     }
     if (stored !== null && (!accept || stored.phase !== "complete" || mode === "direct" && stored.release !== release)) return planConflict();
     if (!accept) return missing();
     const prior = stored === null ? null : installationOf(stored);
-    const next: Transaction = { version: 1, project, identity, release, plan: accepted, previous: prior, phase: "intent", resources: [] };
+    const next: Transaction = { version: 1, project, identity, release, plan: accepted, previous: prior, phase: "intent", resources: [], ownerPlan: approvedPlan };
     const saved = await persist(path, next, previous, "intent");
-    return saved.ok ? ok(forTransaction(path, next)) : saved;
+    return saved.ok ? ok(forTransaction(path, next, approvedOwners)) : saved;
   } catch {
     return access();
   }

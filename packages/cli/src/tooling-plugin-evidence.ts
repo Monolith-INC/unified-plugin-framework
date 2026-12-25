@@ -3,7 +3,7 @@ import type { HostName } from "./host-names.js";
 import type { HostSetup } from "./tooling-bootstrap.js";
 import { pluginNames } from "./tooling-host.js";
 import { forHost, type AcceptedPlan } from "./tooling-input.js";
-import { needsNativeCodex } from "./tooling-native-codex.js";
+import { requestsNativeWorkflows, needsNativeCodex } from "./tooling-native-codex.js";
 
 type Verification = "verified" | "not-verified";
 type PluginCheck = {
@@ -26,7 +26,7 @@ const configSteps: Readonly<Record<string, readonly ToolingStep[]>> = {
 
 export const pluginEvidence = (plugin: string, steps: readonly ToolingOutcome[], nativeTracker: boolean): PluginCheck => {
   if (plugin === native && !nativeTracker) return { plugin, installed: "not-verified", configured: "not-supported", live: "not-verified",
-    reason: "This tracker does not yet support UPF’s native Start binding." };
+    reason: "Owner-managed Workflows service registration is verified only for the local UPF binding; other trackers and non-Linux hosts are not qualified by this step." };
   const pass = (step: ToolingStep) => steps.some((check) => check.step === step && check.status === "ready");
   return {
     plugin,
@@ -39,7 +39,7 @@ export const pluginEvidence = (plugin: string, steps: readonly ToolingOutcome[],
 export const pluginChecks = (plan: AcceptedPlan, setup: HostSetup, nativeTracker: boolean): readonly HostChecks[] =>
   setup.hosts.map(({ host, tooling }) => {
     const input = forHost(plan, host);
-    const plugins = [...pluginNames(input), ...(needsNativeCodex(input) ? [native] : [])];
+    const plugins = [...pluginNames(input), ...(requestsNativeWorkflows(input) ? [native] : [])];
     const steps = [...setup.project.steps, ...tooling.steps];
-    return { host, plugins: plugins.map((plugin) => pluginEvidence(plugin, steps, nativeTracker)) };
+    return { host, plugins: plugins.map((plugin) => pluginEvidence(plugin, steps, nativeTracker && needsNativeCodex(input))) };
   });

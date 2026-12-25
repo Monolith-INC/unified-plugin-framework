@@ -82,7 +82,7 @@ const recoverOutcome = async (io: PatientIO, outcome: Extract<ToolingOutcome, { 
 };
 
 const withRecovery = (failure: Failure, instruction: string): Failure =>
-  ["tooling-missing", "skill-backup-conflict", "modified-file", "active-skill-drift"].includes(failure.code) ? failure : { ...failure, recovery: instruction };
+  ["tooling-missing", "skill-backup-conflict", "modified-file", "active-skill-drift", "owner-registration-pending"].includes(failure.code) ? failure : { ...failure, recovery: instruction };
 
 const runPhase = (io: PatientIO, apply: boolean, steps: readonly ToolingStep[], host?: HostName,
   observer: BootstrapObserver = unobserved, select?: (step:ToolingStep)=>PatientIO): Promise<ProjectPhase> =>
@@ -101,9 +101,8 @@ export const bootstrapHosts = (ioFor: (host: HostName, patience?: number) => Too
   observer?: BootstrapObserver): Task<HostSetup> => async () => {
   const patient = (host: HostName): PatientIO => (patience) => ioFor(host, patience);
   // Local review binds to the shared native read server only after a selected host provisions it.
-  const reviewHost=plan.steps.includes("review")
-    && plan.steps.includes("knowledge-server") && plan.workflows.includes("project-tracking")
-    && plan.workflows.includes("implementation") ? (plan.hosts.includes("codex") ? "codex" : plan.hosts[0]) : undefined;
+  const reviewHost=plan.steps.includes("review") && plan.workflows.includes("code-review")
+    ? (plan.hosts.includes("codex") ? "codex" : plan.hosts[0]) : undefined;
   const projectSteps=TOOLING_STEPS.filter((step)=>plan.steps.includes(step) && !HOST_STEPS.includes(step)
     && !(reviewHost!==undefined && step==="review"));
   const project=await runPhase(patient(plan.hosts[0]),apply,projectSteps,undefined,observer,

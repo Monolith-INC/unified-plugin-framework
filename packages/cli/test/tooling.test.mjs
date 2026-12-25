@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdtemp,writeFile,readFile,mkdir,readdir,rename,rm,stat,symlink} from 'node:fs/promises';
+import {mkdtemp,writeFile,readFile,mkdir,readdir,rename,rm,stat,symlink,chmod} from 'node:fs/promises';
 import {homedir,tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync,spawn,spawnSync} from 'node:child_process';
@@ -9,7 +9,7 @@ import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import {parseBootstrap} from '../dist/tooling-input.js';
 import {safePath,sweepSetupWrites,writeText} from '../dist/tooling-files.js';
-import {configureKnowledge,configureReview,installedMaks,installedMaksHooks,reviewBindingsValid,wireCli,installedCli,wireMaks,wireMaksHooks} from '../dist/tooling-runtime.js';
+import {configureKnowledge,configureReview,installedMaks,reviewBindingsValid,wireCli,installedCli,wireMaks} from '../dist/tooling-runtime.js';
 import {nodeToolingIO} from '../dist/tooling-node.js';
 import {bmadRuntimeReady,skillDrift,stageDependency} from '../dist/tooling-host.js';
 import {readContentTree} from '../dist/plugin-reader.js';
@@ -310,30 +310,21 @@ test('configureKnowledge writes project-knowledge.json, creates docs/vault folde
   assert.match(conflict.error.message,/Conflicting knowledge locators/);
 });
 
-test('wireMaks and wireMaksHooks create the maks launcher and wire host hooks while preserving unrelated settings', async(t)=>{
-  // A writable Windows project fixture must have the home ACL rather than CI's shared temp ACL.
-  const project=await mkdtemp(join(process.platform==='win32'?homedir():tmpdir(),'upf-maks-hooks-'));
+test('wireMaks creates the absolute project launcher without writing host hooks', async(t)=>{
+  const project=await mkdtemp(join(process.platform==='win32'?homedir():tmpdir(),'upf-maks-launcher-'));
   t.after(()=>rm(project,{recursive:true,force:true}));
   const python=process.platform==='win32'?'python':'python3.12';
   assert.equal(await installedMaks(project,python),false);
   assert.equal((await wireMaks(project,python)).ok,true);
   assert.equal(await installedMaks(project,python),true);
-  await mkdir(join(project,'.claude'),{recursive:true});
-  await writeFile(join(project,'.claude/settings.local.json'),JSON.stringify({enabledPlugins:{keep:true},hooks:{SessionStart:[{matcher:'',hooks:[{type:'command',command:'custom-hook'}]}]}}));
-  const claudeHookResult=await wireMaksHooks(project,'claude',python);
-  assert.equal(claudeHookResult.ok,true,JSON.stringify(claudeHookResult));
-  assert.deepEqual(await installedMaksHooks(project,'claude',python),{ok:true,value:true});
-  const claude=JSON.parse(await readFile(join(project,'.claude/settings.local.json'),'utf8'));
-  assert.deepEqual(claude.enabledPlugins,{keep:true});
-  assert.equal(claude.hooks.SessionStart.length,2);
-  assert.equal(claude.hooks.Stop.length,1);
-  const codexHookResult=await wireMaksHooks(project,'codex',python);
-  assert.equal(codexHookResult.ok,true,JSON.stringify(codexHookResult));
-  assert.deepEqual(await installedMaksHooks(project,'codex',python),{ok:true,value:true});
-  const codex=JSON.parse(await readFile(join(project,'.codex/hooks.json'),'utf8'));
-  assert.equal(codex.hooks.SessionStart.length,1);
-  assert.match(codex.hooks.PreToolUse[0].matcher,/apply_patch/);
-  assert.equal(codex.hooks.Stop.length,1);
+  if(process.platform!=="win32"){
+    await chmod(join(project,".upf-tools/bin/maks"),0o600);
+    assert.equal(await installedMaks(project,python),false);
+    assert.equal((await wireMaks(project,python)).ok,true);
+    assert.equal(await installedMaks(project,python),true);
+  }
+  await assert.rejects(readFile(join(project,'.claude/settings.local.json')),{code:'ENOENT'});
+  await assert.rejects(readFile(join(project,'.codex/hooks.json')),{code:'ENOENT'});
 });
 
 test('bmadRuntimeReady requires _bmad scripts and config when staged bmad-method ships setup.py', async()=>{
@@ -421,6 +412,10 @@ test('owned CLI can move to a new release while unmanaged or edited launchers ar
   const first=new URL('file:///first-release/index.js');const second=new URL('file:///second-release/index.js');
   assert.equal((await wireCli(project,first)).ok,true);
   const old=await readFile(join(project,'.upf-tools/bin/agent-plugin'));
+  assert.equal(await installedCli(project,first),true);
+  await chmod(join(project,".upf-tools/bin/agent-plugin"),0o600);
+  assert.equal(await installedCli(project,first),false);
+  assert.equal((await wireCli(project,first)).ok,true);
   assert.equal(await installedCli(project,first),true);
   assert.equal(await installedCli(project,second),false);
   assert.equal((await wireCli(project,second)).ok,true);
@@ -513,5 +508,34 @@ test('dependency staging upgrades an unchanged prior distribution wrapper and pr
   assert.equal(updated.ok,true,JSON.stringify(updated));
   assert.equal(await readFile(join(target,'source','value'),'utf8'),'next');
   assert.equal(await readFile(join(project,'.upf-tools','retired-dependencies','fixture@1','source','value'),'utf8'),'previous');
+  assert.equal((await stageDependency(project,'fixture',next)).ok,true);
+});
+
+test('dependency upgrade retires exact prior source with generated Python caches; other extras stay protected',async()=>{
+  const project=await mkdtemp(join(tmpdir(),'upf-stage-cache-'));
+  const previous=join(project,'.upf-tools/distributions/0.14.10/dependencies/fixture@1');
+  const next=join(project,'.upf-tools/distributions/0.14.11/dependencies/fixture@1');
+  const target=join(project,'.upf-tools/plugins/fixture');
+  const cache=join(target,'source/__pycache__');
+  for(const root of [previous,next,cache])await mkdir(root,{recursive:true});
+  for(const root of [previous,next,join(target,'source')])await writeFile(join(root,'worker.py'),'print("released")\n');
+  await writeFile(join(project,'.upf-tools/distributions/0.14.10/distribution.json'),JSON.stringify({format:'upf-distribution/1',plugins:[{plugin:'fixture',version:'1',files:distributionFiles(previous)}]}));
+  await writeFile(join(target,'upf-source.json'),JSON.stringify({source:previous,version:'1'},null,2));
+  await writeFile(join(cache,'worker.cpython-310.pyc'),'generated bytes retained, not executed');
+  await writeFile(join(cache,'orphan.cpython-310.pyc'),'unrecognized extra');
+  assert.equal((await stageDependency(project,'fixture',next)).error.code,'modified-file');
+  await rename(join(cache,'orphan.cpython-310.pyc'),join(project,'orphan.preserved'));
+  await writeFile(join(cache,'notes.txt'),'user material');
+  assert.equal((await stageDependency(project,'fixture',next)).error.code,'modified-file');
+  await rename(join(cache,'notes.txt'),join(project,'notes.preserved'));
+  await writeFile(join(target,'source/worker.py'),'edited source');
+  assert.equal((await stageDependency(project,'fixture',next)).error.code,'modified-file');
+  await writeFile(join(target,'source/worker.py'),'print("released")\n');
+  const updated=await stageDependency(project,'fixture',next);
+  assert.equal(updated.ok,true,JSON.stringify(updated));
+  const prior=join(project,'.upf-tools/retired-dependencies/fixture@1/source/__pycache__/worker.cpython-310.pyc');
+  assert.equal(await readFile(prior,'utf8'),'generated bytes retained, not executed');
+  await assert.rejects(readFile(join(cache,'worker.cpython-310.pyc')),{code:'ENOENT'});
+  assert.equal(await readFile(join(target,'source/worker.py'),'utf8'),'print("released")\n');
   assert.equal((await stageDependency(project,'fixture',next)).ok,true);
 });

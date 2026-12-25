@@ -29,7 +29,7 @@ const build=async()=>{
 };
 const deploy=async(root,scratch,sources)=>{
  const deployed=await command('pnpm',['--filter','@agent-plugins/cli','--prod','deploy','--legacy','--frozen-lockfile',join(root,'packages/cli')],repository,300_000);
- return deployed.ok ? localizeSelfLink(root).then(()=>copyContents(root,scratch,sources)) : deployed;
+ return deployed.ok ? localizeSelfLink(root).then(()=>retireStaleCompiledWriters(root)).then(()=>copyContents(root,scratch,sources)) : deployed;
 };
 // pnpm legacy deploy leaves its workspace self-reference pointing at the build checkout.
 // Replace only that generated link; all production imports still use pnpm's authoritative deployment.
@@ -39,13 +39,19 @@ const localizeSelfLink=async(root)=>{
  await unlink(link);
  await symlink(relative(dirname(link),cli),link,'dir');
 };
+// Incremental TypeScript builds can retain outputs of deleted source files.
+ // Remove only the exact retired writer outputs from this disposable deployment.
+const retireStaleCompiledWriters=root=>Promise.all(['project-server','tooling-claude-mcp'].flatMap(name=>
+ ['.js','.js.map','.d.ts','.d.ts.map'].map(ext=>unlink(join(root,'packages/cli/dist',name+ext)).catch(error=>{
+  if(error.code!=='ENOENT')throw error;
+ }))));
 const copyContents=async(root,scratch,sources)=>{
  const assembledDir=join(scratch,'assembled-plugin');
  const assembled=assemblePluginSource(repository,assembledDir);
  if(!assembled.ok) return fail('distribution-assembly',assembled.problems.join('; '),'Fix plugin assembly errors before publishing.');
- await Promise.all(['io.github.monolith-inc.upf','packages/cli/scripts/setup-write.py','packages/cli/scripts/codex-continuity.py','packages/cli/scripts/codex-orientation.py','skills/using-upf/SKILL.md','packages/cli/scripts/native-codex-bootstrap.py','packages/cli/scripts/native-codex-gateway.py','packages/cli/scripts/setup-write-windows.py','packages/cli/scripts/reconcile-read.py','packages/cli/scripts/reconcile-journal.py','LICENSE','NOTICE','scripts/install-release.mjs','scripts/install.sh','packages/cli/scripts/installer-wizard.mjs','packages/cli/scripts/install-report.mjs','packages/cli/scripts/installer-picker.mjs'].map(path=>
+ await Promise.all(['io.github.monolith-inc.upf','packages/cli/scripts/setup-write.py','packages/cli/scripts/codex-orientation.py','skills/using-upf/SKILL.md','packages/cli/scripts/native-codex-bootstrap.py','packages/cli/scripts/setup-write-windows.py','packages/cli/scripts/reconcile-read.py','packages/cli/scripts/reconcile-journal.py','LICENSE','NOTICE','scripts/install-release.mjs','scripts/install.sh','packages/cli/scripts/installer-wizard.mjs','packages/cli/scripts/install-report.mjs','packages/cli/scripts/installer-picker.mjs'].map(path=>
   cp(join(repository,path),join(root,path),{recursive:true,filter:path=>!['node_modules','.venv','__pycache__','build','dist'].some(part=>path.split(/[\\/]/).includes(part))})));
- const native=await readNativeCodexRelease();
+ const native=await readNativeCodexRelease(process.env.UPF_NATIVE_CODEX_ARCHIVE);
  if(!native.ok) return native;
  await mkdir(join(root,'native-dependencies'),{recursive:true});
  await writeFile(join(root,'native-dependencies',NATIVE_CODEX_RELEASE.file),native.value);

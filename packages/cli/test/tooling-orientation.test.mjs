@@ -115,3 +115,47 @@ test('the shared registry preserves group order and declines ambiguous or malfor
   assert.equal(mergeHookGroups({hooks:{SessionStart:null}},spec).ok,false);
   assert.deepEqual(input.hooks.SessionStart,[before,own,after]);
 });
+
+test('synthetic owner-first TOML retains owner entries and adds orientation once', {skip:process.platform==='win32'}, async(t)=>{
+  const project=await mkdtemp(join(tmpdir(),'upf-orientation-toml-'));
+  t.after(()=>rm(project,{recursive:true,force:true}));
+  await mkdir(join(project,'.codex'));
+  const config=join(project,'.codex','config.toml');
+  const original='model = "example"\n\n[[hooks.SessionStart]]\nmatcher = "startup"\n\n[[hooks.SessionStart.hooks]]\ntype = "command"\ncommand = "owner-command"\n';
+  await writeFile(config,original);
+  assert.equal((await wireOrientation(project,'python3.12','codex')).ok,true);
+  const after=await readFile(config,'utf8');
+  assert.ok(after.startsWith(original));
+  assert.equal((await installedOrientation(project,'python3.12','codex')).value,true);
+  assert.equal((await wireOrientation(project,'python3.12','codex')).ok,true);
+  assert.equal(await readFile(config,'utf8'),after);
+  await assert.rejects(readFile(join(project,'.codex','hooks.json')),{code:'ENOENT'});
+  const receiptPath=join(project,'.upf-tools','orientation-receipt-codex.json');
+  const receipt=JSON.parse(await readFile(receiptPath,'utf8'));
+  assert.equal(receipt.format,'toml');
+  assert.equal(receipt.registry,config);
+  assert.equal(receipt.entries.length,2);
+  const { registrationPreview } = await import('../dist/tooling-registration-preview.js');
+  const report=await registrationPreview(project,'python3.12');
+  assert.deepEqual(report.entries.filter(e=>e.host==='codex'&&e.kind==='hook').map(e=>e.decision),['uncertain','upf','upf']);
+  await writeFile(config,after.replace('owner-command','changed-owner-command'));
+  const changed=await registrationPreview(project,'python3.12');
+  assert.ok(changed.entries.filter(e=>e.host==='codex'&&e.kind==='hook').every(e=>e.decision==='uncertain'));
+});
+
+test('orientation preserves unproven legacy definitions without duplicating or recording them', {skip:process.platform==='win32'}, async()=>{
+  const root='/tmp/upf-bug0002-review-fix-tests';
+  await mkdir(root,{recursive:true});
+  const project=await mkdtemp(join(root,'legacy-'));
+  await mkdir(join(project,'.codex'));
+  const script=join(project,'.upf-tools/distributions/0.14.10/packages/cli/scripts/codex-orientation.py');
+  const invocation=["/old/python",'-I',script,project].map(value=>`'${value}'`).join(' ');
+  const group=matcher=>({matcher,hooks:[{type:'command',command:invocation,timeout:10}]});
+  const original=JSON.stringify({hooks:{SessionStart:[group('startup|resume')],UserPromptSubmit:[group('')]}})+'\n';
+  const path=join(project,'.codex/hooks.json');
+  await writeFile(path,original);
+  assert.equal((await wireOrientation(project,'python3','codex')).ok,true);
+  assert.equal(await readFile(path,'utf8'),original);
+  assert.deepEqual(await installedOrientation(project,'python3','codex'),{ok:true,value:true});
+  await assert.rejects(readFile(join(project,'.upf-tools/orientation-receipt-codex.json')),{code:'ENOENT'});
+});

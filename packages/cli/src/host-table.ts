@@ -9,8 +9,6 @@ import { parseSkillFrontmatter, hasValidSkillFrontmatter, HOST_SPECS, HOST_SPECS
 import { skillNames } from "./plugin-reader.js";
 import { directory, readConfinedText, readText, safePath, writeText } from "./tooling-files.js";
 import type { HostCli } from "./tooling-host-cli.js";
-import type { ProjectServer, RegisterProjectServers } from "./project-server.js";
-import { setupClaudeServers } from "./tooling-claude-mcp.js";
 import { configureHostDesktop } from "./tooling-azure-desktop.js";
 
 export interface DiscoveredSkill {
@@ -34,7 +32,6 @@ export interface HostContext {
   readonly claudeState: string;
   readonly tools: string;
   readonly python: string;
-  readonly knowledgeCommand?: string;
   readonly codexQuestions?: boolean;
   readonly discoveryRegistration?: ReturnType<typeof codexDiscoveryRegistration>;
   /** Time-limit multiple for optional commands; set only when retrying a timeout. */
@@ -58,7 +55,6 @@ export interface HostTooling {
   readonly hooksFile: string;
   readonly continuityArgs: readonly string[];
   readonly checkHookRegistry: (project: string, python: string) => Promise<Result<true>>;
-  readonly registerProjectServers: RegisterProjectServers;
   /** Pinned host specification contract recorded in `.agent-plugins/host-specs.json`. */
   readonly spec: HostSpecContract;
   readonly catalog: (context: HostContext, plugins: readonly HostPlugin[]) => Promise<Result<string>>;
@@ -186,65 +182,56 @@ def registration(content, requested):
     current = tomllib.loads(content)
     servers = current.get('mcp_servers', {})
     name = requested['name']
+    if name != 'upf_discovery':
+        raise ValueError('only UPF discovery is owned by this writer')
     target = {key: requested[key] for key in ('command', 'args')}
     if name in servers:
         if any(servers[name].get(key) != value for key, value in target.items()):
             prior = servers[name]
             args = target['args']
             known_discovery = name == 'upf_discovery' and len(args) == 7 and args[-2] == '--python' and prior.get('args') == args[:-2]
-            known_native = prior.get('args') is not None and prior['args'] in [requested.get('previousArgs'), *requested.get('legacyArgs', [])]
-            if prior.get('command') != target['command'] or not (known_discovery or known_native):
+            if prior.get('command') != target['command'] or not known_discovery:
                 raise ValueError('conflicting project server registration')
             expected = {**current, 'mcp_servers': {**servers, name: {**prior, 'args': args}}}
             rows = content.splitlines(keepends=True)
             candidates = (''.join(rows[:i] + ['args = ' + json.dumps(args, ensure_ascii=False) + newline] + rows[i+1:])
                           for i, row in enumerate(rows) if row.strip().startswith('args'))
             return registration(choose(candidates, expected), requested)
-        # Remove only the exact installer-owned environment line from the v0.14.0 gateway.
-        # Check the entire parsed TOML to preserve unrelated server configuration.
-        if name == 'workflow-integrations' and servers[name].get('env_vars') == ['AZURE_DEVOPS_PAT']:
-            clean = {key: value for key, value in servers[name].items() if key != 'env_vars'}
-            expected = {**current, 'mcp_servers': {**servers, name: clean}}
-            rows = content.splitlines(keepends=True)
-            candidates = (''.join(rows[:i] + rows[i+1:]) for i, row in enumerate(rows)
-                          if row.strip() == 'env_vars = ["AZURE_DEVOPS_PAT"]')
-            return next((candidate for candidate in candidates if stable(tomllib.loads(candidate)) == stable(expected)), content)
         return content
     expected = {**current, 'mcp_servers': {**servers, name: target}}
     section = newline.join((f'[mcp_servers.{name}]', *(key + ' = ' + json.dumps(value, ensure_ascii=False) for key, value in target.items())))
     return choose((content.rstrip('\r\n') + newline * 2 + section + newline,), expected)
 
 try:
-    hooks = tomllib.loads(original).get('hooks', {})
-    if not isinstance(hooks, dict) or hooks:
-        print(json.dumps({'kind': 'hook-conflict'}))
+    parsed = tomllib.loads(original)
+    hooks = parsed.get('hooks', {})
+    if not isinstance(hooks, dict) or any(not isinstance(groups, list) or any(not isinstance(group, dict) or not isinstance(group.get('hooks', []), list) or any(not isinstance(handler, dict) for handler in group.get('hooks', [])) for group in groups) for groups in hooks.values()):
+        print(json.dumps({'kind': 'invalid'}))
     else:
         native = feature(original, 'default_mode_request_user_input') if request.get('questions', True) else original
         requested = request.get('discovery')
         content = native if requested is None else registration(feature(native, requested['feature']), requested)
-        for server in request.get('servers', []):
-            content = registration(content, server)
-        print(json.dumps({'kind': 'existing' if original == content else 'change', 'content': content}))
+        print(json.dumps({'kind': 'existing' if original == content else 'change', 'content': content, 'hasHooks': 'hooks' in parsed}))
 except (ValueError, TypeError, AttributeError, StopIteration):
     print(json.dumps({'kind': 'invalid'}))
 `;
 
-type ConfigPlan = { readonly kind: "existing" | "change"; readonly content: string };
+type ConfigPlan = { readonly kind: "existing" | "change"; readonly content: string; readonly hasHooks: boolean };
 const configFailure = (): Result<never> => fail("invalid-codex-config", "The Codex configuration cannot be safely updated.", "Preserve the file and resolve its TOML or path before rerunning setup.");
 const codexHookConflict = (): Result<never> =>
   fail("host-configuration-conflict", "Codex project TOML already declares hooks; UPF will not create a competing .codex/hooks.json registry.",
     "Reconcile the project hook declarations in .codex/config.toml and .codex/hooks.json, preserving unrelated hooks and reviewing normal host trust.");
-const planConfig = (python: string, project: string, existing: string | null, discovery: HostContext["discoveryRegistration"], servers:readonly ProjectServer[]=[], questions=true): Promise<Result<ConfigPlan>> => new Promise((resolve) => {
+const planConfig = (python: string, project: string, existing: string | null, discovery: HostContext["discoveryRegistration"], questions=true): Promise<Result<ConfigPlan>> => new Promise((resolve) => {
   const child = execFile(python, ["-I", "-c", TOML_PLAN], { cwd: project, timeout: 30000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
     try {
       const value: unknown = error === null ? JSON.parse(stdout) : null;
       if (object(value) && value.kind === "hook-conflict") return resolve(codexHookConflict());
-      resolve(object(value) && (value.kind === "existing" || value.kind === "change") && typeof value.content === "string"
-        ? ok({ kind: value.kind, content: value.content }) : configFailure());
+      resolve(object(value) && (value.kind === "existing" || value.kind === "change") && typeof value.content === "string" && typeof value.hasHooks === "boolean"
+        ? ok({ kind: value.kind, content: value.content, hasHooks: value.hasHooks }) : configFailure());
     } catch { resolve(configFailure()); }
   });
   child.stdin?.on("error", () => resolve(configFailure()));
-  child.stdin?.end(JSON.stringify({ existing, discovery, servers, questions }));
+  child.stdin?.end(JSON.stringify({ existing, discovery, questions }));
 });
 const configPlan = async (context: HostContext): Promise<Result<{ readonly previous: string | null; readonly plan: ConfigPlan }>> => {
   const path = join(context.project, CODEX_CONFIG_FILE);
@@ -265,22 +252,6 @@ const ensureCodexConfig = async (context: HostContext): Promise<Result<string>> 
   return writeText(context.project, path, result.value.plan.content, result.value.previous, context.python, true);
 };
 
-/** Inspect or register exact project MCP entries without replacing existing TOML. */
-export const setupCodexServers = async (project:string, python:string, servers:readonly ProjectServer[], apply:boolean):Promise<Result<boolean>> => {
-  const path=join(project,CODEX_CONFIG_FILE);
-  if (!await safePath(project,path)) return configFailure();
-  const raw=await readConfinedText(project,path,python);
-  if (!raw.ok) return configFailure();
-  const plan=await planConfig(python,project,raw.value,undefined,servers,false);
-  if (!plan.ok) return plan;
-  if (plan.value.kind==="existing") return ok(true);
-  if (!apply) return ok(false);
-  const folder=await directory(project,dirname(path));
-  if (!folder.ok) return folder;
-  const saved=await writeText(project,path,plan.value.content,raw.value,python,true);
-  return saved.ok ? ok(true) : saved;
-};
-
 /** Avoid installing competing hook registries or changing existing host trust. */
 const checkCodexHookRegistry = async (project: string, python: string): Promise<Result<true>> => {
   const path = join(project, CODEX_CONFIG_FILE);
@@ -288,8 +259,11 @@ const checkCodexHookRegistry = async (project: string, python: string): Promise<
   const raw = await readConfinedText(project, path, python);
   if (!raw.ok) return configFailure();
   if (raw.value === null) return ok(true);
-  const plan = await planConfig(python, project, raw.value, undefined, [], false);
-  return plan.ok ? ok(true) : plan;
+  const plan = await planConfig(python, project, raw.value, undefined, false);
+  if (!plan.ok) return plan;
+  if (!plan.value.hasHooks) return ok(true);
+  const json = await readConfinedText(project, join(project, ".codex/hooks.json"), python);
+  return !json.ok ? json : json.value === null ? ok(true) : codexHookConflict();
 };
 
 const withCodexHookRegistry = async <A>(context: HostContext, action: () => Promise<Result<A>>): Promise<Result<A>> => {
@@ -306,7 +280,6 @@ const CODEX = Object.freeze<HostTooling>({
   hooksFile: ".codex/hooks.json",
   continuityArgs: [],
   checkHookRegistry: checkCodexHookRegistry,
-  registerProjectServers: setupCodexServers,
   spec: HOST_SPECS.codex,
   catalog: (_context, _plugins) => Promise.resolve(ok(HOST_SPECS_FILE)),
   register: (context) => withCodexHookRegistry(context, () => registerSpec(context, "codex").then((saved) =>
@@ -336,7 +309,6 @@ const CLAUDE = Object.freeze<HostTooling>({
   hooksFile: ".claude/settings.local.json",
   continuityArgs: ["claude"],
   checkHookRegistry: async () => ok<true>(true),
-  registerProjectServers: setupClaudeServers,
   spec: HOST_SPECS.claude,
   catalog: (_context, _plugins) => Promise.resolve(ok(HOST_SPECS_FILE)),
   register: (context) => registerSpec(context, "claude"),

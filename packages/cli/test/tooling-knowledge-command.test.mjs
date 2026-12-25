@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { HOSTS } from '../dist/host-table.js';
 import { materializeSkill } from '../dist/tooling-host.js';
+import { distributionFiles } from '../dist/distribution.js';
 import { KNOWLEDGE_COMMAND, projectKnowledgeHint, projectKnowledgeSkill } from '../dist/tooling-knowledge-command.js';
 
 const plugin='monolithic-agent-knowledge-store';
@@ -44,6 +45,16 @@ test('an unchanged previous projection upgrades in place; an edited skill is pre
   const folder=selected.value;
   const target=join(folder,skill);
   await mkdir(target,{recursive:true});
+  // A version older than the immediately prior pin requires its retained release evidence.
+  const release=join(project,'.upf-tools/distributions/0.14.8');
+  const previous=join(release,'dependencies',plugin+'@0.4.1');
+  const retired=join(project,'.upf-tools/retired-dependencies',plugin+'@0.4.1');
+  for(const tree of [previous,join(retired,'source')]){
+    await mkdir(join(tree,'skills',skill),{recursive:true});
+    await writeFile(join(tree,'skills',skill,'SKILL.md'),raw);
+  }
+  await writeFile(join(release,'distribution.json'),JSON.stringify({format:'upf-distribution/1',plugins:[{plugin,version:'0.4.1',files:distributionFiles(previous)}]}));
+  await writeFile(join(retired,'upf-source.json'),JSON.stringify({source:previous,version:'0.4.1'}));
   await writeFile(join(target,'.upf-source'),`${plugin}/${skill}@0.4.1`);
   await writeFile(join(target,'SKILL.md'),raw);
   assert.equal((await materializeSkill(project,folder,spec,'python3.12')).ok,true);
@@ -89,4 +100,27 @@ test('real dependency spec selection applies the knowledge projection only where
   assert.equal(query?.projection?.render(raw),raw.replace('python3.12 <plugin-root>/scripts/query.py',KNOWLEDGE_COMMAND));
   assert.ok(selected.some(entry=>entry.plugin!==plugin));
   assert.ok(selected.filter(entry=>entry.plugin!==plugin).every(entry=>entry.projection===undefined));
+});
+
+test('native absolute interpreter and exact staged query script use the project launcher, not unrelated commands',{skip:process.platform==='win32'},async t=>{
+  const {project}=await fixture(t);
+  const folder=join(project,'native owner');
+  await mkdir(folder,{recursive:true});
+  const script=join(folder,'query.py');
+  await writeFile(script,`import json,sys,shlex,pathlib
+hint=shlex.quote(sys.executable)+' '+shlex.quote(str(pathlib.Path(__file__).resolve()))+' find --project .'
+other=shlex.quote(sys.executable)+' /other/query.py find --project .'
+print(json.dumps({'decision':'block','suggested_command':hint,'query_command':other,'snippets':[{'snippet':hint}]}))
+print('Blocked: Query required. '+hint,file=sys.stderr)
+sys.exit(2)`);
+  const runtime=new URL('../dist/tooling-maks.js',import.meta.url).href;
+  const response=spawnSync(process.execPath,['--input-type=module','-e',
+    `import {runMaks} from ${JSON.stringify(runtime)}; process.exitCode=runMaks('python3.12',${JSON.stringify(script)},['gate']);`],{encoding:'utf8'});
+  assert.equal(response.status,2);
+  const value=JSON.parse(response.stdout);
+  assert.equal(value.decision,'block');
+  assert.equal(value.suggested_command,KNOWLEDGE_COMMAND+' find --project .');
+  assert.match(value.query_command,/\/other\/query\.py find/);
+  assert.match(value.snippets[0].snippet,/native owner\/query\.py/);
+  assert.equal(response.stderr.trim(),'Blocked: Query required. '+KNOWLEDGE_COMMAND+' find --project .');
 });

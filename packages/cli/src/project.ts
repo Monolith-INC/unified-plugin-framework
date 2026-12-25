@@ -15,6 +15,7 @@ import { skillSource } from "./skill-source.js";
 import { isHostName } from "./host-names.js";
 import { readLastInstallLog } from "./install-log.js";
 import { handoffReady, handoffStateRoot, isTaskKind, manageHandoffs, type HandoffAction } from "./tooling-handoffs.js";
+import { registrationPreview } from "./tooling-registration-preview.js";
 
 const USAGE = "agent-plugin project describe | serve-local-tracker-reads | status | skill-source <codex|claude> <absolute SKILL.md path> | handoffs | draft-tree --input <draft-proposal.json> | draft-publication --input <proposal.json> [--approve-digest <preview-digest>] | publication-receipt --input <proposal.json> --receipt <receipt.json> | story-readiness --input <ready.json> [--approve-digest <preview-digest>] | native-activate --input <activation.json> [--approve-digest <preview-digest>] | native-start --input <start.json> [--approve-digest <preview-digest>] | recover-story-start --input <start.json> | closeout-delivery --input <delivery.json> [--approve-digest <preview-digest>] | verify-delivery --id <story> | request --input <request.json> | setup --input <answers.json> [--resume <request.json>] [--project <directory>]";
 const option = (args: readonly string[], name: string): string | undefined => args[args.indexOf(name) + 1];
@@ -66,9 +67,18 @@ const validArgs = (args: readonly string[]): boolean => args.slice(1).length % 2
   && (args[0] === "setup" || !args.includes("--resume")) && (args[0] !== "describe" || !args.includes("--input"));
 
 export const runProject = (args: readonly string[], io: CliIo): Promise<number> => args[0] === "bootstrap" ? runTooling(args.slice(1), io)
+  : args[0] === "registration-preview" ? runRegistrationPreview(args.slice(1), io)
   : args[0] === "skill-source" ? runSkillSource(args.slice(1), io)
   : args[0] === "handoffs" ? runHandoff(args.slice(1), io)
   : validArgs(args) ? withProjectTrackerSession(resolve(io.cwd(),argument(args,"--project")??"."),()=>runAction(args,io)) : Promise.resolve(respond(io, fail("usage", USAGE, "Correct the option names and provide one value for each option.")));
+
+const runRegistrationPreview = async (args: readonly string[], io: CliIo): Promise<number> => {
+  const flags = args.filter((_, index) => index % 2 === 0);
+  const valid = args.length % 2 === 0 && new Set(flags).size === flags.length && flags.includes("--python")
+    && args.every((value, index) => index % 2 === 0 ? ["--python", "--project"].includes(value) : value.length > 0 && !value.startsWith("--"));
+  return valid ? respond(io, ok(await registrationPreview(resolve(io.cwd(), argument(args, "--project") ?? "."), argument(args, "--python")!)))
+    : respond(io, fail("usage", "Invalid registration preview arguments.", "Use registration-preview --python <3.12+ executable> [--project <directory>]."));
+};
 
 const runSkillSource = async (args: readonly string[], io: CliIo): Promise<number> => {
   const [host, selected] = args;

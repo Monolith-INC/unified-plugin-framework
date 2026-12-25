@@ -105,7 +105,7 @@ test('final report consumes real runTooling JSON output', async () => {
 
 const reviewPending = { step: 'review', status: 'action-required', failure: {
   code: 'review-setup-needed', class: 'hand-off', message: 'Review provider bindings have not been configured.',
-  recovery: 'Review provider bindings will be set up in your first session: say "Use the project-bootstrap skill to finish setup".',
+  recovery: 'Review provider bindings and native setup will be completed in your first session: say "Use the project-bootstrap skill to finish setup".',
 } };
 const trackerReady = { step: 'tracker', status: 'ready' };
 const readyHost = (host) => ({ host, status: 'ready', tooling: { steps: [{ step: 'knowledge-server', status: 'ready' }] } });

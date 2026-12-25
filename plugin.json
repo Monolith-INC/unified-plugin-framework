@@ -13,7 +13,7 @@
       "onboardedPlugins": [
         {
           "name": "agent-continuity",
-          "version": "0.14.0",
+          "version": "0.15.1",
           "source": "github:Monolith-INC/agent-continuity",
           "adapter": "continuity"
         },
@@ -25,7 +25,7 @@
         },
         {
           "name": "monolithic-code-review-toolkit",
-          "version": "^0.6.0",
+          "version": "^0.6.2",
           "source": "github:Monolith-INC/monolithic-code-review-toolkit/plugins/monolithic-code-review-toolkit",
           "adapter": "code-review"
         },
@@ -52,7 +52,7 @@
         },
         {
           "name": "monolithic-agent-knowledge-store",
-          "version": "^0.4.1",
+          "version": "^0.4.3",
           "source": "github:Monolith-INC/monolithic-agent-knowledge-store",
           "adapter": "knowledge"
         }

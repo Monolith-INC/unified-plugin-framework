@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-const bridge = fileURLToPath(new URL("../scripts/codex-continuity.py", import.meta.url));
+const bridge = fileURLToPath(new URL("./fixtures/legacy-registration/codex-continuity.py", import.meta.url));
 const python = process.platform === "win32" ? "python" : "python3.12";
 const revision = "a".repeat(64);
 const emptyProgress = { orientation: [], decisions: [], evidence: [], unfinished: [] };

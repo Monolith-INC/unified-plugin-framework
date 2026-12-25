@@ -1,19 +1,28 @@
 import type { SkillUpgradeProof, UpgradeJournal } from "./tooling-upgrade-journal.js";
-import { chmod } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { parseRootArgs } from "./plugin-facts.js";
+import { NODE_PLUGIN_FACTS_IO } from "./plugin-reader.js";
+import { ensureReviewOwner, reviewKnowledgeHost, reviewQuotaReady, type ReviewOwnerContext } from "./tooling-owner-review.js";
+import { REVIEW_VERSION, REVIEW_PLUGIN_SHA256 } from "./tooling-review-runtime-pin.js";
+import { reviewRuntimeVerified, stageReviewRuntime } from "./tooling-review-runtime.js";
 import { configure, fail, nodeProjectFiles, nodeProjectIO, object, ok, parseSettings, probeProjectRead, setup, withProjectInstallerProbe, type Result, type ToolingIO, type ToolingObservation, type ToolingStep } from "@agent-plugins/project";
-import { HOSTS, type HostEnvironment } from "./host-table.js";
+import type { HostEnvironment } from "./host-table.js";
 import { requireHost, type BootstrapInput } from "./tooling-input.js";
 import { command, scaled } from "./tooling-process.js";
 import { readText, setupFailure } from "./tooling-files.js";
 import { DISCOVERY_MARKER } from "./tooling-recovery.js";
-import { configureNativeCodex, nativeCodexReady, needsNativeCodex } from "./tooling-native-codex.js";
+import { migrateWorkflowsOwner, workflowsIntentForHost } from "./tooling-workflows-migration.js";
+import { nativeOwnerApplicable, ownerNativeCodex, requestsNativeWorkflows } from "./tooling-native-codex.js";
 import { configureHostDesktop } from "./tooling-azure-desktop.js";
 import { installedOrientation, needsOrientation, wireOrientation } from "./tooling-orientation.js";
 import { configureBacklogArtifacts, inspectBacklogArtifacts } from "./tooling-backlog.js";
-import { continuityJournalReady, installedAutomaticContinuity, needsAutomaticContinuity, wireAutomaticContinuity } from "./tooling-continuity.js";
+import { needsAutomaticContinuity } from "./tooling-continuity.js";
+import { continuityContext, ensureContinuityOwner, verifyContinuityDriver } from "./tooling-owner-continuity.js";
+import { continuityIntentForHost, migrateContinuityOwner } from "./tooling-continuity-migration.js";
+import { ensureKnowledgeOwner, verifyKnowledgeInstaller } from "./tooling-owner-knowledge.js";
+import { knowledgeContextFor, knowledgeIntentForHost, migrateKnowledgeOwner } from "./tooling-knowledge-migration.js";
 import { bmadRuntimeReady, discoverHost, driftedSkills, FRAMEWORK_PLUGINS, frameworkSkillsMatch, hostRegistered, installHostPlugins, pendingSources, pluginBindings, pluginNames, pluginTarget, recoverBlockedDependencySkills, registerHost, resolvedInput, stageDependencies, stagedBindings, toolsRoot, type DriftedSkill } from "./tooling-host.js";
-import { maksPath, configureKnowledge, configureReview, hasStagedMaks, installKnowledge, installSkills, installedCli, installedMaks, installedMaksHooks, installedSkills, reviewBindingsValid, wireCli, wireMaks, wireMaksHooks } from "./tooling-runtime.js";
+import { maksPath, configureKnowledge, configureReview, hasStagedMaks, installKnowledge, installSkills, installedCli, installedMaks, installedSkills, reviewBindingsValid, wireCli, wireMaks } from "./tooling-runtime.js";
 
 const ready = (evidence: string): Result<ToolingObservation> => ok({ status: "ready", evidence });
 const missing = (recovery: string): Result<ToolingObservation> => ok({ status: "missing", recovery });
@@ -49,7 +58,7 @@ const inspect = async (project: string, input: BootstrapInput, resolved: Bootstr
       .then((result) => checked(result, "User-provided Python 3.12+ is available for the standalone knowledge store.", "Install Python 3.12 or newer, or pass --python <executable>, then rerun setup."));
     case "knowledge-settings": return knowledgeSettings(project, input);
     case "knowledge-content": return inspectKnowledgeContent(project, input);
-    case "knowledge-server": return inspectServer(project, input, environment);
+    case "knowledge-server": return inspectServer(project, input, environment, proof);
     case "review": return inspectReview(project, input);
     case "host-discovery": return inspectDiscovery(project, resolved, environment, proof);
     case "tracker": {
@@ -70,7 +79,7 @@ const configureStep = (project: string, input: BootstrapInput, resolved: Bootstr
   switch (step) {
     case "settings": return input.answers === undefined ? inputNeeded("answers-required", "Project choices are incomplete.", "Collect missing choices and include accepted answers; do not infer a tracker.")
       : setup(nodeProjectIO(project), input.answers)().then((result) => result.ok ? ok("Settings saved.") : result);
-    case "cli": return wireCli(project, undefined, input.python).then((written) => written.ok ? chmod(written.value, 0o755).then(() => written) : written);
+    case "cli": return wireCli(project, undefined, input.python);
     case "skills": return installSkills(project, input.host).then((installed) => installed.ok ? installHostPlugins(project, input, environment, FRAMEWORK_PLUGINS, journal) : installed);
     case "dependencies": return installDependencies(project, input, resolved, environment, journal);
     case "knowledge-runtime": return installKnowledge(project, input, environment.patience);
@@ -79,16 +88,24 @@ const configureStep = (project: string, input: BootstrapInput, resolved: Bootstr
     case "knowledge-server": return registerHost(project, input, environment).then(async (registered) => {
       if (!registered.ok) return registered;
       const knowledge = input.workflows.includes("knowledge") && await hasStagedMaks(project)
-        ? await configureMaks(project, input) : registered;
+        ? await configureMaks(project, input, journal) : registered;
       if (!knowledge.ok) return knowledge;
-      const continuity = needsAutomaticContinuity(input) ? await wireAutomaticContinuity(project, input.python, input.host) : knowledge;
+      const continuity = needsAutomaticContinuity(input) ? await configureContinuity(project,input,journal) : knowledge;
       if (!continuity.ok) return continuity;
-      const orientation=needsOrientation(input) ? await wireOrientation(project,input.python,input.host) : continuity;
-      if (!orientation.ok || !needsNativeCodex(input)) return orientation;
-      const native=await configureNativeCodex(project,input.python,HOSTS[input.host].registerProjectServers);
-      return native.ok && native.value ? orientation : native.ok ? setupFailure("The native Codex Workflows binding is not ready.") : native;
+      const orientation = needsOrientation(input) ? await wireOrientation(project, input.python, input.host) : continuity;
+      if (!orientation.ok) return orientation;
+      const applicable=await nativeOwnerApplicable(project,input);
+      if(!applicable.ok)return applicable;
+      const workflowIntent=workflowsIntentForHost(journal?.ownerIntents??[],input.host);
+      const workflowApproval=input.workflowsRetirements?.find(entry=>entry.host===input.host);
+      const workflows = !applicable.value?workflowIntent===undefined?ok(true):ownerRegistrationFailure():workflowIntent!==undefined&&workflowApproval!==undefined&&journal!==undefined
+        ? await migrateWorkflowsOwner(project,input.python,workflowApproval,workflowIntent,journal).then(result=>result.ok?ok(true):result)
+        : await ownerNativeCodex(project,input.python,input.host,true);
+      if (!workflows.ok) return workflows;
+      return !workflows.value ? ownerRegistrationFailure() : input.workflows.includes("knowledge") && !await hasStagedMaks(project)
+        ? missingMaksOwner() : requestsNativeWorkflows(input) && !applicable.value ? unqualifiedWorkflows() : orientation;
     });
-    case "review": return configureReview(project, input);
+    case "review": return configureReviewOwners(project, input, resolved);
     case "host-discovery": return stagedBindings(project, input).ok
       ? installHostPlugins(project, resolved, environment, [...FRAMEWORK_PLUGINS, ...pluginNames(input)], journal)
       : recoverBlockedDependencySkills(project, resolved, environment, fail("host-activation-needed", "Pinned dependencies have not been staged successfully.", "Complete the dependency source recovery, then repeat fresh host discovery; configuration alone is not proof."), journal);
@@ -139,54 +156,153 @@ export const knowledgeGitVisibility = async (project: string, catalog: string): 
   return ignored.ok && ignored.value.trim() !== "" ? "Catalog is ignored by Git and is not tracked."
     : "Catalog is not tracked by Git; ignore status and team distribution are unverified.";
 };
-const configureMaks = async (project: string, input: BootstrapInput): Promise<Result<string>> => {
-  const hooks = await installedMaksHooks(project, input.host, input.python);
-  if (!hooks.ok) return hooks;
-  const launcher = await installedMaks(project, input.python) ? ok(project) : await wireMaks(project, input.python);
-  return launcher.ok && !hooks.value ? wireMaksHooks(project, input.host, input.python) : launcher;
+const knowledgeContext = (project: string,input: BootstrapInput) => knowledgeContextFor(project,input.host,input.python);
+const configureMaks = async (project: string, input: BootstrapInput, journal?: UpgradeJournal): Promise<Result<string>> => {
+  const context = knowledgeContext(project,input);
+  const intent = knowledgeIntentForHost(journal?.ownerIntents??[],input.host);
+  const observed = intent===undefined ? await ensureKnowledgeOwner(context,false) : await verifyKnowledgeInstaller(context);
+  if (!observed.ok) return observed;
+  const launcher = await installedMaks(project,input.python) ? ok(project) : await wireMaks(project,input.python);
+  if (!launcher.ok) return launcher;
+  if (intent!==undefined && journal!==undefined) {
+    const migrated = await migrateKnowledgeOwner(context,intent,journal);
+    return migrated.ok ? ok("MAKS legacy retirement and owner hooks verified.") : migrated;
+  }
+  const native = await ensureKnowledgeOwner(context,true);
+  return native.ok && native.value ? ok("MAKS owner hooks verified.") : native.ok ? ownerRegistrationFailure() : native;
 };
+const configureContinuity = async(project:string,input:BootstrapInput,journal?:UpgradeJournal):Promise<Result<string>>=>{
+  const context=await continuityContext(project,input.host,input.python);
+  if(!context.ok)return context;
+  const intent=continuityIntentForHost(journal?.ownerIntents??[],input.host);
+  if(intent!==undefined&&journal!==undefined){
+    const approval=input.continuityRetirements?.find(entry=>entry.host===input.host);
+    if(approval?.journalRoot!==context.value.root)return fail("owner-migration-conflict","The approved Continuity journal root changed.","Preserve the current journal and registrations.");
+    const driver=await verifyContinuityDriver(context.value);
+    if(!driver.ok)return driver;
+    const migrated=await migrateContinuityOwner(context.value,intent,journal);
+    return migrated.ok?ok("Agent Continuity legacy retirement and native registrations verified."):migrated;
+  }
+  const owner=await ensureContinuityOwner(context.value,true);
+  return owner.ok&&owner.value?ok("Agent Continuity native lifecycle verified."):owner.ok?ownerRegistrationFailure():owner;
+};
+const missingMaksOwner=():Result<never>=>fail("knowledge-owner-script-unverified","The selected MAKS owner runtime is not staged.","Stage the exact pinned MAKS release, then install and verify its native hooks.");
+const unqualifiedWorkflows=():Result<never>=>fail("workflows-owner-unqualified","Native Codex Workflows registration is not qualified for the selected tracker or platform.","Keep the existing tracker binding unchanged. Use a qualified native owner configuration before treating implementation setup as ready.");
+const ownerRegistrationFailure = (): Result<never> => fail("owner-registration-pending",
+  "Plugin-owned hook and service registration has not been verified through its owner.",
+  "Use the supported plugin owner installers and verify their registrations before marking this step ready.");
 
-const inspectServer = async (project: string, input: BootstrapInput, environment: HostEnvironment): Promise<Result<ToolingObservation>> => {
+const inspectServer = async (project: string, input: BootstrapInput, environment: HostEnvironment, proof?: SkillUpgradeProof): Promise<Result<ToolingObservation>> => {
   const registered = await hostRegistered(project, input, environment);
   if (!registered.ok) return registered;
   if (!registered.value) return missing("Record the pinned host specification receipt in .agent-plugins/host-specs.json.");
   const needsMaks = input.workflows.includes("knowledge") && await hasStagedMaks(project);
   if (needsMaks) {
-    const [launcher, hooks] = await Promise.all([installedMaks(project, input.python), installedMaksHooks(project, input.host, input.python)]);
-    if (!hooks.ok) return hooks;
-    if (!launcher || !hooks.value) return missing("Wire the .upf-tools/bin/maks launcher and project knowledge host hooks.");
+    if (!await installedMaks(project, input.python)) return missing("Wire the .upf-tools/bin/maks launcher.");
     const catalog=await command(process.execPath,[maksPath(project),"catalog","--project",project],
       project,scaled(10_000,environment.patience));
     if (!catalog.ok) return fail("knowledge-catalog-unavailable","The installed knowledge launcher could not read the configured store.",
       "Reconcile the accepted knowledge locator and rerun the installed read-only catalog check.");
-
+    const journal = proof!==undefined && "ownerIntents" in proof ? proof as UpgradeJournal : undefined;
+    const intent = knowledgeIntentForHost(journal?.ownerIntents??[],input.host);
+    // An approved retirement must reach the journal recovery operation before declaring readiness.
+    if (intent!==undefined && journal!==undefined) {
+      const entry=await journal.owner(intent);
+      if (!entry.ok) return entry;
+      if (entry.value?.phase!=="complete") return missing("Resume the approved MAKS legacy retirement.");
+    }
+    const owner = await ensureKnowledgeOwner(knowledgeContext(project,input),false);
+    if (!owner.ok) return owner;
+    if (!owner.value) return missing("Install the pinned MAKS hooks through its owner installer.");
   }
-  if (needsAutomaticContinuity(input)) {
-    const hooks = await installedAutomaticContinuity(project, input.python, input.host);
-    if (!hooks.ok) return hooks;
-    if (!hooks.value) return missing("Install the project-scoped UPF Continuity hooks, then review them through the host’s normal hook trust flow.");
+  if(needsAutomaticContinuity(input)){
+    const context=await continuityContext(project,input.host,input.python);
+    if(!context.ok)return context;
+    const journal=proof!==undefined&&"ownerIntents" in proof?proof as UpgradeJournal:undefined;
+    const intent=continuityIntentForHost(journal?.ownerIntents??[],input.host);
+    if(intent!==undefined&&journal!==undefined){
+      const entry=await journal.owner(intent);
+      if(!entry.ok)return entry;
+      if(entry.value?.phase!=="complete")return missing("Resume the approved Agent Continuity legacy retirement.");
+    }
+    const owner=await ensureContinuityOwner(context.value,false);
+    if(!owner.ok)return owner;
+    if(!owner.value)return missing("Install or repair the pinned Agent Continuity owner hooks.");
   }
   if (needsOrientation(input)) {
     const hooks = await installedOrientation(project, input.python, input.host);
     if (!hooks.ok) return hooks;
     if (!hooks.value) return missing("Wire the guidance-only UPF SessionStart hook, then review it through normal host hook trust.");
   }
-  if (needsNativeCodex(input)) {
-    const native=await nativeCodexReady(project,input.python,HOSTS[input.host].registerProjectServers);
-    if (!native.ok) return native;
-    if (!native.value) return missing("Install the pinned Codex Workflows runtime and verify its read-only UPF binding.");
+  const applicable=await nativeOwnerApplicable(project,input);
+  if(!applicable.ok)return applicable;
+  if (applicable.value) {
+    const journal=proof!==undefined&&"ownerIntents" in proof?proof as UpgradeJournal:undefined;
+    const intent=workflowsIntentForHost(journal?.ownerIntents??[],input.host);
+    if(intent!==undefined&&journal!==undefined){
+      const entry=await journal.owner(intent);
+      if(!entry.ok)return entry;
+      if(entry.value?.phase!=="complete")return missing("Resume the approved Workflows legacy MCP retirement.");
+    }
+    const workflows = await ownerNativeCodex(project,input.python,input.host,false);
+    if (!workflows.ok) return workflows;
+    if (!workflows.value) return missing("Install and verify the owner Workflows services for the selected project tracker.");
   }
-  if (needsAutomaticContinuity(input) && !await continuityJournalReady(project, input.python)) {
-    return fail("continuity-setup-needed", "UPF Continuity hooks are installed, but the project journal is not ready.",
-      "Use project-bootstrap to configure the project journal before verifying automatic Continuity.");
-  }
-  return ready("Standalone project knowledge uses stdlib Python scripts (no MCP server required), host hooks are wired, and host spec receipt is recorded.");
+  return input.workflows.includes("knowledge") && !needsMaks ? missingMaksOwner() : requestsNativeWorkflows(input) && !applicable.value ? unqualifiedWorkflows()
+    : ready("Verified selected host registration, native owner registrations and UPF orientation; live host trust and dispatch are not verified.");
+};
+const reviewContexts = async(project:string,input:BootstrapInput):Promise<Result<readonly ReviewOwnerContext[]>>=>{
+  const hosts=input.reviewHosts??[input.host];
+  const knowledge=await reviewKnowledgeHost(project,input.python,hosts);
+  if(!knowledge.ok)return knowledge;
+  const root=resolve(project,input.knowledge.knowledgeRoot);
+  return ok([...hosts.map(host=>({project,python:input.python,host,root,kind:"review" as const})),
+    {project,python:input.python,host:knowledge.value,root,kind:"knowledge" as const}]);
+};
+const reviewOwnerStatus = async(project:string,input:BootstrapInput,apply:boolean):Promise<Result<boolean>>=>{
+  const contexts=await reviewContexts(project,input);
+  if(!contexts.ok)return contexts;
+  return contexts.value.reduce<Promise<Result<boolean>>>((pending,context)=>pending.then(async previous=>{
+    if(!previous.ok)return previous;
+    const observed=await ensureReviewOwner(context,apply);
+    return observed.ok?ok(previous.value&&observed.value):observed;
+  }),Promise.resolve(ok(true)));
+};
+const reviewSource=(project:string,input:BootstrapInput):string|null=>{
+  const roots=parseRootArgs(project,input.pluginRoots);
+  if(!roots.ok)return null;
+  const root=roots.roots.find(item=>{
+    const plugin=NODE_PLUGIN_FACTS_IO.readPlugin(item.path);
+    return plugin.ok&&plugin.value.name==="monolithic-code-review-toolkit"&&plugin.value.version===REVIEW_VERSION&&
+      plugin.value.checksum===REVIEW_PLUGIN_SHA256;
+  });
+  return root===undefined?null:dirname(dirname(root.path));
+};
+const configureReviewOwners=async(project:string,input:BootstrapInput,resolved:BootstrapInput):Promise<Result<string>>=>{
+  if(!input.workflows.includes("code-review"))return configureReview(project,input);
+  const source=reviewSource(project,resolved);
+  const staged=await reviewRuntimeVerified(project)?ok(project):source===null?
+    fail("review-owner-source","The verified Review Toolkit release source is missing.","Stage the pinned dependency before retrying review setup."):
+    await stageReviewRuntime(project,input.python,source);
+  if(!staged.ok)return staged;
+  const quota=await reviewQuotaReady({project,python:input.python,host:(input.reviewHosts??[input.host]).includes("codex")?"codex":"claude",root:resolve(project,input.knowledge.knowledgeRoot),kind:"review"});
+  if(!quota.ok)return quota;
+  const bindings=await configureReview(project,input);
+  if(!bindings.ok)return bindings;
+  const owners=await reviewOwnerStatus(project,input,true);
+  return owners.ok&&owners.value?bindings:owners.ok?setupFailure("Native Review Toolkit registration is not verified."):owners;
 };
 const inspectReview = async (project: string, input: BootstrapInput): Promise<Result<ToolingObservation>> => {
   const raw = await nodeProjectFiles.read(join(project, ".monolithic-code-review/sources.json"))();
-  return raw.ok && reviewBindingsValid(raw.value) && object(raw.value.knowledge)
-    && raw.value.knowledge.root === input.knowledge.knowledgeRoot
-    ? ready("Review bindings are configured for the project's knowledge root. Live work-item and repository reads are not verified by this check.") : missing("Run review-setup for provider bindings if absent, then point review knowledge to the accepted project root.");
+  if(!raw.ok||!reviewBindingsValid(raw.value)||!object(raw.value.knowledge)||raw.value.knowledge.root!==input.knowledge.knowledgeRoot)
+    return missing("Run review-setup for provider bindings if absent, then point review knowledge to the accepted project root.");
+  if(!input.workflows.includes("code-review"))return ready("Review bindings are configured for the project's knowledge root.");
+  if(!await reviewRuntimeVerified(project))return missing("Stage the pinned Review Toolkit native owner runtime before verifying review registration.");
+  const owners=await reviewOwnerStatus(project,input,false);
+  if(!owners.ok)return owners;
+  if(!owners.value)return missing("Run the Review Toolkit native installers for missing or repairable registrations.");
+  const knowledge=await reviewKnowledgeHost(project,input.python,input.reviewHosts??[input.host]);
+  return knowledge.ok?ready(`Review Toolkit native review adapters verified; one project knowledge registration on ${knowledge.value}. Host trust, agent loading and live provider reads remain unverified.`):knowledge;
 };
 const formatDrift = (drifted: readonly DriftedSkill[]): string =>
   drifted.map(({ name, status, paths }) => `${name}: ${status}${paths.length > 0 ? ` (${paths.join(", ")})` : ""}`).join("; ");

@@ -9,9 +9,9 @@
           "mappingDigest": "2b56059b5a1eb7bd62b3d0fb975b0d2e732103f44f675f0a53eac8795787e80a"
         }
       ],
-      "checksum": "6c4244fa963d251dde78664171de84fed9661174e917a166d03d74bdc3f6e4cd",
+      "checksum": "19c29c0bf4cd830ab9bfcf41b4a1e9eb7a7aff38bedbd206c5a7e8aa6e37de25",
       "plugin": "agent-continuity",
-      "version": "0.14.0"
+      "version": "0.15.1"
     },
     {
       "bindings": [
@@ -56,9 +56,9 @@
           "mappingDigest": "7427702a045bb5bc07829d185ba6307b7cdffbc7df04af1c3511736dd3df1951"
         }
       ],
-      "checksum": "5b1e3e6b1a93e622842fc128df52f60e5719947bce246d453917e4bf34b6deb1",
+      "checksum": "fad3d0a0de66125da492d682f9598aa3f13d9032edb94206b70c7eb2bd706dab",
       "plugin": "monolithic-agent-knowledge-store",
-      "version": "0.4.1"
+      "version": "0.4.3"
     },
     {
       "bindings": [
@@ -68,9 +68,9 @@
           "mappingDigest": "18378e31b7564f10d4e0360249d8490a2ae1d213cf2005dfc1c161cb2d6e328b"
         }
       ],
-      "checksum": "fb6ce6fa82be37782146a46d8b17f1bdb1f4982a9b49621d637a4dca10828395",
+      "checksum": "389bc945bbfb990c7e3a8c067a90a277f5ceb8d8482c8157d60d343a53c818ad",
       "plugin": "monolithic-code-review-toolkit",
-      "version": "0.6.0"
+      "version": "0.6.2"
     },
     {
       "bindings": [

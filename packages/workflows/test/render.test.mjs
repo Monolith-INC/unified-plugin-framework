@@ -71,7 +71,9 @@ test("rendering rejects unknown placeholders and unknown operations", () => {
 
 test("the readiness step names the pinned toolkit version as a one-line heads-up, not a stop", () => {
   const text = rendered("review-task").text;
-  assert.match(text, /This workflow is tested with `monolithic-code-review-toolkit` 0\.6\.0\./);
+  const pin=committedLock.plugins.find(plugin=>plugin.plugin==="monolithic-code-review-toolkit");
+  assert.ok(pin);
+  assert.ok(text.includes(`This workflow is tested with \`monolithic-code-review-toolkit\` ${pin.version}.`));
   assert.match(text, /mention it to the user once, in one line, and continue/);
 });
 
