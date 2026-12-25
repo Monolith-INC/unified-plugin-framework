@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readRegistrationSources } from '../dist/tooling-registration-sources.js';
+const testPython=process.platform==='win32'?'python':'python3.12';
 
 test('reads confined host inputs without writing', async () => {
   const root = await mkdtemp(join(tmpdir(), 'registration-sources-'));
@@ -15,8 +16,8 @@ test('reads confined host inputs without writing', async () => {
     await writeFile(join(root, '.claude/settings.json'), '{bad');
     await writeFile(join(root, '.mcp.json'), '{"servers":{}}');
     const before = await Promise.all(['.codex/hooks.json', '.codex/config.toml', '.claude/settings.json', '.mcp.json'].map(p => readFile(join(root, p), 'utf8')));
-    const codex = await readRegistrationSources(root, 'codex', 'python3.12');
-    const claude = await readRegistrationSources(root, 'claude', 'python3.12');
+    const codex = await readRegistrationSources(root, 'codex', testPython);
+    const claude = await readRegistrationSources(root, 'claude', testPython);
     assert.deepEqual(codex.map(x => x.status), ['parsed', 'parsed']);
     assert.equal(codex[1].value.mcp_servers.example.command, 'x');
     assert.deepEqual(claude.map(x => x.status), ['failure', 'absent', 'parsed']);

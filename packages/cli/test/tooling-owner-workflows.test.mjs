@@ -11,7 +11,7 @@ import { bootstrapHosts } from "../dist/tooling-bootstrap.js";
 import { nodeToolingIO } from "../dist/tooling-node.js";
 import { forHost } from "../dist/tooling-input.js";
 const archive=process.env.UPF_NATIVE_CODEX_ARCHIVE;
-const python="python3.12";
+const python=process.platform==="win32"?"python":"python3.12";
 const fixture=async(host)=>{
  const project=await mkdtemp(join(tmpdir(),"upf-workflows-native-"));
  assert.equal(spawnSync("git",["init","-b","main"],{cwd:project}).status,0);

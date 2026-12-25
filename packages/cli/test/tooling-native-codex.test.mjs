@@ -59,13 +59,13 @@ test('owner lifecycle independently adopts and repairs exact entries, refuses co
 test('owner tracker binding requires the accepted project configuration', async () => {
   const { verifyOwnerBinding } = await import('../dist/tooling-native-codex.js');
   const { ACTIVITY_CHECKPOINT_KIND, DELIVERY_CHECKPOINT_KIND, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, KINDS, STATES } = await import('@agent-plugins/project');
-  const project = '/example/project';
+  const project = join(tmpdir(),'example','project');
   const pairs = values => Object.fromEntries(values.map(value => [value, value]));
   const expected = {
     schemaVersion: 1, branchTemplate: '{category}/{key}-{slug}',
     tracker: { adapter: 'local_tracker', root: '.unified-plugin-framework', storagePolicy: 'ignored',
-      connection: { command: `${project}/.upf-tools/bin/agent-plugin`, args: ['project', 'serve-local-tracker-reads', '--project', project] },
-      checkpointConnection: { command: `${project}/.upf-tools/bin/agent-plugin`, args: ['project', 'serve-native-checkpoint', '--project', project], grantEnv: 'UPF_CWP_CHECKPOINT_GRANT', tool: 'commit_checkpoint' },
+      connection: { command: join(project,".upf-tools","bin","agent-plugin"), args: ['project', 'serve-local-tracker-reads', '--project', project] },
+      checkpointConnection: { command: join(project,".upf-tools","bin","agent-plugin"), args: ['project', 'serve-native-checkpoint', '--project', project], grantEnv: 'UPF_CWP_CHECKPOINT_GRANT', tool: 'commit_checkpoint' },
       checkpointKinds: { activation: ACTIVITY_CHECKPOINT_KIND, ready: READY_CHECKPOINT_KIND, start: START_CHECKPOINT_KIND, delivery: DELIVERY_CHECKPOINT_KIND, readyTitle: 'UPF Story Ready evidence', startTitle: 'UPF implementation start evidence' },
       bindings: pairs(['get_work_item', 'list_children', 'list_artifacts', 'checkpoint_scope', 'verify_delivery']), mappings: { kinds: pairs(KINDS), states: pairs(STATES) } },
     scm: { adapter: 'github', bindings: {} }, tracking: { mode: 'enforced' },

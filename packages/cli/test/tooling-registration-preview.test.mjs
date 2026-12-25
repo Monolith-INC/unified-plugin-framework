@@ -9,14 +9,15 @@ import { run } from "../dist/index.js";
 import { orientationGroups } from "../dist/tooling-orientation.js";
 import { continuityGroups } from "../dist/tooling-continuity.js";
 import { maksGroups, maksPath } from "../dist/tooling-runtime.js";
+const testPython=process.platform==="win32"?"python":"python3.12";
 
 test("expected MCP servers reflect selection and registry availability", async () => {
   const root = await mkdtemp(join(tmpdir(), "expected-mcp-"));
   await Promise.all([".upf-tools", ".codex", ".claude"].map((dir) => mkdir(join(root, dir))));
-  const plan = { hosts: ["codex", "claude"], python: "python3.12", workflows: ["project-tracking", "implementation", "discovery"], pluginRoots: [], consent: { codexQuestions: true }, knowledge: { knowledgeRoot: "knowledge", documentMode: "shared", docsRoot: "docs", vaultRoot: "docs" } };
+  const plan = { hosts: ["codex", "claude"], python: testPython, workflows: ["project-tracking", "implementation", "discovery"], pluginRoots: [], consent: { codexQuestions: true }, knowledge: { knowledgeRoot: "knowledge", documentMode: "shared", docsRoot: "docs", vaultRoot: "docs" } };
   const preview = async () => {
     const output = [];
-    assert.equal(await run(["project", "registration-preview", "--python", "python3.12", "--project", root], { out: (line) => output.push(line), err: (line) => output.push(line), cwd: () => root, claudeState: () => root }), 0);
+    assert.equal(await run(["project", "registration-preview", "--python", testPython, "--project", root], { out: (line) => output.push(line), err: (line) => output.push(line), cwd: () => root, claudeState: () => root }), 0);
     return JSON.parse(output[0]).value.expectedMcp;
   };
   const planPath = join(root, ".upf-tools/setup-plan.json");
@@ -44,18 +45,18 @@ test("preview identifies expected groups without changing configuration", async 
   const root = await mkdtemp(join(tmpdir(), "expected-registration-"));
   await Promise.all([".upf-tools", ".codex", ".claude"].map((dir) => mkdir(join(root, dir))));
   const planPath = join(root, ".upf-tools/setup-plan.json");
-  const plan = JSON.stringify({ hosts: ["codex", "claude"], python: "python3.12", workflows: ["continuity", "knowledge"], pluginRoots: [], knowledge: { knowledgeRoot: "knowledge", documentMode: "shared", docsRoot: "docs", vaultRoot: "docs" } });
+  const plan = JSON.stringify({ hosts: ["codex", "claude"], python: testPython, workflows: ["continuity", "knowledge"], pluginRoots: [], knowledge: { knowledgeRoot: "knowledge", documentMode: "shared", docsRoot: "docs", vaultRoot: "docs" } });
   const preview = async () => {
     const output = [];
-    assert.equal(await run(["project", "registration-preview", "--python", "python3.12", "--project", root], { out: (line) => output.push(line), err: (line) => output.push(line), cwd: () => root, claudeState: () => root }), 0);
+    assert.equal(await run(["project", "registration-preview", "--python", testPython, "--project", root], { out: (line) => output.push(line), err: (line) => output.push(line), cwd: () => root, claudeState: () => root }), 0);
     return JSON.parse(output[0]).value.expectedHooks;
   };
   assert.deepEqual(await preview(), { status: "unavailable", expectations: [] });
   await writeFile(planPath, "{");
   assert.deepEqual(await preview(), { status: "unavailable", expectations: [] });
   await writeFile(planPath, plan);
-  const orientation = orientationGroups(root, "python3.12");
-  const continuity = continuityGroups(root, "python3.12", "claude");
+  const orientation = orientationGroups(root, testPython);
+  const continuity = continuityGroups(root, testPython, "claude");
   const knowledge = maksGroups(maksPath(root));
   const codex = JSON.stringify({ hooks: { SessionStart: [{ matcher: "", hooks: [{ type: "command", command: "unrelated" }] }], UserPromptSubmit: [orientation.find((group) => group.event === "UserPromptSubmit").desired], Stop: [knowledge.find((group) => group.event === "Stop").desired] } });
   const claude = JSON.stringify({ hooks: { Stop: [continuity.find((group) => group.event === "Stop").desired] } });
@@ -88,7 +89,7 @@ test("preview reports ordered registrations without exposing commands or changin
   };
   await Promise.all(Object.entries(files).map(([name, content]) => writeFile(join(root, name), content)));
   const output = [];
-  const code = await run(["project", "registration-preview", "--python", "python3.12", "--project", root], { out: (line) => output.push(line), err: (line) => output.push(line), cwd: () => root, claudeState: () => root });
+  const code = await run(["project", "registration-preview", "--python", testPython, "--project", root], { out: (line) => output.push(line), err: (line) => output.push(line), cwd: () => root, claudeState: () => root });
   assert.equal(code, 0);
   assert.doesNotMatch(output[0], /secret/);
   const report = JSON.parse(output[0]).value;
@@ -108,13 +109,14 @@ test("preview exposes only allowlisted runtime tokens in order", async () => {
   const runtime = join(root, ".upf-tools/native-codex-workflows/0.5.32/scripts/orchestrator/run_mcp_server.py");
   const review = ".upf-tools/distributions/0.14.10/dependencies/monolithic-code-review-toolkit@0.6.0/adapters/codex/mcrt_review_hook.py";
   const continuity = ".upf-tools/distributions/0.14.10/dependencies/agent-continuity@0.15.0/skills/session-continue/scripts/lifecycle.py";
-  const hook = `'${join(root, ".upf-tools/bin/maks")}' orient secret-value`;
+  // Use the unambiguous forward-slash spelling that the preview accepts on either OS.
+  const hook = `'${join(root, ".upf-tools/bin/maks").replaceAll("\\","/")}' orient secret-value`;
   const settings = JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: hook, timeout: 10 }, { type: "command", command: "node x; secret-value", timeout: 5 }] }] } });
   const config = JSON.stringify({ mcpServers: { test: { command: "python3", args: ["-I", runtime, root, "secret-value", join(root, review), join(root, continuity), join(root, review.replace("0.6.0", "invalid")), `/outside/${continuity}`] } } });
   await writeFile(join(root, ".claude/settings.local.json"), settings);
   await writeFile(join(root, ".mcp.json"), config);
   const output = [];
-  await run(["project", "registration-preview", "--python", "python3.12", "--project", root], { out: (line) => output.push(line), err: (line) => output.push(line), cwd: () => root, claudeState: () => root });
+  await run(["project", "registration-preview", "--python", testPython, "--project", root], { out: (line) => output.push(line), err: (line) => output.push(line), cwd: () => root, claudeState: () => root });
   assert.doesNotMatch(output[0], /secret-value/);
   const entries = JSON.parse(output[0]).value.entries;
   const hooks = entries.filter((entry) => entry.host === "claude" && entry.kind === "hook");
@@ -137,7 +139,7 @@ test("Review receipt proves only unique new TOML hooks with exact current defini
   const receipt = join(root, ".codex/mcrt-codex-review-adapter-install.json");
   const preview = async () => {
     const output = [];
-    assert.equal(await run(["project", "registration-preview", "--python", "python3.12", "--project", root], { out: (line) => output.push(line), err: (line) => output.push(line), cwd: () => root, claudeState: () => root }), 0);
+    assert.equal(await run(["project", "registration-preview", "--python", testPython, "--project", root], { out: (line) => output.push(line), err: (line) => output.push(line), cwd: () => root, claudeState: () => root }), 0);
     return JSON.parse(output[0]).value;
   };
   await writeFile(config, before + added);
@@ -177,7 +179,7 @@ test("Review receipt retains unique modified handler identity", async () => {
   const preview = async (content) => {
     await writeFile(config, content);
     const output = [];
-    assert.equal(await run(["project", "registration-preview", "--python", "python3.12", "--project", root], { out: (line) => output.push(line), err: (line) => output.push(line), cwd: () => root, claudeState: () => root }), 0);
+    assert.equal(await run(["project", "registration-preview", "--python", testPython, "--project", root], { out: (line) => output.push(line), err: (line) => output.push(line), cwd: () => root, claudeState: () => root }), 0);
     assert.equal(await readFile(config, "utf8"), content);
     assert.doesNotMatch(output[0], /private-command/);
     return JSON.parse(output[0]).value.entries.map((entry) => entry.decision);
@@ -331,21 +333,21 @@ test("plan-bearing inline Codex hooks resolve expectations and fail closed on co
   await Promise.all([".upf-tools", ".codex"].map((dir) => mkdir(join(root, dir))));
   const config = join(root, ".codex/config.toml");
   const json = join(root, ".codex/hooks.json");
-  await writeFile(join(root, ".upf-tools/setup-plan.json"), JSON.stringify({ hosts: ["codex"], python: "python3.12", workflows: ["discovery"], pluginRoots: [], consent: {}, knowledge: { knowledgeRoot: "knowledge", documentMode: "shared", docsRoot: "docs", vaultRoot: "docs" } }));
+  await writeFile(join(root, ".upf-tools/setup-plan.json"), JSON.stringify({ hosts: ["codex"], python: testPython, workflows: ["discovery"], pluginRoots: [], consent: {}, knowledge: { knowledgeRoot: "knowledge", documentMode: "shared", docsRoot: "docs", vaultRoot: "docs" } }));
   await writeFile(config, '[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype = "command"\ncommand = "sentinel"\n');
   const { wireOrientation } = await import("../dist/tooling-orientation.js");
   const { registrationPreview } = await import("../dist/tooling-registration-preview.js");
-  assert.equal((await wireOrientation(root, "python3.12", "codex")).ok, true);
-  const valid = await registrationPreview(root, "python3.12");
+  assert.equal((await wireOrientation(root, testPython, "codex")).ok, true);
+  const valid = await registrationPreview(root, testPython);
   assert.equal(valid.codexHookRegistry.format, "toml");
   assert.deepEqual(valid.expectedHooks.expectations.map((entry) => entry.state), ["present", "present"]);
   await writeFile(json, "{");
-  const malformed = await registrationPreview(root, "python3.12");
+  const malformed = await registrationPreview(root, testPython);
   assert.equal(malformed.codexHookRegistry.status, "unavailable");
   assert.deepEqual(malformed.expectedHooks.expectations.map((entry) => entry.state), ["unavailable", "unavailable"]);
   assert.ok(malformed.entries.every((entry) => entry.decision === "uncertain"));
   await writeFile(json, JSON.stringify({ hooks: {} }));
-  const conflict = await registrationPreview(root, "python3.12");
+  const conflict = await registrationPreview(root, testPython);
   assert.equal(conflict.codexHookRegistry.status, "conflict");
   assert.deepEqual(conflict.expectedHooks.expectations.map((entry) => entry.state), ["unavailable", "unavailable"]);
   assert.ok(conflict.entries.every((entry) => entry.decision === "uncertain"));
@@ -361,17 +363,17 @@ test("orientation receipt cannot attribute unrelated or unsupported group identi
   const { registrationPreview } = await import("../dist/tooling-registration-preview.js");
   const { orientationDefinitionDigest } = await import("../dist/tooling-registration-receipts.js");
   const { stableJson } = await import("@agent-plugins/compiler");
-  assert.equal((await wireOrientation(root, "python3.12", "codex")).ok, true);
+  assert.equal((await wireOrientation(root, testPython, "codex")).ok, true);
   const receiptPath = join(root, ".upf-tools/orientation-receipt-codex.json");
   const receipt = JSON.parse(await readFile(receiptPath, "utf8"));
   const definitionDigest = orientationDefinitionDigest(stableJson({ matcher: sentinel.matcher, handler: sentinel.hooks[0] }));
   await writeFile(receiptPath, JSON.stringify({ ...receipt, entries: [{ event: "SessionStart", groupIndex: 0, handlerIndex: 0, definitionDigest }] }));
-  assert.ok((await registrationPreview(root, "python3.12")).entries.every((entry) => entry.decision === "uncertain"));
+  assert.ok((await registrationPreview(root, testPython)).entries.every((entry) => entry.decision === "uncertain"));
   await writeFile(receiptPath, JSON.stringify({ ...receipt, entries: [...receipt.entries, { event: "Stop", groupIndex: 0, handlerIndex: 0, definitionDigest }] }));
-  assert.ok((await registrationPreview(root, "python3.12")).entries.every((entry) => entry.decision === "uncertain"));
+  assert.ok((await registrationPreview(root, testPython)).entries.every((entry) => entry.decision === "uncertain"));
   await writeFile(receiptPath, JSON.stringify(receipt));
   await writeFile(join(root, ".codex/config.toml"), "[");
-  const malformed = await registrationPreview(root, "python3.12");
+  const malformed = await registrationPreview(root, testPython);
   assert.equal(malformed.codexHookRegistry.status, "unavailable");
   assert.ok(malformed.entries.every((entry) => entry.decision === "uncertain"));
 });
