@@ -30,6 +30,8 @@ export const publicationFeature = <T extends { readonly kind: string; readonly p
 export type RefinementReceipt = {
   readonly story: string; readonly planPath: string; readonly planRevision: string;
   readonly choice: PendingChoice; readonly selected?: readonly string[];
+  readonly drafts?: Readonly<Record<string, { readonly path: string; readonly revision: string }>>;
+  readonly publication?: { readonly digest: string; readonly choice: PendingChoice; readonly consent?: 'accepted' | 'declined' };
   readonly tasks?: Readonly<Record<string, string>>;
 };
 export type PublicationRef = {
@@ -96,6 +98,14 @@ const decodeRefinement = (value: unknown): boolean => object(value) && typeof va
   && Array.isArray(value.choice.displayedKeys) && Array.isArray(value.choice.answerForms)
   && (value.selected === undefined || Array.isArray(value.selected) && value.selected.every(key => typeof key === 'string')
     && new Set(value.selected).size === value.selected.length && value.selected.every(key => (value.choice as PendingChoice).displayedKeys.includes(key)))
+  && (value.drafts === undefined || Array.isArray(value.selected) && object(value.drafts)
+    && Object.keys(value.drafts).length === value.selected.length && value.selected.every(key => Object.hasOwn(value.drafts as object,key))
+    && Object.values(value.drafts).every(draft => object(draft) && typeof draft.path === 'string' && sha(draft.revision)))
+  && (value.publication === undefined || value.drafts !== undefined && object(value.publication)
+    && sha(value.publication.digest) && object(value.publication.choice) && typeof value.publication.choice.instance === 'string'
+    && object(value.publication.choice.question) && value.publication.choice.question.kind === 'confirm'
+    && object(value.publication.choice.continuation)
+    && (value.publication.consent === undefined || value.publication.consent === 'accepted' || value.publication.consent === 'declined'))
   && (value.tasks === undefined || Array.isArray(value.selected) && object(value.tasks)
     && Object.keys(value.tasks).length === value.selected.length && value.selected.every(key => Object.hasOwn(value.tasks as object,key))
     && Object.values(value.tasks).every(id => typeof id === 'string') && new Set(Object.values(value.tasks)).size === value.selected.length);

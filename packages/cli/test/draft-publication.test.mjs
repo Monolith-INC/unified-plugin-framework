@@ -8,7 +8,8 @@ import { draftPublication, verifyNativePublication } from '../dist/draft-publica
 import { checkpointDraftDelivery, savePendingPublication } from '../dist/discovery-continuity.js';
 import { readSavedDiscovery, saveDiscovery } from '../dist/question-session.js';
 import { discoveryState } from '../dist/question-command.js';
-import { trackerCapabilities } from '@agent-plugins/project';
+import { trackerCapabilities, nodeProjectIO } from '@agent-plugins/project';
+import { publishRefinement, readRefinementDrafts } from '../dist/refinement-publication.js';
 import { cli, discoveryTestProject } from './discovery-test-project.mjs';
 
 const makeFixture = (t, tracker = {adapter:'local',values:{}}) => {
@@ -746,14 +747,70 @@ test('prepare-publication captures exact native stdout, persists compact preview
   assert.equal(selected.state.approvedInstance,after.state.approvedInstance);
   assert.equal(readFileSync(f.store,'utf8'),before);
   assert.deepEqual(refinementNext().workflow,selected.workflow);
+  // Native filesystem artifact output (using the plugin's parent/type/title contract).
+  // Exercise the real publication route: never prepopulate final tracker rows.
   const tasks=Object.fromEntries(options.slice(1).map(option=>[option.key,'task-'+option.key]));
   assert.equal(refinementNext({event:{kind:'refinement-complete',story,tasks}}).kind,'recovery');
-  const fixtureRows=JSON.parse(before);
-  writeFileSync(f.store,JSON.stringify([...fixtureRows,...options.slice(1).map(option=>({id:tasks[option.key],kind:'task',title:option.label,description:'Native artifact',state:'backlog',parent:story,url:'',artifacts:[]}))]));
-  const complete=refinementNext({event:{kind:'refinement-complete',story,tasks}});
+  const drafts=Object.fromEntries(options.slice(1).map(option=>[option.key,'docs/task-'+option.key+'.md']));
+  const content=option=>'---\ntype: ticket\nwork_item_type: Task\nprovider: local\nparent_id: "'+story+'"\nlanguage: en\n---\n# '+option.label+'\n\nNative task body and plan: '+planPath+'\n';
+  options.slice(1).forEach(option=>writeFileSync(join(f.root,drafts[option.key]),content(option)));
+  const first=options[1];
+  writeFileSync(join(f.root,drafts[first.key]),content(first).replace(story,'wrong-story'));
+  assert.equal(refinementNext({event:{kind:'refinement-complete',story,drafts}}).kind,'recovery');
+  writeFileSync(join(f.root,drafts[first.key]),content(first));
+  const draftReceipt=refinementNext({event:{kind:'refinement-complete',story,drafts}});
+  assert.equal(draftReceipt.workflow?.step,'publication',JSON.stringify(draftReceipt));
+  assert.equal(draftReceipt.workflow.next,'approve-refinement-publication');
+  assert.equal(readFileSync(f.store,'utf8'),before);
+  assert.deepEqual(refinementNext().workflow,draftReceipt.workflow);
+  const digest=draftReceipt.workflow.publicationDigest;
+  const publish={kind:'refinement-publish',story,digest};
+  assert.equal(refinementNext({event:publish}).kind,'recovery');
+  assert.equal(readFileSync(f.store,'utf8'),before);
+  const publicationChoice=savedPublication().planning.refinement.publication.choice;
+  const approvedBatch=refinementNext({response:{channel:'text',instance:publicationChoice.instance,value:'1'}});
+  assert.equal(approvedBatch.workflow?.next,'apply-refinement-publication',JSON.stringify(approvedBatch));
+  assert.deepEqual(approvedBatch.workflow.event,publish);
+  assert.equal(readFileSync(f.store,'utf8'),before);
+  assert.deepEqual(refinementNext().workflow,approvedBatch.workflow);
+  writeFileSync(join(f.root,drafts[first.key]),content(first)+'changed');
+  assert.equal(refinementNext({event:publish}).kind,'recovery');
+  assert.equal(readFileSync(f.store,'utf8'),before);
+  writeFileSync(join(f.root,drafts[first.key]),content(first));
+  // Lose acknowledgement after a real keyed write, then recover through the public
+  // approved event. No expected child row is inserted by the test.
+  const marker=savedPublication();
+  const refinement=marker.planning.refinement;
+  const nativeDrafts=await readRefinementDrafts(f.root,'docs',refinement,drafts);
+  const realIO=nodeProjectIO(f.root);
+  const lostIO={...realIO,local:request=>async()=>{
+    const reply=await realIO.local(request)();
+    return request.operation==='create_work_item'
+      ?{ok:false,error:{code:'interrupted',message:'Simulated lost acknowledgement',recovery:'Reconcile the same key'}}:reply;
+  }};
+  assert.equal(await publishRefinement(f.root,lostIO,marker,refinement,nativeDrafts,async()=>true,async()=>{
+    const rows=await realIO.local({operation:'list_children',ref:story})();
+    return rows.ok?rows.value.items:null;
+  }),undefined);
+  const partial=JSON.parse(readFileSync(f.store,'utf8'));
+  assert.equal(partial.length,2);
+  const complete=refinementNext({event:publish});
   assert.equal(complete.workflow?.step,'implementation-planning',JSON.stringify(complete));
-  assert.deepEqual(complete.workflow.tasks,tasks);
+  const actual=JSON.parse(readFileSync(f.store,'utf8'));
+  assert.equal(actual.length,9);
+  assert.equal(actual.find(row=>row.title===partial[1].title).id,partial[1].id);
+  assert.deepEqual(actual[0],JSON.parse(before)[0]);
+  for(const option of options.slice(1)){
+    const task=actual.find(row=>row.id===complete.workflow.tasks[option.key]);
+    assert.equal(task.kind,'task');
+    assert.equal(task.parent,story);
+    assert.equal(task.title,option.label);
+    assert.equal(task.description,content(option));
+    assert.match(task.creation.key,/^[a-f0-9]{64}$/);
+  }
   assert.deepEqual(refinementNext().workflow,complete.workflow);
+  assert.deepEqual(refinementNext({event:publish}).workflow,complete.workflow);
+  assert.equal(JSON.parse(readFileSync(f.store,'utf8')).length,9);
   writeFileSync(join(f.root,planPath),'---\nstory: '+story+'\n---\n# Different plan\n');
   assert.equal(refinementNext().kind,'recovery');
 });

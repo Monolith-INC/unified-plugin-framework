@@ -164,7 +164,7 @@ export const resumePublished = async (root: string, original: DiscoveryDelivery,
     return recovery('Resume the same Story refinement; do not substitute another Story.');
   if (refinementEvent(refinement) || marker.planning?.refinement !== undefined
     && (marker.planning.refinement.tasks === undefined || storyRows.some(row => row.id === marker.planning?.refinement?.story && row.state === 'backlog')))
-    return resumeBacklogRefinement(root, original, marker, capabilities, story => pages('list_children', story), refinement, response, fallback);
+    return resumeBacklogRefinement(root, original, marker, capabilities, story => pages('list_children', story), runtime, settings.value.artifactsPath, refinement, response, fallback);
   const agile = (skill: "decompose-backlog" | "generate-breakdown-work-items", selected: readonly string[]) => ({
     nextAction: { plugin: "agile-backlog-toolkit", skill },
     skillPath: agileSkillPath(skill), nativeSkills: nativeAgileSkills(),
@@ -175,15 +175,15 @@ export const resumePublished = async (root: string, original: DiscoveryDelivery,
     artifactsPath: settings.value.artifactsPath,
     tracker: settings.value.tracker.adapter,
     publication: { proposal: marker.proposal, digest: marker.digest, published: marker.published,
-      transport: { read: "node .upf-tools/bin/agent-plugin project request --input <request.json>",
+      ...(skill === 'generate-breakdown-work-items' ? {} : { transport: { read: "node .upf-tools/bin/agent-plugin project request --input <request.json>",
         preview: "node .upf-tools/bin/agent-plugin project draft-publication --input <next-proposal.json>",
-        apply: "node .upf-tools/bin/agent-plugin project draft-publication --input <next-proposal.json> --approve-digest <approved-digest>" } },
+        apply: "node .upf-tools/bin/agent-plugin project draft-publication --input <next-proposal.json> --approve-digest <approved-digest>" } }) },
     selected,
     items: checked.flatMap(row => row === null ? [] : [{ ...row,
       spec: marker.proof?.find(proof => marker.published?.[proof.ref] === row.id)?.spec,
       draftRef: marker.proof?.find(proof => marker.published?.[proof.ref] === row.id)?.ref }]),
     instruction: skill === 'generate-breakdown-work-items'
-      ? ['Agile Backlog Toolkit owns the selected Story and its native breakdown. Use its pinned skill and exact supplied Story, design and artifact references. Do not run another hierarchy, draft or publication cycle.', 'Backlog refinement is active, Discovery is complete. Native Agile owns the complete breakdown including its saved plan, task proposal and persistence. When the native Task list is ready, use next with event {kind:"refinement-task-selection",story:"<existing selected Story ID>",planPath:"<saved project-relative implementation plan>",question:<native several-choice Task list>}. The existing question service records the choice in the refinement receipt, not the Discovery storyboard. Read next to recover the same selection before persisting. After existing authorized publication and actual tracker read-back, provide event {kind:"refinement-complete",story:"<same Story ID>",tasks:{"<selected option key>":"<actual Task ID>"}}. Do not create replacements or mark planning/implementation authorized by this receipt.'].join('\n')
+      ? ['Agile Backlog Toolkit owns the selected Story and its native breakdown. Use its pinned skill and exact supplied Story, design and artifact references. Do not run another hierarchy, draft or publication cycle.', 'Backlog refinement is active, Discovery is complete. Native Agile owns the complete breakdown including its saved plan, task proposal and persistence. When the native Task list is ready, use next with event {kind:"refinement-task-selection",story:"<existing selected Story ID>",planPath:"<saved project-relative implementation plan>",question:<native several-choice Task list>}. The existing question service records the choice in the refinement receipt, not the Discovery storyboard. Read next to recover the same selection before persisting. After selection, follow the original native filesystem breakdown to completion; return Task draft paths via {kind:"refinement-complete",story:"<same Story ID>",drafts:{"<selected option key>":"<native Task Markdown path>"}}. Do not publish or call tracker creation while Agile owns refinement. Follow the returned publication action only after the native artifacts are complete.'].join('\n')
       : AGILE_STAGE_HANDOFF,
   });
   if (ids.length === 0) {
