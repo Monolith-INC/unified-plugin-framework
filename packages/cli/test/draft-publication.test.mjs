@@ -8,11 +8,11 @@ import { draftPublication, verifyNativePublication } from '../dist/draft-publica
 import { checkpointDraftDelivery, savePendingPublication } from '../dist/discovery-continuity.js';
 import { readSavedDiscovery, saveDiscovery } from '../dist/question-session.js';
 import { discoveryState } from '../dist/question-command.js';
-import { trackerCapabilities, nodeProjectIO } from '@agent-plugins/project';
-import { resumeImplementationPlan } from '../dist/implementation-planning.js';
-import { ownerNativeCodex } from '../dist/tooling-native-codex.js';
+import { trackerCapabilities, nodeProjectIO, READY_CHECKPOINT_KIND } from '@agent-plugins/project';
+import { callNativeWorkflow } from '../dist/native-workflow-client.js';
+import { ownerNativeCodex, nativeOwnerConfiguration, workflowRuntime } from '../dist/tooling-native-codex.js';
 import { wireCli } from '../dist/tooling-runtime.js';
-import { publishRefinement, readRefinementDrafts, nativeTaskDone, reconcileNativeTaskStates } from '../dist/refinement-publication.js';
+import { publishRefinement, readRefinementDrafts, nativeTaskDone } from '../dist/refinement-publication.js';
 import { cli, discoveryTestProject } from './discovery-test-project.mjs';
 
 const makeFixture = (t, tracker = {adapter:'local',values:{}}) => {
@@ -815,131 +815,63 @@ test('prepare-publication captures exact native stdout, persists compact preview
   assert.deepEqual(refinementNext().workflow,complete.workflow);
   assert.deepEqual(refinementNext({event:publish}).workflow,complete.workflow);
   assert.equal(JSON.parse(readFileSync(f.store,'utf8')).length,9);
+  // After Agile publication, UPF only hands control to CWP. Native edits do
+  // not cause a replay of Agile publication or a second planning approval.
   const originalPlan=readFileSync(join(f.root,planPath),'utf8');
-  writeFileSync(join(f.root,planPath),'---\nstory: '+story+'\n---\n# Different plan\n');
-  assert.equal(refinementNext().kind,'recovery');
-  writeFileSync(join(f.root,planPath),originalPlan);
   const revisedPlan='# Implementation Plan: '+story+'\n\n## Scope\nDeliver the selected Story only.\n\n## Milestones\nImplement the eight exact Tasks in dependency order.\n\n## Tasks\n'+Object.values(complete.workflow.tasks).join('\n')+'\n\n## Validation\nVerify all Story acceptance criteria.\n\n## Rollback\nRevert the changes if validation fails.';
-  const planEvent={kind:'implementation-plan-review',story,content:revisedPlan};
-  const beforePlan=readFileSync(f.store,'utf8');
-  assert.equal(refinementNext({event:{...planEvent,story:'some-other-story',mode:'completed'}}).kind,'recovery');
-  assert.equal(refinementNext({event:planEvent}).kind,'recovery'); // no verified native runtime
-  assert.equal(readFileSync(f.store,'utf8'),beforePlan);
-  assert.equal(readFileSync(join(f.root,planPath),'utf8'),originalPlan);
+  writeFileSync(join(f.root,planPath),revisedPlan);
+  assert.equal(refinementNext().workflow.next,'plan-implementation');
+  assert.equal(readFileSync(join(f.root,planPath),'utf8'),revisedPlan);
+  assert.equal(savedPublication().planning.refinement.implementationPlan,undefined);
   if (!process.env.UPF_NATIVE_CODEX_ARCHIVE) return;
   const wired=await wireCli(f.root,undefined,'python3.12');
   assert.equal(wired.ok,true,JSON.stringify(wired));
   const native=await ownerNativeCodex(f.root,'python3.12','codex',true);
   assert.equal(native.ok,true,JSON.stringify(native));
-  // Native rejection must never accept claimed completion or mutate either surface.
-  const rejectedPlan=refinementNext({event:{...planEvent,content:'# Invalid plan',mode:'completed'}});
-  assert.equal(rejectedPlan.kind,'recovery');
-  assert.match(rejectedPlan.instruction,/heading|short|rollback/i);
-  assert.equal(savedPublication().planning.refinement.implementationPlan,undefined);
-  assert.equal(readFileSync(f.store,'utf8'),beforePlan);
-  assert.equal(readFileSync(join(f.root,planPath),'utf8'),originalPlan);
-  // A same-title decoy from the previous artifact phase is not native acceptance.
-  assert.equal((await realIO.local({operation:'publish_artifact',ref:story,artifact:{kind:'implementation-plan',title:'Implementation Plan',content:originalPlan,revision:'old'}})()).ok,true);
-  assert.equal(refinementNext({event:planEvent}).kind,'recovery');
-  assert.equal(readFileSync(join(f.root,planPath),'utf8'),originalPlan);
-  writeFileSync(f.store,beforePlan); // restore synthetic negative-control store
-  const accepted=refinementNext({event:planEvent});
-  assert.equal(accepted.workflow?.next,'persist-implementation-plan',JSON.stringify(accepted));
-  const acceptedReceipt=savedPublication().planning.refinement;
-  assert.equal(acceptedReceipt.implementationPlan.original,originalPlan);
-  assert.equal(acceptedReceipt.implementationPlan.content,revisedPlan);
-  assert.match(acceptedReceipt.implementationPlan.nativeTask,/^write-spec-/);
-  assert.equal(readFileSync(f.store,'utf8'),beforePlan);
-  assert.equal(readFileSync(join(f.root,planPath),'utf8'),originalPlan);
-  // Conflicting canonical file and altered candidate both stop without writes.
-  writeFileSync(join(f.root,planPath),'intervening edit');
-  assert.equal(refinementNext().kind,'recovery');
-  assert.equal(readFileSync(join(f.root,planPath),'utf8'),'intervening edit');
-  writeFileSync(join(f.root,planPath),originalPlan);
-  assert.equal(refinementNext({event:{...planEvent,content:revisedPlan+' changed'}}).kind,'recovery');
-  const readRows=operation=>async()=>{
-    const reply=await realIO.local({operation,ref:story})();
-    return reply.ok?reply.value.items:null;
-  };
-  const interrupted={ok:false,error:{code:'interrupted',message:'Simulated lost acknowledgement',recovery:'Recover the same revision'}};
-  const miss={...realIO,local:request=>request.operation==='publish_artifact'?async()=>interrupted:realIO.local(request)};
-  const attempt=io=>resumeImplementationPlan(f.root,io,acceptedReceipt,readRows('list_children'),readRows('list_artifacts'),async()=>true,()=>assert.fail('Completion before verified readback'));
-  assert.equal((await attempt(miss)).kind,'recovery');
-  assert.equal(readFileSync(join(f.root,planPath),'utf8'),revisedPlan);
-  assert.equal(readFileSync(f.store,'utf8'),beforePlan);
-  const race={...realIO,local:request=>async()=>{
-    if(request.operation==='publish_artifact') {
-      const conflict=await realIO.local({operation:'publish_artifact',ref:story,artifact:{kind:'implementation-plan',title:'Implementation Plan',content:'Concurrent',revision:'competing'}})();
-      assert.equal(conflict.ok,true);
-    }
-    return realIO.local(request)();
-  }};
-  assert.equal((await attempt(race)).kind,'recovery');
-  const conflictRows=JSON.parse(readFileSync(f.store,'utf8')).find(row=>row.id===story).artifacts.filter(row=>row.kind==='implementation-plan');
-  assert.equal(conflictRows.length,1);
-  assert.equal(conflictRows[0].content,'Concurrent');
-  writeFileSync(f.store,beforePlan); // restore synthetic concurrent-write control
-  const lostPlan={...realIO,local:request=>async()=>{
-    const result=await realIO.local(request)();
-    return request.operation==='publish_artifact'?interrupted:result;
-  }};
-  assert.equal((await attempt(lostPlan)).kind,'recovery');
+  // Model an installed dev.10 binding, using the native owner config writer.
+  const priorConfig=nativeOwnerConfiguration(f.root,false);
+  execFileSync('python3.12',['-B','-c','import sys,json; from pathlib import Path; sys.path.insert(0,sys.argv[1]); from scripts.integrations.config import write_config; write_config(Path(sys.argv[2]),json.loads(sys.argv[3]))',workflowRuntime(f.root),f.root,JSON.stringify(priorConfig)]);
+  const bindingPath=join(f.root,'.codex-workflows/integrations.json');
+  const beforeUpgrade=readFileSync(bindingPath,'utf8');
+  assert.equal((await ownerNativeCodex(f.root,'python3.12','codex',false)).value,false);
+  assert.equal(readFileSync(bindingPath,'utf8'),beforeUpgrade);
+  const upgraded=await ownerNativeCodex(f.root,'python3.12','codex',true);
+  assert.equal(upgraded.ok,true,JSON.stringify(upgraded));
+  assert.deepEqual(JSON.parse(readFileSync(bindingPath,'utf8')),nativeOwnerConfiguration(f.root));
+  const spec=await callNativeWorkflow(f.root,'write-spec',{ticket_id:story,spec_kind:'implementation-plan',draft_content:revisedPlan},'agentic-orchestrator');
+  assert.equal(spec.ok,true,JSON.stringify(spec));
+  assert.equal(spec.value.output.mode,'completed');
+  const makeArtifact=(kind,title,content)=>({ref:story,kind,title,content,revision:'sha256:'+createHash('sha256').update(content).digest('hex')});
+  const plan=makeArtifact('implementation-plan','Implementation Plan',revisedPlan);
+  const write=args=>callNativeWorkflow(f.root,'tracker_publish_artifact',args);
+  const read=()=>callNativeWorkflow(f.root,'tracker_list_artifacts',{ref:story});
+  assert.equal((await write(plan)).ok,true);
   const publishedPlan=readFileSync(f.store,'utf8');
-  assert.equal(JSON.parse(publishedPlan).find(row=>row.id===story).artifacts.filter(row=>row.kind==='implementation-plan').length,1);
+  assert.equal((await write(makeArtifact(READY_CHECKPOINT_KIND,'Forged Ready','not authorized'))).ok,false);
+  assert.equal(readFileSync(f.store,'utf8'),publishedPlan);
+  assert.equal((await write(plan)).ok,true);
+  assert.equal(readFileSync(f.store,'utf8'),publishedPlan);
+  assert.equal((await write({...plan,content:'conflicting bytes'})).ok,false);
+  assert.equal(readFileSync(f.store,'utf8'),publishedPlan);
   const ready=refinementNext();
   assert.equal(ready.workflow?.step,'implementation',JSON.stringify(ready));
   assert.equal(ready.workflow.next,'story-readiness');
+  assert.equal(ready.workflow.nextAction.skill,'start-ticket');
   assert.equal(ready.workflow.authorization,'readiness-and-start-required');
-  assert.equal(savedPublication().planning.refinement.implementationPlan.complete,true);
-  assert.deepEqual(refinementNext().workflow,ready.workflow);
-  assert.equal(readFileSync(f.store,'utf8'),publishedPlan);
-  assert.equal(JSON.parse(publishedPlan).length,9);
-  assert.equal(JSON.parse(publishedPlan).find(row=>row.id===story).state,'backlog');
+  assert.equal((await write(makeArtifact('requirements','Requirements','- FR-1: Approved scope'))).ok,true);
+  assert.equal((await write(makeArtifact('tech-spec','Technical Specification','# Native technical specification'))).ok,true);
+  const afterNative=readFileSync(f.store,'utf8');
+  const listed=await read();
+  assert.equal(listed.ok,true,JSON.stringify(listed));
+  const nativeResumed=refinementNext();
+  assert.equal(nativeResumed.workflow?.next,'story-readiness',JSON.stringify(nativeResumed));
+  assert.deepEqual(nativeResumed.workflow.linkedArtifacts.map(row=>row.kind).sort(),['draft-spec','implementation-plan','requirements','tech-spec']);
+  assert.equal(readFileSync(f.store,'utf8'),afterNative);
   assert.equal(readFileSync(join(f.root,planPath),'utf8'),revisedPlan);
-  assert.equal(savedPublication().planning.refinement.implementationPlan.original,originalPlan);
-  // Model an actual dev.9 published checkpoint: the native plan receipt exists,
-  // but its input digest predates the explicit Done transition. Keep the real
-  // native acceptance and exact file/tracker artifact, not a fabricated plan.
-  const opened=readSavedDiscovery(f.root,f.proposal.session,discoveryState);
-  const old=opened.record.publication;
-  const oldRef=old.planning.refinement;
-  const breakdown=oldRef.tasks.breakdown;
-  const finishedRows=JSON.parse(publishedPlan);
-  const legacyRows=finishedRows.map(row=>row.id===breakdown?{...row,state:'backlog'}:row);
-  writeFileSync(f.store,JSON.stringify(legacyRows));
-  const storyView=(await realIO.local({operation:'get_work_item',ref:story})()).value;
-  const childrenView=await readRows('list_children')();
-  const artifactInputs=(await readRows('list_artifacts')()).filter(row=>row.kind!=='implementation-plan');
-  const oldDigest='sha256:'+createHash('sha256').update(JSON.stringify([f.root,story,oldRef.planPath,oldRef.planRevision,oldRef.tasks,oldRef.drafts,
-    {id:story,description:storyView.description},childrenView,artifactInputs])).digest('hex');
-  const legacyPlan={...oldRef.implementationPlan,inputDigest:oldDigest};
-  const legacyRef={...oldRef,implementationPlan:legacyPlan};
-  assert.equal(saveDiscovery(opened,{...opened.record,publication:{...old,planning:{...old.planning,refinement:legacyRef}}},discoveryState),undefined);
-  const legacyDrafts=await readRefinementDrafts(f.root,'docs',legacyRef,drafts);
-  // A conflicting actual Task is not transitioned by the locked writer.
-  const changedTask=legacyRows.map(row=>row.id===breakdown?{...row,description:row.description+'changed'}:row);
-  writeFileSync(f.store,JSON.stringify(changedTask));
-  assert.equal(refinementNext().kind,'recovery');
-  assert.equal(JSON.parse(readFileSync(f.store,'utf8')).find(row=>row.id===breakdown).state,'backlog');
-  writeFileSync(f.store,JSON.stringify(legacyRows));
-  const raceState={...realIO,local:request=>async()=>{
-    if(request.operation==='transition_work_item')writeFileSync(f.store,JSON.stringify(changedTask));
-    return realIO.local(request)();
-  }};
-  assert.equal(await reconcileNativeTaskStates(raceState,legacyRef,legacyDrafts,readRows('list_children'),async()=>true),false);
-  assert.equal(JSON.parse(readFileSync(f.store,'utf8')).find(row=>row.id===breakdown).state,'backlog');
-  writeFileSync(f.store,JSON.stringify(legacyRows));
-  const lostState={...realIO,local:request=>async()=>{
-    const result=await realIO.local(request)();
-    return request.operation==='transition_work_item'?interrupted:result;
-  }};
-  assert.equal(await reconcileNativeTaskStates(lostState,legacyRef,legacyDrafts,readRows('list_children'),async()=>true),false);
-  assert.equal(JSON.parse(readFileSync(f.store,'utf8')).find(row=>row.id===breakdown).state,'done');
-  const recoveredState=refinementNext();
-  assert.equal(recoveredState.workflow?.next,'story-readiness',JSON.stringify(recoveredState));
-  assert.deepEqual(savedPublication().planning.refinement.implementationPlan,legacyPlan);
-  assert.deepEqual(JSON.parse(readFileSync(f.store,'utf8')),finishedRows);
-  assert.equal(readFileSync(join(f.root,planPath),'utf8'),revisedPlan);
+  assert.deepEqual(JSON.parse(afterNative).slice(1),actual.slice(1));
+  assert.equal(JSON.parse(afterNative)[0].state,'backlog');
+  assert.equal(savedPublication().planning.refinement.implementationPlan,undefined);
+
 });
 
 test('native Task lifecycle marker is explicit and not inferred from examples or titles',()=>{

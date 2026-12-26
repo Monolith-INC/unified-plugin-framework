@@ -27,18 +27,12 @@ export const publicationFeature = <T extends { readonly kind: string; readonly p
 
 /** Native Agile progress, separate from completed Discovery. The same record owns the
  * plan revision, choice and verified task receipt; selection alone cannot authorize tracker writes. */
-export type PlanReviewReceipt = {
-  readonly original: string; readonly content: string; readonly revision: string;
-  readonly inputDigest: string; readonly nativeTask: string; readonly nativeVersion: string;
-  readonly complete?: true;
-};
 export type RefinementReceipt = {
   readonly story: string; readonly planPath: string; readonly planRevision: string;
   readonly choice: PendingChoice; readonly selected?: readonly string[];
   readonly drafts?: Readonly<Record<string, { readonly path: string; readonly revision: string }>>;
   readonly publication?: { readonly digest: string; readonly choice: PendingChoice; readonly consent?: 'accepted' | 'declined' };
   readonly tasks?: Readonly<Record<string, string>>;
-  readonly implementationPlan?: PlanReviewReceipt;
 };
 export type PublicationRef = {
   readonly session: string; readonly revision: string; readonly approval: string;
@@ -114,13 +108,7 @@ const decodeRefinement = (value: unknown): boolean => object(value) && typeof va
     && (value.publication.consent === undefined || value.publication.consent === 'accepted' || value.publication.consent === 'declined'))
   && (value.tasks === undefined || Array.isArray(value.selected) && object(value.tasks)
     && Object.keys(value.tasks).length === value.selected.length && value.selected.every(key => Object.hasOwn(value.tasks as object,key))
-    && Object.values(value.tasks).every(id => typeof id === 'string') && new Set(Object.values(value.tasks)).size === value.selected.length)
-  && (value.implementationPlan === undefined || value.tasks !== undefined && object(value.implementationPlan)
-    && typeof value.implementationPlan.original === 'string' && 'sha256:' + sha256(value.implementationPlan.original) === value.planRevision
-    && typeof value.implementationPlan.content === 'string' && 'sha256:' + sha256(value.implementationPlan.content) === value.implementationPlan.revision
-    && sha(value.implementationPlan.inputDigest) && typeof value.implementationPlan.nativeTask === 'string'
-    && typeof value.implementationPlan.nativeVersion === 'string'
-    && (value.implementationPlan.complete === undefined || value.implementationPlan.complete === true));
+    && Object.values(value.tasks).every(id => typeof id === 'string') && new Set(Object.values(value.tasks)).size === value.selected.length);
 const decodePublication = (value: unknown): value is PublicationRef => object(value)
   && typeof value.session === "string" && typeof value.revision === "string" && typeof value.approval === "string"
   && typeof value.proposal === "string" && typeof value.digest === "string"

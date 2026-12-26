@@ -61,16 +61,24 @@ def main():
             return 0
         except (OSError, ValueError, KeyError):
             return 1
-    if len(sys.argv) == 5 and sys.argv[1] == "--owner-binding":
+    if len(sys.argv) in (5, 6) and sys.argv[1] == "--owner-binding":
         runtime, project = map(Path, sys.argv[2:4])
         project = project.resolve()
         sys.path.insert(0, str(runtime.resolve()))
-        from scripts.integrations.config import config_path, write_config
+        from scripts.integrations.config import config_path, policy_markdown, write_config
         payload = json.loads(sys.argv[4])
         path = config_path(project)
         targets = (path, path.with_name(path.name + ".last-good"), path.with_name("selected-safeguards.generated.md"))
-        if not path.parent.resolve().is_relative_to(project) or any(p.exists() or p.is_symlink() for p in targets):
+        if not path.parent.resolve().is_relative_to(project) or any(p.is_symlink() for p in targets):
             return 1
+        if len(sys.argv) == 5 and any(p.exists() for p in targets):
+            return 1
+        if len(sys.argv) == 6:
+            previous = json.loads(sys.argv[5])
+            if not all(p.is_file() for p in targets):
+                return 1
+            if any(json.loads(p.read_text()) != previous for p in targets[:2]) or targets[2].read_text() != policy_markdown(previous):
+                return 1
         write_config(project, payload)
         return 0
     if len(sys.argv) == 6 and sys.argv[1] == "--legacy-preview":

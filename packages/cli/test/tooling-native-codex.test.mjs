@@ -67,7 +67,7 @@ test('owner tracker binding requires the accepted project configuration', async 
       connection: { command: join(project,".upf-tools","bin","agent-plugin"), args: ['project', 'serve-local-tracker-reads', '--project', project] },
       checkpointConnection: { command: join(project,".upf-tools","bin","agent-plugin"), args: ['project', 'serve-native-checkpoint', '--project', project], grantEnv: 'UPF_CWP_CHECKPOINT_GRANT', tool: 'commit_checkpoint' },
       checkpointKinds: { activation: ACTIVITY_CHECKPOINT_KIND, ready: READY_CHECKPOINT_KIND, start: START_CHECKPOINT_KIND, delivery: DELIVERY_CHECKPOINT_KIND, readyTitle: 'UPF Story Ready evidence', startTitle: 'UPF implementation start evidence' },
-      bindings: pairs(['get_work_item', 'list_children', 'list_artifacts', 'checkpoint_scope', 'verify_delivery']), mappings: { kinds: pairs(KINDS), states: pairs(STATES) } },
+      bindings: pairs(['get_work_item', 'list_children', 'list_artifacts', 'checkpoint_scope', 'verify_delivery', 'publish_artifact']), mappings: { kinds: pairs(KINDS), states: pairs(STATES) } },
     scm: { adapter: 'github', bindings: {} }, tracking: { mode: 'enforced' },
   };
   assert.deepEqual(verifyOwnerBinding(project, JSON.stringify(expected)), { ok: true, value: true });

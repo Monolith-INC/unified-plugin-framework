@@ -7,7 +7,7 @@ import { readFile } from 'node:fs/promises';
 import { isAbsolute, resolve, relative, sep } from 'node:path';
 import { dispatchCodexClientMessage, dispatchCodexDiscovery, serveCodexDiscovery } from '@agent-plugins/adapter-codex';
 import { knownTrackerAdapter, trackerCapabilities, flatMap, isArtifact, parseSettings, matchesDiscoveryReference, matchesDiscoveryTracker, nodeProjectIO, object, operate, parseJson, text, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, DELIVERY_CHECKPOINT_KIND } from '@agent-plugins/project';
-import { refinementEvent, resumeBacklogRefinement } from './backlog-refinement.js';
+import { nativePlanningHandoff, refinementEvent, resumeBacklogRefinement } from './backlog-refinement.js';
 import { verifyDraftSource } from './discovery-draft-source.js';
 import { AGILE_STAGE_HANDOFF, agileSkillPath, nativeAgileSkills, recordDecision, entryChoice, normalizeQuestionAnswer, type DiscoveryDelivery, type DiscoveryMessage, type DiscoveryRuntime, type QuestionCapabilities, type QuestionRecoveryLookup, type QuestionResponse } from '@agent-plugins/workflows';
 import { checkpointDiscovery, checkpointPublishedStage, discoveryChat, savePlanningSelection, saveRecoveredProof, saveRecoveredPublication, verifiedPublicationRef, workflowFromContinuity } from './discovery-continuity.js';
@@ -127,6 +127,11 @@ export const resumePublished = async (root: string, original: DiscoveryDelivery,
     const later = await pages(operation, id, page.cursor, [...seen, page.cursor]);
     return later === null || items.length + later.length > 1000 ? null : [...items, ...later];
   };
+  const handedOff = marker.planning?.refinement;
+  if (handedOff?.tasks !== undefined && requestedStory !== undefined && requestedStory !== handedOff.story)
+    return recovery('Resume the same published Story.');
+  if (handedOff?.tasks !== undefined)
+    return nativePlanningHandoff(original,handedOff,await pages('list_artifacts',handedOff.story));
   const checked = await Promise.all(marker.proof.map(async (proof) => {
     const id = marker.published?.[proof.ref];
     const parent = proof.parent === null ? '' : marker.published?.[proof.parent];
@@ -162,8 +167,7 @@ export const resumePublished = async (root: string, original: DiscoveryDelivery,
   // Discovery is terminal. Native Agile decisions use the durable publication/planning receipt.
   if (marker.planning?.refinement !== undefined && requestedStory !== undefined && requestedStory !== marker.planning.refinement.story)
     return recovery('Resume the same Story refinement; do not substitute another Story.');
-  if (refinementEvent(refinement) || marker.planning?.refinement !== undefined
-    && (marker.planning.refinement.tasks === undefined || marker.planning.refinement.implementationPlan?.complete !== true || storyRows.some(row => row.id === marker.planning?.refinement?.story && row.state === 'backlog')))
+  if (refinementEvent(refinement) || marker.planning?.refinement !== undefined)
     return resumeBacklogRefinement(root, original, marker, capabilities, story => pages('list_children', story), runtime, settings.value.artifactsPath, story => pages('list_artifacts', story), refinement, response, fallback);
   const agile = (skill: "decompose-backlog" | "generate-breakdown-work-items", selected: readonly string[]) => ({
     nextAction: { plugin: "agile-backlog-toolkit", skill },
@@ -201,7 +205,7 @@ export const resumePublished = async (root: string, original: DiscoveryDelivery,
         workflow: { step: 'published', next: 'decompose-backlog', options: verified, agile: agile('decompose-backlog', []) },
         instruction: 'Choose the existing scope to decompose. Do not publish it again.' } };
   }
-  const active = requestedStory ?? marker.selectedStory ?? marker.planning?.refinement?.story;
+  const active = requestedStory ?? marker.selectedStory;
   if (requestedStory !== undefined && !ids.includes(requestedStory)) return recovery('The requested Story is not in this verified publication. Choose from the current batch.');
   const ref = storyRows.find((row) => row.id === active && row.state !== 'backlog')?.id;
   if (ref === undefined) {
