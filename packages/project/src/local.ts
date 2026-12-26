@@ -142,7 +142,10 @@ export const applyLocal = (items: readonly LocalItem[], request: Request, freshI
         ? replace(items, transitioned(item,request))
         : fail("state-conflict", "The ticket is no longer ready to start.", "Read its current state before requesting another transition."));
     case "commit_checkpoint": return withItem(items,request.ref,(item)=>commitCheckpoint(items,item,request,descriptionRevision));
-    case "publish_artifact": return withItem(items, request.ref, (item) => publish(items, item, request.artifact));
+    case "publish_artifact": return withItem(items, request.ref, (item) =>
+      request.expectedArtifacts === undefined || sameArtifactSet(item.artifacts, request.expectedArtifacts)
+        ? publish(items, item, request.artifact)
+        : fail("artifact-conflict", "The Story artifact set changed before publication.", "Reconcile the same accepted revision; do not overwrite concurrent artifacts."));
   }
 };
 

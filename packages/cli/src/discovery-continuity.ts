@@ -106,9 +106,21 @@ export const verifiedPublicationRef = (project: string, session: string): Public
     && design.approval.session === saved.publication.session ? saved.publication : undefined;
 };
 
-const publicationStage = (ref: PublicationRef) => ref.stories === undefined
-  ? { ...ref, node: 'drafts-validated', next: publicationTrackerScope(ref) !== undefined ? 'publication-receipt' : 'publication-approval' }
-  : { ...ref, published: true, node: ref.planning?.refinement?.tasks !== undefined ? 'implementation-planning' : ref.planning?.refinement?.drafts !== undefined ? 'publication' : 'backlog-refinement', next: ref.planning?.refinement?.tasks !== undefined ? 'plan-implementation' : ref.planning?.refinement?.drafts !== undefined ? ref.planning.refinement.publication?.consent === 'accepted' ? 'apply-refinement-publication' : ref.planning.refinement.publication?.consent === 'declined' ? 'publication-declined' : 'approve-refinement-publication' : ref.planning?.refinement?.selected !== undefined ? 'persist-refinement-tasks' : ref.planning?.refinement !== undefined ? 'select-refinement-tasks' : ref.planning?.selected !== undefined ? 'plan-selected-stories' : ref.stories.length === 0 ? 'decompose-backlog' : 'select-published-stories' };
+const publicationStage = (ref: PublicationRef) => {
+  const { planning, ...publication } = ref;
+  const refinement = planning?.refinement;
+  const plan = refinement?.implementationPlan;
+  const node = plan?.complete === true ? 'implementation' : refinement?.tasks !== undefined ? 'implementation-planning'
+    : refinement?.drafts !== undefined ? 'publication' : 'backlog-refinement';
+  const next = plan?.complete === true ? 'story-readiness' : plan !== undefined ? 'persist-implementation-plan'
+    : refinement?.tasks !== undefined ? 'plan-implementation' : refinement?.drafts !== undefined
+    ? refinement.publication?.consent === 'accepted' ? 'apply-refinement-publication' : refinement.publication?.consent === 'declined' ? 'publication-declined' : 'approve-refinement-publication'
+    : refinement?.selected !== undefined ? 'persist-refinement-tasks' : refinement !== undefined ? 'select-refinement-tasks'
+    : planning?.selected !== undefined ? 'plan-selected-stories' : ref.stories?.length === 0 ? 'decompose-backlog' : 'select-published-stories';
+  return ref.stories === undefined
+    ? { ...publication, node: 'drafts-validated', next: publicationTrackerScope(ref) !== undefined ? 'publication-receipt' : 'publication-approval' }
+    : { ...publication, published: true, node, next, ...(plan === undefined ? {} : { planRevision: plan.revision }) };
+};
 
 const publicationBase = async (project: string, input: unknown, file: string, digest: string) => {
   if (!object(input) || !identity(input.session) || !text(input.instance) || !text(input.revision)) return null;

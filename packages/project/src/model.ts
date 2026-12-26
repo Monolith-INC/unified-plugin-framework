@@ -137,7 +137,7 @@ export type Request = CheckpointTransition
   | { readonly operation: "create_work_item"; readonly kind: Kind; readonly title: string; readonly description: string; readonly parent?: string; readonly requestKey?: string }
   | { readonly operation: "update_work_item"; readonly ref: string; readonly changes: Readonly<Partial<Pick<WorkItem, "title" | "description" | "parent">>> }
   | { readonly operation: "transition_work_item"; readonly ref: string; readonly state: State; readonly expectedState?: State; readonly expectedReady?: ReadyGuard }
-  | { readonly operation: "publish_artifact"; readonly ref: string; readonly artifact: Artifact };
+  | { readonly operation: "publish_artifact"; readonly ref: string; readonly artifact: Artifact; readonly expectedArtifacts?: readonly Artifact[] };
 
 export const isKind = (value: unknown): value is Kind => KINDS.some((kind) => kind === value);
 export const isState = (value: unknown): value is State => STATES.some((state) => state === value);
@@ -171,7 +171,7 @@ const requestValid = (value: JsonObject): boolean => {
     case "transition_work_item": return text(value.ref) && isState(value.state)
       && (value.expectedState === undefined || isState(value.expectedState))
       && value.expectedReady === undefined;
-    case "publish_artifact": return text(value.ref) && isArtifact(value.artifact) && ![ACTIVITY_CHECKPOINT_KIND, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, DELIVERY_CHECKPOINT_KIND].includes(value.artifact.kind);
+    case "publish_artifact": return text(value.ref) && value.expectedArtifacts === undefined && isArtifact(value.artifact) && ![ACTIVITY_CHECKPOINT_KIND, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, DELIVERY_CHECKPOINT_KIND].includes(value.artifact.kind);
     default: return false;
   }
 };

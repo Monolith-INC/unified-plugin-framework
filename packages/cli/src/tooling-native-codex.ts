@@ -226,7 +226,7 @@ export const verifyWorkflowServices=async(project:string,python:string,host:Host
   return state.ok?ok(await ownerServices(project,state.value)):state;
 };
 /** Internal workflow calls use the same owner's public stdio executable and environment, not a UPF gateway. */
-export const nativeCodexInvocation=async(project:string)=>{
+export const nativeCodexInvocation=async(project:string,service:ServerName="workflow-integrations")=>{
   if(process.env.CODEX_WORKFLOWS_CONFIG?.trim())return gated("CODEX_WORKFLOWS_CONFIG overrides the owner Workflows tracker configuration.");
   if(!await safePath(project,interpreterPath(project)))return gated("The recorded native installer interpreter path is unsafe.");
   const record=await readFile(interpreterPath(project),"utf8").then(parseJson).catch(()=>gated("Rerun UPF setup to record the selected native installer interpreter."));
@@ -237,8 +237,8 @@ export const nativeCodexInvocation=async(project:string)=>{
   const configuration=await ownerBinding(project,python,false);
   if(!configuration.ok||!configuration.value)return configuration.ok?gated("The owner Workflows binding is missing."):configuration;
   const registrations=await Promise.all((["codex","claude"] as const).map(host=>ownerState(project,python,host)));
-  const configured=registrations.find(result=>result.ok&&result.value.states["workflow-integrations"]==="verified");
-  if(configured?.ok!==true)return gated("No verified native integration server is registered for the project.");
-  const definition=configured.value.definitions["workflow-integrations"];
+  const configured=registrations.find(result=>result.ok&&result.value.states[service]==="verified");
+  if(configured?.ok!==true)return gated("No verified native workflow server is registered for the project.");
+  const definition=configured.value.definitions[service];
   return ok({python,gateway:definition.args,command:definition.command,env:workflowEnvironment(definition),orchestrator:runner(project,"orchestrator/run_mcp_server.py"),config:configPath(project)});
 };

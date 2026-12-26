@@ -11,11 +11,12 @@ import { readRefinementDrafts, draftReferences, refinementDigest, publishRefinem
 import { readSavedDiscovery } from './question-session.js';
 import { discoveryState } from './question-command.js';
 import { savePlanningSelection } from './discovery-continuity.js';
+import { planningEvent, resumeImplementationPlan } from './implementation-planning.js';
 import { NATIVE_CODEX_RELEASE } from './native-codex-pin.js';
 import type { PublicationRef, RefinementReceipt } from './question-session.js';
 
 export const refinementEvent = (event: unknown): boolean => object(event) &&
-  (event.kind === 'refinement-task-selection' || event.kind === 'refinement-complete' || event.kind === 'refinement-publish');
+  (event.kind === 'refinement-task-selection' || event.kind === 'refinement-complete' || event.kind === 'refinement-publish' || planningEvent(event));
 
 const planRevision = async (root: string, path: string, story: string): Promise<string | undefined> => {
   const file = resolve(root, path);
@@ -28,7 +29,7 @@ type Rows = (story: string) => Promise<readonly unknown[] | null>;
 
 /** Record native Agile's decision and verified output; never generate or persist a Task here. */
 export const resumeBacklogRefinement = async (root: string, original: DiscoveryDelivery, marker: PublicationRef,
-    capabilities: QuestionCapabilities, pages: Rows, io:ProjectIO, artifacts:string, event?: unknown, response?: QuestionResponse, fallback?: string): Promise<DiscoveryDelivery> => {
+    capabilities: QuestionCapabilities, pages: Rows, io:ProjectIO, artifacts:string, artifactRows:Rows, event?: unknown, response?: QuestionResponse, fallback?: string): Promise<DiscoveryDelivery> => {
   const recover = (instruction: string): DiscoveryDelivery => ({ ...original, message: { kind: 'recovery', state: original.state, instruction } });
   const planning = marker.planning;
   const saved = planning?.refinement;
@@ -72,7 +73,8 @@ export const resumeBacklogRefinement = async (root: string, original: DiscoveryD
     const receipt = { story: currentStory, planPath: relative(root, resolve(root, event.planPath)), planRevision: revision, choice };
     return store(receipt) === undefined ? recover('The refinement receipt changed; read the current saved state.') : present(receipt);
   }
-  if (await planRevision(root, saved.planPath, saved.story) !== saved.planRevision)
+  if (planningEvent(event) && saved.tasks === undefined) return recover('Complete the approved native Task publication before implementation planning.');
+  if (saved.implementationPlan === undefined && await planRevision(root, saved.planPath, saved.story) !== saved.planRevision)
     return recover('The saved native plan changed. Reconcile this exact plan and task selection before proceeding.');
   if (object(event) && event.kind === 'refinement-task-selection' && (event.story !== saved.story
     || typeof event.planPath !== 'string' || relative(root, resolve(root, event.planPath)) !== saved.planPath
@@ -101,8 +103,31 @@ export const resumeBacklogRefinement = async (root: string, original: DiscoveryD
       return recover('The exact Task batch needs its saved publication approval before any write.');
     if (saved.tasks !== undefined) {
       const rows=await pages(saved.story);
-      return drafts.every(draft=>rows?.some(row=>object(row)&&row.id===saved.tasks?.[draft.key]&&row.kind==='task'&&row.parent===saved.story&&row.title===draft.title&&row.description===draft.body))
-        ?present(saved):recover('The verified Task receipt no longer matches the tracker. Reconcile the existing IDs.');
+      const verified = (rows: readonly unknown[] | null) => rows !== null && rows.length === drafts.length
+        && drafts.every(draft=>rows.some(row=>object(row)&&row.id===saved.tasks?.[draft.key]&&row.kind==='task'&&row.parent===saved.story&&row.title===draft.title&&row.description===draft.body));
+      if (!verified(rows)) return recover('The verified Task receipt no longer matches the tracker. Reconcile the existing IDs.');
+      const current = async () => isDeepStrictEqual(readSavedDiscovery(root,marker.session,discoveryState)?.record.publication, marker)
+        && await localRefinementScope(io,artifacts);
+      const outcome = await resumeImplementationPlan(root, io, saved, async () => {
+        const children = await pages(saved.story);
+        return verified(children) ? children : null;
+      }, () => artifactRows(saved.story), current, receipt => store(receipt) !== undefined, planningEvent(event) ? event : undefined);
+      if (outcome.kind === 'recovery') return recover(outcome.instruction);
+      const plan = outcome.receipt.implementationPlan;
+      const final = plan?.complete === true;
+      const prior = present(outcome.receipt);
+      const workflow = object(prior.message.workflow) ? prior.message.workflow : {};
+      return { ...prior, message: { ...prior.message, workflow: { ...workflow,
+        step: final ? 'implementation' : 'implementation-planning',
+        next: final ? 'story-readiness' : plan === undefined ? 'plan-implementation' : 'persist-implementation-plan',
+        planRevision: plan?.revision ?? saved.planRevision,
+        linkedArtifacts: outcome.artifacts.map(({kind,title,revision})=>({kind,title,revision})),
+        ...(plan === undefined ? {} : { nativeReview: { task:plan.nativeTask, version:plan.nativeVersion }, originalPlanRevision:saved.planRevision }),
+        ...(final ? { nextAction:{plugin:'codex-workflows-plugin',skill:'start-ticket'}, skillPath:'.upf-tools/native-codex-workflows/'+NATIVE_CODEX_RELEASE.version+'/skills/start-ticket/SKILL.md', authorization:'readiness-and-start-required' } : {}),
+        instruction: final ? 'The accepted implementation plan is saved at the same path and verified on the Story. Continue native Story readiness using the exact linked requirements and tech-spec; missing prerequisites must be resolved. Do not start or write code without Start authorization.'
+          : plan === undefined ? 'Load the returned pinned write-spec skill and its implementation-plan template. Read the exact Story, Tasks and linked artifacts using workflow-integrations.tracker_get_work_item, tracker_list_children and tracker_list_artifacts. Refine the existing Agile plan into an execution plan; retain the scope and map the published Tasks and requirements. Submit next with event {kind:"implementation-plan-review",story:"'+saved.story+'",content:"<complete refined Markdown>"}. UPF submits these exact bytes to native write-spec for review. Do not change the canonical plan or publish directly. Address native critiques if returned.'
+          : 'Native write-spec accepted the exact plan; its revision and original draft are saved. Call next without an event to persist and verify the same revision. Do not replan or ask for another approval.',
+      } } };
     }
     if (object(event) && event.kind==='refinement-publish') {
       const stillApproved=async()=>{
@@ -114,7 +139,9 @@ export const resumeBacklogRefinement = async (root: string, original: DiscoveryD
       const tasks=await publishRefinement(root,io,marker,saved,drafts,stillApproved,()=>pages(saved.story));
       if(tasks===undefined)return recover('Task publication stopped. Reconcile exact saved keys and artifacts, then resume the same approved batch; never create replacements.');
       const receipt={...saved,tasks};
-      return store(receipt)===undefined?recover('Task read-back succeeded but receipt changed; reconcile the same approved batch.'):present(receipt);
+      const updated = store(receipt);
+      return updated===undefined?recover('Task read-back succeeded but receipt changed; reconcile the same approved batch.')
+        :resumeBacklogRefinement(root,original,updated,capabilities,pages,io,artifacts,artifactRows);
     }
     if (published.consent!==undefined) return response!==undefined||fallback!==undefined
       ?{...original,message:{kind:'ignored',state:original.state}}:present(saved);

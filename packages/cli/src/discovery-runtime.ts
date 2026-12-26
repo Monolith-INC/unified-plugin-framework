@@ -163,8 +163,8 @@ export const resumePublished = async (root: string, original: DiscoveryDelivery,
   if (marker.planning?.refinement !== undefined && requestedStory !== undefined && requestedStory !== marker.planning.refinement.story)
     return recovery('Resume the same Story refinement; do not substitute another Story.');
   if (refinementEvent(refinement) || marker.planning?.refinement !== undefined
-    && (marker.planning.refinement.tasks === undefined || storyRows.some(row => row.id === marker.planning?.refinement?.story && row.state === 'backlog')))
-    return resumeBacklogRefinement(root, original, marker, capabilities, story => pages('list_children', story), runtime, settings.value.artifactsPath, refinement, response, fallback);
+    && (marker.planning.refinement.tasks === undefined || marker.planning.refinement.implementationPlan?.complete !== true || storyRows.some(row => row.id === marker.planning?.refinement?.story && row.state === 'backlog')))
+    return resumeBacklogRefinement(root, original, marker, capabilities, story => pages('list_children', story), runtime, settings.value.artifactsPath, story => pages('list_artifacts', story), refinement, response, fallback);
   const agile = (skill: "decompose-backlog" | "generate-breakdown-work-items", selected: readonly string[]) => ({
     nextAction: { plugin: "agile-backlog-toolkit", skill },
     skillPath: agileSkillPath(skill), nativeSkills: nativeAgileSkills(),
