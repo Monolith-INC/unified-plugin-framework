@@ -829,7 +829,7 @@ test('prepare-publication captures exact native stdout, persists compact preview
   const native=await ownerNativeCodex(f.root,'python3.12','codex',true);
   assert.equal(native.ok,true,JSON.stringify(native));
   // Model an installed dev.10 binding, using the native owner config writer.
-  const priorConfig=nativeOwnerConfiguration(f.root,false);
+  const priorConfig=nativeOwnerConfiguration(f.root,false,false);
   execFileSync('python3.12',['-B','-c','import sys,json; from pathlib import Path; sys.path.insert(0,sys.argv[1]); from scripts.integrations.config import write_config; write_config(Path(sys.argv[2]),json.loads(sys.argv[3]))',workflowRuntime(f.root),f.root,JSON.stringify(priorConfig)]);
   const bindingPath=join(f.root,'.codex-workflows/integrations.json');
   const beforeUpgrade=readFileSync(bindingPath,'utf8');

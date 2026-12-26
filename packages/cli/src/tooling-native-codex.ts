@@ -33,11 +33,11 @@ export const nativeOwnerApplicable=async(project:string,input:BootstrapInput):Pr
   const settings=flatMap(await nodeProjectIO(project).readSettings(),parseSettings);
   return settings.ok?ok(settings.value.tracker.adapter==="local"):settings;
 };
-export const nativeOwnerConfiguration = (project:string,artifactPublication=true)=>({
+export const nativeOwnerConfiguration = (project:string,artifactPublication=true,digestGrant=true)=>({
   schemaVersion:1,branchTemplate:"{category}/{key}-{slug}",
   tracker:{adapter:"local_tracker",root:".unified-plugin-framework",storagePolicy:"ignored",
     connection:{command:join(project,".upf-tools","bin","agent-plugin"),args:["project","serve-local-tracker-reads","--project",project]},
-    checkpointConnection:{command:join(project,".upf-tools","bin","agent-plugin"),args:["project","serve-native-checkpoint","--project",project],grantEnv:"UPF_CWP_CHECKPOINT_GRANT",tool:"commit_checkpoint"},
+    checkpointConnection:{command:join(project,".upf-tools","bin","agent-plugin"),args:["project","serve-native-checkpoint","--project",project],grantEnv:"UPF_CWP_CHECKPOINT_GRANT",tool:"commit_checkpoint",...(digestGrant?{grantMode:"requestDigest"}:{})},
     checkpointKinds:{activation:ACTIVITY_CHECKPOINT_KIND,ready:READY_CHECKPOINT_KIND,start:START_CHECKPOINT_KIND,delivery:DELIVERY_CHECKPOINT_KIND,readyTitle:"UPF Story Ready evidence",startTitle:"UPF implementation start evidence"},
     bindings:pairs(["get_work_item","list_children","list_artifacts","checkpoint_scope","verify_delivery",...(artifactPublication?["publish_artifact"]:[])]),
     mappings:{kinds:pairs(KINDS),states:pairs(STATES)}},
@@ -107,11 +107,12 @@ const ownerBinding=async(project:string,python:string,apply:boolean):Promise<Res
   if(raw.value!==null){
     const strict=await parseStrictJson(python,raw.value).catch(()=>null);
     if(isDeepStrictEqual(strict,nativeOwnerConfiguration(project)))return ok(true);
-    if(!isDeepStrictEqual(strict,nativeOwnerConfiguration(project,false)))return gated("The owner Workflows tracker configuration differs from the accepted UPF binding.");
+    const previous=[nativeOwnerConfiguration(project,false,false),nativeOwnerConfiguration(project,true,false)].find(candidate=>isDeepStrictEqual(strict,candidate));
+    if(previous===undefined)return gated("The owner Workflows tracker configuration differs from the accepted UPF binding.");
     if(!apply)return ok(false);
     const verified=await ownerRuntimeInstalled(project,python);
     if(!verified.ok||!verified.value)return verified.ok?gated("The verified native runtime is unavailable."):verified;
-    const result=await command(python,["-B","-I",installer,"--owner-binding",runtime(project),project,JSON.stringify(nativeOwnerConfiguration(project)),JSON.stringify(nativeOwnerConfiguration(project,false))],project,20_000);
+    const result=await command(python,["-B","-I",installer,"--owner-binding",runtime(project),project,JSON.stringify(nativeOwnerConfiguration(project)),JSON.stringify(previous)],project,20_000);
     if(!result.ok)return result;
     const saved=await readConfinedText(project,path,python);
     return saved.ok?verifyOwnerBinding(project,saved.value):saved;

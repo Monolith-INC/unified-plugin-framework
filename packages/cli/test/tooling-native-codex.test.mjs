@@ -65,7 +65,7 @@ test('owner tracker binding requires the accepted project configuration', async 
     schemaVersion: 1, branchTemplate: '{category}/{key}-{slug}',
     tracker: { adapter: 'local_tracker', root: '.unified-plugin-framework', storagePolicy: 'ignored',
       connection: { command: join(project,".upf-tools","bin","agent-plugin"), args: ['project', 'serve-local-tracker-reads', '--project', project] },
-      checkpointConnection: { command: join(project,".upf-tools","bin","agent-plugin"), args: ['project', 'serve-native-checkpoint', '--project', project], grantEnv: 'UPF_CWP_CHECKPOINT_GRANT', tool: 'commit_checkpoint' },
+      checkpointConnection: { command: join(project,".upf-tools","bin","agent-plugin"), args: ['project', 'serve-native-checkpoint', '--project', project], grantEnv: 'UPF_CWP_CHECKPOINT_GRANT', tool: 'commit_checkpoint', grantMode:'requestDigest' },
       checkpointKinds: { activation: ACTIVITY_CHECKPOINT_KIND, ready: READY_CHECKPOINT_KIND, start: START_CHECKPOINT_KIND, delivery: DELIVERY_CHECKPOINT_KIND, readyTitle: 'UPF Story Ready evidence', startTitle: 'UPF implementation start evidence' },
       bindings: pairs(['get_work_item', 'list_children', 'list_artifacts', 'checkpoint_scope', 'verify_delivery', 'publish_artifact']), mappings: { kinds: pairs(KINDS), states: pairs(STATES) } },
     scm: { adapter: 'github', bindings: {} }, tracking: { mode: 'enforced' },

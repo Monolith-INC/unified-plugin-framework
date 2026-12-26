@@ -1,11 +1,11 @@
-import { isDeepStrictEqual } from "node:util";
+import { sha256, stableJson, type JsonValue } from "@agent-plugins/compiler";
 import { fail, isArtifact, isKind, isState, object, ok, text, type CheckpointTransition, type Request, type Result, type Settings } from "@agent-plugins/project";
 import { activationDestination } from "./activation-approval.js";
 
 export const checkpointGrantEnv = "UPF_CWP_CHECKPOINT_GRANT";
 type GuardedTransition = Extract<Request,{operation:"transition_work_item"}>;
 type GuardedWrite = CheckpointTransition | GuardedTransition;
-export type CheckpointGrant = { readonly destination:string; readonly request:GuardedWrite };
+export type CheckpointGrant = { readonly destination:string; readonly requestDigest:string };
 const denied = ():Result<never> => fail("checkpoint-conflict", "The scoped checkpoint capability is invalid or changed.", "Preview the selected ticket again before applying its approved checkpoint.");
 const optionalText = (value:unknown):boolean => value===undefined || text(value);
 const checkpoint = (value:unknown):value is CheckpointTransition => object(value) && value.operation==="commit_checkpoint"
@@ -36,8 +36,12 @@ const transition = (value:unknown):value is GuardedTransition => object(value) &
   && text(value.expectedReady.branch) && optionalText(value.expectedReady.expectedScope)
   && (value.expectedReady.expectedState===undefined || value.expectedReady.expectedState==="ready" || value.expectedReady.expectedState==="in_progress");
 
-export const parseCheckpointGrant = (value:unknown):Result<CheckpointGrant> => object(value) && text(value.destination) && (checkpoint(value.request)||transition(value.request))
-  ? ok({destination:value.destination,request:value.request}) : denied();
+/** Same sorted compact JSON digest as the native CWP grant; request bytes travel over MCP. */
+export const checkpointRequestDigest = (request:unknown):string => 'sha256:'+sha256(JSON.stringify(JSON.parse(stableJson(request as JsonValue))));
+export const parseCheckpointGrant = (value:unknown):Result<CheckpointGrant> => object(value) && Object.keys(value).length===2 && text(value.destination)
+  && typeof value.requestDigest==='string' && /^sha256:[a-f0-9]{64}$/u.test(value.requestDigest)
+  ? ok({destination:value.destination,requestDigest:value.requestDigest}) : denied();
 
 export const authorizeCheckpoint = (project:string,settings:Settings,grant:CheckpointGrant,request:unknown):Result<GuardedWrite> =>
-  grant.destination===activationDestination(project,settings) && isDeepStrictEqual(request,grant.request) ? ok(grant.request) : denied();
+  grant.destination===activationDestination(project,settings) && (checkpoint(request)||transition(request))
+  && checkpointRequestDigest(request)===grant.requestDigest ? ok(request) : denied();
