@@ -7,7 +7,7 @@ import { object, text, type ProjectIO } from '@agent-plugins/project';
 import { entryChoice, normalizeQuestionAnswer, prepareRenderedQuestion, type DiscoveryDelivery, type QuestionCapabilities, type QuestionResponse } from '@agent-plugins/workflows';
 import { question } from './question-command.js';
 import { safePath } from './tooling-files.js';
-import { readRefinementDrafts, draftReferences, refinementDigest, publishRefinement, localRefinementScope } from './refinement-publication.js';
+import { readRefinementDrafts, draftReferences, refinementDigest, publishRefinement, localRefinementScope, reconcileNativeTaskStates } from './refinement-publication.js';
 import { readSavedDiscovery } from './question-session.js';
 import { discoveryState } from './question-command.js';
 import { savePlanningSelection } from './discovery-continuity.js';
@@ -108,6 +108,8 @@ export const resumeBacklogRefinement = async (root: string, original: DiscoveryD
       if (!verified(rows)) return recover('The verified Task receipt no longer matches the tracker. Reconcile the existing IDs.');
       const current = async () => isDeepStrictEqual(readSavedDiscovery(root,marker.session,discoveryState)?.record.publication, marker)
         && await localRefinementScope(io,artifacts);
+      if (!await reconcileNativeTaskStates(io, saved, drafts, () => pages(saved.story), current))
+        return recover('The explicit native Task Done state could not be confirmed. Reconcile the same approved Task; do not recreate it.');
       const outcome = await resumeImplementationPlan(root, io, saved, async () => {
         const children = await pages(saved.story);
         return verified(children) ? children : null;

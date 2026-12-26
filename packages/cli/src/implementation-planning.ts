@@ -5,6 +5,7 @@ import { sha256 } from '@agent-plugins/compiler';
 import { isArtifact, object, text, operate, type Artifact, type ProjectIO } from '@agent-plugins/project';
 import { safePath, writeText } from './tooling-files.js';
 import { callNativeWorkflow } from './native-workflow-client.js';
+import { nativeTaskDone } from './refinement-publication.js';
 import { NATIVE_CODEX_RELEASE } from './native-codex-pin.js';
 import type { PlanReviewReceipt, RefinementReceipt } from './question-session.js';
 
@@ -22,6 +23,11 @@ const exactArtifact = (row: Artifact, expected: Artifact | undefined) => expecte
 const inputDigest = (root: string, receipt: RefinementReceipt, inputs: Inputs, existing: readonly Artifact[]) =>
   revision(JSON.stringify([root, receipt.story, receipt.planPath, receipt.planRevision, receipt.tasks, receipt.drafts,
     inputs.story, inputs.tasks, existing]));
+// Dev.9 could record the native Done Task as Backlog. Match only that historical
+// publication state for an already accepted plan, never an unrelated state change.
+const priorPublicationInputs = (inputs: Inputs): Inputs => ({ ...inputs, tasks: inputs.tasks.map(row =>
+  object(row) && row.state === 'done' && typeof row.description === 'string' && nativeTaskDone(row.description)
+    ? { ...row, state: 'backlog' } : row) });
 const trackingEnabled = async (root: string): Promise<boolean> => {
   const result = await callNativeWorkflow(root, 'workflow_tracking_status', {});
   return result.ok && object(result.value) && result.value.enabled === true;
@@ -75,7 +81,7 @@ export const resumeImplementationPlan = async (root: string, io: ProjectIO, rece
   const matches = inputs.artifacts.filter(row => exactArtifact(row, expected));
   const digest = inputDigest(root, receipt, inputs, existing);
   if (existing.some(row => row.kind === 'implementation-plan') || matches.length > 1
-    || saved !== undefined && (digest !== saved.inputDigest || saved.nativeVersion !== NATIVE_CODEX_RELEASE.version
+    || saved !== undefined && ((digest !== saved.inputDigest && inputDigest(root, receipt, priorPublicationInputs(inputs), existing) !== saved.inputDigest) || saved.nativeVersion !== NATIVE_CODEX_RELEASE.version
       || content !== undefined && content !== saved.content || live !== saved.original && live !== saved.content))
     return recover('The plan revision, linked inputs or tracker artifact changed. Preserve and reconcile the exact recorded revision.');
   if (saved === undefined) {

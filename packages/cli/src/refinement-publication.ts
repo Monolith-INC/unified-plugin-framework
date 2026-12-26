@@ -81,3 +81,38 @@ export const localRefinementScope=async(io:ProjectIO,artifacts:string):Promise<b
   const settings=flatMap(await io.readSettings(),parseSettings);
   return settings.ok&&settings.value.tracker.adapter==='local'&&settings.value.artifactsPath===artifacts;
 };
+
+
+/** The native filesystem Task convention records an explicit lifecycle marker.
+ * Never infer completion from a title, quoted text or a fenced example. */
+export const nativeTaskDone = (body: string): boolean => {
+  const lines = body.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/u, '').split(/\r?\n/u);
+  return !lines.some(line => /^\s*(?:`{3,}|~{3,})/u.test(line))
+    && lines.filter(line => /^State:/u.test(line)).length === 1
+    && lines.includes('State: Done');
+};
+
+/** Reconcile only the exact, approved Task output to its native state.
+ * The same persisted Task ID remains authoritative after lost acknowledgement. */
+export const reconcileNativeTaskStates = async (io: ProjectIO, receipt: RefinementReceipt, drafts: readonly Draft[],
+    children: () => Promise<readonly unknown[] | null>, stillApproved: () => Promise<boolean>): Promise<boolean> => {
+  const matches = (row: unknown, draft: Draft) => object(row) && row.id === receipt.tasks?.[draft.key]
+    && row.kind === 'task' && row.parent === receipt.story && row.title === draft.title && row.description === draft.body;
+  const completed = drafts.filter(draft => nativeTaskDone(draft.body));
+  if (completed.length === 0) return true;
+  if (receipt.publication?.consent !== 'accepted' || !await stillApproved()) return false;
+  const applied = await completed.reduce<Promise<boolean>>(async (previous, draft) => {
+    if (!await previous || !await stillApproved()) return false;
+    const rows = await children();
+    const row = rows?.find(entry => matches(entry, draft));
+    if (!object(row) || !text(row.id)) return false;
+    switch (row.state) {
+      case 'done': return true;
+      case 'backlog': return (await io.local({ operation: 'transition_work_item', ref: row.id, state: 'done',
+        expectedState: 'backlog', expectedTask: { parent: receipt.story, title: draft.title, description: draft.body } })()).ok;
+      default: return false;
+    }
+  }, Promise.resolve(true));
+  const final = applied && await stillApproved() ? await children() : null;
+  return final !== null && completed.every(draft => final.some(row => matches(row, draft) && object(row) && row.state === 'done'));
+};

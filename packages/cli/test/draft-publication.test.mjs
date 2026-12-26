@@ -12,7 +12,7 @@ import { trackerCapabilities, nodeProjectIO } from '@agent-plugins/project';
 import { resumeImplementationPlan } from '../dist/implementation-planning.js';
 import { ownerNativeCodex } from '../dist/tooling-native-codex.js';
 import { wireCli } from '../dist/tooling-runtime.js';
-import { publishRefinement, readRefinementDrafts } from '../dist/refinement-publication.js';
+import { publishRefinement, readRefinementDrafts, nativeTaskDone, reconcileNativeTaskStates } from '../dist/refinement-publication.js';
 import { cli, discoveryTestProject } from './discovery-test-project.mjs';
 
 const makeFixture = (t, tracker = {adapter:'local',values:{}}) => {
@@ -755,7 +755,7 @@ test('prepare-publication captures exact native stdout, persists compact preview
   const tasks=Object.fromEntries(options.slice(1).map(option=>[option.key,'task-'+option.key]));
   assert.equal(refinementNext({event:{kind:'refinement-complete',story,tasks}}).kind,'recovery');
   const drafts=Object.fromEntries(options.slice(1).map(option=>[option.key,'docs/task-'+option.key+'.md']));
-  const content=option=>'---\ntype: ticket\nwork_item_type: Task\nprovider: local\nparent_id: "'+story+'"\nlanguage: en\n---\n# '+option.label+'\n\nNative task body and plan: '+planPath+'\n';
+  const content=option=>'---\ntype: ticket\nwork_item_type: Task\nprovider: local\nparent_id: "'+story+'"\nlanguage: en\n---\n# '+option.label+'\n\nNative task body and plan: '+planPath+'\n'+(option.key==='breakdown'?'\nState: Done\n':option.key==='review'?'\n```md\nState: Done\n```\n':'');
   options.slice(1).forEach(option=>writeFileSync(join(f.root,drafts[option.key]),content(option)));
   const first=options[1];
   writeFileSync(join(f.root,drafts[first.key]),content(first).replace(story,'wrong-story'));
@@ -809,6 +809,7 @@ test('prepare-publication captures exact native stdout, persists compact preview
     assert.equal(task.parent,story);
     assert.equal(task.title,option.label);
     assert.equal(task.description,content(option));
+    assert.equal(task.state,option.key==='breakdown'?'done':'backlog');
     assert.match(task.creation.key,/^[a-f0-9]{64}$/);
   }
   assert.deepEqual(refinementNext().workflow,complete.workflow);
@@ -896,4 +897,56 @@ test('prepare-publication captures exact native stdout, persists compact preview
   assert.equal(JSON.parse(publishedPlan).find(row=>row.id===story).state,'backlog');
   assert.equal(readFileSync(join(f.root,planPath),'utf8'),revisedPlan);
   assert.equal(savedPublication().planning.refinement.implementationPlan.original,originalPlan);
+  // Model an actual dev.9 published checkpoint: the native plan receipt exists,
+  // but its input digest predates the explicit Done transition. Keep the real
+  // native acceptance and exact file/tracker artifact, not a fabricated plan.
+  const opened=readSavedDiscovery(f.root,f.proposal.session,discoveryState);
+  const old=opened.record.publication;
+  const oldRef=old.planning.refinement;
+  const breakdown=oldRef.tasks.breakdown;
+  const finishedRows=JSON.parse(publishedPlan);
+  const legacyRows=finishedRows.map(row=>row.id===breakdown?{...row,state:'backlog'}:row);
+  writeFileSync(f.store,JSON.stringify(legacyRows));
+  const storyView=(await realIO.local({operation:'get_work_item',ref:story})()).value;
+  const childrenView=await readRows('list_children')();
+  const artifactInputs=(await readRows('list_artifacts')()).filter(row=>row.kind!=='implementation-plan');
+  const oldDigest='sha256:'+createHash('sha256').update(JSON.stringify([f.root,story,oldRef.planPath,oldRef.planRevision,oldRef.tasks,oldRef.drafts,
+    {id:story,description:storyView.description},childrenView,artifactInputs])).digest('hex');
+  const legacyPlan={...oldRef.implementationPlan,inputDigest:oldDigest};
+  const legacyRef={...oldRef,implementationPlan:legacyPlan};
+  assert.equal(saveDiscovery(opened,{...opened.record,publication:{...old,planning:{...old.planning,refinement:legacyRef}}},discoveryState),undefined);
+  const legacyDrafts=await readRefinementDrafts(f.root,'docs',legacyRef,drafts);
+  // A conflicting actual Task is not transitioned by the locked writer.
+  const changedTask=legacyRows.map(row=>row.id===breakdown?{...row,description:row.description+'changed'}:row);
+  writeFileSync(f.store,JSON.stringify(changedTask));
+  assert.equal(refinementNext().kind,'recovery');
+  assert.equal(JSON.parse(readFileSync(f.store,'utf8')).find(row=>row.id===breakdown).state,'backlog');
+  writeFileSync(f.store,JSON.stringify(legacyRows));
+  const raceState={...realIO,local:request=>async()=>{
+    if(request.operation==='transition_work_item')writeFileSync(f.store,JSON.stringify(changedTask));
+    return realIO.local(request)();
+  }};
+  assert.equal(await reconcileNativeTaskStates(raceState,legacyRef,legacyDrafts,readRows('list_children'),async()=>true),false);
+  assert.equal(JSON.parse(readFileSync(f.store,'utf8')).find(row=>row.id===breakdown).state,'backlog');
+  writeFileSync(f.store,JSON.stringify(legacyRows));
+  const lostState={...realIO,local:request=>async()=>{
+    const result=await realIO.local(request)();
+    return request.operation==='transition_work_item'?interrupted:result;
+  }};
+  assert.equal(await reconcileNativeTaskStates(lostState,legacyRef,legacyDrafts,readRows('list_children'),async()=>true),false);
+  assert.equal(JSON.parse(readFileSync(f.store,'utf8')).find(row=>row.id===breakdown).state,'done');
+  const recoveredState=refinementNext();
+  assert.equal(recoveredState.workflow?.next,'story-readiness',JSON.stringify(recoveredState));
+  assert.deepEqual(savedPublication().planning.refinement.implementationPlan,legacyPlan);
+  assert.deepEqual(JSON.parse(readFileSync(f.store,'utf8')),finishedRows);
+  assert.equal(readFileSync(join(f.root,planPath),'utf8'),revisedPlan);
+});
+
+test('native Task lifecycle marker is explicit and not inferred from examples or titles',()=>{
+  assert.equal(nativeTaskDone('# Task\n\nState: Done\n'),true);
+  assert.equal(nativeTaskDone('# Breakdown\n'),false);
+  assert.equal(nativeTaskDone('# Task\n\n> State: Done\n'),false);
+  assert.equal(nativeTaskDone('# Task\n\nState: Done\nState: Backlog\n'),false);
+  assert.equal(nativeTaskDone('---\nState: Done\n---\n# Task\n'),false);
+  assert.equal(nativeTaskDone('# Task\n\n```md\nState: Done\n```\n'),false);
 });

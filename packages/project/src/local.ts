@@ -138,9 +138,11 @@ export const applyLocal = (items: readonly LocalItem[], request: Request, freshI
       ? replace(items, { ...item, ...request.changes }) : badParent());
     case "transition_work_item": return withItem(items, request.ref, (item) =>
       (request.expectedState === undefined || item.state === request.expectedState)
+      && (request.expectedTask === undefined || item.kind === "task" && request.expectedTask.parent === item.parent
+        && request.expectedTask.title === item.title && request.expectedTask.description === item.description)
       && (request.expectedReady === undefined || readyStillMatches(items,item,request.expectedReady,descriptionRevision))
         ? replace(items, transitioned(item,request))
-        : fail("state-conflict", "The ticket is no longer ready to start.", "Read its current state before requesting another transition."));
+        : fail("state-conflict", request.expectedTask === undefined ? "The ticket is no longer ready to start." : "The approved Task identity or state changed before reconciliation.", "Read its current state before requesting another transition."));
     case "commit_checkpoint": return withItem(items,request.ref,(item)=>commitCheckpoint(items,item,request,descriptionRevision));
     case "publish_artifact": return withItem(items, request.ref, (item) =>
       request.expectedArtifacts === undefined || sameArtifactSet(item.artifacts, request.expectedArtifacts)
