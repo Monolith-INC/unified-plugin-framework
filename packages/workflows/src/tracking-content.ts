@@ -85,7 +85,7 @@ export const TRACKING_CONTENT = [
     "skill": "generate-breakdown-work-items",
     "path": "skills/generate-breakdown-work-items/references/atomic-tasks.md",
     "heading": "Atomic tasks",
-    "sourceDigest": "220702af8081c616b66a2a1618abd58ec4d23510e263eff69f4fd5f22aa1b445",
+    "sourceDigest": "c3d448a9dda71e6370f97e9cc892f652f8fe1512ecfe2cb5e01351ba563e01f0",
     "content": "## Atomic-commit definition\n\nEach AC-derived Task must be:\n\n- **Atomic** — one self-contained change to the project\n- **Testable** — can be verified with a unit test (or an equally narrow automated check)\n- **Scoped** — maps to a single delivery step from the Implementation Plan (or a clear sub-step)\n\nDo not merge unrelated plan steps into one Task. Do not invent scope beyond the plan / ACs."
   },
   {
