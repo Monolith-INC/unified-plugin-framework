@@ -34,7 +34,7 @@
       ],
       "checksum": "2118446620a114d06167122a746eec24a1e47a3edf6d904ddd50d2e75bf109b5",
       "plugin": "agile-backlog-toolkit",
-      "version": "0.13.1"
+      "version": "0.13.2"
     },
     {
       "bindings": [

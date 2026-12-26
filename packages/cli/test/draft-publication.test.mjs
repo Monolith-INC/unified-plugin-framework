@@ -42,8 +42,8 @@ const makeFixture = (t, tracker = {adapter:'local',values:{}}) => {
   const native=join(root,'.upf-tools/plugins/agile-backlog-toolkit/source/bin');
   mkdirSync(native,{recursive:true});
   mkdirSync(join(root,'.upf-tools/plugins/agile-backlog-toolkit/source/.plugin'),{recursive:true});
-  writeFileSync(join(root,'.upf-tools/plugins/agile-backlog-toolkit/upf-source.json'),JSON.stringify({version:'0.13.1'}));
-  writeFileSync(join(root,'.upf-tools/plugins/agile-backlog-toolkit/source/.plugin/plugin.json'),JSON.stringify({name:'agile-backlog-toolkit',version:'0.13.1'}));
+  writeFileSync(join(root,'.upf-tools/plugins/agile-backlog-toolkit/upf-source.json'),JSON.stringify({version:'0.13.2'}));
+  writeFileSync(join(root,'.upf-tools/plugins/agile-backlog-toolkit/source/.plugin/plugin.json'),JSON.stringify({name:'agile-backlog-toolkit',version:'0.13.2'}));
   // Only the command boundary is stubbed here; real toolkit behavior is qualified in the designated fixture.
   writeFileSync(join(native,'agile-backlog-toolkit'),'#!/bin/sh\n[ "$1" = validate ] && [ "$2" = --file ] && test -f "$3" && ! grep -q FAIL_NATIVE "$3"\n',{mode:0o700});
   const epic={ref:'draft:epic',kind:'epic',title:'Improve daily task activity visibility',parent:null};
@@ -68,7 +68,7 @@ const featureProposal = ({root,proposal}) => {
   const feature={...proposal.items.find((item)=>item.kind==='feature'),parent:null};
   const body=readFileSync(join(root,'docs/feature.md'));
   return {...proposal,items:[feature],files:{[feature.ref]:proposal.files[feature.ref]},review:{[feature.ref]:{
-    rawBody:'# Raw feature',evidence:{validation:{checker:'agile-backlog-toolkit',version:'0.13.1',input:'sha256:'+createHash('sha256').update(body).digest('hex'),output:''}}}}};
+    rawBody:'# Raw feature',evidence:{validation:{checker:'agile-backlog-toolkit',version:'0.13.2',input:'sha256:'+createHash('sha256').update(body).digest('hex'),output:''}}}}};
 };
 const saveProposal=(fixture,proposal)=>writeFileSync(join(fixture.root,'proposal.json'),JSON.stringify(proposal));
 const confirm=(fixture,explanation)=>{
@@ -211,7 +211,7 @@ test('generic Epic and Feature share the governed writer and recover between cre
   const f=makeFixture(t);
   const review=Object.fromEntries(['epic','feature'].map((name)=>{
     const body=readFileSync(join(f.root,`docs/${name}.md`));
-    return [`draft:${name}`,{rawBody:`# Raw ${name}`,evidence:{validation:{checker:'agile-backlog-toolkit',version:'0.13.1',
+    return [`draft:${name}`,{rawBody:`# Raw ${name}`,evidence:{validation:{checker:'agile-backlog-toolkit',version:'0.13.2',
       input:'sha256:'+createHash('sha256').update(body).digest('hex'),output:''}}}];
   }));
   const proposal={...f.proposal,review}; saveProposal(f,proposal);
@@ -247,7 +247,7 @@ test('generic Epic and Feature share the governed writer and recover between cre
   const material=JSON.stringify({featureId:feature.id,stories:[{ref:story.ref,title:story.title}]});
   const split={material,approvalInstance:confirm(f,`Approve Story split:\n${material}`)};
   const batch={...proposal,items:[...proposal.items,story],files:{...proposal.files,[story.ref]:{draft,spec}},
-    review:{...review,[story.ref]:{rawBody:'# Raw Story',evidence:{validation:{checker:'agile-backlog-toolkit',version:'0.13.1',
+    review:{...review,[story.ref]:{rawBody:'# Raw Story',evidence:{validation:{checker:'agile-backlog-toolkit',version:'0.13.2',
       input:'sha256:'+createHash('sha256').update(body).digest('hex'),output:''},sizing:'small',coverage:'feature requirement'}}},split};
   saveProposal(f,batch);
   const childPreview=f.publish();
@@ -305,7 +305,7 @@ print(json.dumps({'ok':True,'revision':'a'*64,'session':session}))
     const material=JSON.stringify({featureId,stories:stories.map(({ref,title})=>({ref,title}))});
     const split={material,approvalInstance:confirm(f,`Approve Story split:\n${material}`)};
     const storyBody=readFileSync(join(root,'docs/story-0.md'));
-    const review={...proposal.review,[stories[0].ref]:{rawBody:'# Raw story',evidence:{validation:{checker:'agile-backlog-toolkit',version:'0.13.1',input:'sha256:'+createHash('sha256').update(storyBody).digest('hex'),output:''},sizing:'small',coverage:'feature requirement'}}};
+    const review={...proposal.review,[stories[0].ref]:{rawBody:'# Raw story',evidence:{validation:{checker:'agile-backlog-toolkit',version:'0.13.2',input:'sha256:'+createHash('sha256').update(storyBody).digest('hex'),output:''},sizing:'small',coverage:'feature requirement'}}};
     const batch={...proposal,items:[...proposal.items,...stories],files:proposalFiles,review,split};
     writeFileSync(join(root,'proposal.json'),JSON.stringify({...batch,chat:'fresh'}));
     const preview=publish().value;
@@ -481,7 +481,7 @@ test('Azure publication fails closed while legacy receipts remain read-only veri
 test('discovery publishes only one separately approved Feature with full review material', {skip:process.platform==='win32'}, (t) => {
   const f=makeFixture(t); const { root, proposal, publish, question, store } = f;
   const feature = { ...proposal.items.find((item) => item.kind === 'feature'), parent: null };
-  const review = { [feature.ref]: { rawBody: '# Raw feature\n', evidence: { validation: { checker: 'agile-backlog-toolkit', version: '0.13.1', input: 'sha256:' + createHash('sha256').update(readFileSync(join(root, 'docs/feature.md'))).digest('hex'), output: '' } } } };
+  const review = { [feature.ref]: { rawBody: '# Raw feature\n', evidence: { validation: { checker: 'agile-backlog-toolkit', version: '0.13.2', input: 'sha256:' + createHash('sha256').update(readFileSync(join(root, 'docs/feature.md'))).digest('hex'), output: '' } } } };
   const first = { ...proposal, items: [feature], files: { [feature.ref]: proposal.files[feature.ref] }, review };
   writeFileSync(join(root, 'proposal.json'), JSON.stringify(first));
   const preview = publish().value;
@@ -491,7 +491,7 @@ test('discovery publishes only one separately approved Feature with full review 
   const earlyStory={ref:'draft:early',kind:'story',title:'Early Story',parent:feature.ref};
   writeFileSync(join(root,'docs/early.md'),'---\nwork_item_type: User Story\n---\n\n# Early Story\n');
   writeFileSync(join(root,'docs/early-spec.md'),`Spec ${proposal.revision}`);
-  const earlyReview={rawBody:'# Raw early',evidence:{validation:{checker:'agile-backlog-toolkit',version:'0.13.1',
+  const earlyReview={rawBody:'# Raw early',evidence:{validation:{checker:'agile-backlog-toolkit',version:'0.13.2',
     input:'sha256:'+createHash('sha256').update(readFileSync(join(root,'docs/early.md'))).digest('hex'),output:''},sizing:'small',coverage:'feature requirement'}};
   const earlyMaterial=JSON.stringify({featureId:'unpublished',stories:[{ref:earlyStory.ref,title:earlyStory.title}]});
   const earlyApproval=confirm(f,`Approve Story split:\n${earlyMaterial}`);
@@ -529,7 +529,7 @@ test('discovery publishes only one separately approved Feature with full review 
   const story = { ref: 'draft:story', kind: 'story', title, parent: feature.ref };
   writeFileSync(join(root, 'docs/story.md'), `---\nwork_item_type: User Story\n---\n\n# ${title}\n`);
   writeFileSync(join(root, 'docs/story-spec.md'), `Spec ${proposal.revision}`);
-  const storyReview = { rawBody: '# Raw story', evidence: { validation: { checker: 'agile-backlog-toolkit', version: '0.13.1', input: 'sha256:' + createHash('sha256').update(readFileSync(join(root, 'docs/story.md'))).digest('hex'), output: '' }, sizing: 'small', coverage: 'feature requirement 1' } };
+  const storyReview = { rawBody: '# Raw story', evidence: { validation: { checker: 'agile-backlog-toolkit', version: '0.13.2', input: 'sha256:' + createHash('sha256').update(readFileSync(join(root, 'docs/story.md'))).digest('hex'), output: '' }, sizing: 'small', coverage: 'feature requirement 1' } };
   const nextProposal = { ...first, items: [feature, story], files: { ...first.files, [story.ref]: { draft: 'docs/story.md', spec: 'docs/story-spec.md' } },
     review: { ...review, [story.ref]: storyReview }, split: { material: splitMaterial, approvalInstance: splitInstance } };
   // An approved sentence containing the values is not a structured split.
@@ -567,7 +567,7 @@ test('discovery publishes only one separately approved Feature with full review 
   const second={ref:'draft:second',kind:'story',title:'Explain task totals',parent:feature.ref};
   writeFileSync(join(root,'docs/second.md'),`---\nwork_item_type: User Story\n---\n\n# ${second.title}\n`);
   writeFileSync(join(root,'docs/second-spec.md'),`Spec ${proposal.revision}`);
-  const secondReview={rawBody:'# Raw second',evidence:{validation:{checker:'agile-backlog-toolkit',version:'0.13.1',
+  const secondReview={rawBody:'# Raw second',evidence:{validation:{checker:'agile-backlog-toolkit',version:'0.13.2',
     input:'sha256:'+createHash('sha256').update(readFileSync(join(root,'docs/second.md'))).digest('hex'),output:''},sizing:'small',coverage:'feature requirement 2'}};
   const secondBase={...nextProposal,items:[feature,story,second],files:{...nextProposal.files,[second.ref]:{draft:'docs/second.md',spec:'docs/second-spec.md'}},
     review:{...nextProposal.review,[second.ref]:secondReview}};
@@ -601,7 +601,7 @@ test('root Epic and root Story publish independently without synthetic ancestors
     writeFileSync(join(f.root,'docs/root.md'),body);
     writeFileSync(join(f.root,'docs/root-spec.md'),'# Spec\n\nApproved revision: '+f.proposal.revision+'\n');
     const proposal={...f.proposal,items:[item],files:{[item.ref]:{draft:'docs/root.md',spec:'docs/root-spec.md'}},
-      review:{[item.ref]:{rawBody:body,evidence:{validation:{checker:'agile-backlog-toolkit',version:'0.13.1',input:'sha256:'+createHash('sha256').update(body).digest('hex'),output:''},sizing:'one work item',coverage:'approved design'}}}};
+      review:{[item.ref]:{rawBody:body,evidence:{validation:{checker:'agile-backlog-toolkit',version:'0.13.2',input:'sha256:'+createHash('sha256').update(body).digest('hex'),output:''},sizing:'one work item',coverage:'approved design'}}}};
     saveProposal(f,proposal);
     const preview=f.publish();
     assert.equal(preview.ok,true,JSON.stringify(preview));
@@ -674,7 +674,7 @@ test('prepare-publication captures exact native stdout, persists compact preview
   const file=preview.value.proposal;
   const canonical=JSON.parse(readFileSync(join(f.root,file),'utf8'));
   assert.equal(canonical.review[ref].rawBody,raw);
-  assert.deepEqual(canonical.review[ref].evidence.validation,{checker:'agile-backlog-toolkit',version:'0.13.1',
+  assert.deepEqual(canonical.review[ref].evidence.validation,{checker:'agile-backlog-toolkit',version:'0.13.2',
     input:'sha256:'+createHash('sha256').update(refined).digest('hex'),output:stdout});
   assert.equal(existsSync(f.store),false);
   const next=f.question('next',{session:f.proposal.session});
