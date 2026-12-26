@@ -56,8 +56,8 @@ test('owner lifecycle independently adopts and repairs exact entries, refuses co
   assert.equal((await ownerRegistrationFlow(effects,true)).ok,false);assert.deepEqual(calls,[]);
 });
 
-test('owner tracker binding requires the accepted project configuration', async () => {
-  const { verifyOwnerBinding } = await import('../dist/tooling-native-codex.js');
+test('historical tracker binding identifies only the exact original project configuration', async () => {
+  const { verifyLegacyOwnerBinding } = await import('../dist/tooling-native-codex.js');
   const { ACTIVITY_CHECKPOINT_KIND, DELIVERY_CHECKPOINT_KIND, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, KINDS, STATES } = await import('@agent-plugins/project');
   const project = join(tmpdir(),'example','project');
   const pairs = values => Object.fromEntries(values.map(value => [value, value]));
@@ -70,11 +70,11 @@ test('owner tracker binding requires the accepted project configuration', async 
       bindings: pairs(['get_work_item', 'list_children', 'list_artifacts', 'checkpoint_scope', 'verify_delivery', 'publish_artifact']), mappings: { kinds: pairs(KINDS), states: pairs(STATES) } },
     scm: { adapter: 'github', bindings: {} }, tracking: { mode: 'enforced' },
   };
-  assert.deepEqual(verifyOwnerBinding(project, JSON.stringify(expected)), { ok: true, value: true });
-  assert.equal(verifyOwnerBinding(project, null).ok, false);
-  assert.equal(verifyOwnerBinding(project, '{broken').ok, false);
-  assert.equal(verifyOwnerBinding('/different/project', JSON.stringify(expected)).ok, false);
-  assert.equal(verifyOwnerBinding(project, JSON.stringify({ ...expected, tracker: { ...expected.tracker, root: 'elsewhere' } })).ok, false);
+  assert.deepEqual(verifyLegacyOwnerBinding(project, JSON.stringify(expected)), { ok: true, value: true });
+  assert.equal(verifyLegacyOwnerBinding(project, null).ok, false);
+  assert.equal(verifyLegacyOwnerBinding(project, '{broken').ok, false);
+  assert.equal(verifyLegacyOwnerBinding('/different/project', JSON.stringify(expected)).ok, false);
+  assert.equal(verifyLegacyOwnerBinding(project, JSON.stringify({ ...expected, tracker: { ...expected.tracker, root: 'elsewhere' } })).ok, false);
 });
 
 test('the native path is selected for Linux Codex and Claude Code tracking plus implementation',()=>{

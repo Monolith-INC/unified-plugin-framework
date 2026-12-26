@@ -3,7 +3,7 @@
 import { readFile } from 'node:fs/promises';
 import { resolve, relative, isAbsolute, sep } from 'node:path';
 import { sha256 } from '@agent-plugins/compiler';
-import { object, text, flatMap, parseSettings, keyedCreationDigest, readLocalCreates, matchesLocalCreation, type Request, type ProjectIO } from '@agent-plugins/project';
+import { object, text, flatMap, parseSettings, keyedCreationDigest, readLocalCreates, matchesLookupCreation, type Request, type ProjectIO } from '@agent-plugins/project';
 import { safePath } from './tooling-files.js';
 import type { PublicationRef, RefinementReceipt } from './question-session.js';
 
@@ -60,7 +60,7 @@ export const publishRefinement = async(root:string, io:ProjectIO, marker:Publica
       const existing=matched[0];
       return matched.length===0&&sameTitle.length===0?{key}
         : matched.length===1&&existing!==undefined&&sameTitle.length===1&&object(sameTitle[0])&&sameTitle[0].id===existing.id
-          &&matchesLocalCreation(existing,request,keyedCreationDigest(request)!)?{key,id:existing.id}:undefined;
+          &&matchesLookupCreation(existing,request,keyedCreationDigest(request)!)?{key,id:existing.id}:undefined;
     });
     return verified.every((item):item is {key:string;id?:string}=>item!==undefined)?verified:undefined;
   };

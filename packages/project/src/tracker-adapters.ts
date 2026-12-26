@@ -9,7 +9,7 @@ import type { TrackerSettings } from "./settings.js";
 import { nativePublicationReceipt, nativePublicationInstruction, azureWorkItem, readAzureDiscoverySubject, verifyAzureDelivery } from "./adapters/azure/azure.js";
 
 const withoutSession = <A>(run:()=>Promise<A>):Promise<A> => run();
-export type PublicationDestination = {readonly adapter:string;readonly project:string;readonly scope?:string;readonly organization?:string};
+export type PublicationDestination = {readonly adapter:string;readonly project:string;readonly scope?:string;readonly organization?:string;readonly nativeBoard?:unknown};
 export type NativeStartMode = "gateway"|"scoped";
 /** Adapter-owned description of an existing host server and its desktop helper files. */
 export type HostDesktopRegistration = { readonly directory:readonly string[]; readonly launcher:string;

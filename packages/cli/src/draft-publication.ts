@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import { realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { sha256 } from "@agent-plugins/compiler";
-import { trackerCapabilities, route, collect, fail, flatMap, isArtifact, keyedCreationDigest, matchesLocalCreation, nodeProjectIO, object, ok, parseJson, parseSettings, readLocalCreates, text,
+import { trackerCapabilities, route, collect, fail, flatMap, isArtifact, keyedCreationDigest, matchesLookupCreation, nodeProjectIO, object, ok, parseJson, parseSettings, readLocalCreates, nativeBoardIdentity, text,
   type Artifact, type Kind, type ProjectIO, type PublicationDestination, type Request, type Result, type Settings, type WorkItem } from "@agent-plugins/project";
 import { readSavedDiscovery, type PublicationProof, type PublicationRef, publicationTrackerScope, publicationFeature, publicationConsent } from "./question-session.js";
 import { discoveryState, draftTreeRequest } from "./question-command.js";
@@ -92,7 +92,10 @@ const prepare = async (io: ProjectIO, project: string, raw: unknown, legacy = fa
   if (!settings.ok) return settings;
   const tracker = settings.value.tracker;
   const capability=trackerCapabilities(tracker.adapter);
-  const destination = capability.destination?.(tracker,project);
+  const baseDestination = capability.destination?.(tracker,project);
+  const nativeBoard = tracker.adapter==="local" ? await nativeBoardIdentity(project) : ok(null);
+  if(!nativeBoard.ok)return nativeBoard;
+  const destination = baseDestination === undefined ? undefined : {...baseDestination,...(nativeBoard.value===null?{}:{nativeBoard:nativeBoard.value})};
   if (destination === undefined) return fail("unsupported-operation", "This tracker has no configured draft publication route.",
     "Retain the checked drafts and use the configured tracker; do not create a Local copy.");
   const artifacts = resolve(project, settings.value.artifactsPath);
@@ -177,7 +180,7 @@ const pendingCreates = async (project: string, plan: Plan, prior: PublicationRef
     if (matches.length !== 1 || item === undefined || parent === undefined) return conflict('The pending create or parent cannot be reconciled.');
     const request = keyedCreate(plan, node, parent);
     const keyDigest = keyedCreationDigest(request);
-    return keyDigest !== undefined && matchesLocalCreation(item, request, keyDigest) && identity(item, node, parent)
+    return keyDigest !== undefined && matchesLookupCreation(item, request, keyDigest) && identity(item, node, parent)
       ? ok({ ...ids, [node.ref]: item.id }) : conflict('The pending create key does not match the approved item. Reconcile the existing record.');
   }), ok({}));
 };
@@ -491,7 +494,7 @@ export const recoverDraftPublication = async (root: string, raw: unknown, expect
     const request = { operation: "create_work_item" as const, kind: node.kind, title: node.title,
       description: item.description, parent, requestKey: node.key };
     const keyDigest = keyedCreationDigest(request);
-    return keyDigest !== undefined && matchesLocalCreation(item, request, keyDigest)
+    return keyDigest !== undefined && matchesLookupCreation(item, request, keyDigest)
       && item.artifacts.some((artifact) => artifact.kind === "draft-spec" && artifact.revision === node.spec.revision
         && artifact.title === node.spec.title && digest(artifact.content) === node.spec.revision)
       ? ok([...confirmed, { ref: node.ref, id: item.id, kind: node.kind, parent }])

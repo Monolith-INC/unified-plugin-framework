@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { withProjectTrackerSession, fail, flatMap, nodeProjectIO, object, ok, operate, parseJson, parseRequest, setup, text, type ProjectIO, type Request, type Result } from "@agent-plugins/project";
+import { withProjectTrackerSession, fail, flatMap, nodeProjectIO, nativeLocalBinding, object, ok, operate, parseJson, parseRequest, setup, text, type ProjectIO, type Request, type Result } from "@agent-plugins/project";
 import type { CliIo } from "./index.js";
 import { serveLocalTrackerReads } from "./local-tracker-reader.js";
 import { checkpointGrantEnv, parseCheckpointGrant } from "./checkpoint-capability.js";
@@ -133,12 +133,15 @@ const runAction = (args: readonly string[], io: CliIo): Promise<number> => {
   const root = resolve(io.cwd(), argument(args, "--project") ?? ".");
   const runtime = nodeProjectIO(root);
   switch (args[0]) {
-    case "serve-local-tracker-reads": return serveLocalTrackerReads(root);
+    case "serve-local-tracker-reads": return nativeLocalBinding(root).then(binding=>binding.ok&&binding.value===null
+      ?serveLocalTrackerReads(root):respond(io,binding.ok?fail("retired-tracker","CWP owns the selected tracker.","Use the native workflow-integrations gateway."):binding));
     case "serve-native-checkpoint": {
       const raw=process.env[checkpointGrantEnv];
       const grant=raw===undefined ? fail("checkpoint-conflict","The scoped checkpoint capability is missing.","Preview the selected ticket again.")
         : flatMap(parseJson(raw),parseCheckpointGrant);
-      return grant.ok ? serveLocalTrackerReads(root,grant.value) : Promise.resolve(respond(io,grant));
+      return grant.ok ? nativeLocalBinding(root).then(binding=>binding.ok&&binding.value===null
+        ?serveLocalTrackerReads(root,grant.value):respond(io,binding.ok?fail("retired-tracker","CWP owns the selected checkpoints.","Use the native CWP approval and checkpoint operation."):binding))
+        : Promise.resolve(respond(io,grant));
     }
     case "describe": return operate(runtime, null)().then((reply) => respond(io, reply));
     case "status": return readLastInstallLog(root).then((log) => {

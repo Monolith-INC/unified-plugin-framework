@@ -5,6 +5,8 @@ type CreateReceipt = { readonly key: string; readonly digest: string };
 export interface LocalItem extends WorkItem {
   readonly artifacts: readonly Artifact[];
   readonly creation?: CreateReceipt;
+  /** Only returned by the native CWP keyed lookup, never persisted in the legacy store. */
+  readonly nativeCreation?: true;
 }
 export interface LocalChange {
   readonly items: readonly LocalItem[];
@@ -65,6 +67,9 @@ const matchesCreate = (item: LocalItem, request: Create): boolean => item.kind =
   && item.title === request.title && item.description === request.description && item.parent === (request.parent ?? "");
 export const matchesLocalCreation = (item: LocalItem, request: Create, digest: string): boolean =>
   item.creation !== undefined && item.creation.key === request.requestKey && item.creation.digest === digest && matchesCreate(item, request);
+/** Native find_create_request proves its own keyed creation; compare exact author-approved fields. */
+export const matchesLookupCreation = (item:LocalItem,request:Create,digest:string):boolean => item.nativeCreation===true
+  ?item.creation?.key===request.requestKey&&matchesCreate(item,request):matchesLocalCreation(item,request,digest);
 
 const create = (items: readonly LocalItem[], request: Create, freshId: string, digest?: string): Result<LocalChange> => {
   if (request.requestKey === undefined) return parentValid(items, freshId, request.parent ?? "")

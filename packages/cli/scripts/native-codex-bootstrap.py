@@ -49,10 +49,10 @@ def main():
             servers = mcp._server_map(data, "mcp_servers" if host == "codex" else "mcpServers")
             states = {}
             for name in known:
-                if name in owned and owned[name] != str(runtime.resolve()):
-                    states[name] = "conflict"
-                    continue
                 plan = lambda operation: mcp._plan(operation, project, known, servers, owned, (name,), runtime.resolve(), host=host)
+                if name in owned and owned[name] != str(runtime.resolve()):
+                    states[name] = "conflict" if isinstance(plan("upgrade"), mcp.Conflict) else "upgradeable"
+                    continue
                 operations = ("verify", "install", "adopt", "repair")
                 labels = ("verified", "absent", "adoptable", "repairable")
                 states[name] = next((label for operation, label in zip(operations, labels)
@@ -61,26 +61,13 @@ def main():
             return 0
         except (OSError, ValueError, KeyError):
             return 1
-    if len(sys.argv) in (5, 6) and sys.argv[1] == "--owner-binding":
+    if len(sys.argv) in (5, 6) and sys.argv[1] == "--owner-board":
         runtime, project = map(Path, sys.argv[2:4])
-        project = project.resolve()
         sys.path.insert(0, str(runtime.resolve()))
-        from scripts.integrations.config import config_path, policy_markdown, write_config
-        payload = json.loads(sys.argv[4])
-        path = config_path(project)
-        targets = (path, path.with_name(path.name + ".last-good"), path.with_name("selected-safeguards.generated.md"))
-        if not path.parent.resolve().is_relative_to(project) or any(p.is_symlink() for p in targets):
-            return 1
-        if len(sys.argv) == 5 and any(p.exists() for p in targets):
-            return 1
-        if len(sys.argv) == 6:
-            previous = json.loads(sys.argv[5])
-            if not all(p.is_file() for p in targets):
-                return 1
-            if any(json.loads(p.read_text()) != previous for p in targets[:2]) or targets[2].read_text() != policy_markdown(previous):
-                return 1
-        write_config(project, payload)
-        return 0
+        sys.argv = [str(runtime / "scripts/installer/native_board.py"), "--project", str(project),
+                    "--toolkit-executable", sys.argv[4], *sys.argv[5:]]
+        runpy.run_module("scripts.installer.native_board", run_name="__main__")
+        return 1
     if len(sys.argv) == 6 and sys.argv[1] == "--legacy-preview":
         archive, project = map(Path, sys.argv[2:4])
         host, python = sys.argv[4:6]

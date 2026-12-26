@@ -6,7 +6,7 @@ import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { isAbsolute, resolve, relative, sep } from 'node:path';
 import { dispatchCodexClientMessage, dispatchCodexDiscovery, serveCodexDiscovery } from '@agent-plugins/adapter-codex';
-import { knownTrackerAdapter, trackerCapabilities, flatMap, isArtifact, parseSettings, matchesDiscoveryReference, matchesDiscoveryTracker, nodeProjectIO, object, operate, parseJson, text, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, DELIVERY_CHECKPOINT_KIND } from '@agent-plugins/project';
+import { knownTrackerAdapter, trackerCapabilities, flatMap, isArtifact, parseSettings, matchesDiscoveryReference, matchesDiscoveryTracker, nodeProjectIO, nativeLocalBinding, object, operate, parseJson, text, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, DELIVERY_CHECKPOINT_KIND } from '@agent-plugins/project';
 import { nativePlanningHandoff, refinementEvent, resumeBacklogRefinement } from './backlog-refinement.js';
 import { verifyDraftSource } from './discovery-draft-source.js';
 import { AGILE_STAGE_HANDOFF, agileSkillPath, nativeAgileSkills, recordDecision, entryChoice, normalizeQuestionAnswer, type DiscoveryDelivery, type DiscoveryMessage, type DiscoveryRuntime, type QuestionCapabilities, type QuestionRecoveryLookup, type QuestionResponse } from '@agent-plugins/workflows';
@@ -86,6 +86,22 @@ export const resumePublished = async (root: string, original: DiscoveryDelivery,
     message: { kind: 'recovery', state: original.state, instruction, ...(reason === undefined ? {} : { reason }) } });
   const resumeOnly = 'Resume the same publication after recovery; do not publish or start again.';
   const ids = marker.stories ?? [];
+  // The native owner resolves a historical UUID to the canonical Story and
+  // verifies the original Start against the migration receipt. UPF only hands forward that result.
+  const originalId=ids.length===1?ids[0]:undefined;
+  if(originalId!==undefined&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/iu.test(originalId)){
+    const binding=await nativeLocalBinding(root);
+    if(!binding.ok)return recovery(binding.error.message,binding.error.code);
+    if(binding.value!==null){
+      const head=await command('git',['rev-parse','HEAD'],root,5_000);
+      const result=await callNativeWorkflow(root,'tracker_resume_story',{ref:originalId,head:head.ok?head.value.trim():null});
+      if(!result.ok)return recovery(result.error.message,result.error.code);
+      const value=result.value;
+      const workflow=object(value)&&value.previousId===originalId&&text(value.id)&&text(value.migrationDigest)?discoveryProgress(value,value.id):null;
+      return workflow===null?recovery('Native CWP could not verify the migrated Story; preserve the original receipt.')
+        :{...original,message:{kind:'ready',state:original.state,workflow}};
+    }
+  }
   const runtime = nodeProjectIO(root);
   const raw = await runtime.readSettings();
   const settings = flatMap(raw,parseSettings);

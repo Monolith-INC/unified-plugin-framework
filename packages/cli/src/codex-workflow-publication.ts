@@ -1,15 +1,15 @@
 import { isAbsolute, resolve } from 'node:path';
-import { object, parseJson } from '@agent-plugins/project';
+import { object, parseJson, nativeLocalBinding } from '@agent-plugins/project';
 import { NATIVE_CODEX_RELEASE } from './native-codex-pin.js';
 import { nativeCodexInvocation } from './tooling-native-codex.js';
 import { readConfinedText } from './tooling-files.js';
 
 export type CodexPublicationQualification = {
-  readonly status: 'not-qualified'; readonly operation: 'keyed-publication'; readonly package: 'codex-workflows-plugin';
+  readonly status: 'not-qualified' | 'native-owner-selected'; readonly operation: 'keyed-publication'; readonly package: 'codex-workflows-plugin';
   readonly version: string; readonly host: 'codex'; readonly project: string; readonly trackerAdapter: string; readonly store?: string;
   readonly configuration: 'verified' | 'unavailable' | 'mismatch';
   readonly bindings: Readonly<{ create: boolean; findCreate: boolean; read: boolean; listArtifacts: boolean; publishArtifact: boolean }>;
-  readonly missingEvidence: readonly string[]; readonly writer: 'existing-upf-route';
+  readonly missingEvidence: readonly string[]; readonly writer: 'existing-upf-route' | 'codex-workflows';
 };
 const empty = { create: false, findCreate: false, read: false, listArtifacts: false, publishArtifact: false } as const;
 const checks = [
@@ -37,6 +37,13 @@ export const assessCodexPublication = (project: string, trackerAdapter: string, 
 };
 /** Read only the verified installed runtime and confined configuration; never invoke a write tool. */
 export const inspectCodexWorkflowPublication = async (project: string, trackerAdapter: string): Promise<CodexPublicationQualification> => {
+  const selected=await nativeLocalBinding(project);
+  if(selected.ok&&selected.value!==null&&trackerAdapter==="local"){
+    return {...assessCodexPublication(project,trackerAdapter,undefined),status:"native-owner-selected",
+      configuration:"verified",store:resolve(project,selected.value.root),writer:"codex-workflows",
+      bindings:{create:true,findCreate:true,read:true,listArtifacts:true,publishArtifact:true},
+      missingEvidence:["live publication readback for the selected proposal"]};
+  }
   const invocation = await nativeCodexInvocation(project);
   if (!invocation.ok) return assessCodexPublication(project, trackerAdapter, undefined);
   const config = await readConfinedText(project, invocation.value.config, invocation.value.python);
