@@ -70,9 +70,11 @@ test("all entry points use provider-free reviewed content and the same project l
   assert.match(publication, /project draft-publication.*separate publication approval/);
   assert.match(publication, /project publication-receipt/);
   assert.doesNotMatch(publication, /project story-readiness/);
-  assert.match(readiness, /After publication readback succeeds, use Discovery `next`/);
-  assert.match(readiness, /project story-readiness.*Codex Workflows can determine Ready eligibility/);
-  assert.match(readiness, /Start requires separate implementation authorization through `implement-work`/);
+  assert.match(readiness, /After initial Story publication, use UPF `next` with the same session/);
+  assert.match(readiness, /Follow native `write-spec`.*publication through its configured tracker/);
+  assert.match(readiness, /native `start-ticket` skill.*follow native readiness and Start instructions/);
+  assert.match(readiness, /do not authorize Ready or Start implicitly/);
+  assert.doesNotMatch(readiness, /project story-readiness|plan-review event to UPF.*required/);
   const full = template("track-from-design");
   ["enrich-work-item", "validate-artifact", "decompose-backlog", "track-split", "generate-breakdown-work-items"].map((op) => assert.ok(full.includes(op)));
   NATIVE_TRACKING_OPERATIONS.forEach(operation => {
