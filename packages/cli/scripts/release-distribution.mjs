@@ -22,11 +22,12 @@ const workflows=Object.keys(WORKFLOWS);
 const framework=repository;
 // Operator-supplied source export for local qualification only; fetchSources still verifies the exact pin.
 const localAgile=process.env.UPF_LOCAL_AGILE_SOURCE;
-const localQualification=localAgile===undefined || /-dev\.[0-9]+$/u.test(version);
-const fetcher=localAgile===undefined ? GIT_FETCHER : {
- fetch:(source,into)=>source.plugin==='agile-backlog-toolkit'
-  ? cp(resolve(localAgile),into,{recursive:true,verbatimSymlinks:true}).then(()=>ok(into))
-  : GIT_FETCHER.fetch(source,into)
+const localReview=process.env.UPF_LOCAL_REVIEW_SOURCE;
+const localQualification=localAgile===undefined && localReview===undefined || /-dev\.[0-9]+$/u.test(version);
+const localSource=source=>source.plugin==='agile-backlog-toolkit'?localAgile:source.plugin==='monolithic-code-review-toolkit'?localReview:undefined;
+const fetcher=localAgile===undefined && localReview===undefined ? GIT_FETCHER : {
+ fetch:(source,into)=>localSource(source)===undefined?GIT_FETCHER.fetch(source,into)
+  : cp(resolve(localSource(source)),into,{recursive:true,verbatimSymlinks:true}).then(()=>ok(into))
 };
 const build=async()=>{
  const scratch=await mkdtemp(join(tmpdir(),'upf-release-distribution-'));
@@ -97,7 +98,7 @@ const finish=async(name,pluginCount)=>{
  return ok({archive:join(output,name),plugins:pluginCount});
 };
 const result=!localQualification
- ? fail('distribution-local-source','Local Agile source exports require a dev qualification version.','Use published pinned dependencies for release distribution.')
+ ? fail('distribution-local-source','Local dependency source exports require a dev qualification version.','Use published pinned dependencies for release distribution.')
  : /^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$/.test(version)
  ? await build().catch(error=>fail('distribution-build',String(error),'Correct the build failure before publishing.'))
  : fail('distribution-version','Invalid UPF_RELEASE_VERSION.','Use a semantic release version without the v prefix.');

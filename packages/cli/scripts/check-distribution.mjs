@@ -162,7 +162,7 @@ assert.match(needsQuota.text,/Needs setup in your next session: code review/);
 assert.equal(await readFile(reviewSettings,'utf8'),unchanged);
 await assert.rejects(readFile(join(wizardProject,'.codex/mcrt-codex-review-adapter-install.json')),{code:'ENOENT'});
 // Test operator selects 95 explicitly through the native owner installer.
-const ownerSetup=spawnSync(planFields.python,['-B','-I',join(wizardProject,'.upf-tools/native-review-toolkit/0.6.2/adapters/codex/install_codex_adapter.py'),'--scope','project','--project',wizardProject,'--quota-used-threshold','95'],{encoding:'utf8'});
+const ownerSetup=spawnSync(planFields.python,['-B','-I',join(wizardProject,'.upf-tools/native-review-toolkit/0.6.3/adapters/codex/install_codex_adapter.py'),'--scope','project','--project',wizardProject,'--quota-used-threshold','95'],{encoding:'utf8'});
 assert.equal(ownerSetup.status,0,ownerSetup.stderr);
 const nativeReview=await interactive(wizardProject,pick(wizardProject,selected));
 assert.equal(nativeReview.code,0,nativeReview.text);
@@ -382,7 +382,7 @@ const manifest=JSON.parse(await readFile(join(root,'distribution.json'),'utf8'))
 assert.deepEqual(manifest.plugins.map(({plugin})=>plugin).sort(),
  distManifest.extensions['io.github.monolith-inc.upf'].onboardedPlugins.map(({name})=>name).sort());
 assert.equal((await readFile(join(root,'dependencies/monolithic-agent-knowledge-store@0.4.3/scripts/query.py'),'utf8')).includes('Standalone stdlib Python 3.12+ CLI'),true);
-assert.equal((await readFile(join(root,'dependencies/monolithic-code-review-toolkit@0.6.2/LICENSE'),'utf8')).length>0,true);
+assert.equal((await readFile(join(root,'dependencies/monolithic-code-review-toolkit@0.6.3/LICENSE'),'utf8')).length>0,true);
 // Exercise the packaged CLI with its pinned dependency in an isolated checkout.
 const reconcileProject=await mkdtemp(join(tmpdir(),'upf-reconcile-installed-'));
 const reconcileInputs=await mkdtemp(join(tmpdir(),'upf-reconcile-inputs-'));
