@@ -6,10 +6,11 @@ import { isDeepStrictEqual } from "node:util";
 import { realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { sha256 } from "@agent-plugins/compiler";
-import { trackerCapabilities, route, collect, fail, flatMap, isArtifact, keyedCreationDigest, matchesLookupCreation, nodeProjectIO, object, ok, parseJson, parseSettings, readLocalCreates, nativeBoardIdentity, text,
+import { trackerCapabilities, route, collect, fail, flatMap, isArtifact, keyedCreationDigest, matchesLookupCreation, nodeProjectIO, object, ok, parseJson, parseSettings, readLocalCreates, nativeBoardIdentity, nativeLocalBinding, text,
   type Artifact, type Kind, type ProjectIO, type PublicationDestination, type Request, type Result, type Settings, type WorkItem } from "@agent-plugins/project";
 import { readSavedDiscovery, type PublicationProof, type PublicationRef, publicationTrackerScope, publicationFeature, publicationConsent } from "./question-session.js";
 import { discoveryState, draftTreeRequest } from "./question-command.js";
+import { callNativeWorkflow } from "./native-workflow-client.js";
 import { command, selectEnvironment } from "./tooling-process.js";
 import { directory, readConfinedText, safePath, writeText } from "./tooling-files.js";
 
@@ -66,8 +67,8 @@ const verifyDraft = (body: string, node: DraftNode): boolean => {
     && !fields.some((line) => /^(?:provider_id|parent_id)\s*:/u.test(line) && line.split(":").slice(1).join(":").trim().replace(/^(['"])\1$/u,"") !== "")
     && body.split(/\r?\n/u).find((line) => line.startsWith("# ")) === `# ${node.title}`;
 };
-const readNode = async (project: string, artifacts: string, revision: string, node: DraftNode, source: unknown, review: unknown, legacy = false, capture = false): Promise<Result<PlannedItem>> => {
-  if (!legacy && (!object(review) || !text(review.rawBody) || !object(review.evidence) || !capture && (!object(review.evidence.validation)
+const readNode = async (project: string, artifacts: string, revision: string, node: DraftNode, source: unknown, review: unknown, legacy = false, capture = false, native = false): Promise<Result<PlannedItem>> => {
+  if (!native && !legacy && (!object(review) || !text(review.rawBody) || !object(review.evidence) || !capture && (!object(review.evidence.validation)
     || !text(review.evidence.validation.checker) || !text(review.evidence.validation.version)
     || !text(review.evidence.validation.input) || typeof review.evidence.validation.output !== 'string')
     || node.kind === 'story' && (!text(review.evidence.sizing) || !text(review.evidence.coverage))))
@@ -77,15 +78,15 @@ const readNode = async (project: string, artifacts: string, revision: string, no
   const pair = paths(source);
   if (!pair.ok) return pair;
   const reads = collect(await Promise.all([readArtifact(project, artifacts, pair.value.draft), readArtifact(project, artifacts, pair.value.spec)]));
-  return flatMap(reads, ([body, spec]) => body !== undefined && spec !== undefined && verifyDraft(body, node) && (!capture || evidence.validation !== undefined || verifyDraft(rawBody, node)) && spec.includes(revision)
+  return flatMap(reads, ([body, spec]) => body !== undefined && spec !== undefined && (native || verifyDraft(body, node) && (!capture || evidence.validation !== undefined || verifyDraft(rawBody, node)) && spec.includes(revision))
     ? ok({ ref: node.ref, parent: node.parent?.ref ?? null, kind: workKind(node.kind), title: node.title, body,
       artifact: { kind: "draft-spec", title: pair.value.spec, revision: digest(spec), content: spec }, files: pair.value, rawBody, evidence })
     : invalid("A draft title or specification’s Discovery revision differs from the checked proposal."));
 };
 
-const prepare = async (io: ProjectIO, project: string, raw: unknown, legacy = false, capture = false): Promise<Result<Plan>> => {
+const prepare = async (io: ProjectIO, project: string, raw: unknown, legacy = false, capture = false, native = false): Promise<Result<Plan>> => {
   const tree = draftTreeRequest(project, raw);
-  if (tree.kind !== "draft-tree-checked" || tree.nodes === undefined || tree.approval === undefined || tree.revision === undefined || !object(raw) || !object(raw.files) || !legacy && !object(raw.review))
+  if (tree.kind !== "draft-tree-checked" || tree.nodes === undefined || tree.approval === undefined || tree.revision === undefined || !object(raw) || !object(raw.files) || !native && !legacy && !object(raw.review))
     return invalid("A verified Discovery approval, checked draft tree and draft/spec files are required.");
   const rawSettings = await io.readSettings();
   const settings = flatMap(rawSettings, parseSettings);
@@ -104,20 +105,20 @@ const prepare = async (io: ProjectIO, project: string, raw: unknown, legacy = fa
   const review = object(raw.review) ? raw.review : {};
   const { nodes,revision,approval } = tree;
   if (Object.keys(files).length !== nodes.length) return invalid("Each checked draft needs exactly one draft/spec file pair.");
-  const items = collect(await Promise.all(nodes.map((node) => readNode(project, artifacts, revision, node, files[node.ref], review[node.ref], legacy, capture))));
+  const items = collect(await Promise.all(nodes.map((node) => readNode(project, artifacts, revision, node, files[node.ref], review[node.ref], legacy, capture, native))));
   const references = new Set(nodes.map((node) => node.ref));
-  if (!legacy && Object.entries(review).some(([ref, entry]) => object(entry) && object(entry.evidence) && entry.evidence.dependencies !== undefined
+  if (!native && !legacy && Object.entries(review).some(([ref, entry]) => object(entry) && object(entry.evidence) && entry.evidence.dependencies !== undefined
     && (!Array.isArray(entry.evidence.dependencies) || new Set(entry.evidence.dependencies).size !== entry.evidence.dependencies.length
       || entry.evidence.dependencies.some((dependency: unknown) => typeof dependency !== 'string' || dependency === ref || !references.has(dependency as `draft:${string}`)))))
     return invalid('Story dependencies must name distinct existing draft references.');
-  if (!legacy && Object.keys(review).length !== nodes.length) return invalid("Each checked draft needs its own complete review evidence.");
+  if (!native && !legacy && Object.keys(review).length !== nodes.length) return invalid("Each checked draft needs its own complete review evidence.");
   const split = raw.split;
   const decision = readSavedDiscovery(project, approval.session, discoveryState)?.record.state;
   const visit = decision?.phase === 'paused' ? decision.previous : decision;
   const splitValid = object(split) && text(split.material) && text(split.approvalInstance)
     && visit?.decisions?.some((entry) => entry.instance === split.approvalInstance && entry.question.kind === 'confirm'
       && entry.question.explanation === `Approve Story split:\n${split.material as string}` && entry.answer.consent === 'accepted');
-  if (!legacy && nodes.some((node) => node.kind === 'story' && node.parent !== null) && !splitValid) return invalid("Show and obtain approval for the complete Story split before Story publication.");
+  if (!native && !legacy && nodes.some((node) => node.kind === 'story' && node.parent !== null) && !splitValid) return invalid("Show and obtain approval for the complete Story split before Story publication.");
   return flatMap(items, (items) => new Set(items.flatMap(({files}) => [resolve(project,files.draft),resolve(project,files.spec)])).size === items.length * 2
     ? ok({ destination, approval, revision, items, ...(splitValid && object(split) ? { split: { material: split.material as string, approvalInstance: split.approvalInstance as string } } : {}), ...(capability.publicationInstruction===undefined?{}:{instruction:capability.publicationInstruction}) })
     : invalid("A draft or spec file was reused across multiple proposal items."));
@@ -251,6 +252,10 @@ const captureRaw = async (project: string, review: unknown): Promise<Result<unkn
   const raw = await readArtifact(project, resolve(project, ".upf-tools/staging"), review.rawDraft);
   return flatMap(raw, rawBody => ok({ rawBody, evidence: review.evidence }));
 };
+const nativePublicationBinding = async (project:string) => {
+  const settings=flatMap(await nodeProjectIO(project).readSettings(),parseSettings);
+  return !settings.ok?settings:settings.value.tracker.adapter==="local"?nativeLocalBinding(project):ok(null);
+};
 const captureReviews = async (project: string, raw: unknown): Promise<Result<Readonly<Record<string, unknown>>>> => {
   if (!object(raw) || !object(raw.review)) return invalid("Provide review entries for the checked native drafts.");
   const reviews = collect(await Promise.all(Object.entries(raw.review).map(async ([ref, review]) =>
@@ -281,6 +286,11 @@ const saveCapturedProposal = async (project: string, input: Readonly<Record<stri
 
 /** Construct the existing publication contract from native results, without granting tracker authority. */
 export const capturePublicationEvidence = async (project: string, raw: unknown): Promise<Result<{ readonly file: string; readonly input: unknown }>> => {
+  const binding = await nativePublicationBinding(project);
+  if (!binding.ok) return binding;
+  // The native owner needs only the final artifacts. Historical raw snapshots
+  // and native review evidence remain untouched, not publication prerequisites.
+  if (binding.value !== null) return object(raw) ? saveCapturedProposal(project,raw) : invalid("Supply the existing native draft proposal.");
   const captured = await captureReviews(project, raw);
   if (!captured.ok) return captured;
   const plan = await prepare(nodeProjectIO(project), project, captured.value, false, true);
@@ -358,11 +368,45 @@ const applyPlan = (io: ProjectIO, project: string, raw: unknown, plan: Plan, acc
     return next.ok ? ok([...result.value,next.value]) : partial(next,result.value,node.ref,true);
   }),Promise.resolve(ok(prior)));
 
+/** A native CWP board has exactly one publication writer. UPF binds the
+ * approved workflow input and stores the returned receipt; the native gateway
+ * owns preview, duplicate detection, keyed creation, artifacts and read-back. */
+const nativePublication = async (root:string, raw:unknown, accepted:string|undefined,
+    beforeApply: ((digest:string,proof:PublicationProof,scope?:string)=>Promise<boolean>)|undefined,
+    liveInput: (()=>Promise<boolean>)|undefined):Promise<Result<unknown>>=>{
+  const prepared=await prepare(nodeProjectIO(root),root,raw,false,false,true);
+  if (!prepared.ok) return prepared;
+  const plan=prepared.value;
+  const items=plan.items.map(node=>({ref:node.ref,requestKey:creationKey(plan,node),kind:node.kind,
+    title:node.title,description:node.body,parent:node.parent,artifact:node.artifact}));
+  const preview=await callNativeWorkflow(root,"tracker_preview_work_item_publication",{items});
+  if (!preview.ok) return preview;
+  const value=preview.value;
+  if (!object(value)||value.kind!=="publication-preview"||!text(value.approvalDigest)) return conflict("Native CWP did not return a publication preview.");
+  const approvalDigest=value.approvalDigest;
+  if (accepted===undefined) return ok({kind:"publication-preview",approvalDigest,destination:plan.destination,revision:plan.revision,
+    items:plan.items.map(({body,artifact,...node})=>({...node,refinedBody:body,spec:artifact.content,draftRevision:digest(body),specRevision:artifact.revision}))});
+  if(accepted!==approvalDigest)return conflict("Native CWP preview changed. Review the exact current batch.");
+  const state=readSavedDiscovery(root,plan.approval.session,discoveryState)?.record.state;
+  if(publicationConsent(state,approvalDigest)===undefined)return conflict("Show the exact native publication preview and record its separate approval.");
+  if(beforeApply===undefined||liveInput===undefined||!await liveInput()||!await beforeApply(approvalDigest,publicationProof(plan),plan.destination.scope))
+    return conflict("The exact publication recovery reference could not be saved. No tracker writes were made.");
+  const result=await callNativeWorkflow(root,"tracker_commit_work_item_publication",{items,approvalDigest});
+  if(!result.ok)return result;
+  const receipt=result.value;
+  return object(receipt)&&receipt.kind==="publication-read-back"&&receipt.approvalDigest===approvalDigest&&Array.isArray(receipt.items)
+    && receipt.items.length===items.length && receipt.items.every((entry:unknown,index:number)=>object(entry)&&entry.ref===items[index]?.ref&&text(entry.id))
+    ? result:conflict("Native CWP did not confirm every published work-item reference. Reconcile the same batch.");
+};
+
 /** Dry run by default; effects use the existing scoped project adapter and durable create keys. */
 export const draftPublication = async (project: string, raw: unknown, accepted?: string,
     beforeApply?: (digest: string, proof: PublicationProof, trackerScope?: string) => Promise<boolean>, liveInput?: () => Promise<boolean>): Promise<Result<unknown>> => {
   const root = await realpath(project).catch(() => undefined);
   if (root === undefined) return invalid("The publication project is unavailable.");
+  const binding=await nativePublicationBinding(root);
+  if(!binding.ok)return binding;
+  if(binding.value!==null)return nativePublication(root,raw,accepted,beforeApply,liveInput);
   const io = nodeProjectIO(root);
   const prepared = await prepare(io,root,raw);
   if (!prepared.ok) return prepared;

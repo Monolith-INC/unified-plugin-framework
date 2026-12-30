@@ -66,7 +66,8 @@ test("all entry points use provider-free reviewed content and the same project l
   assert.match(gate, /search is incomplete, missing or ambiguous/);
   assert.doesNotMatch(gate, /source\/skills\/generate-work-item/);
   const [publication, readiness] = gate.split("### Hand off Ready to Codex Workflows");
-  assert.match(publication, /project prepare-publication.*capture real native validation/);
+  assert.match(publication, /project prepare-publication.*native CWP publication proposal and preview/);
+  assert.match(publication, /Native Agile validates the enriched draft; reuse the result/);
   assert.match(publication, /project draft-publication.*separate publication approval/);
   assert.match(publication, /project publication-receipt/);
   assert.doesNotMatch(publication, /project story-readiness/);

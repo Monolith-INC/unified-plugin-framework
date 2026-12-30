@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve, relative, isAbsolute, sep } from 'node:path';
 import { sha256 } from '@agent-plugins/compiler';
 import { object, text, flatMap, parseSettings, keyedCreationDigest, readLocalCreates, matchesLookupCreation, type Request, type ProjectIO } from '@agent-plugins/project';
+import { callNativeWorkflow } from './native-workflow-client.js';
 import { safePath } from './tooling-files.js';
 import type { PublicationRef, RefinementReceipt } from './question-session.js';
 
@@ -19,7 +20,7 @@ const contained = (root:string, path:string):boolean => {
 };
 
 /** Boundary check only: identity, parent and bytes. Native Agile owns content and quality. */
-export const readRefinementDrafts = async (root:string, artifacts:string, receipt:RefinementReceipt, paths:unknown):Promise<readonly Draft[]|undefined> => {
+export const readRefinementDrafts = async (root:string, artifacts:string, receipt:RefinementReceipt, paths:unknown, native=false):Promise<readonly Draft[]|undefined> => {
   const selected=receipt.selected;
   if (selected===undefined || selected.length===0 || !object(paths) || Object.keys(paths).length!==selected.length
     || !selected.every(key=>text(paths[key])) || new Set(Object.values(paths)).size!==selected.length) return undefined;
@@ -29,10 +30,11 @@ export const readRefinementDrafts = async (root:string, artifacts:string, receip
     const body=contained(resolve(root,artifacts),path) && path.endsWith('.md') && await safePath(root,path)
       ? await readFile(path,'utf8').catch(()=>undefined):undefined;
     const front=body?.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u)?.[1]?.split(/\r?\n/u)??[];
-    const title=options.find(option=>option.key===key)?.label;
-    return body!==undefined && text(title) && field(front,'type')==='ticket' && field(front,'work_item_type')==='Task'
+    const heading=body?.split(/\r?\n/u).find(line=>line.startsWith('# '));
+    const title=native?heading?.slice(2):options.find(option=>option.key===key)?.label;
+    return body!==undefined && text(title) && (native || field(front,'type')==='ticket' && field(front,'work_item_type')==='Task'
       && field(front,'parent_id')===receipt.story && !front.some(line=>line.startsWith('provider_id:'))
-      && body.split(/\r?\n/u).find(line=>line.startsWith('# '))==='# '+title
+      && heading==='# '+title)
       ? {key,path:relative(root,path),revision:'sha256:'+sha256(body),title,body}:undefined;
   }));
   return drafts.every((draft):draft is Draft=>draft!==undefined) && new Set(drafts.map(draft=>draft.path)).size===drafts.length && new Set(drafts.map(draft=>draft.title)).size===drafts.length?drafts:undefined;
@@ -125,4 +127,13 @@ export const reconcileNativeTaskStates = async (io: ProjectIO, receipt: Refineme
   }, Promise.resolve(true));
   const final = applied && await stillApproved() ? await children() : null;
   return final !== null && completed.every(draft => final.some(row => matches(row, draft) && object(row) && row.state === 'done'));
+};
+
+/** Native CWP is the publication owner for its configured board. UPF passes
+ * the frozen native Task artifacts and retains only the returned references. */
+export const nativeRefinementPublication=async(root:string,marker:PublicationRef,receipt:RefinementReceipt,drafts:readonly Draft[],approvalDigest?:string)=>{
+  const items=drafts.map(draft=>({ref:draft.key,requestKey:requestFor(root,marker,receipt,draft).requestKey!,
+    kind:"task",title:draft.title,description:draft.body,parentId:receipt.story}));
+  return callNativeWorkflow(root,approvalDigest===undefined?"tracker_preview_work_item_publication":"tracker_commit_work_item_publication",
+    {items,...(approvalDigest===undefined?{}:{approvalDigest})});
 };
