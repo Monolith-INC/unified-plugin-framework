@@ -68,7 +68,10 @@ export const findDraftSources = (root: string, key: string): DraftResult => {
       const index = (() => { try { return readBounded(indexPath); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return ok(null); throw error; } })();
       if (!index.ok) return { kind: 'incomplete', reason: index.reason };
       const indexed = index.value === null ? ok(null) : indexKeys(index.value);
-      if (!indexed.ok) return { kind: 'incomplete', reason: indexed.reason };
+      // A readable but unrelated malformed index cannot identify this reference
+      // as a local draft when the complete bounded filename scan found none.
+      if (!indexed.ok) return selected.value.length === 0 && index.value !== null && !index.value.includes(key)
+        ? { kind: 'complete', candidates: [] } : { kind: 'incomplete', reason: indexed.reason };
       if (selected.value.length === 0 && !indexed.value?.includes(key)) return { kind: 'complete', candidates: [] };
       if (indexed.value === null || indexed.value.filter(item => item === key).length !== 1)
         return { kind: 'incomplete', reason: 'Confirm the exact key once in backlog/README.md before opening the draft.' };

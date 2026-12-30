@@ -38,7 +38,13 @@ test('installed verified local commit advances to native Story preflight without
   ]);
   assert.equal(progress.step, 'implementation-verified');
   assert.equal(progress.next, 'review-story-preflight');
-  assert.ok(children.length > 0 && children.every(child => child.state === 'done'));
+  const explicitReview = child => {
+    const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(child.description)?.[1] ?? '';
+    const roles = header.split(/\r?\n/u).filter(line => /^\s*task_role\s*:/u.test(line));
+    return roles.length === 1 && /^\s*task_role\s*:\s*review\s*$/u.test(roles[0]);
+  };
+  const work = children.filter(child => !explicitReview(child));
+  assert.ok(work.length > 0 && work.every(child => ['done','canceled'].includes(child.state)));
   const evidence = artifacts.find(a => a.kind === 'implementation-verification' && a.revision === progress.evidence);
   assert.ok(evidence);
   const content = evidence.provider_data?.provider_data?.content;

@@ -892,6 +892,16 @@ test('native CWP publication accepts an Agile title refinement and owns the Task
     review:{[ref]:{rawDraft:rawPath,evidence:{sizing:'3 points',coverage:'Native Agile validates the final Story'}}}};
   const run=(action,file,approval)=>JSON.parse(spawnSync(process.execPath,[cli,'project',action,'--input',file,
     ...(approval===undefined?[]:['--approve-digest',approval])],{cwd:f.root,encoding:'utf8'}).stdout);
+  // A standalone Story must inherit the complete approved BMad source,
+  // not an alternate file that silently replaces its product requirements.
+  writeFileSync(join(f.root,'docs/substituted-requirements.md'),'# Requirements\n\nFR-1: Changed approved intent.\n');
+  const substituted={...proposal,files:{[ref]:{...proposal.files[ref],requirements:'docs/substituted-requirements.md'}}};
+  saveProposal(f,substituted);
+  assert.equal(run('draft-tree','proposal.json').ok,true);
+  const rejected=run('prepare-publication','proposal.json');
+  assert.equal(rejected.ok,false,JSON.stringify(rejected));
+  assert.match(rejected.error.message,/complete approved BMad requirements/i);
+  assert.deepEqual((await callNativeWorkflow(f.root,'tracker_search_work_items',{query:''})).value.items,[]);
   saveProposal(f,proposal);
   assert.equal(run('draft-tree','proposal.json').ok,true);
   const prepared=run('prepare-publication','proposal.json');

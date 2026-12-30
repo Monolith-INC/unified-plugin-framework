@@ -14,7 +14,10 @@ test("native execution replaces the framework projection",()=>{
   assert.doesNotMatch(renderImplementationMode("managed"),/superpowers|subagent-driven-development|executing-plans/i);
   assert.match(renderImplementationMode("inline"),/After native Codex Workflows confirms the Story Start/);
   const retired=readFileSync(new URL("docs/archive/retired-skills/implement-work.md",source),"utf8");
-  assert.equal(renderSkill(retired,adapter,"implement-work",lock).ok,false);
+  const rejected = renderSkill(retired,adapter,"implement-work",lock);
+  assert.equal(rejected.ok,false);
+  assert.match(rejected.message,/native Codex Workflows.*codex_workflows/);
+  assert.doesNotMatch(rejected.message,/superpowers|executing-plans/i);
   assert.equal(assembleSkills(new Map([["implement-work",retired]]),lock).ok,false);
   assert.throws(()=>template("implement-work"),{code:"ENOENT"});
 });

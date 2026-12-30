@@ -283,7 +283,7 @@ export const renderSkill = (template: string, adapter: WorkflowAdapter<string>, 
   return isNativeTrackingOperation(operation) && adapter.workflow === "project-tracking"
     ? { ok: false, message: `Operation "${operation}" uses the original pinned Agile skill, not a framework template.` }
     : isNativeImplementationOperation(operation) && adapter.workflow === "implementation"
-      ? { ok: false, message: 'Operation "implement-work" uses the original pinned Superpowers execution skill after native CWP confirms Start, not a framework template.' }
+      ? { ok: false, message: 'Operation "implement-work" delegates to native Codex Workflows via the installed codex_workflows skill after verified Start; fetch the current native entry point, not a framework template.' }
     : inputs === undefined || known === undefined
     ? { ok: false, message: `The ${adapter.workflow} adapter has no operation "${operation}".` }
     : problem !== undefined

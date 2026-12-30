@@ -380,7 +380,10 @@ async function nativeRequirements(root:string, plan:Plan, raw:unknown):Promise<R
   const values=collect(await Promise.all(stories.map(async node=>{
     const file=files[node.ref];
     const scoped=object(file)?file.requirements:undefined;
-    const path=stories.length===1&&node.parent===null&&scoped===undefined?source.path:scoped;
+    const standalone=stories.length===1&&node.parent===null;
+    if(standalone&&scoped!==undefined&&scoped!==source.path)
+      return invalid("A standalone Story must use the complete approved BMad requirements source, not a substitute.");
+    const path=standalone?source.path:scoped;
     if(!artifactPath(path))return invalid("Supply Agile's exact scoped requirements path for each Story, preserving the BMad requirement IDs.");
     const content=await readArtifact(root,root,path);
     return flatMap(content,body=>path===source.path&&digest(body)!==source.revision

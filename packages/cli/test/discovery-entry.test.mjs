@@ -63,6 +63,18 @@ test('indexed draft by key or exact path never calls or requires the tracker', a
   assert.equal(invalidPath.reason, 'draft-search-incomplete');
   assert.deepEqual(trackerCalls, []);
 });
+test('unrelated readable malformed backlog index does not block an existing tracker Story', (t) => {
+  const { root } = fixture(t, { ...item, id: 'STORY-0001', kind: 'user_story', state: 'in_progress' });
+  mkdirSync(join(root, 'backlog'));
+  const index = join(root, 'backlog', 'README.md');
+  writeFileSync(index, '# Backlog\n| Other malformed row | DAY-001 |\n');
+  writeFileSync(join(root, 'backlog', 'DAY-001.md'), '# DAY-001: Unrelated draft');
+  const begun = entry(root, { ref: 'STORY-0001' });
+  assert.equal(begun.kind, 'resume-work');
+  assert.equal(begun.ref, 'STORY-0001');
+  writeFileSync(index, '# Backlog\n| STORY-0001 | malformed, unresolved entry |\n');
+  assert.equal(entry(root, { ref: 'STORY-0001' }).reason, 'draft-search-incomplete');
+});
 test('mode prompt bounds source excerpt while preserving the full source', (t) => {
   const { root } = fixture(t, {...item, description: 'A'.repeat(10000)});
   const begun = entry(root, { ref: item.id });

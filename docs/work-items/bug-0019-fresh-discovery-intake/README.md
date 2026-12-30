@@ -11,3 +11,24 @@ Fresh public UPF 0.15.3 qualification, 29 December 2026: both `DAY-001` and `bac
 
 ## Verification
 Focused unit and integration regressions demonstrate the no-tracker-call requirement, equivalent bare key/path, exact path selection, traversal and stale source rejection, and preserved published entry. Local candidate only; native owner upgrade and public release are outside this correction until live retest is accepted.
+
+## Subsequent native handoff qualification
+
+The live retest exposed separate ownership and artifact gaps after the corrected intake. The accepted release scope covers these additional, owner-specific corrections:
+
+- UPF requires the native BMad finalized requirements before Agile refinement, including Quick Discovery with no optional steps. The native CWP assessor verifies planning completeness rather than treating an existing plan as sufficient.
+- Agile owns drafting, enrichment, validation and breakdown. CWP owns approved native Markdown board publication and persisted Task states, including the verified completed Breakdown. UPF forwards the exact native references; it does not implement a second tracker or planning review.
+- Retire the UPF `implement-work` projection. Route a verified active Story to CWP's native `codex_workflows` entry point, preserving exact Ready/Start and artifact coverage. Forward CWP's local verification result to the MCRT `review-story-preflight` entry point without requiring a pull request.
+- Check actual framework skill names against the portable source inventory rather than a historical minimum count. Preserve safeguards, exact receipts, and recovery on failure.
+
+## Release qualification, 30 December 2026
+
+The initial dev.8 runtime (`8afe084`) passed installed red-before/green-after execution and verification handoff regressions. The inventory check was corrected separately (`a067321`); the packaged runtime remained unchanged. CWP 0.5.36-dev.6 (`780c60e`) passed its native quality gate. The full UPF suite passed 950 tests, with three timeout cancellations passing on isolated rerun and 65 platform/opt-in skips. All three host payloads, offline host specifications and the artifact-only distribution contract passed; the initial installer timeout probe passed in isolation. The native Agile/CWP publication regression also passed with actual archived draft and specification bytes.
+
+A fresh install in the actual fixture on the unchanged `develop` base (`5ee8ef7`) verified empty tracker, direct unpublished intake, requirements-first handoff, one standalone Story plus five Tasks, native Breakdown Done, complete planning and native Ready/Start. The wrong-branch Start preview refused correctly. The real installed regression verified CWP as execution owner. The clean-state qualification reused the earlier genuinely assessed design and plan bytes and replayed the exact previously tested Git commit (`ef6bce4`) with provenance-labeled verification evidence. CWP returned `review-story-preflight`; UPF advanced to Verification with MCRT as owner and no PR prerequisite. No new application development or product acceptance was asserted; this deterministic replay is not a separate fresh model-authoring run. The earlier live committed-scope review had an inconclusive application-specific accessibility criterion, outside the UPF release acceptance scope.
+
+Release dependency order: publish CWP first, verify the published archive checksum, pin that exact CWP release in UPF, run CI and verify the released UPF assets. Keep fixture branches and qualification evidence local.
+
+### Release review corrections
+
+The independent correctness and architecture review found two additional intake/publication edges and one stale recovery diagnostic. A readable malformed index with no matching file and no mention of the requested key no longer blocks a published tracker reference; positively matched or uncertain draft searches still fail closed. Standalone Story publication rejects a substitute requirements file and binds the complete approved BMad source. The retired implementation template diagnostic points exclusively to native CWP. The installed verification regression now permits the Review Task to remain pending at native preflight. The three behavior regressions failed before correction and passed after it; the real native publication test rejected the substituted requirements with zero tracker items, then published the intended Story and Tasks. The pending-Review installed verification check passed. Multi-Story partition verification and broader historical binding cleanup remain outside the qualified standalone scope.
