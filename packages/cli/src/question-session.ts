@@ -1,4 +1,4 @@
-import { matchesDiscoveryTracker, type TrackerSettings } from "@agent-plugins/project";
+import { fail, ok, collect, type Result, matchesDiscoveryTracker, type TrackerSettings } from "@agent-plugins/project";
 import { randomUUID } from "node:crypto";
 import { linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -7,6 +7,7 @@ import { sha256 } from "@agent-plugins/compiler";
 import { AGILE_STAGE_HANDOFF, agileSkillPath, nativeAgileSkills, DESIGN_DRAFT_HANDOFF, nextDiscovery, resolveDraftTree, type DiscoveryState, type PendingChoice } from "@agent-plugins/workflows";
 
 import { isDiscoveryEntry, type DiscoveryEntry } from "./discovery-entry-state.js";
+import { isDeliveryCheckpoint, type DeliveryCheckpoint } from "./delivery-state.js";
 
 type Recovery = { readonly kind: "recovery"; readonly state: DiscoveryState | undefined; readonly instruction: string };
 export type PublicationProof = readonly {
@@ -42,7 +43,7 @@ export type PublicationRef = {
   readonly planning?: { readonly identity: string; readonly choice: PendingChoice; readonly selected?: readonly string[]; readonly refinement?: RefinementReceipt };
 };
 type DraftTreeRef = { readonly proposal: string; readonly digest: string; readonly revision: string; readonly approval: string };
-type SessionRecord = { readonly state: DiscoveryState; readonly design?: SavedDesign; readonly entry?: DiscoveryEntry; readonly publication?: PublicationRef; readonly draftTree?: DraftTreeRef };
+type SessionRecord = { readonly state: DiscoveryState; readonly design?: SavedDesign; readonly entry?: DiscoveryEntry; readonly publication?: PublicationRef; readonly draftTree?: DraftTreeRef; readonly delivery?: DeliveryCheckpoint };
 export type OpenSession = { readonly path: string; readonly version: number; readonly record: SessionRecord };
 type SavedDesign = { readonly designPath: string; readonly revision: string; readonly material: string };
 type DecodeState = (value: unknown) => value is DiscoveryState;
@@ -126,17 +127,16 @@ const decodePublication = (value: unknown): value is PublicationRef => object(va
     && (value.planning.selected === undefined || Array.isArray(value.planning.selected) && value.planning.selected.every((id) => typeof id === 'string'))
     && (value.planning.refinement === undefined || decodeRefinement(value.planning.refinement)))
   && (value.selectedStory === undefined || typeof value.selectedStory === "string" && Array.isArray(value.stories) && value.stories.includes(value.selectedStory));
-const readSession = (path: string, decode: DecodeState): OpenSession | undefined => {
-  const head = readdirSync(path).filter((name) => /^\d{12}\.json$/.test(name))
-    .reduce((latest, file) => file > latest ? file : latest, "");
-  if (head === "") return undefined;
+const numberedRecords = (path: string): readonly string[] => readdirSync(path).filter(name => /^\d{12}\.json$/.test(name)).sort();
+const readRecord = (path: string, head: string, decode: DecodeState): OpenSession => {
   const file = join(path, head);
   if (!lstatSync(file).isFile()) throw new Error("Discovery record must be a regular file.");
   const record: unknown = JSON.parse(readFileSync(file, "utf8"));
   if (!object(record) || !decode(record.state) || record.design !== undefined && !decodeDesign(record.design)
       || record.entry !== undefined && !isDiscoveryEntry(record.entry)
       || record.publication !== undefined && !decodePublication(record.publication)
-      || record.draftTree !== undefined && !decodeDraftTree(record.draftTree))
+      || record.draftTree !== undefined && !decodeDraftTree(record.draftTree)
+      || record.delivery !== undefined && !isDeliveryCheckpoint(record.delivery))
     throw new Error("Discovery record is unreadable.");
   const visit = stateOf(record.state);
   if (sha256(visit.session) !== basename(path) || visit.project !== undefined && visit.project !== resolve(path, "../../.."))
@@ -144,8 +144,29 @@ const readSession = (path: string, decode: DecodeState): OpenSession | undefined
   return { path, version: Number(head.slice(0, 12)), record: { state: record.state, ...(record.design === undefined ? {} : { design: record.design }),
     ...(record.entry === undefined ? {} : { entry: record.entry }),
     ...(record.publication === undefined ? {} : { publication: record.publication }),
-    ...(record.draftTree === undefined ? {} : { draftTree: record.draftTree }) } };
+    ...(record.draftTree === undefined ? {} : { draftTree: record.draftTree }),
+    ...(record.delivery === undefined ? {} : { delivery: record.delivery }) } };
 };
+
+const readSession = (path: string, decode: DecodeState): OpenSession | undefined => {
+  const head = numberedRecords(path).at(-1);
+  return head === undefined ? undefined : readRecord(path, head, decode);
+};
+/** Reuse the immutable snapshot history as the receipt store, never a second journal. */
+export function readDeliveryReceipt(opened: OpenSession, invocation: string, decode: DecodeState): Result<DeliveryCheckpoint | undefined> {
+  try {
+    // Historical records before this release need not use today's Discovery schema.
+    // Read only the snapshots that contain a matching delivery receipt.
+    const recorded = numberedRecords(opened.path).find(name => {
+      const file = join(opened.path, name);
+      if (!lstatSync(file).isFile()) throw new Error("Invalid session record");
+      const raw: unknown = JSON.parse(readFileSync(file, "utf8"));
+      return object(raw) && object(raw.delivery) && raw.delivery.invocation === invocation;
+    });
+    const receipt = recorded === undefined ? undefined : readRecord(opened.path, recorded, decode).record.delivery;
+    return ok(receipt);
+  } catch (error) { return deliveryStorageError(error); }
+}
 
 /** Read an existing session without creating a directory or writing a new checkpoint. */
 export const readSavedDiscovery = (project: string, session: string, decode: DecodeState): OpenSession | undefined => {
@@ -160,6 +181,48 @@ export const readSavedDiscovery = (project: string, session: string, decode: Dec
     return undefined;
   }
 };
+
+/** Continuation never creates a record, and distinguishes missing and damaged storage. */
+const deliveryStorageError = (error: unknown) => missing(error)
+  ? fail("state-missing", "No saved workflow was found.", "Start fresh only for new work; otherwise restore the existing workflow record.")
+  : fail("state-unreadable", "A saved workflow could not be read.", "Restore the original numbered session record, then retry without recreating work.");
+const readDeliveryDirectory = (path: string, decode: DecodeState): Result<OpenSession | undefined> => {
+  try {
+    return lstatSync(path).isDirectory() ? ok(readSession(path, decode)) : deliveryStorageError(null);
+  } catch (error) { return deliveryStorageError(error); }
+};
+const sessionRefMatches = (opened: OpenSession, ref: string): boolean =>
+  opened.record.entry?.ref === ref || opened.record.publication?.stories?.includes(ref) === true
+  || opened.record.delivery?.state.ref === ref;
+const candidatesFor = (records: readonly OpenSession[], ref?: string): readonly OpenSession[] =>
+  ref === undefined ? records : records.filter(record => sessionRefMatches(record, ref));
+const redundantEntry = (opened: OpenSession, published: OpenSession): boolean =>
+  opened.record.publication === undefined && opened.record.state.phase === "active" && opened.record.state.node === "context"
+  && opened.record.entry !== undefined && sessionRefMatches(published, opened.record.entry.ref);
+const chooseDeliverySession = (records: readonly OpenSession[], ref?: string): Result<OpenSession> => {
+  const matching = candidatesFor(records, ref);
+  const published = matching.filter(opened => opened.record.publication?.stories?.length);
+  const [selected, ...others] = published;
+  const candidates = selected !== undefined && others.length === 0 && matching.every(opened => opened === selected || redundantEntry(opened, selected))
+    ? [selected] : matching;
+  switch (candidates.length) {
+    case 0: return fail("state-missing", "No saved workflow matches this request.", "Restore the original workflow reference; do not recreate existing work.");
+    case 1: return ok(candidates[0]!);
+    default: return fail("state-ambiguous", "More than one saved workflow matches.", "Choose the existing work item before resuming; do not guess or create a new one.", candidates.map(opened => ({ref: opened.record.entry?.ref, stories: opened.record.publication?.stories})));
+  }
+};
+export function readDeliverySession(project: string, decode: DecodeState, session?: string, ref?: string): Result<OpenSession> {
+  try {
+    const base = [".upf-tools", "discovery-sessions"].reduce((parent, directory) => {
+      const path = join(parent, directory);
+      if (!lstatSync(path).isDirectory()) throw new Error("Invalid session directory");
+      return path;
+    }, realpathSync(project));
+    const names = session === undefined ? readdirSync(base).filter(name => /^[a-f0-9]{64}$/u.test(name)) : [sha256(session)];
+    const loaded = collect(names.map(name => readDeliveryDirectory(join(base, name), decode)));
+    return loaded.ok ? chooseDeliverySession(loaded.value.flatMap(record => record === undefined ? [] : [record]), ref) : loaded;
+  } catch (error) { return deliveryStorageError(error); }
+}
 
 const storageFailure = (state?: DiscoveryState) => discoveryRecovery(state,
   "Discovery could not read or save its project record. Restore access to .upf-tools/discovery-sessions and resume from the saved session.");
@@ -398,6 +461,7 @@ export const reviewRecord = (state: DiscoveryState, previous: SessionRecord, des
   ({ state, ...(design !== undefined && stateOf(state).revision === design.revision ? { design } : {}),
     ...(previous.entry === undefined ? {} : { entry: previous.entry }),
     ...(previous.publication === undefined ? {} : { publication: previous.publication }),
+    ...(previous.delivery === undefined ? {} : { delivery: previous.delivery }),
     ...(previous.draftTree !== undefined && stateOf(state).revision === previous.draftTree.revision
       && stateOf(state).approvedInstance === previous.draftTree.approval ? { draftTree: previous.draftTree } : {}) });
 

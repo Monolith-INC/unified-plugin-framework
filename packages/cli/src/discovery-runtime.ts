@@ -16,6 +16,7 @@ import { safePath } from './tooling-files.js';
 import { command } from './tooling-process.js';
 import { callNativeWorkflow } from './native-workflow-client.js';
 import { discoveryProgress } from './discovery-progress.js';
+import { fetchState, nextState } from './delivery-continuation.js';
 import { continueEntry, entryRequest } from './discovery-entry.js';
 import { hostDiscoveryReads } from './discovery-host-read.js';
 import { isDiscoveryEntry } from './discovery-entry-state.js';
@@ -445,6 +446,8 @@ const projectRuntime = (root: string, hostChat?: string, useHostReads = false, p
         ? hostReads.start(message, chat, capabilities)
         : entryRequest(root, message, capabilities)).then((entry) => resolveRecordedDelivery(root, deliver(entry), chat));
       case 'next': return continueRecorded(root, message, capabilities, chat);
+      case 'fetch-state': return fetchState(root, text(message.session) ? message.session : undefined, text(message.ref) ? message.ref : undefined);
+      case 'next-state': return nextState(root, text(message.session) ? message.session : undefined, text(message.ref) ? message.ref : undefined, text(message.invocation) ? message.invocation : undefined);
       case 'design': return deliver(text(message.path) ? savedDesign(root, message.path) ?? discoveryRecovery(undefined, DESIGN_RECOVERY)
         : discoveryRecovery(undefined, DESIGN_RECOVERY));
       default: return deliver({ kind: 'invalid-input' });

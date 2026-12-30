@@ -347,6 +347,23 @@ test('canvas approval separates its prompt from its revision-bound material', as
   assert.equal(approved.handoff.kind, 'prepare-work-item-preview');
   assert.equal(approved.handoff.revision, receipt.revision);
   assert.equal(approved.handoff.content, '# Due dates');
+  // A fresh host can recover the current workflow without a manually copied session.
+  const freshStateHost = await connect({});
+  const fetched = await call(freshStateHost, 'upf_discovery_entry', { project: root, operation: 'fetch-state' });
+  assert.equal(fetched.kind, 'success');
+  assert.equal(fetched.state.stage, 'backlog-refinement');
+  assert.equal(fetched.state.owner, 'agile-backlog-toolkit');
+  assert.equal(fetched.state.sourceRevision, receipt.revision);
+  assert.equal(latestDiscoveryRecord(root).delivery, undefined);
+  const advanced = await call(freshStateHost, 'upf_discovery_entry', { project: root, operation: 'next-state' });
+  assert.equal(advanced.kind, 'success');
+  assert.equal(latestDiscoveryRecord(root).delivery.receipt, advanced.receipt);
+  const beforeRepeat = latestDiscoveryRecord(root);
+  const repeated = await call(freshStateHost, 'upf_discovery_entry', { project: root, operation: 'next-state' });
+  assert.equal(repeated.kind, 'failure');
+  assert.equal(repeated.code, 'transition-not-ready');
+  assert.deepEqual(latestDiscoveryRecord(root), beforeRepeat);
+
   assert.match(approved.handoff.instruction, /\.upf-tools\/plugins\/agile-backlog-toolkit\/source\/skills\/generate-work-item\/SKILL\.md/);
   assert.match(approved.handoff.instruction, /Follow Agile Backlog Toolkit's own sequencing, drafting, enrichment, validation and creation instructions/);
   assert.match(approved.handoff.instruction, /do not use a global skill or generic orchestrator MCP/);
