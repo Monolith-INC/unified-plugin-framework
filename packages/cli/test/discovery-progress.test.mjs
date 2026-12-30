@@ -12,6 +12,9 @@ test('Discovery accepts only the selected Story and valid workflow stages', () =
   assert.equal(discoveryProgress({ ...base, step: 'in-progress', next: 'implement-work' }, 'S-2'), null);
   assert.equal(discoveryProgress({ ...base, step: 'published', next: 'story-readiness' }, 'S-1').next, 'story-readiness');
   assert.equal(discoveryProgress({ ...base, step: 'ready', next: 'start-ticket', evidence: 'r', authorization: 'implementation-start-required' }, 'S-1').next, 'start-ticket');
+  assert.equal(discoveryProgress({ ...base, step: 'implementation-verified', next: 'review-story-preflight', evidence: 'r' }, 'S-1').next, 'review-story-preflight');
+  assert.equal(discoveryProgress({ ...base, step: 'implementation-verified', next: 'review-story-postflight', evidence: 'r' }, 'S-1').next, 'review-story-postflight');
+  assert.equal(discoveryProgress({ ...base, step: 'implementation-verified', next: 'review-story-preflight' }, 'S-1'), null);
   assert.equal(discoveryProgress({ ...base, step: 'done', evidence: 'r' }, 'S-1').step, 'done');
 });
 
