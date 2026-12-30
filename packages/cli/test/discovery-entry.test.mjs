@@ -354,6 +354,7 @@ test('canvas approval separates its prompt from its revision-bound material', as
   assert.equal(fetched.state.stage, 'backlog-refinement');
   assert.equal(fetched.state.owner, 'agile-backlog-toolkit');
   assert.equal(fetched.state.sourceRevision, receipt.revision);
+  assert.equal(fetched.state.artifactPath, 'Due dates.md');
   assert.equal(latestDiscoveryRecord(root).delivery, undefined);
   const advanced = await call(freshStateHost, 'upf_discovery_entry', { project: root, operation: 'next-state' });
   assert.equal(advanced.kind, 'success');

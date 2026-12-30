@@ -1,4 +1,4 @@
-import { fail, ok, collect, type Result, matchesDiscoveryTracker, type TrackerSettings } from "@agent-plugins/project";
+import { ok, collect, type Result, matchesDiscoveryTracker, type TrackerSettings } from "@agent-plugins/project";
 import { randomUUID } from "node:crypto";
 import { linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -7,7 +7,7 @@ import { sha256 } from "@agent-plugins/compiler";
 import { AGILE_STAGE_HANDOFF, agileSkillPath, nativeAgileSkills, DESIGN_DRAFT_HANDOFF, nextDiscovery, resolveDraftTree, type DiscoveryState, type PendingChoice } from "@agent-plugins/workflows";
 
 import { isDiscoveryEntry, type DiscoveryEntry } from "./discovery-entry-state.js";
-import { isDeliveryCheckpoint, type DeliveryCheckpoint } from "./delivery-state.js";
+import { deliveryFailure, isDeliveryCheckpoint, type DeliveryCheckpoint } from "./delivery-state.js";
 
 type Recovery = { readonly kind: "recovery"; readonly state: DiscoveryState | undefined; readonly instruction: string };
 export type PublicationProof = readonly {
@@ -184,8 +184,8 @@ export const readSavedDiscovery = (project: string, session: string, decode: Dec
 
 /** Continuation never creates a record, and distinguishes missing and damaged storage. */
 const deliveryStorageError = (error: unknown) => missing(error)
-  ? fail("state-missing", "No saved workflow was found.", "Start fresh only for new work; otherwise restore the existing workflow record.")
-  : fail("state-unreadable", "A saved workflow could not be read.", "Restore the original numbered session record, then retry without recreating work.");
+  ? deliveryFailure("state-missing", "No saved workflow was found.", "Start fresh only for new work; otherwise restore the existing workflow record.")
+  : deliveryFailure("state-unreadable", "A saved workflow could not be read.", "Restore the original numbered session record, then retry without recreating work.");
 const readDeliveryDirectory = (path: string, decode: DecodeState): Result<OpenSession | undefined> => {
   try {
     return lstatSync(path).isDirectory() ? ok(readSession(path, decode)) : deliveryStorageError(null);
@@ -193,7 +193,7 @@ const readDeliveryDirectory = (path: string, decode: DecodeState): Result<OpenSe
 };
 const sessionRefMatches = (opened: OpenSession, ref: string): boolean =>
   opened.record.entry?.ref === ref || opened.record.publication?.stories?.includes(ref) === true
-  || opened.record.delivery?.state.ref === ref;
+  || opened.record.delivery?.state.ref === ref || opened.record.delivery?.state.nativeRef === ref;
 const candidatesFor = (records: readonly OpenSession[], ref?: string): readonly OpenSession[] =>
   ref === undefined ? records : records.filter(record => sessionRefMatches(record, ref));
 const redundantEntry = (opened: OpenSession, published: OpenSession): boolean =>
@@ -206,9 +206,9 @@ const chooseDeliverySession = (records: readonly OpenSession[], ref?: string): R
   const candidates = selected !== undefined && others.length === 0 && matching.every(opened => opened === selected || redundantEntry(opened, selected))
     ? [selected] : matching;
   switch (candidates.length) {
-    case 0: return fail("state-missing", "No saved workflow matches this request.", "Restore the original workflow reference; do not recreate existing work.");
+    case 0: return deliveryFailure("state-missing", "No saved workflow matches this request.", "Restore the original workflow reference; do not recreate existing work.");
     case 1: return ok(candidates[0]!);
-    default: return fail("state-ambiguous", "More than one saved workflow matches.", "Choose the existing work item before resuming; do not guess or create a new one.", candidates.map(opened => ({ref: opened.record.entry?.ref, stories: opened.record.publication?.stories})));
+    default: return deliveryFailure("state-ambiguous", "More than one saved workflow matches.", "Choose the existing work item before resuming; do not guess or create a new one.", candidates.map(opened => ({ref: opened.record.entry?.ref, stories: opened.record.publication?.stories})));
   }
 };
 export function readDeliverySession(project: string, decode: DecodeState, session?: string, ref?: string): Result<OpenSession> {

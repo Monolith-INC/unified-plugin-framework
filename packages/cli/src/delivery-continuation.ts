@@ -1,6 +1,6 @@
-import { fail, ok, object, text, flatMap, parseSettings, nodeProjectIO, trackerCapabilities, operate, type Result } from '@agent-plugins/project';
+import { ok, object, text, flatMap, parseSettings, nodeProjectIO, trackerCapabilities, operate, type Result } from '@agent-plugins/project';
 import type { DiscoveryDelivery } from '@agent-plugins/workflows';
-import { advanceDelivery, nativeDeliveryState, sameDeliveryScope, stageOrder, type DeliveryState } from './delivery-state.js';
+import { advanceDelivery, deliveryFailure, type DeliveryFailureCode, nativeDeliveryState, sameDeliveryScope, stageOrder, type DeliveryState } from './delivery-state.js';
 import { readDeliverySession, readDeliveryReceipt, readLocalApproval, publicationTrackerScope, saveDiscovery, type OpenSession, type PublicationRef } from './question-session.js';
 import { discoveryState } from './question-command.js';
 import { callNativeWorkflow } from './native-workflow-client.js';
@@ -22,8 +22,9 @@ const scopeMatches = async (root: string, marker: PublicationRef): Promise<boole
 const briefing = (opened: OpenSession): DeliveryState => ({ stage: 'discovery', owner: 'upf', ref: refOf(opened),
   sourceRevision: stateOf(opened).revision ?? `session:${stateOf(opened).session}:${stateOf(opened).occurrence}`, next: 'discovery-next', expectedOutput: 'Approved design' });
 const backlog = (opened: OpenSession, revision: string): DeliveryState => ({ stage: 'backlog-refinement', owner: 'agile-backlog-toolkit', ref: refOf(opened), sourceRevision: revision,
-  next: opened.record.publication === undefined ? 'generate-work-item' : 'resume-native-agile', expectedOutput: 'Refined work items' });
-const blocker = (code: string, reason: string) => fail(code, reason, 'Restore the same approved source and native work-item evidence; do not recreate work.');
+  next: opened.record.publication === undefined ? 'generate-work-item' : 'resume-native-agile', expectedOutput: 'Refined work items',
+  ...(opened.record.design === undefined ? {} : { artifactPath: opened.record.design.designPath }) });
+const blocker = (code: DeliveryFailureCode, reason: string) => deliveryFailure(code, reason, 'Restore the same approved source and native work-item evidence; do not recreate work.');
 const planningState = async (root: string, marker: PublicationRef, observed: DeliveryState): Promise<Result<DeliveryState>> => {
   const refinement = marker.planning?.refinement;
   if (refinement?.tasks === undefined || observed.nativeRef !== refinement.story) return ok(observed);
@@ -32,7 +33,7 @@ const planningState = async (root: string, marker: PublicationRef, observed: Del
   if (!object(value) || value.hasMore !== false || !Array.isArray(value.items)) return blocker('native-plan-unverified', 'The native plan references could not be verified.');
   const handoff = nativePlanningHandoff({ message: {} }, refinement, value.items).message.workflow;
   if (!object(handoff) || !text(handoff.next) || !text(handoff.planRevision)) return blocker('native-plan-unverified', 'The native plan handoff was not verified.');
-  return ok({ ...observed, stage: handoff.step === 'implementation' ? 'implementation' : 'implementation-planning', next: handoff.next, evidence: handoff.planRevision });
+  return ok({ ...observed, stage: handoff.step === 'implementation' ? 'implementation' : 'implementation-planning', expectedOutput: handoff.step === 'implementation' ? 'Implemented Story and verification evidence' : 'Accepted native implementation plan', next: handoff.next, evidence: handoff.planRevision });
 };
 const nativeState = async (root: string, opened: OpenSession, marker: PublicationRef): Promise<Result<DeliveryState>> => {
   const story = selectStory(marker);

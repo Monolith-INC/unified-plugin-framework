@@ -76,6 +76,8 @@ export const frameworkPinning = (toolkit, canvas = fakeCanvas()) => {
   const manifest=JSON.parse(readFileSync(manifestPath,"utf8"));
   const declaration=manifest.extensions["io.github.monolith-inc.upf"].onboardedPlugins.find(plugin=>plugin.name==="monolithic-code-review-toolkit");
   declaration.version="^"+version;
+  // Synthetic fixture pins its own release tag, not the production source commit.
+  declaration.source=declaration.source.split("#")[0];
   writeJson(manifestPath,manifest);
   writeJson(join(root, "io.github.monolith-inc.upf", "onboarded.lock.json"), {
     lockVersion: 1,

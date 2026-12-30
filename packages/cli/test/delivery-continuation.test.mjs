@@ -77,6 +77,7 @@ test('durable receipt survives newer numbered snapshots and a lost response', as
   assert.equal(saveDiscovery(second, { ...second.record, delivery: reviewed }, discoveryState), undefined);
   const third = readDeliverySession(root, discoveryState).value;
   assert.deepEqual(readDeliveryReceipt(third, 'request-1', discoveryState).value, started);
+  assert.equal(readDeliverySession(root, discoveryState, undefined, 'STORY-0001').value.path, dir);
   const before = readdirSync(dir);
   const retry = await nextState(root, undefined, undefined, 'request-1');
   assert.equal(retry.message.replayed, true);
