@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import test from 'node:test';
 import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { cli, discoveryTestProject, latestDiscoveryRecord, waitForForm } from './discovery-test-project.mjs';
@@ -420,6 +420,9 @@ test('canvas approval separates its prompt from its revision-bound material', as
   assert.equal(checkDrafts({ ...proposal, instance: 'stale' }).kind, 'recovery');
   assert.equal(checkDrafts({ ...proposal, items: proposal.items.slice(0, 1) }).reason, 'missing-draft-parent');
   assert.equal(checkDrafts({ ...proposal, files: { ...files, 'draft:due-dates': { ...files['draft:due-dates'], draft: '../outside.md' } } }).kind, 'recovery');
+  assert.equal(checkDrafts({ ...proposal, files: { ...files, 'draft:due-dates': { ...files['draft:due-dates'], draft: './'+files['draft:due-dates'].draft } } }).kind, 'recovery');
+  // A separator alias must never permit one file to be both the draft and spec.
+  assert.equal(checkDrafts({ ...proposal, files: { ...files, 'draft:due-dates': { ...files['draft:due-dates'], spec: files['draft:due-dates'].draft.split('/').join(sep) } } }).kind, 'recovery');
   assert.deepEqual(latestDiscoveryRecord(root), saved);
   assert.equal(question(root, 'route', { operation: 'next', session }).kind, 'recovery');
   writeFileSync(proposalPath, JSON.stringify(proposal));

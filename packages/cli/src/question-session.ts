@@ -346,13 +346,16 @@ const draftProposalSource = (project: string, file: string) => {
     return undefined;
   }
 };
+// Compare separators without resolving dot segments or accepting alternate file identities.
+const draftPathKey = (path: unknown): unknown => typeof path === "string" ? path.split(sep).join("/") : path;
 const draftFile = (project: string, path: unknown): path is string =>
-  typeof path === "string" && path.endsWith(".md") && !isAbsolute(path) && savedDesign(project, path)?.designPath === path;
+  typeof path === "string" && path.endsWith(".md") && !isAbsolute(path)
+    && draftPathKey(savedDesign(project, path)?.designPath) === draftPathKey(path);
 const draftFiles = (project: string, files: unknown, nodes: readonly DraftNode[]): files is DraftFiles =>
   object(files) && Object.keys(files).length === nodes.length && nodes.every(({ ref }) => {
     const pair = files[ref];
     return object(pair) && draftFile(project, pair.draft) && draftFile(project, pair.spec) && pair.draft !== pair.spec;
-  }) && new Set(Object.values(files).flatMap(pair => object(pair) ? [pair.draft, pair.spec] : [])).size === nodes.length * 2;
+  }) && new Set(Object.values(files).flatMap(pair => object(pair) ? [pair.draft, pair.spec].map(draftPathKey) : [])).size === nodes.length * 2;
 const draftTreeRecovery = (proposal: string) =>
   `Restore or explicitly recheck the exact draft proposal at ${proposal}. Do not regenerate the draft set or infer publication consent.`;
 

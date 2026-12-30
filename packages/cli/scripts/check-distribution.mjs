@@ -6,6 +6,7 @@ import {cp,mkdir,mkdtemp,readdir,readFile,writeFile,rename,rm} from 'node:fs/pro
 import {dirname,join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import {pathToFileURL} from 'node:url';
+import {REVIEW_VERSION} from '../dist/tooling-review-runtime-pin.js';
 const output=resolve(process.argv[2] ?? 'release-assets');
 const version=process.env.UPF_RELEASE_VERSION ?? '0.0.0-dev';
 const project=await mkdtemp(join(tmpdir(),'upf-artifact-project-'));
@@ -162,7 +163,7 @@ assert.match(needsQuota.text,/Needs setup in your next session: code review/);
 assert.equal(await readFile(reviewSettings,'utf8'),unchanged);
 await assert.rejects(readFile(join(wizardProject,'.codex/mcrt-codex-review-adapter-install.json')),{code:'ENOENT'});
 // Test operator selects 95 explicitly through the native owner installer.
-const ownerSetup=spawnSync(planFields.python,['-B','-I',join(wizardProject,'.upf-tools/native-review-toolkit/0.6.3/adapters/codex/install_codex_adapter.py'),'--scope','project','--project',wizardProject,'--quota-used-threshold','95'],{encoding:'utf8'});
+const ownerSetup=spawnSync(planFields.python,['-B','-I',join(wizardProject,'.upf-tools','native-review-toolkit',REVIEW_VERSION,'adapters','codex','install_codex_adapter.py'),'--scope','project','--project',wizardProject,'--quota-used-threshold','95'],{encoding:'utf8'});
 assert.equal(ownerSetup.status,0,ownerSetup.stderr);
 const nativeReview=await interactive(wizardProject,pick(wizardProject,selected));
 assert.equal(nativeReview.code,0,nativeReview.text);
@@ -172,7 +173,7 @@ assert.equal((await nativeReceipt('claude','mcrt-claude-review-adapter-install.j
 const mcrtKnowledge=await nativeReceipt('codex','mcrt-knowledge-adapter-install.json');
 assert.equal(mcrtKnowledge.schema_version,2);
 assert.equal(mcrtKnowledge.knowledge_root,join(wizardProject,planFields.knowledge.knowledgeRoot));
-assert.match(mcrtKnowledge.entry.args[0],/native-review-toolkit[\\/]0\.6\.2[\\/]/);
+assert.equal(mcrtKnowledge.entry.args[0],join(wizardProject,'.upf-tools','native-review-toolkit',REVIEW_VERSION,'adapters','knowledge','mcrt_knowledge_mcp.py'));
 
 
 // Exercise the actual first-session knowledge commands before rerunning the packaged installer.
@@ -382,7 +383,7 @@ const manifest=JSON.parse(await readFile(join(root,'distribution.json'),'utf8'))
 assert.deepEqual(manifest.plugins.map(({plugin})=>plugin).sort(),
  distManifest.extensions['io.github.monolith-inc.upf'].onboardedPlugins.map(({name})=>name).sort());
 assert.equal((await readFile(join(root,'dependencies/monolithic-agent-knowledge-store@0.4.3/scripts/query.py'),'utf8')).includes('Standalone stdlib Python 3.12+ CLI'),true);
-assert.equal((await readFile(join(root,'dependencies/monolithic-code-review-toolkit@0.6.3/LICENSE'),'utf8')).length>0,true);
+assert.equal((await readFile(join(root,'dependencies',`monolithic-code-review-toolkit@${REVIEW_VERSION}`,'LICENSE'),'utf8')).length>0,true);
 // Exercise the packaged CLI with its pinned dependency in an isolated checkout.
 const reconcileProject=await mkdtemp(join(tmpdir(),'upf-reconcile-installed-'));
 const reconcileInputs=await mkdtemp(join(tmpdir(),'upf-reconcile-inputs-'));
