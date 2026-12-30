@@ -9,8 +9,9 @@ const template=(op)=>readFileSync(new URL(`skills/${op}/SKILL.md`,source),"utf8"
 
 test("native execution replaces the framework projection",()=>{
   assert.ok(isNativeImplementationOperation("implement-work"));
-  assert.equal(nativeImplementationSkillPath(),".upf-tools/plugins/superpowers/source/skills/executing-plans/SKILL.md");
-  assert.match(renderImplementationMode("managed"),/subagent-driven-development\/SKILL.md/);
+  assert.equal(nativeImplementationSkillPath("0.5.36-dev.5"),".upf-tools/native-codex-workflows/0.5.36-dev.5/skills/codex_workflows/SKILL.md");
+  assert.match(renderImplementationMode("managed"),/native CWP entry point in managed mode/);
+  assert.doesNotMatch(renderImplementationMode("managed"),/superpowers|subagent-driven-development|executing-plans/i);
   assert.match(renderImplementationMode("inline"),/After native Codex Workflows confirms the Story Start/);
   const retired=readFileSync(new URL("docs/archive/retired-skills/implement-work.md",source),"utf8");
   assert.equal(renderSkill(retired,adapter,"implement-work",lock).ok,false);

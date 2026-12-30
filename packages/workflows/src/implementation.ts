@@ -13,12 +13,15 @@ export type ImplementationMode = "inline" | "managed";
 export const isNativeImplementationOperation = (operation: string): boolean =>
   operation === "implement-work";
 
-export const nativeImplementationSkillPath = (mode: ImplementationMode = "inline"): string =>
-  `.upf-tools/plugins/superpowers/source/skills/${mode === "managed" ? "subagent-driven-development" : "executing-plans"}/SKILL.md`;
+/** Resolve the existing CWP owner skill from the installed release pin. */
+export function nativeImplementationSkillPath(version: string): string {
+  return `.upf-tools/native-codex-workflows/${version}/skills/codex_workflows/SKILL.md`;
+}
 
-/** Compatibility selector returns the original pinned skill, not a shadow workflow. */
-export const renderImplementationMode = (mode: ImplementationMode): string =>
-  `After native Codex Workflows confirms the Story Start, follow \`${nativeImplementationSkillPath(mode)}\` with the accepted plan and project constraints. Preserve the current branch, native lifecycle and continuity.`;
+/** Both execution modes use the same CWP-owned Story contract. */
+export function renderImplementationMode(mode: ImplementationMode): string {
+  return `After native Codex Workflows confirms the Story Start, fetch the current workflow state and follow its native CWP entry point in ${mode} mode. Preserve the existing Story, accepted plan, branch, authorization and continuity.`;
+}
 
 const ref = (skill: string): PluginSkillRef => Object.freeze({ plugin: "superpowers", skill });
 

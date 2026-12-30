@@ -1,4 +1,4 @@
-import { isNativeImplementationOperation, nativeImplementationSkillPath } from "./implementation.js";
+import { isNativeImplementationOperation } from "./implementation.js";
 import { backlogTrackingAdapter, isNativeTrackingOperation, type TrackingOperation } from "./project-tracking.js";
 import { agileSkillPath } from "./tracking-protocol.js";
 import type { Monoid, Readiness } from "./adapter.js";
@@ -128,7 +128,7 @@ const safeDiagnostic = (workflow: string): readonly RepairAction[] =>
 
 const resumeTarget = (operation: string): string => isNativeTrackingOperation(operation)
   ? agileSkillPath(backlogTrackingAdapter.fulfil[operation as TrackingOperation][0].skill)
-  : isNativeImplementationOperation(operation) ? nativeImplementationSkillPath() : operation;
+  : isNativeImplementationOperation(operation) ? "upf_discovery_entry fetch-state (then the returned native CWP entry point)" : operation;
 const resumeFor = (operation: string): string =>
   `Once resolved, resume \`${resumeTarget(operation)}\` from where it stopped; existing drafts and saved choices are preserved.`;
 

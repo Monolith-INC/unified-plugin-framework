@@ -69,7 +69,7 @@ function entryPoint(state: DeliveryState): string | undefined {
     case 'bmad-method': return '.upf-tools/plugins/bmad-method/source/skills/bmad-prd/SKILL.md';
     case 'agile-backlog-toolkit': return state.next === null ? undefined : `.upf-tools/plugins/agile-backlog-toolkit/source/skills/${state.next}/SKILL.md`;
     case 'monolithic-code-review-toolkit': return '.upf-tools/plugins/monolithic-code-review-toolkit/source/skills/review-story-postflight/SKILL.md';
-    case 'codex-workflows-plugin': return state.next === 'implement-work' ? nativeImplementationSkillPath() : state.next === null ? undefined : `.upf-tools/native-codex-workflows/${NATIVE_CODEX_RELEASE.version}/skills/${state.next === 'plan-implementation' ? 'write-spec' : state.next === 'story-readiness' ? 'start-ticket' : state.next === 'delivery' ? 'resolve-ticket' : state.next}/SKILL.md`;
+    case 'codex-workflows-plugin': return state.next === 'implement-work' ? nativeImplementationSkillPath(NATIVE_CODEX_RELEASE.version) : state.next === null ? undefined : `.upf-tools/native-codex-workflows/${NATIVE_CODEX_RELEASE.version}/skills/${state.next === 'plan-implementation' ? 'write-spec' : state.next === 'story-readiness' ? 'start-ticket' : state.next === 'delivery' ? 'resolve-ticket' : state.next}/SKILL.md`;
   }
 }
 const resultFor = (state: DeliveryState, receipt?: string, replayed?: boolean, session?: string): DiscoveryDelivery => ({ message: { kind: 'success', state, entryPoint: entryPoint(state), ...(session === undefined ? {} : { session, ...(state.next === 'resume-native-agile' || state.next === 'discovery-next' ? { resume: { operation: 'next', session } } : {}) }), ...(receipt === undefined ? {} : { receipt }), ...(replayed === undefined ? {} : { replayed }) } });

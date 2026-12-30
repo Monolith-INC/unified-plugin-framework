@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { discoveryTestProject } from './discovery-test-project.mjs';
 import { advanceDelivery, nativeDeliveryState } from '../dist/delivery-state.js';
 import { fetchState, nextState } from '../dist/delivery-continuation.js';
+import { NATIVE_CODEX_RELEASE } from '../dist/native-codex-pin.js';
 import { readDeliverySession, readDeliveryReceipt, saveDiscovery } from '../dist/question-session.js';
 import { discoveryState } from '../dist/question-command.js';
 
@@ -81,7 +82,7 @@ test('durable receipt survives newer numbered snapshots and a lost response', as
   const before = readdirSync(dir);
   const retry = await nextState(root, undefined, undefined, 'request-1');
   assert.equal(retry.message.replayed, true);
-  assert.equal(retry.message.entryPoint, '.upf-tools/plugins/superpowers/source/skills/executing-plans/SKILL.md');
+  assert.equal(retry.message.entryPoint, `.upf-tools/native-codex-workflows/${NATIVE_CODEX_RELEASE.version}/skills/codex_workflows/SKILL.md`);
   assert.equal(retry.message.receipt, started.receipt);
   assert.deepEqual(readdirSync(dir), before);
   assert.equal(readDeliverySession(root, discoveryState).value.record.delivery.state.stage, 'verification');
