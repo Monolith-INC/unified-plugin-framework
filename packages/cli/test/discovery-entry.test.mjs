@@ -6,6 +6,7 @@ import { join, sep } from 'node:path';
 import test from 'node:test';
 import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { cli, discoveryTestProject, latestDiscoveryRecord, waitForForm } from './discovery-test-project.mjs';
+import { entryRequest } from '../dist/discovery-entry.js';
 const item = { id: 'DAY-002', title: 'Add due dates', description: 'Clarify before planning.', kind: 'feature', state: 'backlog', parent: '', url: '', artifacts: [] };
 const fixture = (t, target = item, language = 'en') => {
   const project = discoveryTestProject(t, 'upf-entry-');
@@ -23,7 +24,7 @@ const textAnswer = (root, result, value) => entry(root, { session: result.state.
 const position = (result, row) => String(result.entry.decision.numbered.find(row).number);
 const appMime = 'text/html;profile=mcp-app';
 const appExtension = { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: [appMime] } } };
-test('tracker miss opens an exact unpublished draft and refuses a changed source on resume', (t) => {
+test('fresh intake opens an exact unpublished draft and refuses a changed source on resume', (t) => {
   const { root } = fixture(t);
   mkdirSync(join(root, 'backlog'));
   writeFileSync(join(root, 'backlog', 'README.md'), '| ID |\n| --- |\n| DAY-003 |\n');
@@ -37,6 +38,42 @@ test('tracker miss opens an exact unpublished draft and refuses a changed source
   assert.match(begun.entry.decision.question.explanation, /Quick Discovery is recommended/);
   writeFileSync(file, '# DAY-003 — Changed');
   assert.equal(entry(root, { session: begun.state.session }).reason, 'draft-source-changed');
+});
+test('indexed draft by key or exact path never calls or requires the tracker', async t => {
+  const { root } = fixture(t);
+  mkdirSync(join(root, 'backlog'));
+  writeFileSync(join(root, 'backlog', 'README.md'), '| ID |\n| --- |\n| DAY-001 |\n');
+  writeFileSync(join(root, 'backlog', 'DAY-001-task-counts.md'), '# DAY-001: Show both task counts');
+  const settings = JSON.parse(readFileSync(join(root, '.unified-plugin-framework.json'), 'utf8'));
+  const trackerCalls = [];
+  const undesired = (...args) => async () => {
+    trackerCalls.push(args);
+    throw Error('Fresh draft intake must not touch the tracker');
+  };
+  const io = { readSettings: async () => ({ ok: true, value: settings }), saveSettings: undesired, local: undesired, remote: undesired, discoverySubject: undesired };
+  const byKey = await entryRequest(root, { ref: 'DAY-001' }, undefined, io);
+  const byPath = await entryRequest(root, { ref: 'backlog/DAY-001-task-counts.md' }, undefined, io);
+  assert.equal(byKey.kind, 'entry-choice');
+  assert.equal(byPath.kind, 'entry-choice');
+  assert.equal(byPath.entry.ref, 'DAY-001');
+  assert.deepEqual(byPath.entry.source.draft, byKey.entry.source.draft);
+  assert.equal(byPath.entry.source.requestedRef, 'backlog/DAY-001-task-counts.md');
+  assert.equal(entry(root, { session: byPath.state.session }).kind, 'entry-choice');
+  const invalidPath = await entryRequest(root, { ref: 'backlog/../DAY-001.md' }, undefined, io);
+  assert.equal(invalidPath.reason, 'draft-search-incomplete');
+  assert.deepEqual(trackerCalls, []);
+});
+test('unrelated readable malformed backlog index does not block an existing tracker Story', (t) => {
+  const { root } = fixture(t, { ...item, id: 'STORY-0001', kind: 'user_story', state: 'in_progress' });
+  mkdirSync(join(root, 'backlog'));
+  const index = join(root, 'backlog', 'README.md');
+  writeFileSync(index, '# Backlog\n| Other malformed row | DAY-001 |\n');
+  writeFileSync(join(root, 'backlog', 'DAY-001.md'), '# DAY-001: Unrelated draft');
+  const begun = entry(root, { ref: 'STORY-0001' });
+  assert.equal(begun.kind, 'resume-work');
+  assert.equal(begun.ref, 'STORY-0001');
+  writeFileSync(index, '# Backlog\n| STORY-0001 | malformed, unresolved entry |\n');
+  assert.equal(entry(root, { ref: 'STORY-0001' }).reason, 'draft-search-incomplete');
 });
 test('mode prompt bounds source excerpt while preserving the full source', (t) => {
   const { root } = fixture(t, {...item, description: 'A'.repeat(10000)});
@@ -342,8 +379,16 @@ test('canvas approval separates its prompt from its revision-bound material', as
   const approval = await step({ kind: 'ask' });
   assert.equal(approval.choice.title, 'Do you approve this design?');
   assert.deepEqual(approval.choice.review, { material: receipt.material, revision: receipt.revision });
-  const approved = await submit(canvas, approval, ['complete']);
+  let approved = await submit(canvas, approval, ['complete']);
   assert.equal(approved.state.approvedInstance, approval.choice.instance);
+  assert.equal(approved.handoff.kind, 'prepare-requirements');
+  assert.deepEqual(approved.handoff.nextAction,{plugin:'bmad-method',skill:'bmad-prd'});
+  const reqPath='Requirements.md';
+  const req='# Requirements\nFR-1: Support due dates.\n';
+  writeFileSync(join(root,reqPath),req);
+  const revision='sha256:'+createHash('sha256').update(req).digest('hex');
+  assert.equal((await step({kind:'requirements-complete',path:reqPath,revision:'sha256:wrong'})).kind,'recovery');
+  approved=await step({kind:'requirements-complete',path:reqPath,revision});
   assert.equal(approved.handoff.kind, 'prepare-work-item-preview');
   assert.equal(approved.handoff.revision, receipt.revision);
   assert.equal(approved.handoff.content, '# Due dates');

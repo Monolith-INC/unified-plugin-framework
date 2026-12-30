@@ -30,7 +30,7 @@ The catalog adds `bmad-brainstorming`, `bmad-spec` and `bmad-ux` to these. BMad 
 
 ## Approved design to work-item drafts
 
-Superpowers leads Discovery and the selected BMad skills harden the design. When the user approves the saved revision, UPF passes that revision and project context to Agile Backlog Toolkit’s original `generate-work-item` skill. The toolkit drafts the work items. The user then reviews those drafts and their parent links. A design edit requires fresh approval before the toolkit drafts against the new revision. Publication and starting implementation require separate authorization.
+Superpowers leads Discovery and the selected BMad skills harden the design. When the user approves the saved revision, every mode converges on the native BMad requirements handoff. BMad reuses or finalizes scope-scaled named requirements from the approved design. UPF records the exact file and revision and passes both artifacts to Agile Backlog Toolkit’s original `generate-work-item` skill. The toolkit drafts work items and carries requirement IDs into delivery Tasks. Native CWP publishes the Story requirements, prepares the technical specification and refines the existing implementation plan. UPF advances from planning only on CWP’s successful planning assessment (a valid Ready preview, not an approval). The user then reviews those drafts and their parent links. A design edit requires fresh approval before the toolkit drafts against the new revision. Publication and starting implementation require separate authorization.
 
 ## Visual design handoff
 

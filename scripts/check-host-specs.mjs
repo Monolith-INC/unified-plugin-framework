@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import { CLAUDE_ADAPTER_VERSION, CLAUDE_SCHEMA_EVIDENCE, CLAUDE_SCHEMA_VERSION } from "../packages/adapter-claude/dist/index.js";
 import { CODEX_ADAPTER_VERSION, CODEX_SCHEMA_EVIDENCE, CODEX_SCHEMA_VERSION } from "../packages/adapter-codex/dist/index.js";
@@ -64,6 +65,12 @@ const verifyAgentPluginsConformance = async () => {
   }
 };
 
+// Compare with the portable source inventory, not a historical skill count.
+const skillNames = skills => skills.map(skill => skill.name).toSorted();
+const expectedFrameworkSkills = skillNames(loadPluginRoot(REPO).skills ?? []);
+assert.ok(expectedFrameworkSkills.length > 0 && expectedFrameworkSkills.every(name => typeof name === "string"),
+  "framework source must contain named skills");
+
 const verifyZeroCliMaterialization = async () => {
   const project = await mkdtemp(join(tmpdir(), "upf-spec-materialize-"));
   try {
@@ -79,7 +86,7 @@ const verifyZeroCliMaterialization = async () => {
 
       const discovered = await HOSTS[host].discover(ctx);
       assert.equal(discovered.ok, true, `${host}: zero-CLI discovery must succeed`);
-      assert.ok(discovered.value.length >= 28, `${host}: expected all framework skills discovered`);
+      assert.deepEqual(skillNames(discovered.value), expectedFrameworkSkills, `${host}: discovered framework skill inventory differs from portable source`);
       for (const skill of discovered.value) {
         const text = await readFile(skill.path, "utf8");
         assert.equal(hasValidSkillFrontmatter(text, skill.name), true, `${host}: invalid frontmatter in ${skill.path}`);
@@ -132,7 +139,9 @@ const verifyCodexLiveDiscovery = async () => {
             const data = msg.result?.data ?? [];
             const errors = data.flatMap((entry) => entry.errors ?? []);
             const repoSkills = data.flatMap((entry) => entry.skills ?? []).filter((skill) => skill.scope === "repo");
-            resolveRun({ ok: errors.length === 0 && repoSkills.length >= 28, errors, discoveredCount: repoSkills.length });
+            const discoveredNames = skillNames(repoSkills);
+            resolveRun({ ok: errors.length === 0 && isDeepStrictEqual(discoveredNames, expectedFrameworkSkills),
+              errors, discoveredCount: repoSkills.length, discoveredNames, expectedNames: expectedFrameworkSkills });
           }
         }
       });

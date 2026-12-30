@@ -14,7 +14,7 @@ Read [AS-IS](../architecture/as-is.md), [invariants](../architecture/invariants.
 | --- | --- | --- |
 | Discovery | `discover-quick`, `discover-thorough`, `discover-comprehensive`, `discover-research` | `packages/workflows/src/discovery.ts` |
 | Project tracking | `track-from-design`, `enrich-work-item`, `validate-artifact`, `decompose-backlog`, `track-split`, `generate-breakdown-work-items`, `track-amend` | `packages/workflows/src/project-tracking.ts` |
-| Implementation | `implement-work`, `implement-verify` | `packages/workflows/src/implementation.ts` |
+| Implementation | Native Superpowers execution, `implement-verify` | `packages/workflows/src/implementation.ts` |
 | Code review | `review-task`, `review-story`, `review-feature` | `packages/workflows/src/code-review.ts` |
 | Continuity | `continuity-continue`, `continuity-checkpoint`, `continuity-recover` | `packages/workflows/src/continuity.ts` |
 | Knowledge | `knowledge-setup`, `knowledge-discover`, `knowledge-query`, `knowledge-refresh`, `knowledge-ingest`, `knowledge-publish` | `packages/workflows/src/knowledge.ts` |

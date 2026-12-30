@@ -354,7 +354,7 @@ const servedSkills=async name=>{
  const folder=await HOSTS[name].skillsFolder(project);
  assert.equal(folder.ok,true,name);
  const served=host.frameworkSkills(name).map(({name})=>({name,path:join(folder.value,name,'SKILL.md'),scope:'repo'}));
- assert.equal(served.some(({name})=>name==='implement-work'),true,name);
+ assert.equal(served.some(({name})=>name==='implement-work'),false,name);
  assert.equal(served.some(({name})=>name==='continuity-reconcile'),true,`${name}: reconciliation skill is in the installed host inventory`);
  assert.equal(await host.frameworkSkillsMatch(served,name),true,name);
  assert.equal(await host.frameworkSkillsMatch(served.slice(1),name),false,`${name}: a framework skill the host does not serve is not ready`);

@@ -5,6 +5,7 @@ import test from "node:test";
 import {
   WORKFLOWS,
   isNativeTrackingOperation,
+  isNativeImplementationOperation,
   checkQuestionWording,
   classifyReadinessFailure,
   concatAll,
@@ -148,13 +149,13 @@ test("repairActions satisfies the monoid laws (left identity, right identity, as
 
 test("every assembled workflow skill hands severe failures to repair-workflow and repair-workflow skill is complete", () => {
   const assembled = Object.values(WORKFLOWS).flatMap((adapter) =>
-    Object.keys(adapter.fulfil).filter(operation => !isNativeTrackingOperation(operation)).map((operation) => ({
+    Object.keys(adapter.fulfil).filter(operation => !isNativeTrackingOperation(operation) && !isNativeImplementationOperation(operation)).map((operation) => ({
       adapter,
       operation,
       path: new URL(`skills/${operation}/SKILL.md`, framework),
     })),
   );
-  assert.equal(assembled.length, 21);
+  assert.equal(assembled.length, 20);
   assembled.map(({ adapter, operation, path }) => {
     const result = renderSkill(readFileSync(path, "utf8"), adapter, operation, lock);
     assert.equal(result.ok, true, `${operation}: ${result.message}`);

@@ -12,7 +12,7 @@ import { trackerCapabilities, nodeProjectIO, READY_CHECKPOINT_KIND } from '@agen
 import { callNativeWorkflow } from '../dist/native-workflow-client.js';
 import { ownerNativeCodex, legacyOwnerConfiguration, workflowRuntime } from '../dist/tooling-native-codex.js';
 import { wireCli } from '../dist/tooling-runtime.js';
-import { publishRefinement, readRefinementDrafts, nativeTaskDone } from '../dist/refinement-publication.js';
+import { publishRefinement, readRefinementDrafts, nativeTaskDone, nativeBreakdownReady } from '../dist/refinement-publication.js';
 import { cli, discoveryTestProject } from './discovery-test-project.mjs';
 
 const makeFixture = (t, tracker = {adapter:'local',values:{}}) => {
@@ -38,7 +38,13 @@ const makeFixture = (t, tracker = {adapter:'local',values:{}}) => {
   assert.equal(resumed.kind, 'ready');
   assert.equal(resumed.state.occurrence, approved.state.occurrence);
   assert.deepEqual(resumed.handoff, approved.handoff);
-  assert.deepEqual(resumed.handoff.nextAction, {plugin:'agile-backlog-toolkit',skill:'generate-work-item'});
+  assert.deepEqual(resumed.handoff.nextAction, {plugin:'bmad-method',skill:'bmad-prd'});
+  const requirementsPath='docs/requirements.md';
+  const requirementsContent='# Requirements\n\nFR-1: Show the active and completed totals.\n';
+  writeFileSync(join(root,requirementsPath),requirementsContent);
+  const requirementsRevision='sha256:'+createHash('sha256').update(requirementsContent).digest('hex');
+  const ready=step({kind:'requirements-complete',path:requirementsPath,revision:requirementsRevision});
+  assert.deepEqual(ready.handoff.nextAction,{plugin:'agile-backlog-toolkit',skill:'generate-work-item'});
   const native=join(root,'.upf-tools/plugins/agile-backlog-toolkit/source/bin');
   mkdirSync(native,{recursive:true});
   mkdirSync(join(root,'.upf-tools/plugins/agile-backlog-toolkit/source/.plugin'),{recursive:true});
@@ -755,12 +761,19 @@ test('prepare-publication captures exact native stdout, persists compact preview
   const tasks=Object.fromEntries(options.slice(1).map(option=>[option.key,'task-'+option.key]));
   assert.equal(refinementNext({event:{kind:'refinement-complete',story,tasks}}).kind,'recovery');
   const drafts=Object.fromEntries(options.slice(1).map(option=>[option.key,'docs/task-'+option.key+'.md']));
-  const content=option=>'---\ntype: ticket\nwork_item_type: Task\nprovider: local\nparent_id: "'+story+'"\nlanguage: en\n---\n# '+option.label+'\n\nNative task body and plan: '+planPath+'\n'+(option.key==='breakdown'?'\nState: Done\n':option.key==='review'?'\n```md\nState: Done\n```\n':'');
+  const content=option=>'---\ntype: ticket\nwork_item_type: Task\nprovider: local\nparent_id: "'+story+'"\nlanguage: en\ntask_role: '+(['staging','review','breakdown'].includes(option.key)?option.key:'delivery')+'\n---\n# '+option.label+'\n\nNative task body and plan: '+planPath+'\n'+(option.key==='breakdown'?'\nState: Done\n':option.key==='review'?'\n```md\nState: Done\n```\n':'');
   options.slice(1).forEach(option=>writeFileSync(join(f.root,drafts[option.key]),content(option)));
   const first=options[1];
   writeFileSync(join(f.root,drafts[first.key]),content(first).replace(story,'wrong-story'));
   assert.equal(refinementNext({event:{kind:'refinement-complete',story,drafts}}).kind,'recovery');
   writeFileSync(join(f.root,drafts[first.key]),content(first));
+  const breakdown=options.find(option=>option.key==='breakdown');
+  writeFileSync(join(f.root,drafts.breakdown),content(breakdown).replace('State: Done','Record completion. State: Done.'));
+  const invalidBreakdown=refinementNext({event:{kind:'refinement-complete',story,drafts}});
+  assert.equal(invalidBreakdown.kind,'recovery');
+  assert.match(invalidBreakdown.instruction,/standalone State: Done/);
+  assert.equal(readFileSync(f.store,'utf8'),before);
+  writeFileSync(join(f.root,drafts.breakdown),content(breakdown));
   const draftReceipt=refinementNext({event:{kind:'refinement-complete',story,drafts}});
   assert.equal(draftReceipt.workflow?.step,'publication',JSON.stringify(draftReceipt));
   assert.equal(draftReceipt.workflow.next,'approve-refinement-publication');
@@ -841,4 +854,124 @@ test('native Task lifecycle marker is explicit and not inferred from examples or
   assert.equal(nativeTaskDone('# Task\n\nState: Done\nState: Backlog\n'),false);
   assert.equal(nativeTaskDone('---\nState: Done\n---\n# Task\n'),false);
   assert.equal(nativeTaskDone('# Task\n\n```md\nState: Done\n```\n'),false);
+});
+
+test('native Breakdown contract requires one explicit role and standalone completion marker',()=>{
+  const doc=(role,body)=>({body:'---\ntask_role: '+role+'\n---\n# Task\n\n'+body+'\n'});
+  assert.equal(nativeBreakdownReady([doc('delivery','State: Done')]),false);
+  assert.equal(nativeBreakdownReady([doc('breakdown','Completed. State: Done.')]),false);
+  assert.equal(nativeBreakdownReady([doc('breakdown','State: Done'),doc('breakdown','State: Done')]),false);
+  assert.equal(nativeBreakdownReady([doc('breakdown','State: Done'),doc('delivery','Still pending')]),true);
+});
+
+test('native CWP publication accepts an Agile title refinement and owns the Task batch', {
+  skip:process.platform!=='linux'||!process.env.UPF_NATIVE_CODEX_ARCHIVE||!process.env.UPF_NATIVE_AGILE_TEST_SOURCE||!process.env.UPF_NATIVE_PUBLICATION_FIXTURE
+}, async(t)=>{
+  const f=makeFixture(t);
+  const source=process.env.UPF_NATIVE_PUBLICATION_FIXTURE;
+  const native=join(f.root,'.upf-tools/plugins/agile-backlog-toolkit/source');
+  cpSync(process.env.UPF_NATIVE_AGILE_TEST_SOURCE,native,{recursive:true});
+  const wired=await wireCli(f.root,undefined,'python3.12');
+  assert.equal(wired.ok,true,JSON.stringify(wired));
+  const installed=await ownerNativeCodex(f.root,'python3.12','codex',true);
+  assert.equal(installed.ok,true,JSON.stringify(installed));
+  assert.equal(installed.value,true);
+  const ref='draft:show-both-task-counts';
+  const title='Show active and completed task counts';
+  const raw=readFileSync(join(source,'.upf-tools/staging/day-001/story-show-both-task-counts-raw.md'),'utf8');
+  const refined=readFileSync(join(source,'AI_Codex/Tickets/Ready/story-show-both-task-counts.md'),'utf8');
+  const spec=readFileSync(join(source,'AI_Codex/Specs/show-both-task-counts-spec.md'),'utf8');
+  assert.match(raw,/# Show both task counts/);
+  assert.match(refined,/# Show active and completed task counts/);
+  mkdirSync(join(f.root,'.upf-tools/staging'),{recursive:true});
+  const rawPath='.upf-tools/staging/raw.md';
+  writeFileSync(join(f.root,rawPath),raw);
+  writeFileSync(join(f.root,'docs/refined.md'),refined);
+  writeFileSync(join(f.root,'docs/spec.md'),spec);
+  const proposal={...f.proposal,items:[{ref,kind:'story',title,parent:null}],files:{[ref]:{draft:'docs/refined.md',spec:'docs/spec.md'}},
+    review:{[ref]:{rawDraft:rawPath,evidence:{sizing:'3 points',coverage:'Native Agile validates the final Story'}}}};
+  const run=(action,file,approval)=>JSON.parse(spawnSync(process.execPath,[cli,'project',action,'--input',file,
+    ...(approval===undefined?[]:['--approve-digest',approval])],{cwd:f.root,encoding:'utf8'}).stdout);
+  // A standalone Story must inherit the complete approved BMad source,
+  // not an alternate file that silently replaces its product requirements.
+  writeFileSync(join(f.root,'docs/substituted-requirements.md'),'# Requirements\n\nFR-1: Changed approved intent.\n');
+  const substituted={...proposal,files:{[ref]:{...proposal.files[ref],requirements:'docs/substituted-requirements.md'}}};
+  saveProposal(f,substituted);
+  assert.equal(run('draft-tree','proposal.json').ok,true);
+  const rejected=run('prepare-publication','proposal.json');
+  assert.equal(rejected.ok,false,JSON.stringify(rejected));
+  assert.match(rejected.error.message,/complete approved BMad requirements/i);
+  assert.deepEqual((await callNativeWorkflow(f.root,'tracker_search_work_items',{query:''})).value.items,[]);
+  saveProposal(f,proposal);
+  assert.equal(run('draft-tree','proposal.json').ok,true);
+  const prepared=run('prepare-publication','proposal.json');
+  assert.equal(prepared.ok,true,JSON.stringify(prepared));
+  const preview=prepared.value;
+  assert.equal(preview.kind,'publication-preview');
+  assert.equal(existsSync(f.store),false);
+  assert.deepEqual((await callNativeWorkflow(f.root,'tracker_search_work_items',{query:''})).value.items,[]);
+  assert.equal(run('draft-publication',preview.proposal,preview.approvalDigest).ok,false);
+  confirm(f,'Approve publication:\n'+preview.approvalDigest);
+  const receipt=run('draft-publication',preview.proposal,preview.approvalDigest);
+  assert.equal(receipt.ok,true,JSON.stringify(receipt));
+  assert.equal(receipt.value.items.length,1);
+  const id=receipt.value.items[0].id;
+  assert.equal(readFileSync(join(f.root,rawPath),'utf8'),raw);
+  const recovered=run('draft-publication',preview.proposal,preview.approvalDigest);
+  assert.equal(recovered.ok,true,JSON.stringify(recovered));
+  assert.deepEqual(recovered.value.items,receipt.value.items);
+  const item=await callNativeWorkflow(f.root,'tracker_get_work_item',{ref:id});
+  assert.equal(item.value.description,refined);
+  const registered=await callNativeWorkflow(f.root,'tracker_list_artifacts',{ref:id});
+  assert.ok(registered.value.some(row=>row.kind==='requirements'));
+  assert.deepEqual((await callNativeWorkflow(f.root,'tracker_assess_story_planning',{ref:id})).value.missing,['implementation-plan','tech-spec']);
+  const savedPublication=()=>readSavedDiscovery(f.root,f.proposal.session,discoveryState).record.publication;
+  const offered=f.question('next',{session:f.proposal.session});
+  assert.equal(offered.workflow.next,'select-published-stories',JSON.stringify(offered));
+  const choose=savedPublication().planning.choice;
+  assert.equal(f.question('route',{session:f.proposal.session,response:{channel:'text',instance:choose.instance,value:'1'}}).workflow.next,'plan-selected-stories');
+  const planPath='docs/implementation-plan.md';
+  writeFileSync(join(f.root,planPath),'---\nstory: '+id+'\n---\n# Plan\n');
+  const route=(extra={})=>f.question('route',{operation:'next',session:f.proposal.session,...extra});
+  const options=[{key:'all',label:'All'},{key:'delivery',label:'Display counts'},{key:'breakdown',label:'Breakdown'}];
+  const selecting=route({event:{kind:'refinement-task-selection',story:id,planPath,question:{kind:'several',explanation:'Select native Tasks',options,allowOther:true}}});
+  assert.equal(selecting.workflow.next,'select-refinement-tasks',JSON.stringify(selecting));
+  const choice=savedPublication().planning.refinement.choice;
+  assert.equal(route({response:{channel:'text',instance:choice.instance,value:'1'}}).workflow.next,'persist-refinement-tasks');
+  const drafts={delivery:'docs/task-delivery.md',breakdown:'docs/task-breakdown.md'};
+  writeFileSync(join(f.root,drafts.delivery),'---\ntype: ticket\nwork_item_type: Task\ntask_role: delivery\n---\n# Display both counts\n\nImplement the Story.\n');
+  const body='---\ntype: ticket\nwork_item_type: Task\nprovider: local\ntask_role: breakdown\n---\n\n# Breakdown\n\nState: Done\n\n## Result\n\nStory decomposed.\n\n## Work\n\nApproved Tasks.\n\n## Verification\n\nChecked all requirements.\n\n## Definition of Done\n\n- [x] Confirmed completed decomposition.\n\n## Original Description\n\nRecord the approved breakdown.\n';
+  writeFileSync(join(f.root,drafts.breakdown),body);
+  const taskPreview=route({event:{kind:'refinement-complete',story:id,drafts}});
+  assert.equal(taskPreview.workflow.next,'approve-refinement-publication',JSON.stringify(taskPreview));
+  const batch=savedPublication().planning.refinement.publication;
+  assert.equal(route({response:{channel:'text',instance:batch.choice.instance,value:'1'}}).workflow.next,'apply-refinement-publication');
+  const completed=route({event:{kind:'refinement-publish',story:id,digest:batch.digest}});
+  assert.equal(completed.workflow?.step,'implementation-planning',JSON.stringify(completed));
+  const tasks=await callNativeWorkflow(f.root,'tracker_list_children',{ref:id});
+  assert.equal(tasks.value.length,2);
+  assert.equal(tasks.value.find(row=>row.title==='Breakdown').state,'done');
+  assert.equal(tasks.value.find(row=>row.title==='Display both counts').state,'backlog');
+  const task=tasks.value.find(row=>row.title==='Display both counts');
+  const publishSpec=async(kind,content)=>{
+    const revision='sha256:'+createHash('sha256').update(content).digest('hex');
+    const result=await callNativeWorkflow(f.root,'tracker_publish_artifact',{ref:id,kind,title:kind,content,revision});
+    assert.equal(result.ok,true,JSON.stringify(result));
+    return revision;
+  };
+  const plan='# Implementation Plan\n\n## Scope\nShow counts.\n## Milestones\nImplement display.\n## File Inventory\n- modify: lib/task_list.dart\n## Requirement Coverage\n- FR-1: '+task.id+'\n## Validation\nTest display.\n## Rollback\nRevert change.\n';
+  await publishSpec('implementation-plan',plan);
+  const incomplete=route();
+  assert.equal(incomplete.workflow.step,'implementation-planning',JSON.stringify(incomplete));
+  assert.deepEqual(incomplete.workflow.planning.missing,['tech-spec']);
+  const techRevision=await publishSpec('tech-spec','# Technical specification\n\nShow counts from the existing task list.');
+  const reqRevision=registered.value.find(row=>row.kind==='requirements').revision;
+  await publishSpec('implementation-plan',plan+'\n## Planning Inputs\n- requirements: '+reqRevision+'\n- tech-spec: '+techRevision+'\n');
+  const complete=route();
+  assert.equal(complete.workflow.step,'implementation',JSON.stringify(complete));
+  assert.equal(complete.workflow.planning.kind,'story-planning-complete');
+  assert.equal(complete.workflow.planning.preview.snapshot.state,'backlog');
+  assert.deepEqual(route().workflow,complete.workflow);
+  assert.equal((await callNativeWorkflow(f.root,'tracker_get_work_item',{ref:id})).value.state,'backlog');
+  assert.equal(existsSync(f.store),false);
 });

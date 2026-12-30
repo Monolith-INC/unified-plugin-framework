@@ -10,14 +10,14 @@ export type DeliveryFailureCode = 'state-missing' | 'state-unreadable' | 'state-
 export const deliveryFailure = (code: DeliveryFailureCode, reason: string, instruction: string, details?: unknown): Result<never> =>
   fail(code, reason, instruction, details);
 type Stage = 'discovery' | 'backlog-refinement' | 'implementation-planning' | 'implementation' | 'verification';
-type Owner = 'upf' | 'agile-backlog-toolkit' | 'codex-workflows-plugin' | 'monolithic-code-review-toolkit';
+type Owner = 'upf' | 'bmad-method' | 'agile-backlog-toolkit' | 'codex-workflows-plugin' | 'monolithic-code-review-toolkit';
 export type DeliveryState = Readonly<{
   stage: Stage; owner: Owner; ref: string; sourceRevision: string; next: string | null;
   expectedOutput: string; evidence?: string; nativeRef?: string; nativeRevision?: string; authorization?: string; publicationRevision?: string; migrationRevision?: string; artifactPath?: string;
 }>;
 export type DeliveryCheckpoint = Readonly<{ state: DeliveryState; receipt: string; invocation?: string }>;
 const stages: readonly Stage[] = ['discovery', 'backlog-refinement', 'implementation-planning', 'implementation', 'verification'];
-const owners: readonly Owner[] = ['upf', 'agile-backlog-toolkit', 'codex-workflows-plugin', 'monolithic-code-review-toolkit'];
+const owners: readonly Owner[] = ['upf', 'bmad-method', 'agile-backlog-toolkit', 'codex-workflows-plugin', 'monolithic-code-review-toolkit'];
 const optionalText = (value: unknown): boolean => value === undefined || text(value);
 const isDeliveryState = (value: unknown): value is DeliveryState => object(value)
   && stages.some(stage => stage === value.stage) && owners.some(owner => owner === value.owner)

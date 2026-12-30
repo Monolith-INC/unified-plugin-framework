@@ -1,5 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { access, chmod, readdir, rm, writeFile } from "node:fs/promises";
+import { access, chmod, lstat, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import { dirname, join } from "node:path";
 import { sha256 } from "@agent-plugins/compiler";
@@ -21,11 +22,37 @@ import { readOwnership, recordOwnership, type OwnershipLedger } from "./tooling-
 export const knowledgeQueryScript = (project: string): string =>
   join(pluginTarget(project, "monolithic-agent-knowledge-store"), "source", "scripts", "query.py");
 
-export const installSkills = (project: string, host: HostName): Promise<Result<string>> =>
-  sequence(FRAMEWORK_PLUGINS, (name) => installPlugin(project, host, name), "Framework skills materialized.");
+const retiredImplementationSkill = "implement-work";
+const pathAbsent = (path: string): Promise<boolean> => lstat(path).then(() => false)
+  .catch((error: unknown) => object(error) && error.code === "ENOENT");
+
+/** Retire only UPF's former implementation projection; preserve the entire old directory. */
+const archiveImplementationProjection = async (project: string, host: HostName): Promise<Result<string>> => {
+  const folder = await HOSTS[host].skillsFolder(project);
+  if (!folder.ok) return folder;
+  const target = join(folder.value, retiredImplementationSkill);
+  if (await pathAbsent(target)) return ok(target);
+  if (!await safePath(project, target) || !await safePath(project, join(target, ".upf-source"))) return fail("symlink-escape", "The retired UPF implementation skill follows a linked path.", "Preserve the link and reconcile the active skill.");
+  const marker = await readText(join(target, ".upf-source"));
+  if (!marker.ok || marker.value === null || !/^unified-plugin-framework\/implement-work@[a-f0-9]{64}$/u.test(marker.value))
+    return fail("unmanaged-file", "The obsolete implement-work skill is not verified as UPF-owned.", "Preserve the existing skill and reconcile its ownership before setup.");
+  const archive = join(toolsRoot(project), "retired-skills", "framework", host, retiredImplementationSkill);
+  const created = await directory(project, archive);
+  if (!created.ok) return created;
+  const destination = join(archive, randomUUID());
+  return rename(target, destination).then(() => ok(destination))
+    .catch(() => fail("partial-step", "Could not archive the retired implementation projection.", "Preserve the directory and retry its retirement."));
+};
+
+export const installSkills = async (project: string, host: HostName): Promise<Result<string>> => {
+  const retired = await archiveImplementationProjection(project, host);
+  return retired.ok ? sequence(FRAMEWORK_PLUGINS, (name) => installPlugin(project, host, name), "Framework skills materialized.") : retired;
+};
 
 /** Validate every materialized framework skill in `<hostSkillsDir>` against the compiled bundle's SHA-256 digests. */
 export const installedSkills = async (project: string, host: HostName): Promise<boolean> => {
+  const folder = await HOSTS[host].skillsFolder(project);
+  if (!folder.ok || !await pathAbsent(join(folder.value, retiredImplementationSkill))) return false;
   const checked = await Promise.all(FRAMEWORK_PLUGINS.map((name) => installedPlugin(project, host, name)));
   return checked.every(Boolean);
 };

@@ -13,7 +13,7 @@ export const discoveryProgress = (value: unknown, id: string): Record<string, un
     case 'in-progress':
       return value.next === 'implement-work' ? { step: value.step, next: value.next, id } : null;
     case 'implementation-verified':
-      return value.next === 'review-story-postflight' && text(value.evidence)
+      return (value.next === 'review-story-preflight' || value.next === 'review-story-postflight') && text(value.evidence)
         ? { step: value.step, next: value.next, id, evidence: value.evidence } : null;
     case 'reviewed':
       return value.next === 'delivery' && value.authorization === 'delivery-required' && text(value.evidence)

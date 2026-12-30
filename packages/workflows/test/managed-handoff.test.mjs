@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { assembleSkills, renderManagedHandoff, WORKFLOWS, isNativeTrackingOperation } from "../dist/index.js";
+import { assembleSkills, renderManagedHandoff, WORKFLOWS, isNativeTrackingOperation, isNativeImplementationOperation } from "../dist/index.js";
 
 const root = new URL("../../../", import.meta.url);
 const lock = JSON.parse(readFileSync(new URL("io.github.monolith-inc.upf/onboarded.lock.json", root), "utf8"));
 
 test("all actual workflow entries select a bounded operation-specific managed handoff", () => {
-  const entries = Object.values(WORKFLOWS).flatMap((adapter) => Object.keys(adapter.fulfil).filter(operation => !isNativeTrackingOperation(operation)).map((operation) => [adapter, operation]));
+  const entries = Object.values(WORKFLOWS).flatMap((adapter) => Object.keys(adapter.fulfil).filter(operation => !isNativeTrackingOperation(operation) && !isNativeImplementationOperation(operation)).map((operation) => [adapter, operation]));
   for (const [adapter, operation] of entries) {
     const source = readFileSync(new URL(`skills/${operation}/SKILL.md`, root), "utf8");
     const assembled = assembleSkills(new Map([[operation, source]]), lock);
@@ -35,11 +35,7 @@ test("all actual workflow entries select a bounded operation-specific managed ha
 
 test("managed entry keeps owner gates in the shared workflow before dependent dispatch", () => {
   const render = (operation) => assembleSkills(new Map([[operation, readFileSync(new URL(`skills/${operation}/SKILL.md`, root), "utf8")]]), lock).skills.get(operation);
-  const work = render("implement-work");
-  assert.match(work, /before dispatching implementation/);
-  assert.match(work, /project native-start.*Start preview/s);
-  assert.match(work, /approve-digest.*native-start-confirmed/s);
-  assert.match(work, /recover-story-start.*same `id`, `branch` and `readyDigest`/s);
+  assert.equal(renderManagedHandoff("implement-work").ok,false);
   const tracking = render("track-from-design");
   assert.match(tracking, /prepare-work-item-preview.*handoff revision/s);
   assert.match(tracking, /project draft-publication.*approve-digest/s);

@@ -9,20 +9,19 @@ export type ImplementationAdapter = WorkflowAdapter<ImplementationOperation>;
 
 export type ImplementationMode = "inline" | "managed";
 
-/** Assemble exactly one request's execution instructions without altering upstream content. */
-export const renderImplementationMode = (mode: ImplementationMode): string => {
-  switch (mode) {
-    case "inline": return ["The excerpts are bounded guidance, not authorization for native conductors, extra workspaces, ledgers or full tests after each task. Follow project requirements and use proportionate checks. On failure preserve completed work, find the cause and rerun the affected check. Resolve routine choices within scope; ask when a change exceeds it or requires the user.", ...IMPLEMENTATION_CONTENT
-      .filter((view) => view.skill !== "*")
-      .map((view) => `### ${view.heading}\n\nSource: ${view.plugin}, \`${view.path}\` (reviewed source ${view.sourceDigest}).\n\n${view.content}`)]
-      .join("\n\n");
-    case "managed": return [
-      "Use agent-management for this approved implementation. The main session only briefs, supervises, resolves blockers, evaluates reports and consolidates evidence.",
-      "Give each fresh implementer only its approved scope, relevant inputs and checks. Dispatch independent review against the original criteria without implementer conclusions. Do not send inline execution guidance to any agent.",
-      "Preserve approvals, exclusive ownership and completed effects on interruption. Verify evidence before advancing the existing checkpoint; never silently change modes or perform delegated work in the manager.",
-    ].join("\n\n");
-  }
-};
+/** Stable logical operation, not a framework skill. */
+export const isNativeImplementationOperation = (operation: string): boolean =>
+  operation === "implement-work";
+
+/** Resolve the existing CWP owner skill from the installed release pin. */
+export function nativeImplementationSkillPath(version: string): string {
+  return `.upf-tools/native-codex-workflows/${version}/skills/codex_workflows/SKILL.md`;
+}
+
+/** Both execution modes use the same CWP-owned Story contract. */
+export function renderImplementationMode(mode: ImplementationMode): string {
+  return `After native Codex Workflows confirms the Story Start, fetch the current workflow state and follow its native CWP entry point in ${mode} mode. Preserve the existing Story, accepted plan, branch, authorization and continuity.`;
+}
 
 const ref = (skill: string): PluginSkillRef => Object.freeze({ plugin: "superpowers", skill });
 

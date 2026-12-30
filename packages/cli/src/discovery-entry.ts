@@ -6,7 +6,7 @@ import { entryChoice, extrasQuestion, isDiscoveryOperation, modeQuestion, nextDi
 import { discoveryState, questionResponse } from './question-command.js';
 import { DESIGN_RECOVERY, localDesignRecords, openDiscovery, previewHandoff, readSavedDiscovery, resumePreviewHandoff, saveDiscovery, type LocalDesignApproval, type OpenSession } from './question-session.js';
 import type { DiscoveryEntry, EntrySource } from './discovery-entry-state.js';
-import { findDraftSources, verifyDraftSource } from './discovery-draft-source.js';
+import { findDraftPath, findDraftSources, validDraftKey, verifyDraftSource } from './discovery-draft-source.js';
 
 export const textEntry: QuestionCapabilities = { native: null, canvas: null, reply: true };
 export const canvasEntry: QuestionCapabilities = { ...textEntry, canvas: { single: true, several: true, custom: true, consent: false } };
@@ -74,32 +74,41 @@ const openNew = (root: string, item: { readonly id: string; readonly title: stri
   const opened = openDiscovery(root, discoveryState, session, { session, occurrence: 0, phase: 'active', node: 'context' });
   return 'kind' in opened ? opened : openMode(opened, item, language, mode, capabilities);
 };
-export const startEntry = (root: string, ref: string, mode: DiscoveryOperation | undefined, capabilities: QuestionCapabilities, approvedRevision?: string, supplied?: ProjectIO, draftPath?: string) =>
-  (supplied === undefined ? (run:()=>Promise<unknown>) => withProjectTrackerSession(root,run) : (run:()=>Promise<unknown>) => run())(async () => {
+const openDraftEntry = async (root: string, ref: string, drafts: ReturnType<typeof findDraftSources>, mode: DiscoveryOperation | undefined, capabilities: QuestionCapabilities, project: ProjectIO, draftPath?: string) => {
+  if (drafts.kind === 'incomplete') return recover(`Draft search incomplete: ${drafts.reason}`, 'draft-search-incomplete');
+  if (drafts.candidates.length === 0) return recover('No matching unpublished draft was found. Check the exact backlog reference.', 'not-found');
+  if (drafts.candidates.length > 1 && draftPath === undefined) return { ...recover('More than one draft matches this key. Select the intended source before continuing.', 'draft-ambiguous'),
+    candidates: drafts.candidates.map(({ title, draft }) => ({ title, ...draft })) };
+  const candidate = draftPath === undefined ? drafts.candidates[0] : drafts.candidates.find(({ draft }) => draft.path === draftPath);
+  if (candidate === undefined) return recover('The selected draft is no longer available. Retry the search.', 'draft-selection-stale');
+  const settings = await operate(project, null)();
+  if (!settings.ok || settings.value.status !== 'completed') return recover('Restore the configured project before continuing.', 'setup-needed');
+  const parsed = parseSettings(settings.value.value);
+  if (!parsed.ok) return recover(parsed.error.recovery, parsed.error.code);
+  const tracker = parsed.value.tracker;
+  const trackerScope = trackerCapabilities(tracker.adapter).checkpointScope?.(tracker);
+  const source: EntrySource = { provider: tracker.adapter, kind: 'draft', state: 'unpublished',
+    description: candidate.description, requestedRef: ref, draft: candidate.draft, ...(trackerScope === undefined ? {} : { trackerScope }) };
+  return openNew(root, { id: candidate.key, title: candidate.title, source }, settings.value.language, mode, capabilities);
+};
+export const startEntry = async (root: string, ref: string, mode: DiscoveryOperation | undefined, capabilities: QuestionCapabilities, approvedRevision?: string, supplied?: ProjectIO, draftPath?: string) => {
   const project = supplied ?? nodeProjectIO(root);
+  const localPath = ref.replaceAll('\\', '/');
+  // A fresh indexed draft is Discovery input, not a native tracker item.
+  if (localPath.startsWith('backlog/')) return openDraftEntry(root, ref, findDraftPath(root, localPath), mode, capabilities, project);
+  const drafts = validDraftKey(ref) && approvedRevision === undefined ? findDraftSources(root, ref) : undefined;
+  if (drafts !== undefined && (drafts.kind === 'incomplete' || drafts.candidates.length > 0 || draftPath !== undefined))
+    return openDraftEntry(root, ref, drafts, mode, capabilities, project, draftPath);
+  // Only a reference that is not a local draft enters the selected tracker route.
+  return (supplied === undefined ? (run:()=>Promise<unknown>) => withProjectTrackerSession(root,run) : (run:()=>Promise<unknown>) => run())(async () => {
   const reply = await readDiscoverySubject(project, ref)();
   if (!reply.ok) {
     if (reply.error.code === 'setup-needed') {
       const setup = await operate(project, { operation: 'get_work_item', ref })();
       return setup.ok ? setup.value : recover(setup.error.recovery, setup.error.code);
     }
-    if (reply.error.code !== 'not-found') return recover(reply.error.recovery, reply.error.code);
-    const drafts = findDraftSources(root, ref);
-    if (drafts.kind === 'incomplete') return recover(`Draft search incomplete: ${drafts.reason}`, 'draft-search-incomplete');
-    if (drafts.candidates.length === 0) return recover('No tracker item or matching draft was found. Check the reference or create the item through the normal workflow.', 'not-found');
-    if (drafts.candidates.length > 1 && draftPath === undefined) return { ...recover('More than one draft matches this key. Select the intended source before continuing.', 'draft-ambiguous'),
-      candidates: drafts.candidates.map(({ title, draft }) => ({ title, ...draft })) };
-    const candidate = draftPath === undefined ? drafts.candidates[0] : drafts.candidates.find(({ draft }) => draft.path === draftPath);
-    if (candidate === undefined) return recover('The selected draft is no longer available. Retry the search.', 'draft-selection-stale');
-    const settings = await operate(project, null)();
-    if (!settings.ok || settings.value.status !== 'completed') return recover('Restore the configured project before continuing.', 'setup-needed');
-    const parsed = parseSettings(settings.value.value);
-    if (!parsed.ok) return recover(parsed.error.recovery, parsed.error.code);
-    const tracker = parsed.value.tracker;
-    const trackerScope = trackerCapabilities(tracker.adapter).checkpointScope?.(tracker);
-    const source: EntrySource = { provider: tracker.adapter, kind: 'draft', state: 'unpublished',
-      description: candidate.description, requestedRef: ref, draft: candidate.draft, ...(trackerScope === undefined ? {} : { trackerScope }) };
-    return openNew(root, { id: ref, title: candidate.title, source }, settings.value.language, mode, capabilities);
+    return reply.error.code === 'not-found' ? recover('No tracker item or matching draft was found. Check the reference or create the item through the normal workflow.', 'not-found')
+      : recover(reply.error.recovery, reply.error.code);
   }
   const item = reply.value.subject;
   const trackerScope=trackerCapabilities(reply.value.tracker.adapter).checkpointScope?.(reply.value.tracker);
@@ -136,7 +145,8 @@ export const startEntry = (root: string, ref: string, mode: DiscoveryOperation |
     return { kind: 'linked-design', ref: item.id, source, design: artifact, ...handoff } as const;
   }
   return openNew(root, { id: item.id, title: item.title, source }, reply.value.language, mode, capabilities);
-});
+  });
+};
 const capabilitiesOf = (entry: Exclude<DiscoveryEntry, { readonly step: 'selected' }>) =>
   entry.decision.kind === 'canvas' ? canvasEntry : textEntry;
 type OpenEntry = Exclude<DiscoveryEntry, { readonly step: 'selected' }>;

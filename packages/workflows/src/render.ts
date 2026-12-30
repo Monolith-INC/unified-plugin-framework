@@ -1,4 +1,5 @@
 import { AGILE_STAGE_HANDOFF } from "./tracking-protocol.js";
+import { isNativeImplementationOperation } from "./implementation.js";
 import { isNativeTrackingOperation } from "./project-tracking.js";
 import {
   PROJECT_KNOWLEDGE_DISCOVER,
@@ -73,9 +74,7 @@ const delegate = (adapter: WorkflowAdapter<string>, qualify: Qualify, served: No
     case "lead-and-layers":
       return leadAndLayers(adapter, qualify, served);
     case "content-view":
-      return adapter.workflow === "implementation" && operation === "implement-work"
-        ? "Execution guidance is selected at request time by the mode selector above."
-        : contentView(adapter, served);
+      return contentView(adapter, served);
   }
 };
 
@@ -283,6 +282,8 @@ export const renderSkill = (template: string, adapter: WorkflowAdapter<string>, 
   const problem = inputs === undefined || known === undefined ? undefined : templateProblem(template, inputs, known, unpinned);
   return isNativeTrackingOperation(operation) && adapter.workflow === "project-tracking"
     ? { ok: false, message: `Operation "${operation}" uses the original pinned Agile skill, not a framework template.` }
+    : isNativeImplementationOperation(operation) && adapter.workflow === "implementation"
+      ? { ok: false, message: 'Operation "implement-work" delegates to native Codex Workflows via the installed codex_workflows skill after verified Start; fetch the current native entry point, not a framework template.' }
     : inputs === undefined || known === undefined
     ? { ok: false, message: `The ${adapter.workflow} adapter has no operation "${operation}".` }
     : problem !== undefined

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, readlink, rm, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readlink, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -40,4 +40,25 @@ test('Claude skills alias refuses unsafe upstream components and non-canonical l
   await rm(alias);
   await symlink(other,alias);
   assert.equal((await HOSTS.claude.skillsFolder(root)).error.code,'symlink-escape');
+});
+
+test('retired UPF implementation skill is archived on upgrade but unmanaged names are preserved',async(t)=>{
+  const root=await mkdtemp(join(tmpdir(),'upf-retired-implementation-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const old=join(root,HOST_SPECS.codex.skillsDir,'implement-work');
+  await mkdir(old,{recursive:true});
+  await writeFile(join(old,'SKILL.md'),'old implementation projection');
+  assert.equal(await installedSkills(root,'codex'),false);
+  assert.equal((await installSkills(root,'codex')).error.code,'unmanaged-file');
+  assert.equal(await readFile(join(old,'SKILL.md'),'utf8'),'old implementation projection');
+  await writeFile(join(old,'.upf-source'),'unified-plugin-framework/implement-work@'+'a'.repeat(64));
+  assert.equal((await installSkills(root,'codex')).ok,true);
+  assert.equal(await installedSkills(root,'codex'),true);
+  const archive=join(root,'.upf-tools','retired-skills','framework','codex','implement-work');
+  const entries=await readdir(archive);
+  assert.equal(entries.length,1);
+  assert.equal(await readFile(join(archive,entries[0],'SKILL.md'),'utf8'),'old implementation projection');
+  await assert.rejects(readFile(join(old,'SKILL.md')),{code:'ENOENT'});
+  assert.equal((await installSkills(root,'codex')).ok,true);
+  assert.equal((await readdir(archive)).length,1);
 });

@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { findDraftSources, verifyDraftSource } from '../dist/discovery-draft-source.js';
+import { findDraftPath, findDraftSources, verifyDraftSource } from '../dist/discovery-draft-source.js';
 
 const project = () => { const root = mkdtempSync(join(tmpdir(), 'draft-source-')); mkdirSync(join(root, 'backlog')); writeFileSync(join(root, 'backlog', 'README.md'), '| ID |\n| --- |\n| DAY-002 |\n| DAY-003 |\n| DAY-004 |\n'); return root; };
 test('exact key, title, provenance, and changed source', () => {
@@ -63,4 +63,17 @@ test('a file alone or a partial key cannot resolve a draft', () => {
   mkdirSync(join(empty, 'backlog'));
   writeFileSync(join(empty, 'backlog', 'DAY-002.md'), '# DAY-002: Unindexed');
   assert.equal(findDraftSources(empty, 'DAY-002').kind, 'incomplete');
+});
+
+test('exact indexed backlog path selects only the requested original candidate', () => {
+  const root = project();
+  writeFileSync(join(root, 'backlog', 'DAY-002-one.md'), '# DAY-002: One');
+  writeFileSync(join(root, 'backlog', 'DAY-002-two.md'), '# DAY-002: Two');
+  const found = findDraftPath(root, 'backlog/DAY-002-two.md');
+  assert.equal(found.kind, 'complete');
+  assert.deepEqual(found.candidates.map(item => item.title), ['Two']);
+  assert.equal(verifyDraftSource(root, 'DAY-002', found.candidates[0].draft), true);
+  assert.equal(findDraftPath(root, 'backlog/../DAY-002-two.md').kind, 'incomplete');
+  assert.equal(findDraftPath(root, 'backlog/README.md').kind, 'incomplete');
+  assert.equal(findDraftPath(root, 'backlog/DAY-002-missing.md').kind, 'incomplete');
 });

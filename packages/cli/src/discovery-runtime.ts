@@ -7,7 +7,7 @@ import { readFile } from 'node:fs/promises';
 import { isAbsolute, resolve, relative, sep } from 'node:path';
 import { dispatchCodexClientMessage, dispatchCodexDiscovery, serveCodexDiscovery } from '@agent-plugins/adapter-codex';
 import { knownTrackerAdapter, trackerCapabilities, flatMap, isArtifact, parseSettings, matchesDiscoveryReference, matchesDiscoveryTracker, nodeProjectIO, nativeLocalBinding, object, operate, parseJson, text, READY_CHECKPOINT_KIND, START_CHECKPOINT_KIND, DELIVERY_CHECKPOINT_KIND } from '@agent-plugins/project';
-import { nativePlanningHandoff, refinementEvent, resumeBacklogRefinement } from './backlog-refinement.js';
+import { resumeNativePlanning, refinementEvent, resumeBacklogRefinement } from './backlog-refinement.js';
 import { verifyDraftSource } from './discovery-draft-source.js';
 import { AGILE_STAGE_HANDOFF, agileSkillPath, nativeAgileSkills, recordDecision, entryChoice, normalizeQuestionAnswer, type DiscoveryDelivery, type DiscoveryMessage, type DiscoveryRuntime, type QuestionCapabilities, type QuestionRecoveryLookup, type QuestionResponse } from '@agent-plugins/workflows';
 import { checkpointDiscovery, checkpointPublishedStage, discoveryChat, savePlanningSelection, saveRecoveredProof, saveRecoveredPublication, verifiedPublicationRef, workflowFromContinuity } from './discovery-continuity.js';
@@ -113,6 +113,9 @@ export const resumePublished = async (root: string, original: DiscoveryDelivery,
     : trackerCapabilities(settings.value.tracker.adapter).checkpointScope?.(settings.value.tracker) !== publicationTrackerScope(marker))
     return recovery('Restore the original publication tracker before reading or continuing these saved IDs.');
   const io = {...runtime,readSettings:async()=>raw};
+  const binding=remote?null:await nativeLocalBinding(root);
+  if(binding!==null&&!binding.ok)return recovery(binding.error.message,binding.error.code);
+  const nativeOwner=binding?.ok===true&&binding.value!==null;
   if (remote || marker.proof === undefined) {
     const path = resolve(root, marker.proposal);
     const child = relative(root, path);
@@ -148,19 +151,19 @@ export const resumePublished = async (root: string, original: DiscoveryDelivery,
   if (handedOff?.tasks !== undefined && requestedStory !== undefined && requestedStory !== handedOff.story)
     return recovery('Resume the same published Story.');
   if (handedOff?.tasks !== undefined)
-    return nativePlanningHandoff(original,handedOff,await pages('list_artifacts',handedOff.story));
+    return resumeNativePlanning(root,original,handedOff,await pages('list_artifacts',handedOff.story));
   const checked = await Promise.all(marker.proof.map(async (proof) => {
     const id = marker.published?.[proof.ref];
     const parent = proof.parent === null ? '' : marker.published?.[proof.parent];
     if (!text(id) || parent === undefined) return null;
-    const [found, specs] = await Promise.all([operate(io, { operation: 'get_work_item', ref: id })(), remote ? Promise.resolve([]) : pages('list_artifacts', id)]);
+    const [found, specs] = await Promise.all([operate(io, { operation: 'get_work_item', ref: id })(), remote || nativeOwner ? Promise.resolve([]) : pages('list_artifacts', id)]);
     if (!found.ok || found.value.status !== 'completed' || !object(found.value.value) || specs === null) return null;
     const item = found.value.value;
-    return item.id === id && item.kind === proof.kind && item.parent === parent && item.title === proof.title
+    return item.id === id && item.kind === proof.kind && item.parent === parent && text(item.title) && (nativeOwner || item.title === proof.title
       && (remote || typeof item.description === 'string' && `sha256:${sha256(item.description)}` === proof.body
       && specs.some((artifact) => isArtifact(artifact) && artifact.kind === 'draft-spec' && artifact.title === proof.spec.title
-        && artifact.revision === proof.spec.revision && `sha256:${sha256(artifact.content)}` === proof.spec.revision))
-      ? { id, kind: proof.kind, title: proof.title, parent, state: item.state,
+        && artifact.revision === proof.spec.revision && `sha256:${sha256(artifact.content)}` === proof.spec.revision)))
+      ? { id, kind: proof.kind, title: item.title, parent, state: item.state,
         dependencies: proof.dependencies === undefined ? null : proof.dependencies.map((ref) => marker.published?.[ref] ?? null) } : null;
   }));
   if (checked.some((item) => item === null)) return recovery('The saved publication no longer matches its items, parents, titles, bodies or specifications. Reconcile the same IDs; do not publish again.');
@@ -192,6 +195,7 @@ export const resumePublished = async (root: string, original: DiscoveryDelivery,
     session: marker.session,
     approval: { instance: marker.approval, revision: marker.revision },
     designPath: readSavedDiscovery(root, marker.session, discoveryState)?.record.design?.designPath,
+    requirements: readSavedDiscovery(root, marker.session, discoveryState)?.record.requirements,
     language: settings.value.language,
     artifactsPath: settings.value.artifactsPath,
     tracker: settings.value.tracker.adapter,
@@ -204,7 +208,7 @@ export const resumePublished = async (root: string, original: DiscoveryDelivery,
       spec: marker.proof?.find(proof => marker.published?.[proof.ref] === row.id)?.spec,
       draftRef: marker.proof?.find(proof => marker.published?.[proof.ref] === row.id)?.ref }]),
     instruction: skill === 'generate-breakdown-work-items'
-      ? ['Agile Backlog Toolkit owns the selected Story and its native breakdown. Use its pinned skill and exact supplied Story, design and artifact references. Do not run another hierarchy, draft or publication cycle.', 'Backlog refinement is active, Discovery is complete. Native Agile owns the complete breakdown including its saved plan, task proposal and persistence. When the native Task list is ready, use next with event {kind:"refinement-task-selection",story:"<existing selected Story ID>",planPath:"<saved project-relative implementation plan>",question:<native several-choice Task list>}. The existing question service records the choice in the refinement receipt, not the Discovery storyboard. Read next to recover the same selection before persisting. After selection, follow the original native filesystem breakdown to completion; return Task draft paths via {kind:"refinement-complete",story:"<same Story ID>",drafts:{"<selected option key>":"<native Task Markdown path>"}}. Do not publish or call tracker creation while Agile owns refinement. Follow the returned publication action only after the native artifacts are complete.'].join('\n')
+      ? ['Agile Backlog Toolkit owns the selected Story and its native breakdown. Use its pinned skill and exact supplied Story, design and artifact references. Read the Story’s registered named requirements before generating its plan and Tasks; bind each delivery Task to exact requirement IDs, preserve operational roles. Do not run another hierarchy, draft or publication cycle.', 'Backlog refinement is active, Discovery is complete. Native Agile owns the complete breakdown including its saved plan, task proposal and persistence. When the native Task list is ready, use next with event {kind:"refinement-task-selection",story:"<existing selected Story ID>",planPath:"<saved project-relative implementation plan>",question:<native several-choice Task list>}. The existing question service records the choice in the refinement receipt, not the Discovery storyboard. Read next to recover the same selection before persisting. After selection, follow the original native filesystem breakdown to completion. The native Agile output must include the completed Breakdown Task according to its own contract; CWP owns lifecycle verification. Return Task draft paths via {kind:"refinement-complete",story:"<same Story ID>",drafts:{"<selected option key>":"<native Task Markdown path>"}}. Do not publish or call tracker creation while Agile owns refinement. Follow the returned native CWP publication action only after the native artifacts are complete.'].join('\n')
       : AGILE_STAGE_HANDOFF,
   });
   if (ids.length === 0) {
@@ -308,6 +312,11 @@ const resumeValidatedDraft = async (root: string, original: DiscoveryDelivery, m
     workflow: { step: 'publication-pending', next: 'publication-receipt', proposal: child, approvalDigest: marker.digest,
       instruction: 'Find and verify the tracker IDs from the existing publication attempt. Submit a receipt for the same draft refs. Never replay an uncertain create.' } } };
   if (marker.pending === true || missingScope) {
+    const native=await nativeLocalBinding(root);
+    if(native.ok&&native.value!==null&&marker.pending===true&&within&&decoded?.ok)return {...original,message:{
+      kind:"ready",state:original.state,workflow:{step:"publication-pending",next:"apply-publication",proposal:child,approvalDigest:marker.digest,
+        transport:{command:"node .upf-tools/bin/agent-plugin project draft-publication",args:["--input",child,"--approve-digest",marker.digest]},
+        instruction:"Resume the same approved native CWP batch. Its keyed publication reconciles existing items and read-back; do not request approval again."}}};
     const confirmed = await recoverDraftPublication(root, decoded?.ok ? decoded.value : null, marker.digest, marker.proof);
     const reconciled = confirmed?.ok ? saveRecoveredPublication(root, marker, confirmed.value) : undefined;
     return reconciled === undefined ? { ...original, message: { kind: 'recovery', state: original.state,
@@ -334,7 +343,7 @@ const resumeValidatedDraft = async (root: string, original: DiscoveryDelivery, m
 
 const withAgileContext = async (root: string, result: DiscoveryDelivery): Promise<DiscoveryDelivery> => {
   const handoff = result.message.handoff;
-  if (!object(handoff) || handoff.kind !== 'prepare-work-item-preview' && handoff.kind !== 'resume-work-item-preview') return result;
+  if (!object(handoff) || handoff.kind !== 'prepare-work-item-preview' && handoff.kind !== 'resume-work-item-preview' && handoff.kind !== 'prepare-requirements') return result;
   const settings = flatMap(await nodeProjectIO(root).readSettings(), parseSettings);
   return settings.ok ? { ...result, message: { ...result.message, handoff: { ...handoff,
     language: settings.value.language, artifactsPath: settings.value.artifactsPath,
@@ -393,7 +402,7 @@ const sourceMismatch = (root: string, session: unknown) => {
 
 const continueRecorded = (root: string, message: DiscoveryMessage, capabilities: QuestionCapabilities, chat?: string) => {
   const refinement = refinementEvent(message.event) ? message.event : undefined;
-  const read = refinement !== undefined || message.event === undefined || object(message.event) && message.event.kind === 'resume';
+  const read = refinement !== undefined || message.event === undefined || object(message.event) && ['resume', 'requirements-complete'].includes(String(message.event.kind));
   const next = (request: DiscoveryMessage) => resolveRecordedDelivery(root, deliver(recordedRequest(root, refinement === undefined ? request : { ...request, event: undefined }, capabilities)), chat, request.story, read, capabilities, undefined, undefined, refinement);
   const restore = (session: string, request: DiscoveryMessage) => {
     const savedEntry = readSavedDiscovery(root, session, discoveryState)?.record.entry;
