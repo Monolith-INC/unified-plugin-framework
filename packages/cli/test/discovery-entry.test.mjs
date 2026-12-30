@@ -367,8 +367,16 @@ test('canvas approval separates its prompt from its revision-bound material', as
   const approval = await step({ kind: 'ask' });
   assert.equal(approval.choice.title, 'Do you approve this design?');
   assert.deepEqual(approval.choice.review, { material: receipt.material, revision: receipt.revision });
-  const approved = await submit(canvas, approval, ['complete']);
+  let approved = await submit(canvas, approval, ['complete']);
   assert.equal(approved.state.approvedInstance, approval.choice.instance);
+  assert.equal(approved.handoff.kind, 'prepare-requirements');
+  assert.deepEqual(approved.handoff.nextAction,{plugin:'bmad-method',skill:'bmad-prd'});
+  const reqPath='Requirements.md';
+  const req='# Requirements\nFR-1: Support due dates.\n';
+  writeFileSync(join(root,reqPath),req);
+  const revision='sha256:'+createHash('sha256').update(req).digest('hex');
+  assert.equal((await step({kind:'requirements-complete',path:reqPath,revision:'sha256:wrong'})).kind,'recovery');
+  approved=await step({kind:'requirements-complete',path:reqPath,revision});
   assert.equal(approved.handoff.kind, 'prepare-work-item-preview');
   assert.equal(approved.handoff.revision, receipt.revision);
   assert.equal(approved.handoff.content, '# Due dates');

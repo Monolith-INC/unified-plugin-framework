@@ -12,6 +12,9 @@ import { readSavedDiscovery } from './question-session.js';
 import { discoveryState } from './question-command.js';
 import { savePlanningSelection } from './discovery-continuity.js';
 import { NATIVE_CODEX_RELEASE } from './native-codex-pin.js';
+import { callNativeWorkflow } from './native-workflow-client.js';
+import { command } from './tooling-process.js';
+import { discoveryProgress } from './discovery-progress.js';
 import type { PublicationRef, RefinementReceipt } from './question-session.js';
 
 export const refinementEvent = (event: unknown): boolean => object(event) &&
@@ -26,23 +29,42 @@ const planRevision = async (root: string, path: string, story: string): Promise<
 };
 type Rows = (story: string) => Promise<readonly unknown[] | null>;
 
-/** Return the native owner entry point and existing artifact references, not a planning decision. */
-export const nativePlanningHandoff = (original: DiscoveryDelivery, receipt: RefinementReceipt, rows: readonly unknown[] | null): DiscoveryDelivery => {
+/** Consume the native owner's result. Artifact presence alone never advances planning. */
+export const nativePlanningHandoff = (original: DiscoveryDelivery, receipt: RefinementReceipt, rows: readonly unknown[] | null, assessment?: unknown): DiscoveryDelivery => {
   if (rows === null) return { ...original, message: { kind: 'recovery', state: original.state, instruction: 'Restore the configured tracker read for the selected Story.' } };
   const linkedArtifacts = rows.filter(isArtifact).map(({kind,title,revision})=>({kind,title,revision}));
   const plan = linkedArtifacts.filter(row=>row.kind==='implementation-plan').at(-1);
-  const skill = plan === undefined ? 'write-spec' : 'start-ticket';
+  const complete = object(assessment) && assessment.kind === 'story-planning-complete' && assessment.id === receipt.story
+    && object(assessment.preview) && assessment.preview.kind === 'story-ready-preview' && text(assessment.preview.approvalDigest);
+  const skill = complete ? 'start-ticket' : 'write-spec';
   return { ...original, message: { kind:'ready', state:original.state, workflow:{
-    step:plan===undefined?'implementation-planning':'implementation', next:plan===undefined?'plan-implementation':'story-readiness',
+    step:complete?'implementation':'implementation-planning', next:complete?'story-readiness':'plan-implementation',
     id:receipt.story, tasks:receipt.tasks, planPath:receipt.planPath, planRevision:plan?.revision??receipt.planRevision,
-    linkedArtifacts, nextAction:{plugin:'codex-workflows-plugin',skill},
+    linkedArtifacts, ...(assessment===undefined?{}:{planning:assessment}),
+    ...(complete?{evidence:(assessment.preview as Record<string,unknown>).approvalDigest}:{}),
+    nextAction:{plugin:'codex-workflows-plugin',skill},
     skillPath:'.upf-tools/native-codex-workflows/'+NATIVE_CODEX_RELEASE.version+'/skills/'+skill+'/SKILL.md',
     authorization:'readiness-and-start-required',
-    instruction:plan===undefined
-      ? 'Load native Codex Workflows write-spec. Refine the existing Agile plan at the same path and publish via its configured tracker adapter. Follow the native workflow, including review and read-back. Return to the storyboard when finished; do not submit a UPF planning event.'
-      : 'Load native Codex Workflows start-ticket and follow its readiness and Start workflow. Use its own tracker publication and readiness tools to resolve missing specifications. UPF does not review, publish or revalidate the plan. Ready and Start require their separate authorization.'
+    instruction:complete
+      ? 'Native CWP has verified the planning inputs and returned a Ready preview. Load native start-ticket and present its exact current Ready proposal. Ready and Start require their separate authorizations.'
+      : 'Load native Codex Workflows write-spec. Use tracker_assess_story_planning and resolve its exact missing inputs. Reuse named requirements authored by BMad from the approved design; for an older published Story missing requirements, run the native BMad bmad-prd skill in scope-scaled headless mode, reconcile the existing Story and Tasks against those requirements without changing product intent, then register them through CWP. Produce or reuse tech-spec and refine the existing Agile plan at the same path with exact requirement-to-delivery-Task coverage and file inventory. Review, publish and read back through the native gateway. Retry tracker_assess_story_planning; return to the storyboard after a successful result. Do not request Ready or Start until native planning succeeds.'
   } } };
 };
+
+export async function resumeNativePlanning(root: string, original: DiscoveryDelivery, receipt: RefinementReceipt, rows: readonly unknown[] | null): Promise<DiscoveryDelivery> {
+  const binding = await nativeLocalBinding(root);
+  if (!binding.ok) return {...original,message:{kind:'recovery',state:original.state,instruction:binding.error.message}};
+  if (binding.value === null) return nativePlanningHandoff(original,receipt,rows);
+  const head = await command('git',['rev-parse','HEAD'],root,5_000);
+  const progress = await callNativeWorkflow(root,'tracker_resume_story',{ref:receipt.story,head:head.ok?head.value.trim():null});
+  if (!progress.ok) return {...original,message:{kind:'recovery',state:original.state,instruction:progress.error.message}};
+  const lifecycle = discoveryProgress(progress.value,receipt.story);
+  if (lifecycle===null) return {...original,message:{kind:'recovery',state:original.state,instruction:'Restore the same native Story lifecycle evidence.'}};
+  if (lifecycle.step!=='published') return {...original,message:{kind:'ready',state:original.state,workflow:lifecycle}};
+  const assessment = await callNativeWorkflow(root,'tracker_assess_story_planning',{ref:receipt.story});
+  return assessment.ok ? nativePlanningHandoff(original,receipt,rows,assessment.value)
+    : {...original,message:{kind:'recovery',state:original.state,instruction:assessment.error.message}};
+}
 
 /** Record native Agile's decision and verified output; never generate or persist a Task here. */
 export const resumeBacklogRefinement = async (root: string, original: DiscoveryDelivery, marker: PublicationRef,
@@ -74,7 +96,7 @@ export const resumeBacklogRefinement = async (root: string, original: DiscoveryD
           ...(receipt.tasks === undefined ? {} : { tasks: receipt.tasks, nextAction:{plugin:"codex-workflows-plugin",skill:"write-spec"}, skillPath:".upf-tools/native-codex-workflows/"+NATIVE_CODEX_RELEASE.version+"/skills/write-spec/SKILL.md" }),
           ...(receipt.tasks === undefined && publication?.consent === 'accepted' ? {
             event: {kind:'refinement-publish',story:receipt.story,digest:publication.digest} } : {}),
-          instruction: receipt.tasks !== undefined ? 'Pass the verified existing Story and Tasks to native Codex Workflows write-spec for implementation planning, using the saved native draft plan as input. This does not authorize implementation.'
+          instruction: receipt.tasks !== undefined ? 'Pass the verified existing Story, Tasks and registered requirements to native Codex Workflows write-spec. Follow native planning through tech-spec, refined plan, publication/read-back and tracker_assess_story_planning. This does not authorize implementation.'
             : receipt.drafts !== undefined ? publication?.consent === 'accepted' ? 'Publication consent is saved. Send the returned event to next; the native CWP gateway publishes and returns verified references. Do not call native tracker creation or construct keys.'
               : publication?.consent === 'declined' ? 'Publication declined; preserve the ready-to-publish artifacts.' : 'Agile refinement is complete. Review the exact Task draft paths, titles, parent Story and configured local destination, then ask once for batch publication using the returned decision.'
             : receipt.selected === undefined ? 'Present the saved native Agile task selection; wait for the user. Discovery is complete.'
@@ -125,7 +147,7 @@ export const resumeBacklogRefinement = async (root: string, original: DiscoveryD
       return recover('The ready-to-publish Task artifacts or destination changed. Preserve the original batch and reconcile.');
     if (object(event) && event.kind==='refinement-publish' && (event.story!==saved.story || event.digest!==published.digest || published.consent!=='accepted'))
       return recover('The exact Task batch needs its saved publication approval before any write.');
-    if (saved.tasks !== undefined) return nativePlanningHandoff(original,saved,await artifactRows(saved.story));
+    if (saved.tasks !== undefined) return resumeNativePlanning(root,original,saved,await artifactRows(saved.story));
     if (object(event) && event.kind==='refinement-publish') {
       if (!native && !nativeBreakdownReady(drafts)) return recover('The approved native batch lacks an explicit completed Breakdown artifact. Reconcile the actual Agile output and approval before any new writes.');
       const stillApproved=async()=>{

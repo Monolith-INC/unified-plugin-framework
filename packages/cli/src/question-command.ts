@@ -6,7 +6,7 @@ import { sha256 } from "@agent-plugins/compiler";
 import { readyRequirementsView } from "./discovery-ready-requirements.js";
 import { isDiscoveryChoiceScope, isDiscoveryWork, isSelection, isSkillEvidence, nextDiscovery, normalizeQuestionAnswer, prepareQuestion, resolveDraftTree, type DecisionContext, type DiscoveryEvent, type DiscoveryState, type Question, type QuestionCapabilities, type QuestionResponse, type QuestionWording } from "@agent-plugins/workflows";
 
-import { DESIGN_RECOVERY, discoveryRecovery, openDiscovery, checkpointDraftTree, resumePreviewHandoff, readLocalApproval, readSavedDiscovery, reviewRecord, savedDesign, saveDiscovery, verifyCompanions, verifyDesign, type OpenSession } from "./question-session.js";
+import { DESIGN_RECOVERY, discoveryRecovery, openDiscovery, checkpointDraftTree, resumePreviewHandoff, recordRequirements, verifiedRequirements, readLocalApproval, readSavedDiscovery, reviewRecord, savedDesign, saveDiscovery, verifyCompanions, verifyDesign, type OpenSession } from "./question-session.js";
 import { FORGE_RECORD_RECOVERY, hasCompletedForgeRecord } from "./question-forge-record.js";
 
 type RecordValue = Readonly<Record<string, unknown>>;
@@ -165,6 +165,12 @@ const nextFromDisk = (root: string, session: string | undefined, supplied: Disco
 /** Parse one recorded-runtime request with capabilities selected by the host adapter. */
 export const recordedRequest = (root: string, message: RecordValue, host?: QuestionCapabilities): unknown => {
   const { session, state, event } = message;
+  if (record(event) && event.kind === "requirements-complete" && typeof session === "string"
+      && typeof event.path === "string" && typeof event.revision === "string") {
+    const opened = readSavedDiscovery(root, session, discoveryState);
+    return opened === undefined ? discoveryRecovery(undefined, DESIGN_RECOVERY)
+      : recordRequirements(root, opened, event.path, event.revision, discoveryState);
+  }
   const supplied = record(event) && host !== undefined && (event.kind === "ask" || event.kind === "connect" || event.kind === "ask-choice")
     ? { ...event, capabilities: host } : event;
   return (session === undefined || typeof session === "string") && (state === undefined || discoveryState(state))
@@ -185,6 +191,8 @@ export const draftTreeRequest = (root: string, value: unknown) => {
     || approved.approval.instance !== value.instance || approved.revision !== value.revision) {
     return { kind: "recovery", instruction: DESIGN_RECOVERY };
   }
+  if (saved !== undefined && saved.record.publication === undefined && verifiedRequirements(root, saved.record) === undefined)
+    return { kind: "recovery", instruction: "Complete the native BMad requirements handoff before drafting the backlog. Resume the approved design." };
   const tree = resolveDraftTree(value.items);
   return tree.ok ? { kind: "draft-tree-checked" as const, revision: approved.revision, approval: approved.approval,
     nodes: tree.nodes, nativeValidation: "not-run", publication: "not-authorized" }

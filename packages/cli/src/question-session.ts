@@ -43,7 +43,8 @@ export type PublicationRef = {
   readonly planning?: { readonly identity: string; readonly choice: PendingChoice; readonly selected?: readonly string[]; readonly refinement?: RefinementReceipt };
 };
 type DraftTreeRef = { readonly proposal: string; readonly digest: string; readonly revision: string; readonly approval: string };
-type SessionRecord = { readonly state: DiscoveryState; readonly design?: SavedDesign; readonly entry?: DiscoveryEntry; readonly publication?: PublicationRef; readonly draftTree?: DraftTreeRef; readonly delivery?: DeliveryCheckpoint };
+export type RequirementsRef = Readonly<{ path: string; revision: string; designRevision: string }>;
+type SessionRecord = { readonly requirements?: RequirementsRef; readonly state: DiscoveryState; readonly design?: SavedDesign; readonly entry?: DiscoveryEntry; readonly publication?: PublicationRef; readonly draftTree?: DraftTreeRef; readonly delivery?: DeliveryCheckpoint };
 export type OpenSession = { readonly path: string; readonly version: number; readonly record: SessionRecord };
 type SavedDesign = { readonly designPath: string; readonly revision: string; readonly material: string };
 type DecodeState = (value: unknown) => value is DiscoveryState;
@@ -133,6 +134,8 @@ const readRecord = (path: string, head: string, decode: DecodeState): OpenSessio
   if (!lstatSync(file).isFile()) throw new Error("Discovery record must be a regular file.");
   const record: unknown = JSON.parse(readFileSync(file, "utf8"));
   if (!object(record) || !decode(record.state) || record.design !== undefined && !decodeDesign(record.design)
+      || record.requirements !== undefined && (!object(record.requirements) || typeof record.requirements.path !== "string"
+        || !sha(record.requirements.revision) || !sha(record.requirements.designRevision))
       || record.entry !== undefined && !isDiscoveryEntry(record.entry)
       || record.publication !== undefined && !decodePublication(record.publication)
       || record.draftTree !== undefined && !decodeDraftTree(record.draftTree)
@@ -143,6 +146,7 @@ const readRecord = (path: string, head: string, decode: DecodeState): OpenSessio
     throw new Error("Discovery record belongs to a different project or session.");
   return { path, version: Number(head.slice(0, 12)), record: { state: record.state, ...(record.design === undefined ? {} : { design: record.design }),
     ...(record.entry === undefined ? {} : { entry: record.entry }),
+    ...(record.requirements === undefined ? {} : { requirements: record.requirements as RequirementsRef }),
     ...(record.publication === undefined ? {} : { publication: record.publication }),
     ...(record.draftTree === undefined ? {} : { draftTree: record.draftTree }),
     ...(record.delivery === undefined ? {} : { delivery: record.delivery }) } };
@@ -319,16 +323,23 @@ export const readLocalApproval = (project: string, record: SessionRecord): Local
   }
 };
 
-export const previewHandoff = (design: { readonly title: string; readonly revision: string; readonly content?: string; readonly approval?: ApprovalReference }) =>
+export const previewHandoff = (design: { readonly title: string; readonly revision: string; readonly content?: string; readonly approval?: ApprovalReference }, requirements?: RequirementsRef) =>
   design.content === undefined ? { instruction: "The approved design must be readable as text before preparing a preview." }
+    : requirements === undefined && design.approval !== undefined
+    ? { handoff: { kind: "prepare-requirements" as const, stage: "discovery" as const, title: design.title,
+      revision: design.revision, content: design.content, approval: design.approval,
+      nextAction: { plugin: "bmad-method", skill: "bmad-prd" } as const,
+      skillPath: ".upf-tools/plugins/bmad-method/source/skills/bmad-prd/SKILL.md",
+      event: { kind: "requirements-complete", path: "<project-relative finalized PRD>", revision: "<exact sha256 revision>" },
+      instruction: "The approved design is the input. Use native BMad bmad-prd in headless mode, scaled to the approved scope, to create or reconcile and finalize named requirements. Reuse an existing PRD that covers this exact design, including one produced during Discovery; no new discovery interview. Preserve stable leading requirement IDs (for example FR-1:). Resolve actual source gaps with the native author; do not introduce new product decisions. Return the finalized artifact path and exact revision using the displayed event to next with the same session. Do not draft work items yet." } }
     : { handoff: { kind: "prepare-work-item-preview" as const, stage: "backlog-refinement" as const, title: design.title, revision: design.revision, content: design.content,
       nextAction: { plugin: "agile-backlog-toolkit", skill: "generate-work-item" } as const,
-      skillPath: agileSkillPath("generate-work-item"), nativeSkills: nativeAgileSkills(),
+      skillPath: agileSkillPath("generate-work-item"), nativeSkills: nativeAgileSkills(), ...(requirements === undefined ? {} : { requirements }),
       ...(design.approval === undefined ? {} : { approval: design.approval, draftTree: {
         command: "node .upf-tools/bin/agent-plugin project draft-tree --input <proposal.json>",
         input: { session: design.approval.session, instance: design.approval.instance, revision: design.revision, items: [], files: {} },
         itemSchema: { ref: "draft:<unique-slug>", kind: "epic | feature | story | task", title: "<exact draft title>", parent: "null for root, otherwise exact draft ref" },
-        fileSchema: { "<draft ref>": { draft: "<project-relative draft Markdown path>", spec: "<project-relative spec Markdown path>" } },
+        fileSchema: { "<draft ref>": { draft: "<project-relative draft Markdown path>", spec: "<project-relative spec Markdown path>", requirements: "<for multi-Story scope: exact scoped named requirements Markdown path>" } },
         instruction: "Populate items and files with the native drafts and specs, save this JSON inside the project, and run the command. Reuse its checked proposal on next; it does not authorize publication." } }),
       instruction: [DESIGN_DRAFT_HANDOFF, AGILE_STAGE_HANDOFF].join("\n") } };
 
@@ -372,7 +383,7 @@ export const checkpointDraftTree = (project: string, opened: OpenSession, design
           revision: design.revision, approval: design.approval.instance } }, decode);
 };
 
-const checkedDraftHandoff = (project: string, design: LocalDesignApproval, checked: DraftTreeRef) => {
+const checkedDraftHandoff = (project: string, design: LocalDesignApproval, checked: DraftTreeRef, requirements: RequirementsRef) => {
   const source = draftProposalSource(project, checked.proposal);
   const tree = resolveDraftTree(source?.value.items);
   if (source?.digest !== checked.digest || source.value.session !== design.approval.session
@@ -383,7 +394,7 @@ const checkedDraftHandoff = (project: string, design: LocalDesignApproval, check
   if (files !== undefined && !draftFiles(project, files, tree.nodes))
     return { kind: "recovery" as const, instruction: `Restore the exact draft/spec paths named by ${checked.proposal}, then resume the same draft set.` };
   const handoff = { kind: "resume-work-item-preview" as const, stage: "backlog-refinement" as const, revision: design.revision, approval: design.approval,
-    title: design.title, proposal: checked.proposal, nodes: tree.nodes, nativeSkills: nativeAgileSkills(),
+    title: design.title, proposal: checked.proposal, nodes: tree.nodes, requirements, nativeSkills: nativeAgileSkills(),
     nativeValidation: "not-run" as const, publication: "not-authorized" as const };
   return files === undefined ? { handoff: { ...handoff,
       nextAction: { operation: "record-draft-artifacts" } as const,
@@ -399,11 +410,36 @@ const checkedDraftHandoff = (project: string, design: LocalDesignApproval, check
       instruction: "Use these exact drafts. If raw drafts still await user feedback, show them; preserve their exact bytes in .upf-tools/staging before native enrichment. If already enriched and a raw snapshot exists, do not enrich or ask again. Complete native Agile validation once, reusing its existing result. Use the returned prepare-publication transport to pass the final artifacts to the native CWP publication owner. Do not regenerate reviewed drafts or validate raw drafts against the managed template. A checked hierarchy is not tracker authorization." } };
 };
 
+/** The framework retains references only. BMad owns the requirements content. */
+export const verifiedRequirements = (project: string, record: SessionRecord): RequirementsRef | undefined => {
+  const requirements = record.requirements;
+  const actual = requirements === undefined ? undefined : savedDesign(project, requirements.path);
+  return requirements !== undefined && requirements.designRevision === record.design?.revision
+    && actual?.revision === requirements.revision && actual.designPath === requirements.path ? requirements : undefined;
+};
+
+export const recordRequirements = (project: string, opened: OpenSession, path: string, revision: string, decode: DecodeState) => {
+  const approval = readLocalApproval(project, opened.record);
+  const file = savedDesign(project, path);
+  if (approval === undefined || file === undefined || file.designPath !== path || file.revision !== revision
+    || !path.endsWith(".md") || path === approval.title)
+    return discoveryRecovery(opened.record.state, "Return the exact finalized requirements file produced by BMad for this approved design.");
+  const requirements = { path, revision, designRevision: approval.revision };
+  if (opened.record.publication !== undefined || opened.record.draftTree !== undefined && opened.record.requirements !== undefined && !isDeepStrictEqual(opened.record.requirements, requirements))
+    return discoveryRecovery(opened.record.state, "Preserve the existing draft/publication. Reconcile requirements through its native owner rather than replacing the source.");
+  const next = { ...opened.record, requirements };
+  return saveDiscovery(opened, next, decode) ?? { kind: "ready", state: next.state, ...resumePreviewHandoff(project, approval, next) };
+};
+
 /** Publication receipts already have a verified continuation in the host runtime. */
-export const resumePreviewHandoff = (project: string, design: LocalDesignApproval, record: SessionRecord) =>
-  record.publication !== undefined || record.draftTree === undefined
-    ? previewHandoff(design)
-    : checkedDraftHandoff(project, design, record.draftTree);
+export const resumePreviewHandoff = (project: string, design: LocalDesignApproval, record: SessionRecord) => {
+  const requirements = verifiedRequirements(project, record);
+  // Historical accepted publications must resume, not reopen Discovery.
+  if (record.publication !== undefined) return previewHandoff(design, requirements);
+  if (requirements === undefined) return previewHandoff(design);
+  return record.draftTree === undefined ? previewHandoff(design, requirements)
+    : checkedDraftHandoff(project, design, record.draftTree, requirements);
+};
 
 type LocalDesignRecord =
   | { readonly kind: "approved"; readonly design: LocalDesignApproval }
@@ -465,6 +501,7 @@ export const reviewRecord = (state: DiscoveryState, previous: SessionRecord, des
     ...(previous.entry === undefined ? {} : { entry: previous.entry }),
     ...(previous.publication === undefined ? {} : { publication: previous.publication }),
     ...(previous.delivery === undefined ? {} : { delivery: previous.delivery }),
+    ...(previous.requirements !== undefined && stateOf(state).revision === previous.requirements.designRevision && stateOf(state).approvedInstance === stateOf(previous.state).approvedInstance ? { requirements: previous.requirements } : {}),
     ...(previous.draftTree !== undefined && stateOf(state).revision === previous.draftTree.revision
       && stateOf(state).approvedInstance === previous.draftTree.approval ? { draftTree: previous.draftTree } : {}) });
 

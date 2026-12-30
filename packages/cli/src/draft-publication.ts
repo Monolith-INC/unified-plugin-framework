@@ -8,7 +8,7 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import { sha256 } from "@agent-plugins/compiler";
 import { trackerCapabilities, route, collect, fail, flatMap, isArtifact, keyedCreationDigest, matchesLookupCreation, nodeProjectIO, object, ok, parseJson, parseSettings, readLocalCreates, nativeBoardIdentity, nativeLocalBinding, text,
   type Artifact, type Kind, type ProjectIO, type PublicationDestination, type Request, type Result, type Settings, type WorkItem } from "@agent-plugins/project";
-import { readSavedDiscovery, type PublicationProof, type PublicationRef, publicationTrackerScope, publicationFeature, publicationConsent } from "./question-session.js";
+import { readSavedDiscovery, verifiedRequirements, type PublicationProof, type PublicationRef, publicationTrackerScope, publicationFeature, publicationConsent } from "./question-session.js";
 import { discoveryState, draftTreeRequest } from "./question-command.js";
 import { callNativeWorkflow } from "./native-workflow-client.js";
 import { command, selectEnvironment } from "./tooling-process.js";
@@ -368,6 +368,28 @@ const applyPlan = (io: ProjectIO, project: string, raw: unknown, plan: Plan, acc
     return next.ok ? ok([...result.value,next.value]) : partial(next,result.value,node.ref,true);
   }),Promise.resolve(ok(prior)));
 
+// Transport BMad's exact approved-source reference and Agile's scoped
+// requirements output to the native publisher; no UPF requirements authoring.
+async function nativeRequirements(root:string, plan:Plan, raw:unknown):Promise<Result<Readonly<Record<string,Artifact>>>> {
+  const stories=plan.items.filter(node=>node.kind==='user_story');
+  if(stories.length===0)return ok({});
+  const record=readSavedDiscovery(root,plan.approval.session,discoveryState)?.record;
+  const source=record===undefined?undefined:verifiedRequirements(root,record);
+  if(source===undefined)return invalid("Complete and record the native BMad requirements for the same approved design before publishing Stories.");
+  const files=object(raw)&&object(raw.files)?raw.files:{};
+  const values=collect(await Promise.all(stories.map(async node=>{
+    const file=files[node.ref];
+    const scoped=object(file)?file.requirements:undefined;
+    const path=stories.length===1&&node.parent===null&&scoped===undefined?source.path:scoped;
+    if(!artifactPath(path))return invalid("Supply Agile's exact scoped requirements path for each Story, preserving the BMad requirement IDs.");
+    const content=await readArtifact(root,root,path);
+    return flatMap(content,body=>path===source.path&&digest(body)!==source.revision
+      ? invalid("The approved requirements source changed. Reconcile it before publishing.")
+      : ok([node.ref,{kind:"requirements",title:path,content:body,revision:digest(body)}] as const));
+  })));
+  return flatMap(values,entries=>ok(Object.fromEntries(entries)));
+}
+
 /** A native CWP board has exactly one publication writer. UPF binds the
  * approved workflow input and stores the returned receipt; the native gateway
  * owns preview, duplicate detection, keyed creation, artifacts and read-back. */
@@ -377,20 +399,26 @@ const nativePublication = async (root:string, raw:unknown, accepted:string|undef
   const prepared=await prepare(nodeProjectIO(root),root,raw,false,false,true);
   if (!prepared.ok) return prepared;
   const plan=prepared.value;
+  const requirements=await nativeRequirements(root,plan,raw);
+  if(!requirements.ok)return requirements;
   const items=plan.items.map(node=>({ref:node.ref,requestKey:creationKey(plan,node),kind:node.kind,
-    title:node.title,description:node.body,parent:node.parent,artifact:node.artifact}));
+    title:node.title,description:node.body,parent:node.parent,artifact:node.artifact,
+    ...(requirements.value[node.ref]===undefined?{}:{additionalArtifacts:[requirements.value[node.ref]]})}));
   const preview=await callNativeWorkflow(root,"tracker_preview_work_item_publication",{items});
   if (!preview.ok) return preview;
   const value=preview.value;
   if (!object(value)||value.kind!=="publication-preview"||!text(value.approvalDigest)) return conflict("Native CWP did not return a publication preview.");
   const approvalDigest=value.approvalDigest;
   if (accepted===undefined) return ok({kind:"publication-preview",approvalDigest,destination:plan.destination,revision:plan.revision,
-    items:plan.items.map(({body,artifact,...node})=>({...node,refinedBody:body,spec:artifact.content,draftRevision:digest(body),specRevision:artifact.revision}))});
+    items:plan.items.map(({body,artifact,...node})=>({...node,refinedBody:body,spec:artifact.content,draftRevision:digest(body),specRevision:artifact.revision,...(requirements.value[node.ref]===undefined?{}:{requirements:{title:requirements.value[node.ref]?.title,revision:requirements.value[node.ref]?.revision}})}))});
   if(accepted!==approvalDigest)return conflict("Native CWP preview changed. Review the exact current batch.");
   const state=readSavedDiscovery(root,plan.approval.session,discoveryState)?.record.state;
   if(publicationConsent(state,approvalDigest)===undefined)return conflict("Show the exact native publication preview and record its separate approval.");
   if(beforeApply===undefined||liveInput===undefined||!await liveInput()||!await beforeApply(approvalDigest,publicationProof(plan),plan.destination.scope))
     return conflict("The exact publication recovery reference could not be saved. No tracker writes were made.");
+  const currentRequirements=await nativeRequirements(root,plan,raw);
+  if(!currentRequirements.ok||!isDeepStrictEqual(currentRequirements.value,requirements.value))
+    return conflict("The exact requirements artifact changed after preview. Reconcile the approved source before publication.");
   const result=await callNativeWorkflow(root,"tracker_commit_work_item_publication",{items,approvalDigest});
   if(!result.ok)return result;
   const receipt=result.value;
