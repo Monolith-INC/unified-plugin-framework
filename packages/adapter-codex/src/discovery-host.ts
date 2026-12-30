@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
@@ -17,7 +18,7 @@ const tool = {
   description: 'Route Discovery entry, recorded events, questions, answers and design receipts for the active project.',
   inputSchema: {
     type: 'object', required: ['project'], properties: {
-      project: { type: 'string' }, operation: { enum: ['entry', 'next', 'design'] }, ref: { type: 'string' }, title: { type: 'string' }, mode: { type: 'string' }, draftPath: { type: 'string' }, comments: { type: 'object', additionalProperties: { type: 'string' } },
+      project: { type: 'string' }, operation: { enum: ['entry', 'next', 'design', 'fetch-state', 'next-state'] }, ref: { type: 'string' }, title: { type: 'string' }, mode: { type: 'string' }, draftPath: { type: 'string' }, comments: { type: 'object', additionalProperties: { type: 'string' } },
       session: { type: 'string' }, chat: { type: 'string' }, story: { type: 'string' }, state: { type: 'object' }, event: { type: 'object' }, path: { type: 'string' }, language: { type: 'string' },
       approvedRevision: { type: 'string' }, fallback: { type: 'string' }, response: { type: 'object' },
       hostRead: { type: 'object', properties: { id: { type: 'string' }, result: { type: 'object' }, failure: { enum: ['timeout', 'unavailable'] } }, required: ['id'] },
@@ -141,6 +142,7 @@ const nativeDelivery = async (dispatch: (message: DiscoveryMessage) => Promise<D
 /** The Codex adapter owns tool registration, presentation and both reply transports. */
 export const serveCodexDiscovery = async (runtime: DiscoveryRuntime, project: string, transport: Transport = new StdioServerTransport(),
   compatibility = false, lookup?: QuestionRecoveryLookup, timeoutMs = 60_000): Promise<number> => {
+  const transportScope = transport.sessionId ?? randomUUID(); // transport-local identity; reconnect relies on the saved stage receipt.
   const server = new Server({ name: 'upf-discovery', version: '1.0.0' }, { capabilities: { tools: {}, resources: {} } });
   const host = () => capabilities(server.getClientCapabilities());
   const forwarded = (message: DiscoveryMessage, negotiated = host()) => Promise.resolve(dispatchCodexDiscovery(runtime, message, negotiated));
@@ -150,7 +152,7 @@ export const serveCodexDiscovery = async (runtime: DiscoveryRuntime, project: st
     const primary = tool;
     return { tools: supportsUi(server.getClientCapabilities()) ? [primary, showChoice, submit] : [primary] };
   });
-  server.setRequestHandler(CallToolRequestSchema, async ({ params: { name, arguments: args = {} } }, { signal }) => {
+  server.setRequestHandler(CallToolRequestSchema, async ({ params: { name, arguments: args = {} } }, { signal, requestId }) => {
     switch (name) {
       case entryTool:
       case legacyTool: {
@@ -166,7 +168,8 @@ export const serveCodexDiscovery = async (runtime: DiscoveryRuntime, project: st
           : host();
         const selected = labels === undefined ? { ...negotiated, native: null } : negotiated;
         const message = compatibility ? { ...args, project, operation: 'next',
-          ...(object(args.state) && args.state.phase === 'active' ? { event: { kind: 'ask', language: args.language, wording: args.wording } } : {}) } : args;
+          ...(object(args.state) && args.state.phase === 'active' ? { event: { kind: 'ask', language: args.language, wording: args.wording } } : {}) }
+          : args.operation === 'next-state' ? { ...args, invocation: JSON.stringify([transportScope, requestId]) } : args;
         const received = await forwarded(message, selected);
         const instance = received.decision?.kind === 'native' ? received.decision.instance : undefined;
         const session = received.state === undefined ? undefined : sessionId(received.state);

@@ -98,6 +98,8 @@ const BY_CODE: ReadonlyMap<string, Recovery> = new Map<string, Recovery>([
   ["tracker-attention", final({ class: "user-action", instruction: "Set the tracker's access key in your environment (for Linear, LINEAR_API_KEY), then run the installer again." })],
   ["authentication-needed", final({ class: "user-action", instruction: "Set the tracker credential in your environment, then run the installer again." })],
   ["connection-unavailable", final({ class: "user-action", instruction: "Restore the tracker connection, then run the installer again." })],
+  ["native-review-rejected", final({ class: "user-action", instruction: "Revise the candidate using the native critique; do not publish it." })],
+  ["retired-tracker", final(stop("Use the native Codex Workflows gateway for the selected tracker or checkpoint operation."))],
   ["checkpoint-conflict", final(stop("Preview the same ticket again before applying the approved checkpoint."))],
   ["workflow-unavailable", final({ class: "user-action", instruction: "Check the installed workflow runtime and retry using the same ticket." })],
   ["tracker-error", final({ class: "user-action", instruction: "Inspect the tracker connection and current item before retrying." })],

@@ -4,7 +4,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { deliverySha, fail, nodeProjectIO, route, routeDelivery, object, parseSettings, text, READY_CHECKPOINT_KIND, readyCheckpointKey, type DeliveryInput, type ProjectIO, type Request, type Settings, type Artifact, type WorkItem } from "@agent-plugins/project";
+import { deliverySha, fail, nodeProjectIO, route, routeDelivery, object, parseSettings, parseRequest, text, READY_CHECKPOINT_KIND, readyCheckpointKey, type DeliveryInput, type ProjectIO, type Request, type Settings, type Artifact, type WorkItem } from "@agent-plugins/project";
 import { supportsNativeTracker } from "./story-readiness.js";
 import { activationDestination, activationRow } from "./activation-approval.js";
 import { authorizeCheckpoint, type CheckpointGrant } from "./checkpoint-capability.js";
@@ -17,6 +17,20 @@ const toolList = tools.map((name) => ({
   description: "Read an existing item from the UPF tracker.",
   inputSchema: { type: "object" as const, properties: { ref: { type: "string" }, kind: { type: "string" } }, required: ["ref"] },
 }));
+// Transport only: CWP selects, reviews and publishes its own artifact.
+const artifactWriteTool = {
+  name: "publish_artifact", description: "Store a versioned artifact through the configured tracker.",
+  inputSchema: { type: "object" as const, properties: { ref: {type:"string"}, kind:{type:"string"}, title:{type:"string"}, content:{type:"string"}, revision:{type:"string"} }, required: ["ref","kind","title","content","revision"] },
+};
+const publishArtifact = async (project:string,args:Readonly<Record<string,unknown>>) => {
+  const request=parseRequest({operation:"publish_artifact",ref:args.ref,artifact:{kind:args.kind,title:args.title,content:args.content,revision:args.revision}});
+  if (!request.ok) return reply(request.error,true);
+  const io=nodeProjectIO(project);
+  const configured=await io.readSettings().then(settings=>settings.ok?parseSettings(settings.value):settings);
+  if (!configured.ok || configured.value.tracker.adapter!=="local") return reply({code:"invalid_config",message:"The local tracker binding is unavailable."},true);
+  const result=await route(io,configured.value,request.value)();
+  return result.ok?reply(result.value):reply(result.error,true);
+};
 const checkpointScopeTool = {
   name: "checkpoint_scope",
   description: "Read the configured tracker scope for a guarded checkpoint.",
@@ -90,6 +104,7 @@ const scopedDispatch=async(io:ProjectIO,settings:Settings,request:Request,kind:u
 };
 
 const dispatch = async (project: string, name: string, args: Readonly<Record<string, unknown>>, checkpointGrant?:CheckpointGrant) => {
+  if (name===artifactWriteTool.name && checkpointGrant===undefined) return publishArtifact(project,args);
   if (checkpointGrant!==undefined && name===checkpointWriteTool.name) {
     const io=nodeProjectIO(project);
     const configured=await io.readSettings().then((settings)=>settings.ok?parseSettings(settings.value):settings);
@@ -158,7 +173,7 @@ const dispatch = async (project: string, name: string, args: Readonly<Record<str
 
 export const serveLocalTrackerReads = async (project: string, checkpointGrant?:CheckpointGrant): Promise<number> => {
   const server = new Server({ name: "upf-local-tracker", version: "1.0.0" }, { capabilities: { tools: {} } });
-  server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: [...toolList,checkpointScopeTool,deliveryReadTool,...(checkpointGrant===undefined?[]:[checkpointWriteTool])] }));
+  server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: [...toolList,checkpointScopeTool,deliveryReadTool,...(checkpointGrant===undefined?[artifactWriteTool]:[checkpointWriteTool])] }));
   server.setRequestHandler(CallToolRequestSchema, ({ params }) =>
     dispatch(project, params.name, params.arguments ?? {},checkpointGrant).catch((error: unknown) =>
       reply({ code: "provider_error", message: error instanceof Error ? error.message : "UPF tracker read failed." }, true)));

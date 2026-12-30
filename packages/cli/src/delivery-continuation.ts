@@ -1,0 +1,105 @@
+import { ok, object, text, flatMap, parseSettings, nodeProjectIO, trackerCapabilities, operate, type Result } from '@agent-plugins/project';
+import type { DiscoveryDelivery } from '@agent-plugins/workflows';
+import { advanceDelivery, deliveryFailure, isDeliveryCheckpoint, type DeliveryFailureCode, nativeDeliveryState, sameDeliveryScope, stageOrder, type DeliveryState } from './delivery-state.js';
+import { readDeliverySession, readDeliveryReceipt, readLocalApproval, publicationTrackerScope, saveDiscovery, type OpenSession, type PublicationRef } from './question-session.js';
+import { discoveryState } from './question-command.js';
+import { callNativeWorkflow } from './native-workflow-client.js';
+import { nativePlanningHandoff } from './backlog-refinement.js';
+import { command } from './tooling-process.js';
+import { NATIVE_CODEX_RELEASE } from './native-codex-pin.js';
+
+const failure = (error: { readonly code: string; readonly message: string; readonly recovery: string; readonly details?: unknown }, state?: DeliveryState): DiscoveryDelivery =>
+  ({ message: { kind: 'failure', code: error.code, reason: error.message, instruction: error.recovery, ...(state === undefined ? {} : { state }), ...(error.details === undefined ? {} : { details: error.details }) } });
+const stateOf = (opened: OpenSession) => opened.record.state.phase === 'paused' ? opened.record.state.previous : opened.record.state;
+const refOf = (opened: OpenSession) => opened.record.entry?.ref ?? stateOf(opened).session;
+const selectStory = (marker: PublicationRef): string | undefined => marker.planning?.refinement?.story ?? marker.selectedStory ?? (marker.stories?.length === 1 ? marker.stories[0] : undefined);
+const scopeMatches = async (root: string, marker: PublicationRef): Promise<boolean> => {
+  const configured = flatMap(await nodeProjectIO(root).readSettings(), parseSettings);
+  return configured.ok && (publicationTrackerScope(marker) === undefined
+    ? trackerCapabilities(configured.value.tracker.adapter).directPublication === true
+    : trackerCapabilities(configured.value.tracker.adapter).checkpointScope?.(configured.value.tracker) === publicationTrackerScope(marker));
+};
+const briefing = (opened: OpenSession): DeliveryState => ({ stage: 'discovery', owner: 'upf', ref: refOf(opened),
+  sourceRevision: stateOf(opened).revision ?? `session:${stateOf(opened).session}:${stateOf(opened).occurrence}`, next: 'discovery-next', expectedOutput: 'Approved design' });
+const backlog = (opened: OpenSession, revision: string): DeliveryState => ({ stage: 'backlog-refinement', owner: 'agile-backlog-toolkit', ref: refOf(opened), sourceRevision: revision,
+  next: opened.record.publication === undefined ? 'generate-work-item' : 'resume-native-agile', expectedOutput: 'Refined work items',
+  ...(opened.record.design === undefined ? {} : { artifactPath: opened.record.design.designPath }) });
+const blocker = (code: DeliveryFailureCode, reason: string) => deliveryFailure(code, reason, 'Restore the same approved source and native work-item evidence; do not recreate work.');
+const planningState = async (root: string, marker: PublicationRef, observed: DeliveryState): Promise<Result<DeliveryState>> => {
+  const refinement = marker.planning?.refinement;
+  if (refinement?.tasks === undefined || observed.nativeRef !== refinement.story) return ok(observed);
+  const rows = await operate(nodeProjectIO(root), { operation: 'list_artifacts', ref: refinement.story })();
+  const value = rows.ok && rows.value.status === 'completed' ? rows.value.value : undefined;
+  if (!object(value) || value.hasMore !== false || !Array.isArray(value.items)) return blocker('native-plan-unverified', 'The native plan references could not be verified.');
+  const handoff = nativePlanningHandoff({ message: {} }, refinement, value.items).message.workflow;
+  if (!object(handoff) || !text(handoff.next) || !text(handoff.planRevision)) return blocker('native-plan-unverified', 'The native plan handoff was not verified.');
+  return ok({ ...observed, stage: handoff.step === 'implementation' ? 'implementation' : 'implementation-planning', expectedOutput: handoff.step === 'implementation' ? 'Implemented Story and verification evidence' : 'Accepted native implementation plan', next: handoff.next, evidence: handoff.planRevision });
+};
+const nativeState = async (root: string, opened: OpenSession, marker: PublicationRef): Promise<Result<DeliveryState>> => {
+  const story = selectStory(marker);
+  if (story === undefined || !marker.stories?.includes(story)) return blocker('state-ambiguous', 'Choose the same published Story before proceeding.');
+  if (!await scopeMatches(root, marker)) return blocker('tracker-scope-changed', 'The original publication tracker could not be verified.');
+  const head = await command('git', ['rev-parse', 'HEAD'], root, 5_000);
+  if (!head.ok) return blocker('revision-unavailable', 'The current Git revision could not be verified.');
+  const native = await callNativeWorkflow(root, 'tracker_resume_story', { ref: story, head: head.value.trim() });
+  if (!native.ok) return native;
+  const observed = nativeDeliveryState(native.value, story, marker.revision, head.value.trim());
+  if (!observed.ok) return observed;
+  const bound = { ...observed.value, ref: refOf(opened), publicationRevision: marker.digest };
+  return bound.stage === 'implementation-planning' ? planningState(root, marker, bound) : ok(bound);
+};
+async function observedState(root: string, opened: OpenSession): Promise<Result<DeliveryState>> {
+  const state = stateOf(opened);
+  if (state.node !== 'complete') return ok(briefing(opened));
+  const approved = readLocalApproval(root, opened.record);
+  if (approved === undefined) return blocker('design-approval-stale', 'The approved design could not be verified.');
+  const marker = opened.record.publication;
+  if (marker === undefined) return ok(backlog(opened, approved.revision));
+  if (marker.revision !== approved.revision || marker.approval !== approved.approval.instance || marker.session !== approved.approval.session)
+    return blocker('publication-approval-stale', 'The saved publication does not belong to the approved design.');
+  return marker.planning?.refinement?.tasks === undefined ? ok(backlog(opened, approved.revision)) : nativeState(root, opened, marker);
+}
+function entryPoint(state: DeliveryState): string | undefined {
+  if (state.next === 'next-state' || state.next === 'resume-native-agile') return 'upf_discovery_entry';
+  switch (state.owner) {
+    case 'upf': return 'upf_discovery_entry';
+    case 'agile-backlog-toolkit': return state.next === null ? undefined : `.upf-tools/plugins/agile-backlog-toolkit/source/skills/${state.next}/SKILL.md`;
+    case 'monolithic-code-review-toolkit': return '.upf-tools/plugins/monolithic-code-review-toolkit/source/skills/review-story-postflight/SKILL.md';
+    case 'codex-workflows-plugin': return state.next === 'implement-work' ? 'implement-work' : state.next === null ? undefined : `.upf-tools/native-codex-workflows/${NATIVE_CODEX_RELEASE.version}/skills/${state.next === 'plan-implementation' ? 'write-spec' : state.next === 'story-readiness' ? 'start-ticket' : state.next === 'delivery' ? 'resolve-ticket' : state.next}/SKILL.md`;
+  }
+}
+const resultFor = (state: DeliveryState, receipt?: string, replayed?: boolean, session?: string): DiscoveryDelivery => ({ message: { kind: 'success', state, entryPoint: entryPoint(state), ...(session === undefined ? {} : { session, ...(state.next === 'resume-native-agile' || state.next === 'discovery-next' ? { resume: { operation: 'next', session } } : {}) }), ...(receipt === undefined ? {} : { receipt }), ...(replayed === undefined ? {} : { replayed }) } });
+/** Fetch is non-mutating. Old snapshots recover from verified native facts without inventing a second tracker. */
+export async function fetchState(root: string, session?: string, ref?: string): Promise<DiscoveryDelivery> {
+  const opened = readDeliverySession(root, discoveryState, session, ref);
+  if (!opened.ok) return failure(opened.error);
+  const observed = await observedState(root, opened.value);
+  if (!observed.ok) return failure(observed.error, opened.value.record.delivery?.state);
+  const previous = opened.value.record.delivery;
+  const sessionId = stateOf(opened.value).session;
+  if (previous === undefined) return resultFor(observed.value, undefined, undefined, sessionId);
+  switch (true) {
+    case !sameDeliveryScope(previous.state, observed.value): return failure({code:'state-evidence-changed', message:'The current native evidence belongs to different work.', recovery:'Reconcile the original reference without recreating work.'}, previous.state);
+    case stageOrder(observed.value.stage) < stageOrder(previous.state.stage): return failure({code:'state-evidence-stale', message:'The native owner no longer confirms the saved stage.', recovery:'Restore or reconcile its evidence before continuing.'}, previous.state);
+    case observed.value.stage === previous.state.stage: return resultFor(observed.value, isDeliveryCheckpoint({ state: observed.value, receipt: previous.receipt }) ? previous.receipt : undefined, undefined, sessionId);
+    default: return { message: { ...resultFor(previous.state, previous.receipt, undefined, sessionId).message, nextAvailable: true, instruction: 'The native owner confirmed further progress. Call next-state to record the next boundary.' } };
+  }
+}
+/** Advance only from verified native output. The immutable snapshot carries the state and receipt together. */
+export async function nextState(root: string, session?: string, ref?: string, invocation?: string): Promise<DiscoveryDelivery> {
+  const opened = readDeliverySession(root, discoveryState, session, ref);
+  if (!opened.ok) return failure(opened.error);
+  const previous = opened.value.record.delivery;
+  const replay = invocation === undefined ? ok(undefined) : readDeliveryReceipt(opened.value, invocation, discoveryState);
+  if (!replay.ok) return failure(replay.error, previous?.state);
+  if (replay.value !== undefined) return resultFor(replay.value.state, replay.value.receipt, true, stateOf(opened.value).session);
+  const observed = await observedState(root, opened.value);
+  if (!observed.ok) return failure(observed.error, previous?.state);
+  if (observed.value.stage === 'discovery') return failure({ code: 'transition-not-ready', message: 'Discovery has not produced an approved design.', recovery: 'Continue the existing Discovery event flow, then retry next.' }, observed.value);
+  const advanced = advanceDelivery(previous, observed.value, invocation);
+  if (!advanced.ok) return failure(advanced.error, previous?.state ?? observed.value);
+  if (advanced.value === previous) return resultFor(previous.state, previous.receipt, true, stateOf(opened.value).session);
+  const conflict = saveDiscovery(opened.value, { ...opened.value.record, delivery: advanced.value }, discoveryState);
+  return conflict === undefined ? resultFor(advanced.value.state, advanced.value.receipt, false, stateOf(opened.value).session)
+    : failure({ code: 'transition-conflict', message: 'The saved workflow changed while advancing.', recovery: 'Fetch the same state and retry; do not repeat native work.' }, previous?.state);
+}

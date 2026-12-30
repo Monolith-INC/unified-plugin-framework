@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { test } from 'node:test';
 import { bootstrapHosts } from '../dist/tooling-bootstrap.js';
-import { previousBacklogDraftSkill, projectBacklogDraftSkill } from '../dist/tooling-backlog-projection.js';
+import { retiredEarlierBacklogRendering } from '../dist/tooling-retired-backlog-renderings.js';
 import { materializeSkill, stageDependencies } from '../dist/tooling-host.js';
 import { NO_CONSENT, parseBootstrap } from '../dist/tooling-input.js';
 import { nodeToolingIO } from '../dist/tooling-node.js';
@@ -33,7 +33,7 @@ const inventory = async root => {
 };
 const contents = async root => (await inventory(root)).map(({ path, bytes }) => ({ path, bytes }));
 
-test('preview, apply and retry preserve edited BMad while refreshing the untouched Agile projection', {
+test('preview, apply and retry preserve edited BMad while retiring the untouched Agile projection', {
   skip: process.platform === 'win32' || !fixtureRoots,
 }, async t => {
   const project = await temporary(t);
@@ -51,7 +51,7 @@ test('preview, apply and retry preserve edited BMad while refreshing the untouch
   assert.equal((await run(true)).status, 'ready');
   const active = name => join(project, '.agents/skills', name, 'SKILL.md');
   const agileSource = await readFile(join(project, '.upf-tools/plugins/agile-backlog-toolkit/source/skills', upgraded, 'SKILL.md'), 'utf8');
-  const prior = previousBacklogDraftSkill(agileSource);
+  const prior = retiredEarlierBacklogRendering(agileSource);
   assert.ok(prior);
   const edited = (await readFile(active(modified), 'utf8')) + '\nLocal research instructions.\n';
   await Promise.all([writeFile(active(modified), edited), writeFile(active(upgraded), prior)]);
@@ -89,7 +89,7 @@ test('preview, apply and retry preserve edited BMad while refreshing the untouch
   assert.match(apply.steps[0].failure.message, /bmad-deep-recon: modified/);
   assert.match(apply.steps[0].failure.message, /generate-work-item: upgraded/);
   assert.equal(await readFile(active(modified), 'utf8'), edited);
-  assert.equal(await readFile(active(upgraded), 'utf8'), projectBacklogDraftSkill(agileSource));
+  assert.equal(await readFile(active(upgraded), 'utf8'), agileSource);
   assert.deepEqual(await contents(editedTree), original);
   assert.deepEqual(await inventory(backups), blockedBackups);
   const renderingBackups = join(project, '.upf-tools/retired-skill-renderings');

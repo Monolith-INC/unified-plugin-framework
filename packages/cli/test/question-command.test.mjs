@@ -1,13 +1,23 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, readdirSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test as nodeTest } from 'node:test';
 import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { run as runCli } from '../dist/index.js';
-import { discoveryTestProject, latestDiscoveryRecord, waitForForm } from './discovery-test-project.mjs';
+import { cli, discoveryTestProject, latestDiscoveryRecord, waitForForm } from './discovery-test-project.mjs';
 
 const quickWork = { mode: 'discover-quick', selected: [], results: [{ step: 'brainstorming', status: 'completed', evidence: 'The user selected a date without a time.' }] };
 const command = (operation, input, root) => {
+  // Recorded Discovery can await native provider I/O. Exercise the actual CLI boundary
+  // instead of assuming that its asynchronous dispatch has already emitted a reply.
+  if (['route', 'entry', 'next', 'design'].includes(operation)) {
+    const result = spawnSync(process.execPath, [cli, 'question', operation, JSON.stringify(input)], {
+      cwd: root, encoding: 'utf8',
+    });
+    assert.equal(result.error, undefined);
+    return { code: result.status, output: JSON.parse(result.stdout || result.stderr) };
+  }
   const lines = [];
   const io = { out: (line) => lines.push(line), err: (line) => lines.push(line), cwd: () => root, claudeState: () => '' };
   const code = runCli(['question', operation, JSON.stringify(input)], io);

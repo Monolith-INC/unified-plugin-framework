@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { assembleSkills, renderManagedHandoff, WORKFLOWS } from "../dist/index.js";
+import { assembleSkills, renderManagedHandoff, WORKFLOWS, isNativeTrackingOperation } from "../dist/index.js";
 
 const root = new URL("../../../", import.meta.url);
 const lock = JSON.parse(readFileSync(new URL("io.github.monolith-inc.upf/onboarded.lock.json", root), "utf8"));
 
 test("all actual workflow entries select a bounded operation-specific managed handoff", () => {
-  const entries = Object.values(WORKFLOWS).flatMap((adapter) => Object.keys(adapter.fulfil).map((operation) => [adapter, operation]));
+  const entries = Object.values(WORKFLOWS).flatMap((adapter) => Object.keys(adapter.fulfil).filter(operation => !isNativeTrackingOperation(operation)).map((operation) => [adapter, operation]));
   for (const [adapter, operation] of entries) {
     const source = readFileSync(new URL(`skills/${operation}/SKILL.md`, root), "utf8");
     const assembled = assembleSkills(new Map([[operation, source]]), lock);
@@ -52,7 +52,7 @@ test("managed entry keeps owner gates in the shared workflow before dependent di
 test("role routes and sensitive operations retain their boundaries", () => {
   assert.match(renderManagedHandoff("review-story").guidance, /upf-reviewer.*quota/s);
   assert.match(renderManagedHandoff("review-story").guidance, /explicit publication approval/);
-  assert.match(renderManagedHandoff("track-enrich").guidance, /Reuse item IDs/);
+  assert.equal(renderManagedHandoff("track-enrich").ok, false);
   assert.match(renderManagedHandoff("knowledge-publish").guidance, /upf-knowledge.*Publication and deletion/s);
   assert.match(renderManagedHandoff("continuity-recover").guidance, /upf-knowledge.*journal/s);
   assert.doesNotMatch(renderManagedHandoff("knowledge-query").guidance, /approved plan, file scope/);

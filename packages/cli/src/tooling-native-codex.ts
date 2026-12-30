@@ -33,13 +33,14 @@ export const nativeOwnerApplicable=async(project:string,input:BootstrapInput):Pr
   const settings=flatMap(await nodeProjectIO(project).readSettings(),parseSettings);
   return settings.ok?ok(settings.value.tracker.adapter==="local"):settings;
 };
-export const nativeOwnerConfiguration = (project:string)=>({
+/** Historical source binding retained solely for proving a legacy retirement. */
+export const legacyOwnerConfiguration = (project:string,artifactPublication=true,digestGrant=true)=>({
   schemaVersion:1,branchTemplate:"{category}/{key}-{slug}",
   tracker:{adapter:"local_tracker",root:".unified-plugin-framework",storagePolicy:"ignored",
     connection:{command:join(project,".upf-tools","bin","agent-plugin"),args:["project","serve-local-tracker-reads","--project",project]},
-    checkpointConnection:{command:join(project,".upf-tools","bin","agent-plugin"),args:["project","serve-native-checkpoint","--project",project],grantEnv:"UPF_CWP_CHECKPOINT_GRANT",tool:"commit_checkpoint"},
+    checkpointConnection:{command:join(project,".upf-tools","bin","agent-plugin"),args:["project","serve-native-checkpoint","--project",project],grantEnv:"UPF_CWP_CHECKPOINT_GRANT",tool:"commit_checkpoint",...(digestGrant?{grantMode:"requestDigest"}:{})},
     checkpointKinds:{activation:ACTIVITY_CHECKPOINT_KIND,ready:READY_CHECKPOINT_KIND,start:START_CHECKPOINT_KIND,delivery:DELIVERY_CHECKPOINT_KIND,readyTitle:"UPF Story Ready evidence",startTitle:"UPF implementation start evidence"},
-    bindings:pairs(["get_work_item","list_children","list_artifacts","checkpoint_scope","verify_delivery"]),
+    bindings:pairs(["get_work_item","list_children","list_artifacts","checkpoint_scope","verify_delivery",...(artifactPublication?["publish_artifact"]:[])]),
     mappings:{kinds:pairs(KINDS),states:pairs(STATES)}},
   scm:{adapter:"github",bindings:{}},tracking:{mode:"enforced"},
 });
@@ -95,26 +96,26 @@ const bindInterpreter=async(project:string,python:string,apply:boolean):Promise<
   const saved=await writeText(project,path,expected,null,python,true);
   return saved.ok?ok(true):saved;
 };
-export const verifyOwnerBinding=(project:string,raw:string|null):Result<boolean>=>{
+export const verifyLegacyOwnerBinding=(project:string,raw:string|null):Result<boolean>=>{
   if(raw===null)return gated("The owner Workflows tracker configuration is missing.");
   const parsed=parseJson(raw);
-  return parsed.ok&&isDeepStrictEqual(parsed.value,nativeOwnerConfiguration(project))?ok(true):gated("The owner Workflows tracker configuration differs from the accepted UPF binding.");
+  return parsed.ok&&isDeepStrictEqual(parsed.value,legacyOwnerConfiguration(project))?ok(true):gated("The owner Workflows tracker configuration differs from the accepted UPF binding.");
 };
+/** Ask CWP to inspect or install its native board; UPF supplies only the pinned Toolkit path. */
 const ownerBinding=async(project:string,python:string,apply:boolean):Promise<Result<boolean>>=>{
-  const path=configPath(project);
-  const raw=await readConfinedText(project,path,python);
-  if(!raw.ok)return raw;
-  if(raw.value!==null){
-    const strict=await parseStrictJson(python,raw.value).catch(()=>null);
-    return strict!==null&&isDeepStrictEqual(strict,nativeOwnerConfiguration(project))?ok(true):gated("The owner Workflows tracker configuration differs from the accepted UPF binding.");
-  }
-  if(!apply)return ok(false);
-  const verified=await ownerRuntimeInstalled(project,python);
-  if(!verified.ok||!verified.value)return verified.ok?gated("The verified native runtime is unavailable."):verified;
-  const result=await command(python,["-B","-I",installer,"--owner-binding",runtime(project),project,JSON.stringify(nativeOwnerConfiguration(project))],project,20_000);
+  // Do not orphan a pre-owner local board just because its binding is absent.
+  const existing=await readConfinedText(project,configPath(project),python);
+  if(!existing.ok)return existing;
+  const source=existing.value===null?await readConfinedText(project,join(project,".unified-plugin-framework","items.json"),python):ok(null);
+  if(!source.ok)return source;
+  const old=source.value===null?ok([]):parseJson(source.value);
+  if(!old.ok||!Array.isArray(old.value)||old.value.length!==0)return gated("The existing UPF tracker needs explicit native CWP migration; preserve it before setup.");
+  const toolkit=join(project,".upf-tools","plugins","agile-backlog-toolkit","source","bin","agile-backlog-toolkit");
+  const result=await command(python,["-B","-I",installer,"--owner-board",runtime(project),project,toolkit,...(apply?["--apply"]:[])],project,30_000);
   if(!result.ok)return result;
-  const saved=await readConfinedText(project,path,python);
-  return saved.ok?verifyOwnerBinding(project,saved.value):saved;
+  const parsed=parseJson(result.value);
+  return parsed.ok&&object(parsed.value)&&["verified","absent","upgradeable"].includes(String(parsed.value.state))
+    ?ok(parsed.value.state==="verified"):gated("Native CWP did not verify the selected tracker binding.");
 };
 export const WORKFLOW_SERVERS=["agentic-orchestrator","workflow-integrations"] as const;
 type ServerName=typeof WORKFLOW_SERVERS[number];
@@ -123,7 +124,7 @@ type Registration={readonly states:Readonly<Record<ServerName,OwnerState>>;reado
 const ownerCommand=async(project:string,python:string,host:HostName,operation:string,names:readonly ServerName[]):Promise<Result<string>> => {
   const verified=await ownerRuntimeInstalled(project,python);
   if(!verified.ok||!verified.value)return verified.ok?gated("The verified native runtime is unavailable."):verified;
-  return command(python,["-B","-I",installer,"--owner",runtime(project),operation,"--dest",project,"--host",host,...names.flatMap(name=>["--server",name]),...(operation==="install"||operation==="adopt"?["--runtime-dir",runtime(project)]:[])],project,30_000);
+  return command(python,["-B","-I",installer,"--owner",runtime(project),operation,"--dest",project,"--host",host,...names.flatMap(name=>["--server",name]),...(operation==="install"||operation==="adopt"||operation==="upgrade"?["--runtime-dir",runtime(project)]:[])],project,30_000);
 };
 const ownerState=async(project:string,python:string,host:HostName):Promise<Result<Registration>>=>{
   const verified=await ownerRuntimeInstalled(project,python);
@@ -136,7 +137,7 @@ const ownerState=async(project:string,python:string,host:HostName):Promise<Resul
   const definitions=object(value.definitions)?value.definitions:{};
   const valid=WORKFLOW_SERVERS.every(name=>{
     const definition=definitions[name];
-    return ["absent","adoptable","repairable","verified","conflict"].includes(String(states[name]))&&object(definition)&&definition.command==="python3"&&
+    return ["absent","adoptable","repairable","upgradeable","verified","conflict"].includes(String(states[name]))&&object(definition)&&definition.command==="python3"&&
       Array.isArray(definition.args)&&definition.args.length===1&&typeof definition.args[0]==="string"&&object(definition.env)&&Object.values(definition.env).every(v=>typeof v==="string");
   });
   return valid?ok(value as unknown as Registration):gated("The native owner registration state is unrecognized.");
@@ -173,14 +174,14 @@ export const ownerRegistrationFlow=async(effects:OwnerEffects,apply:boolean,remo
   if(!before.ok)return before;
   const plans=WORKFLOW_SERVERS.map(name=>{
     const state=before.value.states[name];
-    const operation:OwnerOperation=remove?"remove":state==="adoptable"?"adopt":state==="repairable"?"repair":"install";
+    const operation:OwnerOperation=remove?"remove":state==="adoptable"?"adopt":state==="repairable"?"repair":state==="upgradeable"?"upgrade":"install";
     return {name,decision:planOwnerLifecycle(OWNER_CAPABILITIES.workflows,operation,{state,evidence:`Native owner inspection of ${name}`},apply)};
   });
   if(WORKFLOW_SERVERS.some(name=>before.value.states[name]==="conflict"))return gated("The owner Workflows service registrations contain an unproven or edited entry.");
   if(!remove&&!await effects.services(before.value))return gated("The verified Workflows services could not initialize or prove the scoped tracker binding.");
   if(!apply)return ok(WORKFLOW_SERVERS.every(name=>before.value.states[name]===(remove?"absent":"verified")));
   if(plans.some(plan=>plan.decision.status==="blocked"))return gated("The native owner lifecycle operation is blocked.");
-  const operations=["install","adopt","repair","remove"] as const;
+  const operations=["install","adopt","repair","upgrade","remove"] as const;
   const outcomes=await operations.reduce<Promise<Result<unknown>>>(async(previous,operation)=>{
     const result=await previous;
     if(!result.ok)return result;
@@ -226,7 +227,7 @@ export const verifyWorkflowServices=async(project:string,python:string,host:Host
   return state.ok?ok(await ownerServices(project,state.value)):state;
 };
 /** Internal workflow calls use the same owner's public stdio executable and environment, not a UPF gateway. */
-export const nativeCodexInvocation=async(project:string)=>{
+export const nativeCodexInvocation=async(project:string,service:ServerName="workflow-integrations")=>{
   if(process.env.CODEX_WORKFLOWS_CONFIG?.trim())return gated("CODEX_WORKFLOWS_CONFIG overrides the owner Workflows tracker configuration.");
   if(!await safePath(project,interpreterPath(project)))return gated("The recorded native installer interpreter path is unsafe.");
   const record=await readFile(interpreterPath(project),"utf8").then(parseJson).catch(()=>gated("Rerun UPF setup to record the selected native installer interpreter."));
@@ -237,8 +238,8 @@ export const nativeCodexInvocation=async(project:string)=>{
   const configuration=await ownerBinding(project,python,false);
   if(!configuration.ok||!configuration.value)return configuration.ok?gated("The owner Workflows binding is missing."):configuration;
   const registrations=await Promise.all((["codex","claude"] as const).map(host=>ownerState(project,python,host)));
-  const configured=registrations.find(result=>result.ok&&result.value.states["workflow-integrations"]==="verified");
-  if(configured?.ok!==true)return gated("No verified native integration server is registered for the project.");
-  const definition=configured.value.definitions["workflow-integrations"];
+  const configured=registrations.find(result=>result.ok&&result.value.states[service]==="verified");
+  if(configured?.ok!==true)return gated("No verified native workflow server is registered for the project.");
+  const definition=configured.value.definitions[service];
   return ok({python,gateway:definition.args,command:definition.command,env:workflowEnvironment(definition),orchestrator:runner(project,"orchestrator/run_mcp_server.py"),config:configPath(project)});
 };

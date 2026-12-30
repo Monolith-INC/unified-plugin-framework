@@ -1,7 +1,50 @@
-// Exact unmodified runtime files from the three verified Review Toolkit 0.6.2 owner release archives.
-export const REVIEW_VERSION = "0.6.2";
-export const REVIEW_PLUGIN_SHA256 = "389bc945bbfb990c7e3a8c067a90a277f5ceb8d8482c8157d60d343a53c818ad";
+// Exact runtime files from qualified owner source 939e9da (release 0.6.3); dev.3 archives verified byte-for-byte.
+export const REVIEW_VERSION = "0.6.3";
+export const REVIEW_PLUGIN_SHA256 = "be52dc6c3f2fa69f6fbd84c323856c65b4505e3ea95cea86682f73cfb1c2d058";
 export const REVIEW_RUNTIME_FILES: Readonly<Record<string,string>> = Object.freeze({
+  "adapters/claude/README.md": "a21cafc0c624129acef5f88c07adf190bc1e825d5989ee4677e97ece4e62b091",
+  "adapters/claude/agents/mcrt-review-adversarial.md": "1f1dfa3c665cc65b10d3599441d1ec568d656e1887dc26e4c3ed56e99481673d",
+  "adapters/claude/agents/mcrt-review-discovery.md": "66f467a396f3fc1f741569932b012e47c94ae26baca109bef36de67a2072121e",
+  "adapters/claude/agents/mcrt-review-orchestrator.md": "88f2ad20e2169f0ea0e0377a189d38c733084f2ddbfbe96e52c7f4bc41efe692",
+  "adapters/claude/agents/mcrt-review-poster.md": "60c2d5d6c5a5b5697c143b8cd03d55be1a16738ebedfed18a3d8610a438e15fb",
+  "adapters/claude/agents/mcrt-review-validator.md": "3367f7d7faa7c0af966ed4d4f893a4d968be86328254ebb2aa2e833f8755b573",
+  "adapters/claude/install_claude_adapter.py": "8334c0209d48f007519d600bc41b43538ce1934d103c51cf2c6260947d1e27d7",
+  "adapters/claude/mcrt_poster_guard_hook.py": "31c85ef53acd12c39e961016e4aeb8d26fa52df5095d91664d84446b1e45b8e7",
+  "adapters/claude/mcrt_review_guards.py": "f4bdc04f8e38bc130458e355964c2a87fc4749e22a41c72562f80fb562d6d2d4",
+  "adapters/claude/skills/mcrt-review/SKILL.md": "cb8f5b40508381edfd9b3525e6c406a6e4c2ddfb5cc6f27544599822bf984381",
+  "adapters/codex/README.md": "6c05d738f07bc0c1116b62373318bee80c67f624171e481b38abe556da1ef7ac",
+  "adapters/codex/agents/mcrt_review_adversarial.toml": "1cc5113a63bc069fd4b4d9c05437523ca1d62e3d92cbbcd4125c0f2238171cad",
+  "adapters/codex/agents/mcrt_review_discovery.toml": "2c939a4444f3c1bd4cd2109c8a44709dffdfa549abe3c311bac6c91b9026cd09",
+  "adapters/codex/agents/mcrt_review_orchestrator.toml": "f98c3a65cac16d7f21b5d973ec204757dad7fb29c54865d423a89c5acf4ff1e3",
+  "adapters/codex/agents/mcrt_review_poster.toml": "805aa93bf31e3a25d954613547b70d99d0eec85a2be26fed9dcb80ef87507695",
+  "adapters/codex/agents/mcrt_review_validator.toml": "d7157d89fa7a55ad6564aeeac1fc8278001dd96ba5bc03d5afb08a0620572d23",
+  "adapters/codex/install_codex_adapter.py": "038f95222a6ca83c148bd30346ff9972e7df77f479390fc0203b509f23de482f",
+  "adapters/codex/mcrt_review_guards.py": "11e5dc5808304e5bd34d14ca8424be82fae4a3713ac3fed36cf37ca286a50178",
+  "adapters/codex/mcrt_review_hook.py": "298385994eb8df258e8400d6ccdbc82008b93cf59d58f98f2a5b84b80f832c17",
+  "adapters/codex/quota_policy.py": "283e518d8ce69d55241b8185c182da0e3c275df2237a2f315ba4f2859813d447",
+  "adapters/codex/skills/mcrt-review/SKILL.md": "65f79fbbfc3c78fdea5f45f218f38db1e6bba897baa40c3b5a0951a69a8e5e61",
+  "adapters/knowledge/README.md": "d95f0406dee56bb3fa62f29578f9878a4e30e8efe4cfc1ca441fd29b783ed63a",
+  "adapters/knowledge/install_knowledge_adapter.py": "6f300c4516e37c7f682767854f310eab061c310855e5d223ef3c263d9ac74e34",
+  "adapters/knowledge/knowledge_store.py": "bd11a2f72c53303fab83c1b848d3a697eb646c1ad361e7f1c61e1e67a7b4352c",
+  "adapters/knowledge/mcrt_knowledge_mcp.py": "f4466038beb1e3e8bbba35a705c036692a9ecbe399d2231ed3e96a214ba78b11",
+  "adapters/knowledge/pyproject.toml": "d336c7b96355d54098e042b3dfcc8dd86a837b8661e31bbd70559a6313808ad6",
+  "core/__init__.py": "a0ecc530ed7106cebbe74e8a05c662b397eca943ac258245fd06ae1d2b9214fc",
+  "core/install_config.py": "57647b5a66069e2a68e099c6778ac2f63ba1a845551d31302af652d43e87a529",
+  "core/install_hooks.py": "6e4274ff16492fa4eb824999543242e4921587737ad78def8ed0efa5266c9280",
+  "core/install_review.py": "e7716243e3f7ad27b614c7219ea32537d68c0fefdccc5db139d49cbfa377c370",
+  "core/install_toml.py": "63b272429e91d448403bbb1dfa3c46214df8c067547dd4bd39473f31192fba6f",
+  "core/review_harness/__init__.py": "dd870f563a29643a358fedce711c42cead8317ff5dbfcdce24c7e00363846019",
+  "core/review_harness/checkpoints.py": "ecdee0b49e2f2275bf21dc045cc3550e05d4768ce18b1ab52445a75812a7ff12",
+  "core/review_harness/contracts.py": "f592c7601a35647fe7622106ef1fb22d7aba0a3234130eea064f899e2f535875",
+  "core/review_harness/gate.py": "c3ba4a401cf3f54b86dd3c203cccaafa938d629cfd8046decc293032d3e13f9e",
+  "core/review_harness/lifecycle.py": "98569eeb431989892d39e143573d98414f6123c4c9da0f250344a3a325ef3fb1",
+  "core/review_harness/schema/sources-v2.schema.json": "36b207e6c74a686ac2713924cd428ea1055eb836ca7f36461369ac7ff161cfe4",
+  "core/review_harness/schemas.py": "d23e24b82547a0b9048dc640a1f4a3d50a80ba6437544345f6f51cdca19ea5e0",
+  "core/review_harness/workflow.md": "151c13d87cb153d5e2de9cf4756ff57c9874b955bc4823b692d1aa90adcd3e02"
+});
+
+// Previous exact staged 0.6.2 runtime.
+export const PREVIOUS_REVIEW_RUNTIME_FILES: Readonly<Record<string,string>> = Object.freeze({
   "adapters/claude/README.md": "52e4f34cd242a453429ba280ad38d96e148d909468dff56966dd81e73e698f8b",
   "adapters/claude/agents/mcrt-review-adversarial.md": "2ef216f29b869f2de8fc5a1e9d906327307852123382c124c713b79c999ce796",
   "adapters/claude/agents/mcrt-review-discovery.md": "708450c32073ee68eb4750caf4400e89dee7ed79fe51adbc7e175dc544aab620",
@@ -38,6 +81,39 @@ export const REVIEW_RUNTIME_FILES: Readonly<Record<string,string>> = Object.free
   "core/review_harness/gate.py": "c3ba4a401cf3f54b86dd3c203cccaafa938d629cfd8046decc293032d3e13f9e",
   "core/review_harness/schema/sources-v2.schema.json": "36b207e6c74a686ac2713924cd428ea1055eb836ca7f36461369ac7ff161cfe4",
   "core/review_harness/schemas.py": "d23e24b82547a0b9048dc640a1f4a3d50a80ba6437544345f6f51cdca19ea5e0"
+});
+
+// Exact previously qualified Codex-only owner archive (historical upgrade readback).
+export const DEV3_CODEX_REVIEW_RUNTIME_FILES: Readonly<Record<string,string>> = Object.freeze({
+  "adapters/codex/README.md": "6c05d738f07bc0c1116b62373318bee80c67f624171e481b38abe556da1ef7ac",
+  "adapters/codex/agents/mcrt_review_adversarial.toml": "1cc5113a63bc069fd4b4d9c05437523ca1d62e3d92cbbcd4125c0f2238171cad",
+  "adapters/codex/agents/mcrt_review_discovery.toml": "2c939a4444f3c1bd4cd2109c8a44709dffdfa549abe3c311bac6c91b9026cd09",
+  "adapters/codex/agents/mcrt_review_orchestrator.toml": "f98c3a65cac16d7f21b5d973ec204757dad7fb29c54865d423a89c5acf4ff1e3",
+  "adapters/codex/agents/mcrt_review_poster.toml": "805aa93bf31e3a25d954613547b70d99d0eec85a2be26fed9dcb80ef87507695",
+  "adapters/codex/agents/mcrt_review_validator.toml": "d7157d89fa7a55ad6564aeeac1fc8278001dd96ba5bc03d5afb08a0620572d23",
+  "adapters/codex/install_codex_adapter.py": "038f95222a6ca83c148bd30346ff9972e7df77f479390fc0203b509f23de482f",
+  "adapters/codex/mcrt_review_guards.py": "11e5dc5808304e5bd34d14ca8424be82fae4a3713ac3fed36cf37ca286a50178",
+  "adapters/codex/mcrt_review_hook.py": "298385994eb8df258e8400d6ccdbc82008b93cf59d58f98f2a5b84b80f832c17",
+  "adapters/codex/quota_policy.py": "283e518d8ce69d55241b8185c182da0e3c275df2237a2f315ba4f2859813d447",
+  "adapters/codex/skills/mcrt-review/SKILL.md": "65f79fbbfc3c78fdea5f45f218f38db1e6bba897baa40c3b5a0951a69a8e5e61",
+  "adapters/codex/tests/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "adapters/codex/tests/test_install_codex_adapter.py": "0de21496fece9e4c43f01791912073441658237829c471e94f060f329d528a24",
+  "adapters/codex/tests/test_review_guards.py": "f3a921ed3078ae8baeae4a3f3a42686e21cc3e7fdddf2dc2c157a121d00178a0",
+  "adapters/codex/tests/test_review_hook.py": "9d22e4f833fc60e4192731b3fffcd0a1a97e4a6def61bdedd862f64c3fe57d7e",
+  "adapters/codex/tests/test_review_hook_provenance.py": "bc55047e10eb58375a68b1d042971c524c79ba5f4bba089d500315d75d51a7b9",
+  "core/__init__.py": "a0ecc530ed7106cebbe74e8a05c662b397eca943ac258245fd06ae1d2b9214fc",
+  "core/install_config.py": "57647b5a66069e2a68e099c6778ac2f63ba1a845551d31302af652d43e87a529",
+  "core/install_hooks.py": "6e4274ff16492fa4eb824999543242e4921587737ad78def8ed0efa5266c9280",
+  "core/install_review.py": "e7716243e3f7ad27b614c7219ea32537d68c0fefdccc5db139d49cbfa377c370",
+  "core/install_toml.py": "63b272429e91d448403bbb1dfa3c46214df8c067547dd4bd39473f31192fba6f",
+  "core/review_harness/__init__.py": "dd870f563a29643a358fedce711c42cead8317ff5dbfcdce24c7e00363846019",
+  "core/review_harness/checkpoints.py": "ecdee0b49e2f2275bf21dc045cc3550e05d4768ce18b1ab52445a75812a7ff12",
+  "core/review_harness/contracts.py": "f592c7601a35647fe7622106ef1fb22d7aba0a3234130eea064f899e2f535875",
+  "core/review_harness/gate.py": "c3ba4a401cf3f54b86dd3c203cccaafa938d629cfd8046decc293032d3e13f9e",
+  "core/review_harness/lifecycle.py": "98569eeb431989892d39e143573d98414f6123c4c9da0f250344a3a325ef3fb1",
+  "core/review_harness/schema/sources-v2.schema.json": "36b207e6c74a686ac2713924cd428ea1055eb836ca7f36461369ac7ff161cfe4",
+  "core/review_harness/schemas.py": "d23e24b82547a0b9048dc640a1f4a3d50a80ba6437544345f6f51cdca19ea5e0",
+  "core/review_harness/workflow.md": "151c13d87cb153d5e2de9cf4756ff57c9874b955bc4823b692d1aa90adcd3e02"
 });
 
 // Former staged 0.6.1 runtime; readback only for an exact prior owner receipt.

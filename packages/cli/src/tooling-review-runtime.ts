@@ -5,7 +5,7 @@ import { sha256 } from "@agent-plugins/compiler";
 import { fail, ok, type Result } from "@agent-plugins/project";
 import { distributionFiles } from "./distribution.js";
 import { safePath, directory, withSetupStage } from "./tooling-files.js";
-import { PRIOR_REVIEW_RUNTIME_FILES, REVIEW_RUNTIME_FILES, REVIEW_VERSION } from "./tooling-review-runtime-pin.js";
+import { PRIOR_REVIEW_RUNTIME_FILES, PREVIOUS_REVIEW_RUNTIME_FILES, DEV3_CODEX_REVIEW_RUNTIME_FILES, REVIEW_RUNTIME_FILES, REVIEW_VERSION } from "./tooling-review-runtime-pin.js";
 
 export const reviewRuntime = (project:string) => join(project,".upf-tools/native-review-toolkit",REVIEW_VERSION);
 const expected = Object.entries(REVIEW_RUNTIME_FILES).map(([path,sha256])=>({path,sha256}));
@@ -27,6 +27,10 @@ const verifiedRuntime = async(project:string,root:string,files:Readonly<Record<s
 export const reviewRuntimeVerified=(project:string)=>verifiedRuntime(project,reviewRuntime(project),REVIEW_RUNTIME_FILES);
 export const priorReviewRuntime=(project:string)=>join(project,".upf-tools/native-review-toolkit","0.6.1");
 export const priorReviewRuntimeVerified=(project:string)=>verifiedRuntime(project,priorReviewRuntime(project),PRIOR_REVIEW_RUNTIME_FILES);
+export const previousReviewRuntime=(project:string)=>join(project,".upf-tools/native-review-toolkit","0.6.2");
+export const previousReviewRuntimeVerified=(project:string)=>verifiedRuntime(project,previousReviewRuntime(project),PREVIOUS_REVIEW_RUNTIME_FILES);
+export const dev3ReviewRuntime=(project:string)=>join(project,".upf-tools/native-review-toolkit","0.6.3-dev.3");
+export const dev3ReviewRuntimeVerified=(project:string)=>verifiedRuntime(project,dev3ReviewRuntime(project),DEV3_CODEX_REVIEW_RUNTIME_FILES);
 
 /** Stage only the actual released owner runtime, never rewrite owner code. */
 export const stageReviewRuntime = async(project:string,python:string,source:string):Promise<Result<string>>=>{

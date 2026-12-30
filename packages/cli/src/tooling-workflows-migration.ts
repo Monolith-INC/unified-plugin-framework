@@ -11,7 +11,7 @@ import type { HostName } from "./host-names.js";
 import { readConfinedText, safePath } from "./tooling-files.js";
 import { command,selectEnvironment } from "./tooling-process.js";
 import { parseStrictJson,parseToml } from "./tooling-registration-sources.js";
-import { nativeOwnerConfiguration,ownerNativeCodex,prepareWorkflowRuntime,resolveWorkflowPython,readWorkflowOwnerRegistration,verifiedWorkflowArchive,workflowEnvironment,verifyWorkflowServices } from "./tooling-native-codex.js";
+import { legacyOwnerConfiguration,ownerNativeCodex,prepareWorkflowRuntime,resolveWorkflowPython,readWorkflowOwnerRegistration,verifiedWorkflowArchive,workflowEnvironment,verifyWorkflowServices } from "./tooling-native-codex.js";
 import { captureOwnerMigrationIntent,recoverOwnerMigration } from "./tooling-owner-migration.js";
 import { readBoundOwnerIntents,releaseIdentity,type OwnerMigrationIntent,type UpgradeJournal } from "./tooling-upgrade-journal.js";
 
@@ -32,7 +32,7 @@ const candidate=async(project:string,host:HostName,python:string)=>{
     releaseIdentity(gateway.value)!=="2dd5f2f2258e5cec748a1eecb3ad6402dc8b2a81a57126df14d458d41f542f46")return null;
   const parsed=await parseStrictJson(python,config.value).catch(()=>null);
   const prior=await parseStrictJson(python,interpreter.value).catch(()=>null);
-  if(!isDeepStrictEqual(parsed,nativeOwnerConfiguration(project))||!object(prior)||typeof prior.python!=="string"||!isAbsolute(prior.python))return null;
+  if(!isDeepStrictEqual(parsed,legacyOwnerConfiguration(project))||!object(prior)||typeof prior.python!=="string"||!isAbsolute(prior.python))return null;
   const oldPath=join(project,oldArchive);
   const resolved=await resolveWorkflowPython(project,python);
   if(!resolved.ok||resolved.value!==prior.python||!await safePath(project,oldPath))return null;

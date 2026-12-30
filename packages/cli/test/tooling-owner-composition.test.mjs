@@ -39,7 +39,7 @@ test("native owner-first Codex TOML and UPF-first Claude JSON converge through o
   assert.equal((await stageReviewRuntime(project,python,sources.review)).ok,true);
   assert.equal((await ensureReviewOwner({project,python,host:"codex",root,kind:"review"},true)).ok,true);
   assert.equal((await wireOrientation(project,python,"claude")).ok,true);
-  const plan=parseBootstrap({hosts:["codex","claude"],python,workflows:["knowledge","continuity","project-tracking","implementation","discovery","code-review"],consent:{codexQuestions:true},pluginRoots:[`monolithic-code-review-toolkit@0.6.2=${join(sources.review,"plugins/monolithic-code-review-toolkit")}`],steps:["cli","knowledge-server","review"],knowledge:{knowledgeRoot:"Project_Knowledge",documentMode:"shared",docsRoot:"docs",vaultRoot:"docs"}}).value;
+  const plan=parseBootstrap({hosts:["codex","claude"],python,workflows:["knowledge","continuity","project-tracking","implementation","discovery","code-review"],consent:{codexQuestions:true},pluginRoots:[`monolithic-code-review-toolkit@0.6.3=${join(sources.review,"plugins/monolithic-code-review-toolkit")}`],steps:["cli","knowledge-server","review"],knowledge:{knowledgeRoot:"Project_Knowledge",documentMode:"shared",docsRoot:"docs",vaultRoot:"docs"}}).value;
   const bootstrap=()=>bootstrapHosts(host=>nodeToolingIO(project,forHost(plan,host),{}),true,plan)();
   const first=await bootstrap();
   assert.equal(first.ok,true,JSON.stringify(first));assert.equal(first.value.project.status,"ready",JSON.stringify(first.value.project));

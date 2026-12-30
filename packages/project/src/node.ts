@@ -5,6 +5,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
 import { applyLocal, parseLocal } from "./local.js";
+import { nativeLocalRequest, readNativeLocalCreates } from "./native-local.js";
 import { artifactPage, linearCall, linearReply, verifyLinearScope, type ToolCall } from "./linear.js";
 import { fail, flatMap, isWrite, object, ok, parseJson, publication, type Artifact, type Request, type Result, type Task, type TrackerReply } from "./model.js";
 import { SETTINGS_FILE, parseSettings, type TrackerSettings } from "./settings.js";
@@ -70,14 +71,16 @@ const localRequest = (repo: string, request: Request): Task<TrackerReply> => () 
 };
 
 /** Inspect existing local keyed creates without replaying the write. */
-export const readLocalCreates = async (project: string, keys: readonly string[]) => {
+const legacyLocalCreates = async (project: string, keys: readonly string[]) => {
   const directory = join(resolve(project), ".unified-plugin-framework");
   const file = join(directory, "items.json");
   if (!await noSymlink(directory).catch(() => false) || !await noSymlink(file).catch(() => false)) return diskFailure();
   const raw = await readJson(file)();
   return flatMap(raw, (value) => flatMap(parseLocal(value), (items) =>
-    ok(items.filter((item) => item.creation !== undefined && keys.includes(item.creation.key)))));
+    ok(items.filter((item) => item.creation !== undefined && keys.includes(item.creation.key)).map(({nativeCreation: _native,...item})=>item))));
 };
+
+export const readLocalCreates = (project:string,keys:readonly string[]) => readNativeLocalCreates(resolve(project),keys,()=>legacyLocalCreates(project,keys));
 
 const connectorContent = (reply: unknown): Result<unknown> => {
   switch (true) {
@@ -275,7 +278,7 @@ export const nodeProjectIO = (project: string): ProjectIO => {
           : fail("settings-changed", "Project choices changed while setup was being completed.", "Reload the saved choices, preserve those changes and apply the missing answers again.");
       }
     })),
-    local: (request) => localRequest(repo, request),
+    local: (request) => nativeLocalRequest(repo, request, localRequest(repo, request)),
     remote: remoteRequest,
     remoteDelivery: (selected,input,git) => trackerCapabilities(selected.adapter).verifyDelivery?.(selected,input,git)
       ?? Promise.resolve(fail("unsupported-operation","The configured adapter cannot verify delivery.","Retain the existing Story and use its configured adapter.")),

@@ -5,6 +5,8 @@ type CreateReceipt = { readonly key: string; readonly digest: string };
 export interface LocalItem extends WorkItem {
   readonly artifacts: readonly Artifact[];
   readonly creation?: CreateReceipt;
+  /** Only returned by the native CWP keyed lookup, never persisted in the legacy store. */
+  readonly nativeCreation?: true;
 }
 export interface LocalChange {
   readonly items: readonly LocalItem[];
@@ -65,6 +67,9 @@ const matchesCreate = (item: LocalItem, request: Create): boolean => item.kind =
   && item.title === request.title && item.description === request.description && item.parent === (request.parent ?? "");
 export const matchesLocalCreation = (item: LocalItem, request: Create, digest: string): boolean =>
   item.creation !== undefined && item.creation.key === request.requestKey && item.creation.digest === digest && matchesCreate(item, request);
+/** Native find_create_request proves its own keyed creation; compare exact author-approved fields. */
+export const matchesLookupCreation = (item:LocalItem,request:Create,digest:string):boolean => item.nativeCreation===true
+  ?item.creation?.key===request.requestKey&&matchesCreate(item,request):matchesLocalCreation(item,request,digest);
 
 const create = (items: readonly LocalItem[], request: Create, freshId: string, digest?: string): Result<LocalChange> => {
   if (request.requestKey === undefined) return parentValid(items, freshId, request.parent ?? "")
@@ -138,11 +143,16 @@ export const applyLocal = (items: readonly LocalItem[], request: Request, freshI
       ? replace(items, { ...item, ...request.changes }) : badParent());
     case "transition_work_item": return withItem(items, request.ref, (item) =>
       (request.expectedState === undefined || item.state === request.expectedState)
+      && (request.expectedTask === undefined || item.kind === "task" && request.expectedTask.parent === item.parent
+        && request.expectedTask.title === item.title && request.expectedTask.description === item.description)
       && (request.expectedReady === undefined || readyStillMatches(items,item,request.expectedReady,descriptionRevision))
         ? replace(items, transitioned(item,request))
-        : fail("state-conflict", "The ticket is no longer ready to start.", "Read its current state before requesting another transition."));
+        : fail("state-conflict", request.expectedTask === undefined ? "The ticket is no longer ready to start." : "The approved Task identity or state changed before reconciliation.", "Read its current state before requesting another transition."));
     case "commit_checkpoint": return withItem(items,request.ref,(item)=>commitCheckpoint(items,item,request,descriptionRevision));
-    case "publish_artifact": return withItem(items, request.ref, (item) => publish(items, item, request.artifact));
+    case "publish_artifact": return withItem(items, request.ref, (item) =>
+      request.expectedArtifacts === undefined || sameArtifactSet(item.artifacts, request.expectedArtifacts)
+        ? publish(items, item, request.artifact)
+        : fail("artifact-conflict", "The Story artifact set changed before publication.", "Reconcile the same accepted revision; do not overwrite concurrent artifacts."));
   }
 };
 

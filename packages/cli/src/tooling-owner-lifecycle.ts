@@ -9,7 +9,7 @@ export type OwnerCapabilities = Readonly<Record<OwnerOperation, Capability>>;
 export const OWNER_CAPABILITIES: Readonly<Record<OwnerId, OwnerCapabilities>> = Object.freeze({
   knowledge: Object.freeze({ inspect: "readback", verify: "readback", install: "native", adopt: "unsupported", repair: "guarded-reinstall", upgrade: "unsupported", remove: "native" }),
   continuity: Object.freeze({ inspect: "native", verify: "readback", install: "native", adopt: "unsupported", repair: "native", upgrade: "native", remove: "native" }),
-  workflows: Object.freeze({ inspect: "readback", verify: "native", install: "native", adopt: "native", repair: "native", upgrade: "unsupported", remove: "native" }),
+  workflows: Object.freeze({ inspect: "readback", verify: "native", install: "native", adopt: "native", repair: "native", upgrade: "native", remove: "native" }),
   review: Object.freeze({ inspect: "readback", verify: "native", install: "native", adopt: "unsupported", repair: "native", upgrade: "unsupported", remove: "native" }),
 });
 

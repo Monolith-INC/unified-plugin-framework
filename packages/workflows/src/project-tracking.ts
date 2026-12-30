@@ -1,12 +1,18 @@
 import type { PluginSkillRef, WorkflowAdapter } from "./adapter.js";
 import { TRACKING_CONTENT, TRACKING_LICENSE } from "./tracking-content.js";
-import { TRACKING_PROTOCOL } from "./tracking-protocol.js";
+import { agileSkillPath, TRACKING_PROTOCOL } from "./tracking-protocol.js";
 
 /** Project-tracking contract v1: approved designs become traceable, implementable work. */
 export const TRACKING_OPERATIONS = Object.freeze([
   "track-from-design", "track-enrich", "track-validate", "track-decompose",
   "track-split", "track-breakdown", "track-amend",
 ] as const);
+/** Stable transport binding IDs; these operations have no framework skill or content-view entry. */
+export const NATIVE_TRACKING_OPERATIONS = Object.freeze([
+  "track-enrich", "track-validate", "track-decompose", "track-breakdown",
+] as const);
+export const isNativeTrackingOperation = (operation: string): boolean =>
+  NATIVE_TRACKING_OPERATIONS.some((native) => native === operation);
 export type TrackingOperation = (typeof TRACKING_OPERATIONS)[number];
 export type TrackingAdapter = WorkflowAdapter<TrackingOperation>;
 export const TRACKING_CONTRACT_VERSION = "1.0.0";
@@ -33,3 +39,7 @@ export const backlogTrackingAdapter: TrackingAdapter = Object.freeze({
   contentViews: Object.freeze([...TRACKING_CONTENT, TRACKING_LICENSE]),
   protocol: TRACKING_PROTOCOL,
 });
+
+/** Exact original skill paths, derived from the existing pinned binding rather than another registry. */
+export const nativeAgileSkills = () => Object.fromEntries(Object.values(backlogTrackingAdapter.fulfil)
+  .flat().map(({ skill }) => [skill, agileSkillPath(skill)]));

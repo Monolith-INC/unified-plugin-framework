@@ -1,4 +1,4 @@
-import { publicationTrackerScope } from "./question-session.js";
+import { publicationTrackerScope, publicationFeature } from "./question-session.js";
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -31,7 +31,9 @@ const pointer = ({ state, message }: DiscoveryDelivery) => {
   return { session: visit.session, occurrence: visit.occurrence, node: visit.node, phase: state.phase,
     ...(entry === undefined ? {} : { entryStep: entry.step, entryOrdinal: entry.ordinal }),
     revision: visit.revision, approval: visit.approvedInstance, hardening,
-    next: handoff === null ? 'upf_discovery_entry' : 'generate-work-item' };
+    ...(handoff?.stage === 'backlog-refinement' ? { deliveryStage: 'backlog-refinement' } : {}),
+    next: object(handoff?.nextAction) && text(handoff.nextAction.skill) ? handoff.nextAction.skill
+      : object(handoff?.nextAction) && text(handoff.nextAction.operation) ? handoff.nextAction.operation : 'upf_discovery_entry' };
 };
 const journalConfig = async (project: string) => {
   const settings = await nodePreviewRuntime(project).settings(project);
@@ -104,9 +106,19 @@ export const verifiedPublicationRef = (project: string, session: string): Public
     && design.approval.session === saved.publication.session ? saved.publication : undefined;
 };
 
-const publicationStage = (ref: PublicationRef) => ref.stories === undefined
-  ? { ...ref, node: 'drafts-validated', next: publicationTrackerScope(ref) !== undefined ? 'publication-receipt' : 'publication-approval' }
-  : { ...ref, published: true, node: 'published', next: ref.stories.length === 0 ? 'track-decompose' : 'select-published-stories' };
+const publicationStage = (ref: PublicationRef) => {
+  const { planning, ...publication } = ref;
+  const refinement = planning?.refinement;
+  const node = refinement?.tasks !== undefined ? 'implementation-planning'
+    : refinement?.drafts !== undefined ? 'publication' : 'backlog-refinement';
+  const next = refinement?.tasks !== undefined ? 'plan-implementation' : refinement?.drafts !== undefined
+    ? refinement.publication?.consent === 'accepted' ? 'apply-refinement-publication' : refinement.publication?.consent === 'declined' ? 'publication-declined' : 'approve-refinement-publication'
+    : refinement?.selected !== undefined ? 'persist-refinement-tasks' : refinement !== undefined ? 'select-refinement-tasks'
+    : planning?.selected !== undefined ? 'plan-selected-stories' : ref.stories?.length === 0 ? 'decompose-backlog' : 'select-published-stories';
+  return ref.stories === undefined
+    ? { ...publication, node: 'drafts-validated', next: publicationTrackerScope(ref) !== undefined ? 'publication-receipt' : 'publication-approval' }
+    : { ...publication, published: true, node, next };
+};
 
 const publicationBase = async (project: string, input: unknown, file: string, digest: string) => {
   if (!object(input) || !identity(input.session) || !text(input.instance) || !text(input.revision)) return null;
@@ -140,7 +152,7 @@ export const savePendingPublication = async (project: string, input: unknown, fi
     if (last.digest === digest) return publicationTrackerScope(last) === trackerScope
       && storePublicationRef(verified, { ...last, proposal: ref.proposal });
     const prior = last.proof;
-    const feature = prior?.find((row) => row.kind === 'feature' && row.parent === null);
+    const feature = prior === undefined ? undefined : publicationFeature(prior);
     const added = proof.at(-1);
     if (last.pending === true || last.revision !== ref.revision || publicationTrackerScope(last) !== trackerScope
       || prior === undefined || feature === undefined || proof.length !== prior.length + 1 || proof.some((row) => row.review === undefined)

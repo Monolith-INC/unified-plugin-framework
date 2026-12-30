@@ -19,14 +19,14 @@
         },
         {
           "name": "agile-backlog-toolkit",
-          "version": "0.13.0",
-          "source": "github:theocarranza/agile-backlog-toolkit#cc29da071fc0cac5277de9cc9ed0d7ed0cb10667",
+          "version": "0.13.2",
+          "source": "github:theocarranza/agile-backlog-toolkit#1d88ed03459a7f42759f110af0bcfb27f9cb7819",
           "adapter": "project-tracking"
         },
         {
           "name": "monolithic-code-review-toolkit",
-          "version": "^0.6.2",
-          "source": "github:Monolith-INC/monolithic-code-review-toolkit/plugins/monolithic-code-review-toolkit",
+          "version": "0.6.3",
+          "source": "github:Monolith-INC/monolithic-code-review-toolkit/plugins/monolithic-code-review-toolkit#939e9da13ccccb799bc8fa186e0a4b9d6215c4cc",
           "adapter": "code-review"
         },
         {

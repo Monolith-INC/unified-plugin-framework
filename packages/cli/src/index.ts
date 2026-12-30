@@ -110,6 +110,8 @@ export function run(argv: readonly string[], io: CliIo = NODE_CLI_IO): number | 
         case rest[0] === "route":
         case rest[0] === "entry":
         case rest[0] === "next":
+        case rest[0] === "fetch-state":
+        case rest[0] === "next-state":
         case rest[0] === "design": return runRecordedDiscovery(rest[0], rest.slice(1), io);
         case rest[0] === "serve-entry": return runEntryHost(rest.slice(1), io);
         case rest[0] !== "serve-codex": return runQuestion(io, rest);
@@ -164,7 +166,7 @@ const runRecordedDiscovery = (operation: string, args: readonly string[], io: Cl
   if (!input.ok) return printError(io, JSON.stringify(input), 2);
   const output = ({ message }: DiscoveryDelivery): number => {
     io.out(JSON.stringify(message)); // fp-allow: no-void-return -- CLI output boundary
-    return message.kind === 'invalid-input' || message.ok === false ? 2 : 0;
+    return message.kind === 'invalid-input' || message.kind === 'failure' || message.ok === false ? 2 : 0;
   };
   const delivery = dispatchDiscoveryCommand(io.cwd(), operation, input.value);
   return delivery instanceof Promise ? delivery.then(output) : output(delivery);

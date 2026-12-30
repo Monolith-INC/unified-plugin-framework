@@ -4,7 +4,7 @@ import { fail, isArtifact, nodeProjectIO, object, operate, parseSettings, readDi
 import { entryChoice, extrasQuestion, isDiscoveryOperation, modeQuestion, nextDiscovery, normalizeQuestionAnswer, recordDecision,
   type DiscoveryOperation, type DiscoveryState, type QuestionCapabilities, type QuestionResponse } from '@agent-plugins/workflows';
 import { discoveryState, questionResponse } from './question-command.js';
-import { DESIGN_RECOVERY, localDesignRecords, openDiscovery, previewHandoff, saveDiscovery, type LocalDesignApproval, type OpenSession } from './question-session.js';
+import { DESIGN_RECOVERY, localDesignRecords, openDiscovery, previewHandoff, readSavedDiscovery, resumePreviewHandoff, saveDiscovery, type LocalDesignApproval, type OpenSession } from './question-session.js';
 import type { DiscoveryEntry, EntrySource } from './discovery-entry-state.js';
 import { findDraftSources, verifyDraftSource } from './discovery-draft-source.js';
 
@@ -129,7 +129,12 @@ export const startEntry = (root: string, ref: string, mode: DiscoveryOperation |
   if (design?.kind === 'approved' && design.artifact.kind === 'linked-design-candidate')
     return { kind:'linked-design-review', ref:item.id, source, design:design.artifact,
       instruction:'Show this linked candidate and its revision. Obtain a recorded design approval through the normal Discovery review before drafting work items.' } as const;
-  if (design?.kind === 'approved') return { kind: 'linked-design', ref: item.id, source, design: design.artifact, ...previewHandoff(design.artifact) } as const;
+  if (design?.kind === 'approved') {
+    const artifact = design.artifact;
+    const saved = 'approval' in artifact ? readSavedDiscovery(root, artifact.approval.session, discoveryState)?.record : undefined;
+    const handoff = saved !== undefined && 'approval' in artifact ? resumePreviewHandoff(root, artifact, saved) : previewHandoff(artifact);
+    return { kind: 'linked-design', ref: item.id, source, design: artifact, ...handoff } as const;
+  }
   return openNew(root, { id: item.id, title: item.title, source }, reply.value.language, mode, capabilities);
 });
 const capabilitiesOf = (entry: Exclude<DiscoveryEntry, { readonly step: 'selected' }>) =>

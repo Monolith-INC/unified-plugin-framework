@@ -42,7 +42,7 @@ test("actual pinned owners: fresh multi-host bootstrap, exact repeat, held state
   const held=join(project,".monolithic-code-review","held-sentinel.json");
   await writeFile(held,json({status:"held",finding:"synthetic"}));
   const bindings=await readFile(join(project,".monolithic-code-review/sources.json"),"utf8");
-  const input={host:"codex",reviewHosts:["codex","claude"],python,workflows:["code-review"],pluginRoots:[`monolithic-code-review-toolkit@0.6.2=${join(source,"plugins/monolithic-code-review-toolkit")}`],knowledge:{knowledgeRoot:"knowledge",documentMode:"shared",docsRoot:"docs",vaultRoot:"docs"},steps:["review"]};
+  const input={host:"codex",reviewHosts:["codex","claude"],python,workflows:["code-review"],pluginRoots:[`monolithic-code-review-toolkit@0.6.3=${join(source,"plugins/monolithic-code-review-toolkit")}`],knowledge:{knowledgeRoot:"knowledge",documentMode:"shared",docsRoot:"docs",vaultRoot:"docs"},steps:["review"]};
   const io=nodeToolingIO(project,input,{});
   assert.equal((await io.inspect("review")()).value.status,"missing");
   const applied=await io.configure("review")();assert.equal(applied.ok,true,JSON.stringify(applied));
@@ -59,7 +59,7 @@ test("actual pinned owners: fresh multi-host bootstrap, exact repeat, held state
   for(const host of ["codex","claude"]){
     const base=join(project,host==="codex"?".codex":".claude");
     const agents=await readdir(join(base,"agents"));
-    assert.equal(agents.length,host==="codex"?5:4);
+    assert.equal(agents.length,5);
     assert.match(await readFile(join(base,"skills/mcrt-review/SKILL.md"),"utf8"),/mcrt-review/);
     const script=join(runtime,"adapters",host,host==="codex"?"mcrt_review_hook.py":"mcrt_poster_guard_hook.py");
     const guard=run("python3.12",[script],project,json({hook_event_name:"PreToolUse",cwd:project,agent_type:"mcrt_review_poster",tool_name:"mcp__github__post_comment",tool_use_id:"test",tool_input:{body:"not authorized [mcrt:synthetic]",pull_request_id:"42"}}));
@@ -282,7 +282,7 @@ test("native quota choice is required and explicit, with no UPF default or regis
   await writeFile(settings,json(withoutQuota));
   const files=[".codex/config.toml",".claude/settings.json",".mcp.json",".monolithic-code-review/sources.json"];
   const before=await Promise.all(files.map(path=>readFile(join(project,path),"utf8")));
-  const input={host:"claude",reviewHosts:["claude","codex"],python,workflows:["code-review"],pluginRoots:[`monolithic-code-review-toolkit@0.6.2=${join(source,"plugins/monolithic-code-review-toolkit")}`],knowledge:{knowledgeRoot:"knowledge",documentMode:"shared",docsRoot:"docs",vaultRoot:"docs"},steps:["review"]};
+  const input={host:"claude",reviewHosts:["claude","codex"],python,workflows:["code-review"],pluginRoots:[`monolithic-code-review-toolkit@0.6.3=${join(source,"plugins/monolithic-code-review-toolkit")}`],knowledge:{knowledgeRoot:"knowledge",documentMode:"shared",docsRoot:"docs",vaultRoot:"docs"},steps:["review"]};
   const io=nodeToolingIO(project,input,{});
   const missing=await io.configure("review")();
   assert.equal(missing.ok,false);assert.equal(missing.error.code,"review-setup-needed");

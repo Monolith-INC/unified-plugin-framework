@@ -1,7 +1,7 @@
-/** Immutable native release asset, verified before bundling or executing it. */
+/** Exact published 0.5.35 archive; qualified member contents match except generated manifest timestamp. */
 export const NATIVE_CODEX_RELEASE = Object.freeze({
-  version:"0.5.34",
-  file:"codex-workflows-plugin-0.5.34.zip",
-  sha256:"63f3e42cc6035d646f047eb4147fdb2757b7bfdc7930457edea839e49541be6e",
-  url:"https://github.com/Monolith-INC/codex-workflows-plugin/releases/download/v0.5.34/codex-workflows-plugin-0.5.34.zip",
+  version:"0.5.35",
+  file:"codex-workflows-plugin-0.5.35.zip",
+  sha256:"bd0763212f06cd6a49c13a52a08d58d56abc50bb3bc9df1036700cbe244908e1",
+  url:"https://github.com/Monolith-INC/codex-workflows-plugin/releases/download/v0.5.35/codex-workflows-plugin-0.5.35.zip",
 });

@@ -4,6 +4,7 @@ import test from "node:test";
 
 import {
   WORKFLOWS,
+  isNativeTrackingOperation,
   checkQuestionWording,
   classifyReadinessFailure,
   concatAll,
@@ -114,7 +115,7 @@ test("planRepair escalates to manual handoff with exact resume hint when externa
   const externalSummary = formatRepairSummary(external);
   assert.match(externalSummary, /cannot be fixed automatically/);
   assert.match(externalSummary, /Next step for you/);
-  assert.match(externalSummary, /resume `track-breakdown` from where it stopped/);
+  assert.match(externalSummary, /resume `\.upf-tools\/plugins\/agile-backlog-toolkit\/source\/skills\/generate-breakdown-work-items\/SKILL\.md` from where it stopped/);
 
   const exhausted = planRepair({
     workflow: "code-review",
@@ -147,13 +148,13 @@ test("repairActions satisfies the monoid laws (left identity, right identity, as
 
 test("every assembled workflow skill hands severe failures to repair-workflow and repair-workflow skill is complete", () => {
   const assembled = Object.values(WORKFLOWS).flatMap((adapter) =>
-    Object.keys(adapter.fulfil).map((operation) => ({
+    Object.keys(adapter.fulfil).filter(operation => !isNativeTrackingOperation(operation)).map((operation) => ({
       adapter,
       operation,
       path: new URL(`skills/${operation}/SKILL.md`, framework),
     })),
   );
-  assert.equal(assembled.length, 25);
+  assert.equal(assembled.length, 21);
   assembled.map(({ adapter, operation, path }) => {
     const result = renderSkill(readFileSync(path, "utf8"), adapter, operation, lock);
     assert.equal(result.ok, true, `${operation}: ${result.message}`);

@@ -18,7 +18,7 @@ export const skillRendering = async (source: string, spec: MaterializedSkillSpec
   const original = read.value;
   const before = spec.sourceSkill === spec.targetName ? read.value : rewriteSkillFrontmatterName(read.value, spec.targetName);
   const after = spec.projection === undefined ? before : spec.projection.render(before);
-  const previous = [before, ...(spec.projection?.prior ?? []).map(render => render(before)).filter((value): value is string => value !== null)];
+  const previous = [before, ...(spec.priorRenderings ?? []).map(render => render(before)).filter((value): value is string => value !== null)];
   if (after === null) return mode === "incoming" ? null : {
     previous: previous.map(value => markdownOverride(original, value)), current: markdownOverride(original, before), migration: null,
   };

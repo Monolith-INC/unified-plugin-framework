@@ -9,8 +9,8 @@ import { NODE_PLUGIN_FACTS_IO } from "./plugin-reader.js";
 import { readConfinedText, safePath } from "./tooling-files.js";
 import { parseStrictJson, parseToml, readRegistrationSources, selectHookRegistry } from "./tooling-registration-sources.js";
 import { command, selectEnvironment } from "./tooling-process.js";
-import { priorReviewRuntime, priorReviewRuntimeVerified, reviewRuntime, reviewRuntimeVerified } from "./tooling-review-runtime.js";
-import { LEGACY_REVIEW_OWNER_FILES, REVIEW_RUNTIME_FILES } from "./tooling-review-runtime-pin.js";
+import { priorReviewRuntime, priorReviewRuntimeVerified, previousReviewRuntime, previousReviewRuntimeVerified, dev3ReviewRuntime, dev3ReviewRuntimeVerified, reviewRuntime, reviewRuntimeVerified } from "./tooling-review-runtime.js";
+import { LEGACY_REVIEW_OWNER_FILES, PRIOR_REVIEW_RUNTIME_FILES, PREVIOUS_REVIEW_RUNTIME_FILES, DEV3_CODEX_REVIEW_RUNTIME_FILES, REVIEW_RUNTIME_FILES } from "./tooling-review-runtime-pin.js";
 import type { HostName } from "./host-names.js";
 import { OWNER_CAPABILITIES, runOwnerLifecycle, type OwnerLifecycleAdapter, type OwnerObservation, type OwnerOperation } from "./tooling-owner-lifecycle.js";
 
@@ -52,7 +52,10 @@ const legacyRoots=async(context:ReviewOwnerContext):Promise<readonly string[]>=>
   const parent=join(context.project,".upf-tools/distributions");
   const releases=await readdir(parent).catch(()=>[] as string[]);
   const prior=await priorReviewRuntimeVerified(context.project)?[join(priorReviewRuntime(context.project),"adapters",adapter(context))]:[];
-  return [...prior,...(await Promise.all(releases.filter(v=>/^[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?$/u.test(v)).map(async version=>{
+  const previous=await previousReviewRuntimeVerified(context.project)?[join(previousReviewRuntime(context.project),"adapters",adapter(context))]:[];
+  const qualifiedDev=context.kind==="review"&&context.host==="codex"&&await dev3ReviewRuntimeVerified(context.project)
+    ?[join(dev3ReviewRuntime(context.project),"adapters",adapter(context))]:[];
+  return [...qualifiedDev,...previous,...prior,...(await Promise.all(releases.filter(v=>/^[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?$/u.test(v)).map(async version=>{
     const root=join(parent,version);
     const owner=join(root,"dependencies/monolithic-code-review-toolkit@0.6.0");
     if(!await safePath(context.project,owner))return null;
@@ -72,7 +75,7 @@ const requiredEvents=(context:ReviewOwnerContext)=>context.host==="codex"?["PreT
 const receiptEntries=async(context:ReviewOwnerContext,record:Readonly<Record<string,unknown>>)=>record.schema_version===2
   ?Object.entries(rec(rec(record.config).entries)).map(([event,entry])=>({event,matcher:rec(entry).matcher,handler:rec(entry).handler}))
   :hookEntries(await (context.host==="codex"?parseToml(context.python,String(rec(record.config_edit).after)):parseStrictJson(context.python,String(rec(record.config_edit).after))).catch(()=>null),context);
-const managedRelative=(context:ReviewOwnerContext)=>Object.keys(REVIEW_RUNTIME_FILES).filter(path=>path.startsWith("adapters/"+context.host+"/agents/")||path==="adapters/"+context.host+"/skills/mcrt-review/SKILL.md").map(path=>path.split("/").slice(2).join("/"));
+const managedRelative=(context:ReviewOwnerContext,files:Readonly<Record<string,string>>=REVIEW_RUNTIME_FILES)=>Object.keys(files).filter(path=>path.startsWith("adapters/"+context.host+"/agents/")||path==="adapters/"+context.host+"/skills/mcrt-review/SKILL.md").map(path=>path.split("/").slice(2).join("/"));
 const managedFiles=(context:ReviewOwnerContext)=>managedRelative(context).map(path=>join(base(context),path));
 const defaultMatcher=(context:ReviewOwnerContext)=>context.host==="codex"?"^Bash$|.*comment.*|.*pull_request.*|.*review_thread.*":
   "Bash|.*comment.*|.*pull_request.*|.*review_thread.*|.*thread_write.*|.*create_review.*|.*post_review.*|.*submit_review.*|.*add_review.*|.*write_review.*";
@@ -83,13 +86,17 @@ const renderedHashes=async(context:ReviewOwnerContext,root:string,record:Readonl
   const writes=toolsList(options.scm_tool??[]);
   const reads=toolsList(options.scm_read_tool??[]);
   if(writes===null||reads===null)return null;
-  const values=await Promise.all(managedRelative(context).map(async path=>{
+  const runtimeFiles=root===currentPath(context)?REVIEW_RUNTIME_FILES
+    :root===join(previousReviewRuntime(context.project),"adapters",adapter(context))?PREVIOUS_REVIEW_RUNTIME_FILES
+    :root===join(priorReviewRuntime(context.project),"adapters",adapter(context))?PRIOR_REVIEW_RUNTIME_FILES
+    :root===join(dev3ReviewRuntime(context.project),"adapters",adapter(context))?DEV3_CODEX_REVIEW_RUNTIME_FILES:LEGACY_REVIEW_OWNER_FILES;
+  const values=await Promise.all(managedRelative(context,runtimeFiles).map(async path=>{
     const raw=await readConfinedText(context.project,join(root,path),context.python);
     if(!raw.ok||raw.value===null)return null;
-    const expected=(root===currentPath(context)?REVIEW_RUNTIME_FILES:LEGACY_REVIEW_OWNER_FILES)["adapters/"+context.host+"/"+path];
+    const expected=runtimeFiles["adapters/"+context.host+"/"+path];
     if(expected===undefined||sha256(Buffer.from(raw.value))!==expected)return null;
     const rendered=context.host==="codex"||path.startsWith("skills/")?raw.value.replaceAll("__MCRT_ADAPTER_ROOT__",root):
-      raw.value.replaceAll("__MCRT_SCM_TOOLS__",writes.map(tool=>", "+tool).join("")).replaceAll("__MCRT_SCM_READ_TOOLS__",reads.map(tool=>", "+tool).join(""));
+      raw.value.replaceAll("__MCRT_ADAPTER_ROOT__",root).replaceAll("__MCRT_SCM_TOOLS__",writes.map(tool=>", "+tool).join("")).replaceAll("__MCRT_SCM_READ_TOOLS__",reads.map(tool=>", "+tool).join(""));
     return [path,sha256(Buffer.from(rendered))] as const;
   }));
   return values.some(value=>value===null)?null:Object.fromEntries(values.flatMap(value=>value===null?[]:[value]));

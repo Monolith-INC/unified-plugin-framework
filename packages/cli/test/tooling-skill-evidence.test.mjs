@@ -4,13 +4,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { distributionFiles } from '../dist/distribution.js';
-import { previousBacklogDraftSkill, projectBacklogDraftSkill } from '../dist/tooling-backlog-projection.js';
+import { retiredEarlierBacklogRendering, retiredLatestBacklogRendering } from '../dist/tooling-retired-backlog-renderings.js';
 import * as host from '../dist/tooling-host.js';
 
 const skill = 'generate-work-item';
 const plugin = 'agile-backlog-toolkit';
+const pin = JSON.parse(await readFile(new URL('../../../io.github.monolith-inc.upf/onboarded.lock.json', import.meta.url), 'utf8')).plugins.find(entry => entry.plugin === plugin).version;
 const spec = { plugin, sourceSkill: skill, targetName: skill,
-  projection: { render: projectBacklogDraftSkill, prior: [previousBacklogDraftSkill] } };
+  priorRenderings: [retiredEarlierBacklogRendering, retiredLatestBacklogRendering] };
 const raw = `# Generate Work Item
 | \`parent\` | when type ≠ epic | Parent id or Azure URL (Epic→Feature, Feature→Story) |
 | \`feature\` | Feature | Epic id |
@@ -21,14 +22,14 @@ const supporting = 'references/nested/example.bin';
 const binary = Buffer.from([0x00, 0x80, 0xff, 0x0d, 0x0a]);
 const posix = { skip: process.platform === 'win32' };
 
-const setup = async (t, version = '0.13.0', previousRaw = raw) => {
+const setup = async (t, version = pin, previousRaw = raw) => {
   const project = await mkdtemp(join(tmpdir(), 'upf-skill-evidence-'));
   t.after(() => rm(project, { recursive: true, force: true }));
   const source = join(project, 'incoming', skill);
   const target = join(project, '.agents/skills', skill);
   const path = join(target, 'SKILL.md');
-  const previous = previousBacklogDraftSkill(previousRaw);
-  assert.notEqual(previous, projectBacklogDraftSkill(raw));
+  const previous = retiredEarlierBacklogRendering(previousRaw);
+  assert.notEqual(previous, retiredLatestBacklogRendering(raw));
   await Promise.all([source, target].map(root => mkdir(join(root, 'references/nested'), { recursive: true })));
   await Promise.all([
     writeFile(join(source, 'SKILL.md'), raw),
@@ -115,7 +116,7 @@ test('a verified older rendering remains usable when the current renderer reject
   const historical = text => text === oldRaw ? 'previous generated output' : null;
   await writeFile(f.path, historical(oldRaw));
   const result = await host.inspectSkillEvidence({ project: f.project, host: 'codex', source: f.source,
-    spec: { ...spec, projection: { render: projectBacklogDraftSkill, prior: [historical] } },
+    spec: { ...spec, projection: { render: text => text === raw ? raw : null }, priorRenderings: [historical] },
     discovered: [{ name: skill, path: f.path, scope: 'repo' }], python: 'python3.12' });
   assert.equal(result.kind, 'previous');
 });
@@ -128,7 +129,7 @@ test('an extra empty directory is local content too', async t => {
 
 test('matching local edits to the active tree and wrapper cannot establish a release baseline', posix, async t => {
   const f = await setup(t);
-  const { stagedSkill } = await installPreviousWrapper(f, 'plugins/' + plugin, '0.13.0', raw);
+  const { stagedSkill } = await installPreviousWrapper(f, 'plugins/' + plugin, pin, raw);
   const inspect = () => host.inspectSkillEvidence({ project: f.project, host: 'codex', source: stagedSkill, spec,
     discovered: [{ name: skill, path: f.path, scope: 'repo' }], python: 'python3.12' });
   assert.equal((await inspect()).kind, 'previous');

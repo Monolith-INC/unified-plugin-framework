@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Ticket workflow
 
 - Use Codex Workflows for ticket safeguards, branch associations and verified delivery closeout, with recovery guidance when setup or tracker access is interrupted.
-- Upgrade the bundled Codex Workflows runtime to 0.5.33 and preserve existing host configuration during upgrades.
+- Upgrade the bundled Codex Workflows runtime to 0.5.35, Agile Backlog Toolkit to 0.13.2 and Review Toolkit to 0.6.3; preserve existing host configuration during upgrades.
 - When a UPF 0.14.8 Ready, Start, or delivery receipt lacks the newer workflow proposal, Discovery directs the user to reconcile the original evidence without recreating approval or inferring completion.
 
 ### Azure browser sign-in
@@ -41,10 +41,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### UPF-5 checkpointed delivery
 
-- Resume the exact approved Discovery revision, check an unpublished Epic → Feature → Story → Task hierarchy, and use native drafting with a verified local parent.
-- On Linux/Codex, auto-install the pinned stock Codex Workflows runtime for projects using tracking and implementation, bind it read-only to UPF’s local tracker, and add guidance for startup and resume without running work from the hook.
+- Resume the exact approved Discovery revision and hand it directly to native Agile drafting. Standalone Features and User Stories are valid; Tasks require a Story parent.
+- On Linux/Codex, auto-install the pinned stock Codex Workflows runtime for projects using tracking and implementation. Codex Workflows owns the native Markdown tracker, implementation planning, and lifecycle operations. Existing approved local work can be migrated with verified owner evidence; UPF supplies references and records only delivery boundaries.
 - Preview and approve the exact local publication batch, read back real parents and specifications, reject stale or conflicting evidence, and recover a lost create or Start response without duplicating work.
 - Verify the same Story and its requirements, file inventory, review and actual local delivery before closing it. GitHub squash delivery is not inferred from local commit ancestry.
+- Fetch the current delivery state without mutating it using `fetch-state`. `next-state` records one verified boundary with a durable receipt, or returns an actionable failure; repeat requests do not recreate work. A receipt applies only to its exact recorded state.
 
 ### Added
 

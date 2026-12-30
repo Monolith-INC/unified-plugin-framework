@@ -21,7 +21,7 @@ import { collectSkillEvidence, matchesRendering, skillEvidenceRecovery, type Evi
 import { preserveModifiedSkill } from "./tooling-skill-backup.js";
 import { inspectPendingSkill, readSkillUpgrade, updateSkill } from "./tooling-skill-upgrade.js";
 export { selectActiveMatches } from "./tooling-skill-ownership.js";
-import { previousBacklogDraftSkill, projectBacklogDraftSkill } from "./tooling-backlog-projection.js";
+import { retiredEarlierBacklogRendering, retiredLatestBacklogRendering } from "./tooling-retired-backlog-renderings.js";
 import { KNOWLEDGE_PLUGIN, projectKnowledgeSkill } from "./tooling-knowledge-command.js";
 import { resolveSourceBundle } from "./bundle-source.js";
 import { directory, readConfinedText, readText, safePath, setupFailure, withSetupStage, writeText } from "./tooling-files.js";
@@ -101,21 +101,24 @@ const checkedBindings = (bindings: readonly BindingFacts[]): Result<readonly Bin
 
 interface SkillProjection {
   readonly render: (markdown: string) => string | null;
-  readonly prior?: readonly ((markdown: string) => string | null)[];
 }
 const projections = (ref: PluginSkillRef): SkillProjection | undefined => {
   switch (ref.plugin) {
     case KNOWLEDGE_PLUGIN: return { render: projectKnowledgeSkill };
-    case "agile-backlog-toolkit": return ref.skill === "generate-work-item" ? { render: projectBacklogDraftSkill, prior: [previousBacklogDraftSkill] } : undefined;
     default: return undefined;
   }
 };
+
+const priorRenderings = (ref: PluginSkillRef) => ref.plugin === "agile-backlog-toolkit" && ref.skill === "generate-work-item"
+  ? [retiredEarlierBacklogRendering, retiredLatestBacklogRendering] as const : undefined;
 
 export interface MaterializedSkillSpec {
   readonly plugin: string;
   readonly sourceSkill: string;
   readonly targetName: string;
   readonly projection?: SkillProjection;
+  /** Historical variants are evidence only, never an incoming rendering. */
+  readonly priorRenderings?: readonly ((markdown: string) => string | null)[];
 }
 
 const dependencyRefs = (adapter: BindingFacts["adapter"]): readonly PluginSkillRef[] => [
@@ -130,9 +133,11 @@ export const dependencyMaterializations = (bindings: readonly Pick<BindingFacts,
   const specs = bindings.flatMap(({ adapter }) =>
     dependencyRefs(adapter).map((ref): MaterializedSkillSpec => {
       const projection = projections(ref);
+      const prior = priorRenderings(ref);
       return { plugin: ref.plugin, sourceSkill: ref.skill,
         targetName: projectSkillName(ref, FRAMEWORK_CONTRACT_OPERATIONS),
-        ...(projection === undefined ? {} : { projection }) };
+        ...(projection === undefined ? {} : { projection }),
+        ...(prior === undefined ? {} : { priorRenderings: prior }) };
     }),
   );
   return [...new Map(specs.map((spec) => [JSON.stringify([spec.targetName, spec.plugin, spec.sourceSkill]), spec])).values()];

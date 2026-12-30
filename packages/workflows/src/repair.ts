@@ -1,3 +1,5 @@
+import { backlogTrackingAdapter, isNativeTrackingOperation, type TrackingOperation } from "./project-tracking.js";
+import { agileSkillPath } from "./tracking-protocol.js";
 import type { Monoid, Readiness } from "./adapter.js";
 import { chooseQuestionChannel, prepareQuestion, type PreparedQuestion, type QuestionCapabilities } from "./question-channel.js";
 import {
@@ -123,8 +125,11 @@ const safeDiagnostic = (workflow: string): readonly RepairAction[] =>
     }),
   ]);
 
+const resumeTarget = (operation: string): string => isNativeTrackingOperation(operation)
+  ? agileSkillPath(backlogTrackingAdapter.fulfil[operation as TrackingOperation][0].skill)
+  : operation;
 const resumeFor = (operation: string): string =>
-  `Once resolved, resume \`${operation}\` from where it stopped; existing drafts and saved choices are preserved.`;
+  `Once resolved, resume \`${resumeTarget(operation)}\` from where it stopped; existing drafts and saved choices are preserved.`;
 
 const manualHandoff = (id: string, instruction: string, operation: string): readonly RepairAction[] =>
   Object.freeze([

@@ -38,3 +38,9 @@ Azure qualification includes organization and project scope, the configured auth
 ## Consequences
 
 UPF's public workflow can preserve its handoff and approval model while delegating tracker behavior to one owner. During the transition, the installed bridge and candidate gateway are different paths and must be labeled separately. Removal is a follow-up to evidence for each affected caller, not an immediate consequence of this decision. No reverse dependency from Codex Workflows documentation to UPF is required.
+
+## Local native Markdown cutover candidate
+
+For the installed local tracking + implementation workflow, UPF requests CWP's own native-board setup and verified registration upgrade. The visible board is selected and owned by CWP; UPF's project transport invokes the native gateway for reads, keyed creation, artifact writes and approved Task completion. The legacy bridge cannot serve requests after this binding is selected. Provider failure is not permission to fall back to UPF JSON. Published Story aliases are resolved and verified by CWP's native migration recovery; UPF forwards the canonical continuation ID.
+
+A legacy nonempty UPF store remains available as the **original selected migration source** until the owner approves its exact native migration. It cannot be orphaned by fresh setup or implicit provider replacement. The developer checkout and unsupported tracker/host scopes retain their explicitly unconverted legacy contracts pending their own qualification. Neither the source candidate nor its automated tests establish live cutover or release delivery. The old historical records are retained as evidence, not a second active writer.

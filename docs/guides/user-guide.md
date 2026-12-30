@@ -39,8 +39,8 @@ If the connector asks you to sign in, use the system-default browser and return 
 | Large or hard-to-reverse change | `discover-comprehensive` |
 | Unknown facts drive decisions | `discover-research` |
 | Approved design into work items | `track-from-design` |
-| Refine or validate existing work | `track-enrich`, `track-validate`, `track-amend` |
-| Break down work | `track-decompose`, `track-split`, `track-breakdown` |
+| Refine or validate existing work | `enrich-work-item`, `validate-artifact`, `track-amend` |
+| Break down work | `decompose-backlog`, `track-split`, `generate-breakdown-work-items` |
 | Execute an approved plan | `implement-work`, then `implement-verify` |
 | Check a task/story/feature | `review-task`, `review-story`, `review-feature` |
 | Save, resume or recover work | `continuity-checkpoint`, `continuity-continue`, `continuity-recover` |
