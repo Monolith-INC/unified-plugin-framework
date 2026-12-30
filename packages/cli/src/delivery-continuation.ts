@@ -1,6 +1,6 @@
 import { ok, object, text, flatMap, parseSettings, nodeProjectIO, trackerCapabilities, operate, type Result } from '@agent-plugins/project';
 import type { DiscoveryDelivery } from '@agent-plugins/workflows';
-import { advanceDelivery, deliveryFailure, type DeliveryFailureCode, nativeDeliveryState, sameDeliveryScope, stageOrder, type DeliveryState } from './delivery-state.js';
+import { advanceDelivery, deliveryFailure, isDeliveryCheckpoint, type DeliveryFailureCode, nativeDeliveryState, sameDeliveryScope, stageOrder, type DeliveryState } from './delivery-state.js';
 import { readDeliverySession, readDeliveryReceipt, readLocalApproval, publicationTrackerScope, saveDiscovery, type OpenSession, type PublicationRef } from './question-session.js';
 import { discoveryState } from './question-command.js';
 import { callNativeWorkflow } from './native-workflow-client.js';
@@ -81,7 +81,7 @@ export async function fetchState(root: string, session?: string, ref?: string): 
   switch (true) {
     case !sameDeliveryScope(previous.state, observed.value): return failure({code:'state-evidence-changed', message:'The current native evidence belongs to different work.', recovery:'Reconcile the original reference without recreating work.'}, previous.state);
     case stageOrder(observed.value.stage) < stageOrder(previous.state.stage): return failure({code:'state-evidence-stale', message:'The native owner no longer confirms the saved stage.', recovery:'Restore or reconcile its evidence before continuing.'}, previous.state);
-    case observed.value.stage === previous.state.stage: return resultFor(observed.value, previous.receipt, undefined, sessionId);
+    case observed.value.stage === previous.state.stage: return resultFor(observed.value, isDeliveryCheckpoint({ state: observed.value, receipt: previous.receipt }) ? previous.receipt : undefined, undefined, sessionId);
     default: return { message: { ...resultFor(previous.state, previous.receipt, undefined, sessionId).message, nextAvailable: true, instruction: 'The native owner confirmed further progress. Call next-state to record the next boundary.' } };
   }
 }

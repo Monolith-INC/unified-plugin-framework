@@ -85,3 +85,23 @@ test('durable receipt survives newer numbered snapshots and a lost response', as
   assert.deepEqual(readdirSync(dir), before);
   assert.equal(readDeliverySession(root, discoveryState).value.record.delivery.state.stage, 'verification');
 });
+
+test('fetch returns current same-stage briefing without a receipt for different recorded state', async t => {
+  const { root } = discoveryTestProject(t, 'delivery-state-');
+  const dir = seed(root, 'one', 'IDEA-001');
+  const original = (await fetchState(root)).message.state;
+  const opened = readDeliverySession(root, discoveryState).value;
+  const checkpoint = advanceDelivery(undefined, { ...original, next: 'previous-briefing' }, 'request-1').value;
+  assert.equal(saveDiscovery(opened, { ...opened.record, delivery: checkpoint }, discoveryState), undefined);
+  const before = readdirSync(dir);
+  const fetched = await fetchState(root);
+  assert.equal(fetched.message.kind, 'success');
+  assert.deepEqual(fetched.message.state, original);
+  assert.equal(fetched.message.receipt, undefined);
+  assert.deepEqual(readDeliverySession(root, discoveryState).value.record.delivery, checkpoint);
+  assert.deepEqual(readdirSync(dir), before);
+  const current = readDeliverySession(root, discoveryState).value;
+  const exact = advanceDelivery(undefined, original, 'request-2').value;
+  assert.equal(saveDiscovery(current, { ...current.record, delivery: exact }, discoveryState), undefined);
+  assert.equal((await fetchState(root)).message.receipt, exact.receipt);
+});
