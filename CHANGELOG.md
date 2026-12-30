@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 0.15.4 qualification fixes
+
+- Route unpublished indexed drafts directly into Discovery rather than looking up a tracker item first. Preserve verified published references and fail closed on unresolved local draft candidates.
+- Require finalized native BMad requirements before Agile for every Discovery mode, including Quick with no additional steps. Use the exact complete requirements source for a standalone Story.
+- Hand reviewed Story and Task batches to native Codex Workflows publication and verify the actual Breakdown state. Require a complete native implementation plan and verified Ready/Start prerequisites.
+- Retire UPF's implementation projection. Forward active Story execution to native CWP and local verification to the MCRT preflight entry without requiring a pull request.
+- Pin the published CWP 0.5.36 archive by its verified SHA-256 and compare host-discovered skill names with the actual portable inventory.
+
 ### Discovery and planning
 
 - Start Discovery from a named tracker item or indexed draft. Preserve decisions across interruptions and reopen affected choices when evidence changes.
