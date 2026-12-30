@@ -1,3 +1,4 @@
+import { isNativeImplementationOperation } from "./implementation.js";
 import { isNativeTrackingOperation } from "./project-tracking.js";
 import { projectSkillName, type WorkflowAdapter } from "./adapter.js";
 
@@ -27,6 +28,8 @@ export const managedHandoff = (operation: string, adapters: readonly WorkflowAda
   const route = adapter === undefined ? undefined : ROUTING[adapter.workflow];
   return isNativeTrackingOperation(operation)
     ? { ok: false, message: "Run the original pinned Agile skill inline. Managed workers do not conduct the Agile workflow." }
+    : isNativeImplementationOperation(operation)
+    ? { ok: false, message: "Use native Codex Workflows Start and then the original pinned Superpowers execution skill for the selected mode." }
     : adapter === undefined || refs === undefined || route === undefined
     ? { ok: false, message: `No unique managed workflow binding for ${operation}.` }
     : { ok: true, guidance: [

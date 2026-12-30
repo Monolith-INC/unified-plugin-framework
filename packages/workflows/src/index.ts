@@ -151,7 +151,7 @@ export const WORKFLOWS: Readonly<Record<WorkflowName, WorkflowAdapter<string>>> 
 
 export { KNOWLEDGE_OPERATIONS, KNOWLEDGE_CONTRACT_VERSION, knowledgeStoreAdapter, type KnowledgeAdapter, type KnowledgeOperation } from "./knowledge.js";
 
-export { IMPLEMENTATION_OPERATIONS, IMPLEMENTATION_CONTRACT_VERSION, superpowersImplementationAdapter, renderImplementationMode, type ImplementationMode, type ImplementationAdapter, type ImplementationOperation } from "./implementation.js";
+export { IMPLEMENTATION_OPERATIONS, IMPLEMENTATION_CONTRACT_VERSION, superpowersImplementationAdapter, renderImplementationMode, isNativeImplementationOperation, nativeImplementationSkillPath, type ImplementationMode, type ImplementationAdapter, type ImplementationOperation } from "./implementation.js";
 
 export { CONTINUITY_OPERATIONS, CONTINUITY_CONTRACT_VERSION, agentContinuityAdapter, type ContinuityAdapter, type ContinuityOperation } from "./continuity.js";
 

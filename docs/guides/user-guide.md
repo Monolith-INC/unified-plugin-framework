@@ -41,7 +41,7 @@ If the connector asks you to sign in, use the system-default browser and return 
 | Approved design into work items | `track-from-design` |
 | Refine or validate existing work | `enrich-work-item`, `validate-artifact`, `track-amend` |
 | Break down work | `decompose-backlog`, `track-split`, `generate-breakdown-work-items` |
-| Execute an approved plan | `implement-work`, then `implement-verify` |
+| Execute an approved plan | Native Superpowers execution after confirmed CWP Start, then `implement-verify` |
 | Check a task/story/feature | `review-task`, `review-story`, `review-feature` |
 | Save, resume or recover work | `continuity-checkpoint`, `continuity-continue`, `continuity-recover` |
 | Check older notes for usable session evidence | [`continuity-reconcile`](../workflows/continuity.md#reconcile-earlier-session-evidence) |

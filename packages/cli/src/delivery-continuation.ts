@@ -1,5 +1,5 @@
 import { ok, object, text, flatMap, parseSettings, nodeProjectIO, trackerCapabilities, operate, type Result } from '@agent-plugins/project';
-import type { DiscoveryDelivery } from '@agent-plugins/workflows';
+import { nativeImplementationSkillPath, type DiscoveryDelivery } from '@agent-plugins/workflows';
 import { advanceDelivery, deliveryFailure, isDeliveryCheckpoint, type DeliveryFailureCode, nativeDeliveryState, sameDeliveryScope, stageOrder, type DeliveryState } from './delivery-state.js';
 import { readDeliverySession, readDeliveryReceipt, readLocalApproval, publicationTrackerScope, saveDiscovery, type OpenSession, type PublicationRef } from './question-session.js';
 import { discoveryState } from './question-command.js';
@@ -65,7 +65,7 @@ function entryPoint(state: DeliveryState): string | undefined {
     case 'upf': return 'upf_discovery_entry';
     case 'agile-backlog-toolkit': return state.next === null ? undefined : `.upf-tools/plugins/agile-backlog-toolkit/source/skills/${state.next}/SKILL.md`;
     case 'monolithic-code-review-toolkit': return '.upf-tools/plugins/monolithic-code-review-toolkit/source/skills/review-story-postflight/SKILL.md';
-    case 'codex-workflows-plugin': return state.next === 'implement-work' ? 'implement-work' : state.next === null ? undefined : `.upf-tools/native-codex-workflows/${NATIVE_CODEX_RELEASE.version}/skills/${state.next === 'plan-implementation' ? 'write-spec' : state.next === 'story-readiness' ? 'start-ticket' : state.next === 'delivery' ? 'resolve-ticket' : state.next}/SKILL.md`;
+    case 'codex-workflows-plugin': return state.next === 'implement-work' ? nativeImplementationSkillPath() : state.next === null ? undefined : `.upf-tools/native-codex-workflows/${NATIVE_CODEX_RELEASE.version}/skills/${state.next === 'plan-implementation' ? 'write-spec' : state.next === 'story-readiness' ? 'start-ticket' : state.next === 'delivery' ? 'resolve-ticket' : state.next}/SKILL.md`;
   }
 }
 const resultFor = (state: DeliveryState, receipt?: string, replayed?: boolean, session?: string): DiscoveryDelivery => ({ message: { kind: 'success', state, entryPoint: entryPoint(state), ...(session === undefined ? {} : { session, ...(state.next === 'resume-native-agile' || state.next === 'discovery-next' ? { resume: { operation: 'next', session } } : {}) }), ...(receipt === undefined ? {} : { receipt }), ...(replayed === undefined ? {} : { replayed }) } });

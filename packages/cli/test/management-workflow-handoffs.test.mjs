@@ -13,13 +13,12 @@ const invoke = (...args) => {
 const cases = [
   ['discover-quick', 'discovery', /approved design revision/i, 'upf-discovery', 'fast', false],
   ['track-from-design', 'project-tracking', /Reuse item IDs/i, 'upf-implementer', 'balanced', true],
-  ['implement-work', 'implementation', /approved plan/i, 'upf-implementer', 'balanced', true],
   ['review-task', 'code-review', /publication approval/i, 'upf-reviewer', 'deep', false],
   ['continuity-checkpoint', 'continuity', /journal identity/i, 'upf-knowledge', 'deep', true],
   ['knowledge-query', 'knowledge', /store locator and revision/i, 'upf-knowledge', 'deep', false],
 ];
 
-test('six workflow routes reach the CLI and both host adapters with their bounded role', () => {
+test('remaining framework workflow routes reach the CLI and both host adapters with their bounded role', () => {
   cases.forEach(([operation, workflow, evidence, role, tier, writes]) => {
     const routing = invoke('handoff', operation);
     assert.equal(routing.code, 0, operation);
@@ -49,3 +48,7 @@ test('six workflow routes reach the CLI and both host adapters with their bounde
   assert.equal(missing.code, 1);
   assert.equal(missing.value.ok, false);
 });
+
+ test('retired implementation projection cannot be invoked as a managed handoff',()=>{
+   assert.notEqual(invoke('handoff','implement-work').code,0);
+ });

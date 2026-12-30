@@ -14,7 +14,7 @@ Start with the workflow that matches your task. You can bring an idea, a proposa
 | --- | --- | --- |
 | Discovery | Shape an idea into an approved design, with quick, thorough, comprehensive or research-led treatment. | `discover-quick`, `discover-thorough`, `discover-comprehensive`, `discover-research` |
 | Project tracking | Turn an approved design into work items, refine their requirements and break them into implementable tasks. | `track-from-design` → native Agile Toolkit skills |
-| Implementation | Execute or resume an authorized plan, then check the result against its acceptance criteria. | `implement-work`, `implement-verify` |
+| Implementation | Execute or resume an authorized plan, then check the result against its acceptance criteria. | Native Superpowers execution, `implement-verify` |
 | Code review | Review a task, story or feature against its requirements and the project's recorded decisions. | `review-task`, `review-story`, `review-feature` |
 | Continuity | Restore project context, save observed progress and recover usable context from readable records. | `continuity-continue`, `continuity-checkpoint`, `continuity-recover` |
 | Project knowledge | Build and maintain a shared, source-backed record of the project for all workflows to consult. | `knowledge-setup`, `knowledge-discover`, `knowledge-query`, `knowledge-refresh`, `knowledge-ingest`, `knowledge-publish` |
@@ -82,7 +82,7 @@ Ask your agent to use the installed project skill. For example:
 
 > Use `track-from-design` to organize the approved design into work items and implementation tasks.
 
-> Use `implement-work` to continue the approved plan, then `implement-verify` to check the result.
+> Resume the approved Story. CWP confirms Start; UPF returns the pinned native Superpowers execution skill, then `implement-verify` checks the result.
 
 > Use `review-story` to review this story against its requirements and our recorded project decisions.
 

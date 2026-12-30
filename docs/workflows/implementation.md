@@ -4,10 +4,10 @@ Implementation takes an approved story/task plan to verified code and the existi
 
 | Operation | Result |
 | --- | --- |
-| `implement-work` | Execute or resume unfinished authorized tasks, check each change and preserve progress |
+| `implement-work` (logical continuation only) | After CWP confirms Start, invoke the pinned native Superpowers execution skill for the selected mode |
 | `implement-verify` | Map acceptance criteria to evidence, perform required verification and prepare a scoped review handoff |
 
-The adapter reuses reviewed execution, verification and debugging guidance from Superpowers 7.0.0. It uses selected content rather than the native conductor's workspace, ledger and finishing machinery. Original dependency files remain unchanged. The project decides branch policy, permissions, check depth and review cadence.
+CWP owns readiness, Start, branch association and tracker recovery. UPF routes the verified Start result to the pinned native Superpowers 7.0.0 execution skill; it no longer installs a competing implementation projection. The existing verification binding remains unchanged. Project branch policy, permissions and scope still govern execution. Continuity remains owned by Agent Continuity; do not create another plan, checkout or tracker.
 
 Start from the authoritative work item and linked plan through project operations. Reuse the saved language, document locations and shared knowledge store. If the scope is still an epic/feature without implementable tasks, use existing tracking/breakdown first. Missing project choices resume through existing bootstrap; workflow skills do not choose a tracker or repeat its setup interview.
 

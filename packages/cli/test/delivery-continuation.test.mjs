@@ -81,6 +81,7 @@ test('durable receipt survives newer numbered snapshots and a lost response', as
   const before = readdirSync(dir);
   const retry = await nextState(root, undefined, undefined, 'request-1');
   assert.equal(retry.message.replayed, true);
+  assert.equal(retry.message.entryPoint, '.upf-tools/plugins/superpowers/source/skills/executing-plans/SKILL.md');
   assert.equal(retry.message.receipt, started.receipt);
   assert.deepEqual(readdirSync(dir), before);
   assert.equal(readDeliverySession(root, discoveryState).value.record.delivery.state.stage, 'verification');

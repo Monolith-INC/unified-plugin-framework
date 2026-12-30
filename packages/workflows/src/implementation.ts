@@ -9,20 +9,16 @@ export type ImplementationAdapter = WorkflowAdapter<ImplementationOperation>;
 
 export type ImplementationMode = "inline" | "managed";
 
-/** Assemble exactly one request's execution instructions without altering upstream content. */
-export const renderImplementationMode = (mode: ImplementationMode): string => {
-  switch (mode) {
-    case "inline": return ["The excerpts are bounded guidance, not authorization for native conductors, extra workspaces, ledgers or full tests after each task. Follow project requirements and use proportionate checks. On failure preserve completed work, find the cause and rerun the affected check. Resolve routine choices within scope; ask when a change exceeds it or requires the user.", ...IMPLEMENTATION_CONTENT
-      .filter((view) => view.skill !== "*")
-      .map((view) => `### ${view.heading}\n\nSource: ${view.plugin}, \`${view.path}\` (reviewed source ${view.sourceDigest}).\n\n${view.content}`)]
-      .join("\n\n");
-    case "managed": return [
-      "Use agent-management for this approved implementation. The main session only briefs, supervises, resolves blockers, evaluates reports and consolidates evidence.",
-      "Give each fresh implementer only its approved scope, relevant inputs and checks. Dispatch independent review against the original criteria without implementer conclusions. Do not send inline execution guidance to any agent.",
-      "Preserve approvals, exclusive ownership and completed effects on interruption. Verify evidence before advancing the existing checkpoint; never silently change modes or perform delegated work in the manager.",
-    ].join("\n\n");
-  }
-};
+/** Stable logical operation, not a framework skill. */
+export const isNativeImplementationOperation = (operation: string): boolean =>
+  operation === "implement-work";
+
+export const nativeImplementationSkillPath = (mode: ImplementationMode = "inline"): string =>
+  `.upf-tools/plugins/superpowers/source/skills/${mode === "managed" ? "subagent-driven-development" : "executing-plans"}/SKILL.md`;
+
+/** Compatibility selector returns the original pinned skill, not a shadow workflow. */
+export const renderImplementationMode = (mode: ImplementationMode): string =>
+  `After native Codex Workflows confirms the Story Start, follow \`${nativeImplementationSkillPath(mode)}\` with the accepted plan and project constraints. Preserve the current branch, native lifecycle and continuity.`;
 
 const ref = (skill: string): PluginSkillRef => Object.freeze({ plugin: "superpowers", skill });
 

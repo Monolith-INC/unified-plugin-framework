@@ -74,7 +74,6 @@ test("assemblePluginSource copies the plugin and renders its templates into stag
       ? assert.equal(text, source)
       : assert.match(text, skill === "agent-management" ? /## Management policy/ : skill.startsWith("discover-") ? /`brainstorming` throughout/
         : skill.startsWith("knowledge-") ? /`(?:setup-project-knowledge|discover-project-knowledge|query-project-knowledge|refresh-project-knowledge|ingest-docs|publish-docs)`/
-          : skill === "implement-work" ? /selected at request time/
           : skill === "track-from-design" ? /Follow the original pinned Agile generator/
           : skill.startsWith("track-") || skill.startsWith("implement-") ? /reviewed content excerpts/
             : skill.startsWith("continuity-") ? /`session-/ : /`(?:monolithic-code-review-toolkit-review-|review-story-)/);
