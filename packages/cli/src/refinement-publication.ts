@@ -92,14 +92,24 @@ export const nativeTaskDone = (body: string): boolean => {
     && lines.includes('State: Done');
 };
 
+/** The native role is the contract, not the localized title or prose. */
+const isBreakdown = (body: string): boolean => field(
+  body.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u)?.[1]?.split(/\r?\n/u)??[], 'task_role'
+)==='breakdown';
+
+export const nativeBreakdownReady = (drafts: readonly Draft[]): boolean => {
+  const breakdown = drafts.filter(draft=>isBreakdown(draft.body));
+  return breakdown.length===1 && nativeTaskDone(breakdown[0]!.body);
+};
+
 /** Reconcile only the exact, approved Task output to its native state.
  * The same persisted Task ID remains authoritative after lost acknowledgement. */
 export const reconcileNativeTaskStates = async (io: ProjectIO, receipt: RefinementReceipt, drafts: readonly Draft[],
     children: () => Promise<readonly unknown[] | null>, stillApproved: () => Promise<boolean>): Promise<boolean> => {
   const matches = (row: unknown, draft: Draft) => object(row) && row.id === receipt.tasks?.[draft.key]
     && row.kind === 'task' && row.parent === receipt.story && row.title === draft.title && row.description === draft.body;
-  const completed = drafts.filter(draft => nativeTaskDone(draft.body));
-  if (completed.length === 0) return true;
+  const completed = drafts.filter(draft => isBreakdown(draft.body) && nativeTaskDone(draft.body));
+  if (!nativeBreakdownReady(drafts)) return false;
   if (receipt.publication?.consent !== 'accepted' || !await stillApproved()) return false;
   const applied = await completed.reduce<Promise<boolean>>(async (previous, draft) => {
     if (!await previous || !await stillApproved()) return false;

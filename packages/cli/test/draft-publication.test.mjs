@@ -12,7 +12,7 @@ import { trackerCapabilities, nodeProjectIO, READY_CHECKPOINT_KIND } from '@agen
 import { callNativeWorkflow } from '../dist/native-workflow-client.js';
 import { ownerNativeCodex, legacyOwnerConfiguration, workflowRuntime } from '../dist/tooling-native-codex.js';
 import { wireCli } from '../dist/tooling-runtime.js';
-import { publishRefinement, readRefinementDrafts, nativeTaskDone } from '../dist/refinement-publication.js';
+import { publishRefinement, readRefinementDrafts, nativeTaskDone, nativeBreakdownReady } from '../dist/refinement-publication.js';
 import { cli, discoveryTestProject } from './discovery-test-project.mjs';
 
 const makeFixture = (t, tracker = {adapter:'local',values:{}}) => {
@@ -755,12 +755,19 @@ test('prepare-publication captures exact native stdout, persists compact preview
   const tasks=Object.fromEntries(options.slice(1).map(option=>[option.key,'task-'+option.key]));
   assert.equal(refinementNext({event:{kind:'refinement-complete',story,tasks}}).kind,'recovery');
   const drafts=Object.fromEntries(options.slice(1).map(option=>[option.key,'docs/task-'+option.key+'.md']));
-  const content=option=>'---\ntype: ticket\nwork_item_type: Task\nprovider: local\nparent_id: "'+story+'"\nlanguage: en\n---\n# '+option.label+'\n\nNative task body and plan: '+planPath+'\n'+(option.key==='breakdown'?'\nState: Done\n':option.key==='review'?'\n```md\nState: Done\n```\n':'');
+  const content=option=>'---\ntype: ticket\nwork_item_type: Task\nprovider: local\nparent_id: "'+story+'"\nlanguage: en\ntask_role: '+(['staging','review','breakdown'].includes(option.key)?option.key:'delivery')+'\n---\n# '+option.label+'\n\nNative task body and plan: '+planPath+'\n'+(option.key==='breakdown'?'\nState: Done\n':option.key==='review'?'\n```md\nState: Done\n```\n':'');
   options.slice(1).forEach(option=>writeFileSync(join(f.root,drafts[option.key]),content(option)));
   const first=options[1];
   writeFileSync(join(f.root,drafts[first.key]),content(first).replace(story,'wrong-story'));
   assert.equal(refinementNext({event:{kind:'refinement-complete',story,drafts}}).kind,'recovery');
   writeFileSync(join(f.root,drafts[first.key]),content(first));
+  const breakdown=options.find(option=>option.key==='breakdown');
+  writeFileSync(join(f.root,drafts.breakdown),content(breakdown).replace('State: Done','Record completion. State: Done.'));
+  const invalidBreakdown=refinementNext({event:{kind:'refinement-complete',story,drafts}});
+  assert.equal(invalidBreakdown.kind,'recovery');
+  assert.match(invalidBreakdown.instruction,/standalone State: Done/);
+  assert.equal(readFileSync(f.store,'utf8'),before);
+  writeFileSync(join(f.root,drafts.breakdown),content(breakdown));
   const draftReceipt=refinementNext({event:{kind:'refinement-complete',story,drafts}});
   assert.equal(draftReceipt.workflow?.step,'publication',JSON.stringify(draftReceipt));
   assert.equal(draftReceipt.workflow.next,'approve-refinement-publication');
@@ -841,4 +848,12 @@ test('native Task lifecycle marker is explicit and not inferred from examples or
   assert.equal(nativeTaskDone('# Task\n\nState: Done\nState: Backlog\n'),false);
   assert.equal(nativeTaskDone('---\nState: Done\n---\n# Task\n'),false);
   assert.equal(nativeTaskDone('# Task\n\n```md\nState: Done\n```\n'),false);
+});
+
+test('native Breakdown contract requires one explicit role and standalone completion marker',()=>{
+  const doc=(role,body)=>({body:'---\ntask_role: '+role+'\n---\n# Task\n\n'+body+'\n'});
+  assert.equal(nativeBreakdownReady([doc('delivery','State: Done')]),false);
+  assert.equal(nativeBreakdownReady([doc('breakdown','Completed. State: Done.')]),false);
+  assert.equal(nativeBreakdownReady([doc('breakdown','State: Done'),doc('breakdown','State: Done')]),false);
+  assert.equal(nativeBreakdownReady([doc('breakdown','State: Done'),doc('delivery','Still pending')]),true);
 });

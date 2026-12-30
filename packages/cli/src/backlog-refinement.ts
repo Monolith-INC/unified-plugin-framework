@@ -7,7 +7,7 @@ import { isArtifact, object, text, type ProjectIO } from '@agent-plugins/project
 import { entryChoice, normalizeQuestionAnswer, prepareRenderedQuestion, type DiscoveryDelivery, type QuestionCapabilities, type QuestionResponse } from '@agent-plugins/workflows';
 import { question } from './question-command.js';
 import { safePath } from './tooling-files.js';
-import { readRefinementDrafts, draftReferences, refinementDigest, publishRefinement, localRefinementScope, reconcileNativeTaskStates } from './refinement-publication.js';
+import { readRefinementDrafts, draftReferences, refinementDigest, publishRefinement, localRefinementScope, reconcileNativeTaskStates, nativeBreakdownReady } from './refinement-publication.js';
 import { readSavedDiscovery } from './question-session.js';
 import { discoveryState } from './question-command.js';
 import { savePlanningSelection } from './discovery-continuity.js';
@@ -75,7 +75,7 @@ export const resumeBacklogRefinement = async (root: string, original: DiscoveryD
             : receipt.drafts !== undefined ? publication?.consent === 'accepted' ? 'Publication consent is saved. Send the returned event to next; UPF publishes through the existing configured local tracker. Do not call native tracker creation or construct keys.'
               : publication?.consent === 'declined' ? 'Publication declined; preserve the ready-to-publish artifacts.' : 'Agile refinement is complete. Review the exact Task draft paths, titles, parent Story and configured local destination, then ask once for batch publication using the returned decision.'
             : receipt.selected === undefined ? 'Present the saved native Agile task selection; wait for the user. Discovery is complete.'
-            : 'Resume native Agile breakdown in filesystem mode. Write the selected Task artifacts using its original skill and return their paths, keyed by selected option, in event {kind:"refinement-complete",story,drafts}. Do not publish, create tracker items, or ask for another planning approval. UPF handles publication only after receiving the finished artifacts.',
+            : 'Resume native Agile breakdown in filesystem mode. Write the selected Task artifacts using its original skill; include one explicit task_role: breakdown with a standalone State: Done body line and the verified breakdown Definition of Done. Return their paths, keyed by selected option, in event {kind:"refinement-complete",story,drafts}. Do not publish, create tracker items, or ask for another planning approval. UPF handles publication only after receiving the finished artifacts.',
         } },
     };
   };
@@ -100,6 +100,7 @@ export const resumeBacklogRefinement = async (root: string, original: DiscoveryD
       return recover('Use the real selected Story and configured local tracker for this refinement output.');
     const drafts = await readRefinementDrafts(root,artifacts,saved,event.drafts);
     if (drafts === undefined) return recover('Return the exact selected native Task draft paths with their original title and parent. Do not create tracker IDs in Agile.');
+    if (!nativeBreakdownReady(drafts)) return recover('Ask native Agile to finish exactly one Task with task_role: breakdown and a standalone State: Done line in its body, with actual completed breakdown evidence, before requesting batch publication.');
     const refs = draftReferences(drafts);
     if (saved.drafts !== undefined) return isDeepStrictEqual(saved.drafts,refs) ? present(saved) : recover('The saved native artifacts changed; reconcile the original publication.');
     const digest = refinementDigest(root,marker,saved,drafts);
@@ -119,6 +120,7 @@ export const resumeBacklogRefinement = async (root: string, original: DiscoveryD
       return recover('The exact Task batch needs its saved publication approval before any write.');
     if (saved.tasks !== undefined) return nativePlanningHandoff(original,saved,await artifactRows(saved.story));
     if (object(event) && event.kind==='refinement-publish') {
+      if (!nativeBreakdownReady(drafts)) return recover('The approved native batch lacks an explicit completed Breakdown artifact. Reconcile the actual Agile output and approval before any new writes.');
       const stillApproved=async()=>{
         const latest=readSavedDiscovery(root,marker.session,discoveryState)?.record.publication;
         const current=await readRefinementDrafts(root,artifacts,saved,paths);
@@ -129,7 +131,7 @@ export const resumeBacklogRefinement = async (root: string, original: DiscoveryD
       if(tasks===undefined)return recover('Task publication stopped. Reconcile exact saved keys and artifacts, then resume the same approved batch; never create replacements.');
       const receipt={...saved,tasks};
       if (!await reconcileNativeTaskStates(io,receipt,drafts,()=>pages(saved.story),stillApproved))
-        return recover('The explicit native Task state could not be confirmed. Resume the approved batch without creating replacements.');
+        return recover('The explicit native Breakdown state could not be confirmed. Use the native tracker workflow to verify its actual completed breakdown evidence and satisfy the local Definition of Done, then retry the same approved batch without creating replacements.');
       const updated = store(receipt);
       return updated===undefined?recover('Task read-back succeeded but receipt changed; reconcile the same approved batch.')
         :resumeBacklogRefinement(root,original,updated,capabilities,pages,io,artifacts,artifactRows);
