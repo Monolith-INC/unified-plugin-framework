@@ -31,18 +31,18 @@ CWP main is `f5796c31564c93b78ab67d9e7ef574ccca70e6e1`, verified against both me
 ## Qualification
 
 - Cloud Daybook fixture: exact 27-file Git blob export of develop; original Desktop checkout untouched.
-- Packaged dev.4 on a clean generic qualification checkout: two entry points (one backlog Feature with two Stories, one inline standalone Story), 16 native work items, three verified Breakdown completions, no duplicate writes on replay, no empty generic Task sections, exact named requirements, technical specification, same-file plan refinement, native Ready preview, explicit decline without a repeated approval, exact explicitly authorized retry, and native MCP complete re-entry. No implementation or Ready/Start mutation.
+- Packaged dev.5 on a clean generic qualification checkout: two entry points (one backlog Feature with two Stories, one inline standalone Story), 16 native work items, three verified Breakdown completions, no duplicate writes on replay, no empty generic Task sections, exact named requirements, technical specification, same-file plan refinement, native Ready preview, explicit decline without a repeated approval, exact explicitly authorized retry, and native MCP complete re-entry. No implementation or Ready/Start mutation.
 - Cloud host MCP: the installed ABT review resource was advertised and read successfully. Actual native generative App Server execution stopped on a cloud runtime writable-state restriction. The artifact-boundary test uses synthetic worker documents and test-only decisions, then actual installed native inspection and CWP operations. The final human Desktop review remains required.
-- UPF full development regression: 961 passed, 0 failed, 61 platform/opt-in cases skipped. Architecture policy, typecheck, and all host payload verification passed. CWP native candidate ZIP has 238 members matching the merged source tree byte for byte. The dev.4 packaged handoff gate passed.
+- UPF full development regression, repeated against the exact final source: 961 passed, 0 failed, 61 platform/opt-in cases skipped. Architecture policy, typecheck, and all host payload verification passed. CWP native candidate ZIP has 238 members matching the merged source tree byte for byte. The dev.5 packaged handoff gate and existing full artifact-only installer gate both passed. Dev.4’s handoff gate passed, but the existing distribution gate exposed interpreter caches in its local ABT source export; dev.5 fetched the exact upstream pin and contains no Python caches.
 - Automated gate: `packages/cli/scripts/check-native-agile-handoff.mjs` is now required in the Linux distribution CI and release workflow. It exercises the actual shipped installer, ABT artifact inspection and native tool re-entry, CWP batch and planning gates, valid quoted roles, preserved managed views, and replay. It does not substitute model-generated UI or claim a live interactive run.
 
 ## Candidate identity
 
 - ABT: 0.16.0, commit `4d15ce55a30ad258a77cec5874b33868367995bd`.
 - Locally built CWP candidate 0.5.37 ZIP: `7f209aca868aad7d1d50488e3bd8f4acec975da126e2c5a4d5028c652e17fb4d`.
-- UPF 0.15.5-dev.4 distribution: `af5a40fecb4be3a7273839014fcff54b539f65f731db08e685d277f070070740`.
+- UPF 0.15.5-dev.5 distribution: `9678e496e55362b438db426c4529e1fc5ada08c8841b7f53a1c63d8c56138e90`.
 
-The local CWP candidate digest is deliberately not represented as the published asset digest.
+The local CWP candidate digest is deliberately not represented as the published asset digest. The GitHub connector can push verified branch commits and merge approved PRs, but does not expose tag creation. The cloud browser is not signed into GitHub. Authenticated tag publication remains the only external release prerequisite.
 
 ## Release gate
 
