@@ -21,20 +21,20 @@
           "files": {
             "LICENSE": "dc06e35bccf00e3f5c74fb57b52021c1464ccb8cbd119e63219c2018e1c53336",
             "common/workflows/enrichers/work-item-enricher.prompt.md": "e3f3250d35abdff46cf44f4bc8d5fe2225076dd95bc4d3eab274b8ee388c6d48",
-            "references/audit-checklist.md": "dfb4cfa5e70e769ffe8de79df2ef6696af2c60b74c41bf561449fb3f9e1b14af",
+            "references/audit-checklist.md": "28d0ddfb5f9b58206b26a8ca00f24a31865ceaba8b3f25eef9bce6ea0a1d069a",
             "references/decomposition-rules.md": "e38130bb81920f8cc38b19d2f9160d2c3f5b4a0e61259b957ec59e706d21c1c4",
             "skills/amend-workitems/SKILL.md": "efe5458e2c73bd3ac023837def5a71951ed71d2be9a18ef7ff39381e15777858",
-            "skills/auto-fix-artifact/SKILL.md": "2cc8c43228ecfb6b244a5f0a3d5bd02d766c286373aba14aed7d41b74ead47ed",
-            "skills/generate-breakdown-work-items/references/atomic-tasks.md": "c3d448a9dda71e6370f97e9cc892f652f8fe1512ecfe2cb5e01351ba563e01f0",
-            "skills/generate-breakdown-work-items/references/plan-generation.md": "5b11f12e846da9d6280846c0a74ce0f898530e28f310c9b95a80afbdf5dc98e4",
+            "skills/auto-fix-artifact/SKILL.md": "56c4d826c173ce4080f476fa3c951de7582df5de27967a6393ac5ff546b8afb1",
+            "skills/generate-breakdown-work-items/references/atomic-tasks.md": "14761ad0671104ce1c4c2a9e44498ddeb892bd48b0230619a83f65fede2c52df",
+            "skills/generate-breakdown-work-items/references/plan-generation.md": "2f0fdf95c127d9bc6a90a9714b4c7e8b74acb71034670e27ef171ada6cb045d0",
             "skills/split-story/references/split-patterns.md": "a2d32ea05d4f763b48427bac59bb6c9ff8140327829db342af33cf062ee92274"
           },
-          "mappingDigest": "abf6d5d1701f636705ea9453c93efae1f6ccfcf896304010ec9ae66fad7d168d"
+          "mappingDigest": "c97a04a82a27c4cfba451bb3e08b21cab04366c766ba022fcf4ad0b728b73207"
         }
       ],
-      "checksum": "c30a3e432645f933c7b947a0173cf1c16dd2b74583fcd0ff69933d339c658bd4",
+      "checksum": "fdf28f972b5787d0e404a21e60621b0b9dc785196aa574902a26c84d3cbdae95",
       "plugin": "agile-backlog-toolkit",
-      "version": "0.13.2"
+      "version": "0.16.0"
     },
     {
       "bindings": [

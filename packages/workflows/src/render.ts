@@ -1,4 +1,4 @@
-import { AGILE_STAGE_HANDOFF } from "./tracking-protocol.js";
+import { NATIVE_AGILE_HANDOFF } from "./tracking-protocol.js";
 import { isNativeImplementationOperation } from "./implementation.js";
 import { isNativeTrackingOperation } from "./project-tracking.js";
 import {
@@ -236,10 +236,10 @@ const sections = ({ adapter, operation, served, offered, pins }: Inputs): Readon
     ["generated", generated(adapter, operation)],
     ["readiness", readiness(adapter, qualify, checked, pins.filter(({ plugin }) => readinessPlugins.includes(plugin)))],
     ["delegate", adapter.workflow === "project-tracking" && operation === "track-from-design"
-      ? "Follow the original pinned Agile generator and subsequent native skill paths from the returned handoff; no framework content view."
+      ? "Invoke the original pinned Agile refine-backlog skill and its native MCP tool from the returned handoff; no framework content view."
       : delegate(adapter, qualify, served, operation)],
     ["catalog", catalogBlock(qualify, offered, adapter.workflow === "discovery")],
-    ...(adapter.protocol === undefined ? [] : [["protocol", adapter.workflow === "project-tracking" && operation === "track-from-design" ? AGILE_STAGE_HANDOFF : adapter.protocol] as const]),
+    ...(adapter.protocol === undefined ? [] : [["protocol", adapter.workflow === "project-tracking" && operation === "track-from-design" ? NATIVE_AGILE_HANDOFF : adapter.protocol] as const]),
   ]);
 };
 
@@ -254,7 +254,7 @@ const templateProblem = (template: string, inputs: Inputs, known: ReadonlyMap<st
   const present = placeholdersIn(template);
   const unknown = present.filter((name) => !known.has(name));
   const missing = requiredPlaceholders(inputs.offered).filter((name) => !present.includes(name));
-  const missingView = inputs.adapter.composition === "content-view" && inputs.served.some((ref) =>
+  const missingView = inputs.adapter.composition === "content-view" && !(inputs.adapter.workflow === "project-tracking" && inputs.operation === "track-from-design") && inputs.served.some((ref) =>
     !(inputs.adapter.contentViews ?? []).some((view) => view.plugin === ref.plugin && view.skill === ref.skill && view.content.trim().length > 0));
   return unknown.length > 0
     ? `Unknown template placeholders: ${unknown.join(", ")}.`

@@ -17,6 +17,7 @@ import { command } from './tooling-process.js';
 import { callNativeWorkflow } from './native-workflow-client.js';
 import { discoveryProgress } from './discovery-progress.js';
 import { fetchState, nextState } from './delivery-continuation.js';
+import { nativeAgileStage } from "./native-agile-delivery.js";
 import { continueEntry, entryRequest } from './discovery-entry.js';
 import { hostDiscoveryReads } from './discovery-host-read.js';
 import { isDiscoveryEntry } from './discovery-entry-state.js';
@@ -341,10 +342,13 @@ const resumeValidatedDraft = async (root: string, original: DiscoveryDelivery, m
       }) } } };
 };
 
-const withAgileContext = async (root: string, result: DiscoveryDelivery): Promise<DiscoveryDelivery> => {
+const withAgileContext = async (root: string, result: DiscoveryDelivery, story?: string): Promise<DiscoveryDelivery> => {
   const handoff = result.message.handoff;
-  if (!object(handoff) || handoff.kind !== 'prepare-work-item-preview' && handoff.kind !== 'resume-work-item-preview' && handoff.kind !== 'prepare-requirements') return result;
+  if (!object(handoff) || handoff.kind !== 'prepare-work-item-preview' && handoff.kind !== 'resume-work-item-preview' && handoff.kind !== 'prepare-requirements' && handoff.kind !== 'prepare-native-backlog') return result;
   const settings = flatMap(await nodeProjectIO(root).readSettings(), parseSettings);
+  if (handoff.kind==='prepare-native-backlog'&&settings.ok&&object(handoff.approval)&&text(handoff.approval.session)) {
+    return nativeAgileStage(root,result,handoff.approval.session,settings.value.language,settings.value.tracker.adapter,story);
+  }
   return settings.ok ? { ...result, message: { ...result.message, handoff: { ...handoff,
     language: settings.value.language, artifactsPath: settings.value.artifactsPath,
     tracker: settings.value.tracker.adapter } } } : result;
@@ -361,14 +365,14 @@ const resolveRecordedDelivery = (root: string, result: DiscoveryDelivery, chat?:
   const verify = async (marker: PublicationRef | undefined) => {
     const recovered = await resumeValidatedDraft(root, result, marker, capabilities, response, text(story) ? story : undefined, fallback, refinement);
     if (refinement !== undefined && recovered === result) return deliver(discoveryRecovery(result.state, 'Restore the verified published Story before recording backlog refinement.'));
-    if (chat === undefined) return withAgileContext(root, recovered);
-    if (recovered === result) return checkpointDiscovery(root, chat, await withAgileContext(root, result));
+    if (chat === undefined) return withAgileContext(root, recovered, text(story)?story:undefined);
+    if (recovered === result) return checkpointDiscovery(root, chat, await withAgileContext(root, result, text(story)?story:undefined));
     const current = marker === undefined ? undefined : verifiedPublicationRef(root, marker.session);
     if (current?.stories === undefined || !object(recovered.message.workflow) || !text(recovered.message.workflow.id)) return recovered;
     const savedStage = await checkpointPublishedStage(root, chat, current, recovered.message.workflow);
     return { ...recovered, message: { ...recovered.message, continuity: { status: savedStage ? 'saved' : 'not-saved' } } };
   };
-  return chat === undefined && marker === undefined ? withAgileContext(root, result) : verify(marker);
+  return chat === undefined && marker === undefined ? withAgileContext(root, result, text(story)?story:undefined) : verify(marker);
 };
 
 const mismatchedReference = (root: string, request: DiscoveryMessage, session: unknown): boolean|Promise<boolean> => {

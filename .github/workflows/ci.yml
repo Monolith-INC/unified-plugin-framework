@@ -139,3 +139,4 @@ jobs:
       - run: pnpm build
       - run: pnpm release:distribution
       - run: node packages/cli/scripts/check-distribution.mjs
+      - run: node packages/cli/scripts/check-native-agile-handoff.mjs

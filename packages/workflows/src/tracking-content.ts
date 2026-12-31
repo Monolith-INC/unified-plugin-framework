@@ -5,7 +5,7 @@ export const TRACKING_CONTENT = [
     "skill": "generate-work-item",
     "path": "references/audit-checklist.md",
     "heading": "Requirement coverage",
-    "sourceDigest": "dfb4cfa5e70e769ffe8de79df2ef6696af2c60b74c41bf561449fb3f9e1b14af",
+    "sourceDigest": "28d0ddfb5f9b58206b26a8ca00f24a31865ceaba8b3f25eef9bce6ea0a1d069a",
     "content": "## b) Coverage (the safeguard against silent requirement loss)\nBuild a parent-requirement → Story map:\n- [ ] Every requirement / acceptance criterion in the PARENT text maps to ≥1 child Story.\n- [ ] Flag any **orphan requirement** (in the parent, in no Story) — a dropped requirement.\n- [ ] Flag any **unanchored Story scope** (in a Story, not in the parent) — scope creep.\n\nEmit the map as a requirement-by-requirement pass/gap report."
   },
   {
@@ -21,7 +21,7 @@ export const TRACKING_CONTENT = [
     "skill": "validate-artifact",
     "path": "references/audit-checklist.md",
     "heading": "Requirement coverage",
-    "sourceDigest": "dfb4cfa5e70e769ffe8de79df2ef6696af2c60b74c41bf561449fb3f9e1b14af",
+    "sourceDigest": "28d0ddfb5f9b58206b26a8ca00f24a31865ceaba8b3f25eef9bce6ea0a1d069a",
     "content": "## b) Coverage (the safeguard against silent requirement loss)\nBuild a parent-requirement → Story map:\n- [ ] Every requirement / acceptance criterion in the PARENT text maps to ≥1 child Story.\n- [ ] Flag any **orphan requirement** (in the parent, in no Story) — a dropped requirement.\n- [ ] Flag any **unanchored Story scope** (in a Story, not in the parent) — scope creep.\n\nEmit the map as a requirement-by-requirement pass/gap report."
   },
   {
@@ -29,7 +29,7 @@ export const TRACKING_CONTENT = [
     "skill": "auto-fix-artifact",
     "path": "skills/auto-fix-artifact/SKILL.md",
     "heading": "Minimum descriptive repairs",
-    "sourceDigest": "2cc8c43228ecfb6b244a5f0a3d5bd02d766c286373aba14aed7d41b74ead47ed",
+    "sourceDigest": "56c4d826c173ce4080f476fa3c951de7582df5de27967a6393ac5ff546b8afb1",
     "content": "### d) DoR Fixes\n- Expand title if too short.\n- Generate a description body if absent.\n\n---"
   },
   {
@@ -45,7 +45,7 @@ export const TRACKING_CONTENT = [
     "skill": "decompose-backlog",
     "path": "references/audit-checklist.md",
     "heading": "Requirement coverage",
-    "sourceDigest": "dfb4cfa5e70e769ffe8de79df2ef6696af2c60b74c41bf561449fb3f9e1b14af",
+    "sourceDigest": "28d0ddfb5f9b58206b26a8ca00f24a31865ceaba8b3f25eef9bce6ea0a1d069a",
     "content": "## b) Coverage (the safeguard against silent requirement loss)\nBuild a parent-requirement → Story map:\n- [ ] Every requirement / acceptance criterion in the PARENT text maps to ≥1 child Story.\n- [ ] Flag any **orphan requirement** (in the parent, in no Story) — a dropped requirement.\n- [ ] Flag any **unanchored Story scope** (in a Story, not in the parent) — scope creep.\n\nEmit the map as a requirement-by-requirement pass/gap report."
   },
   {
@@ -77,7 +77,7 @@ export const TRACKING_CONTENT = [
     "skill": "generate-breakdown-work-items",
     "path": "skills/generate-breakdown-work-items/references/plan-generation.md",
     "heading": "Plan coverage",
-    "sourceDigest": "5b11f12e846da9d6280846c0a74ce0f898530e28f310c9b95a80afbdf5dc98e4",
+    "sourceDigest": "2f0fdf95c127d9bc6a90a9714b4c7e8b74acb71034670e27ef171ada6cb045d0",
     "content": "### Coverage rule\n\nThe Implementation Plan must **address every** entry in `acceptance_criteria`. Each AC maps to at\nleast one plan step or checklist item. Extra clarifying steps are allowed; dropping an AC is not."
   },
   {
@@ -85,7 +85,7 @@ export const TRACKING_CONTENT = [
     "skill": "generate-breakdown-work-items",
     "path": "skills/generate-breakdown-work-items/references/atomic-tasks.md",
     "heading": "Atomic tasks",
-    "sourceDigest": "c3d448a9dda71e6370f97e9cc892f652f8fe1512ecfe2cb5e01351ba563e01f0",
+    "sourceDigest": "14761ad0671104ce1c4c2a9e44498ddeb892bd48b0230619a83f65fede2c52df",
     "content": "## Atomic-commit definition\n\nEach AC-derived Task must be:\n\n- **Atomic** — one self-contained change to the project\n- **Testable** — can be verified with a unit test (or an equally narrow automated check)\n- **Scoped** — maps to a single delivery step from the Implementation Plan (or a clear sub-step)\n\nDo not merge unrelated plan steps into one Task. Do not invent scope beyond the plan / ACs."
   },
   {

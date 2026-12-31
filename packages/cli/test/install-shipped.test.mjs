@@ -74,7 +74,7 @@ test("the framework plugin installs each host's assembled skills, naming the onb
         : skill.startsWith("knowledge-") ? /`(?:setup-project-knowledge|discover-project-knowledge|query-project-knowledge|refresh-project-knowledge|ingest-docs|publish-docs)`/
           : skill.startsWith("project-") ? /agent-plugin project/
             : skill === "repair-workflow" ? /agent-plugin adapter-check/
-              : skill === "track-from-design" ? /Follow the original pinned Agile generator/
+              : skill === "track-from-design" ? /Invoke the original pinned Agile refine-backlog skill/
               : skill.startsWith("track-") || skill.startsWith("implement-") ? /reviewed content excerpts/
                 : skill.startsWith("continuity-") ? /`session-/ : /`(?:monolithic-code-review-toolkit-review-|review-story-)/);
       assert.doesNotMatch(text, /\{\{/);

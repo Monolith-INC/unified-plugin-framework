@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Native Agile refinement integration
+
+- Pin Agile Backlog Toolkit 0.16.0. Register its native Codex MCP review component and hand it the exact finalized BMad requirements; do not drive Agile's internal stages in UPF.
+- Use the native CWP batch preview, keyed publication and verified read-back. Keep a single visible Markdown tracker board, with native planning and implementation owned by CWP.
+- Preserve owner failure instructions and existing Story references on retry. Qualify the shipped artifact with multiple native Stories and repeated operational Task titles, in-place planning refinement and the native Ready preview.
+
 ### 0.15.4 qualification fixes
 
 - Route unpublished indexed drafts directly into Discovery rather than looking up a tracker item first. Preserve verified published references and fail closed on unresolved local draft candidates.

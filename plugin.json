@@ -19,8 +19,8 @@
         },
         {
           "name": "agile-backlog-toolkit",
-          "version": "0.13.2",
-          "source": "github:theocarranza/agile-backlog-toolkit#1d88ed03459a7f42759f110af0bcfb27f9cb7819",
+          "version": "0.16.0",
+          "source": "github:theocarranza/agile-backlog-toolkit#4d15ce55a30ad258a77cec5874b33868367995bd",
           "adapter": "project-tracking"
         },
         {

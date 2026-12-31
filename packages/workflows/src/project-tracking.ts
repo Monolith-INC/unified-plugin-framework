@@ -25,7 +25,7 @@ export const backlogTrackingAdapter: TrackingAdapter = Object.freeze({
   contractVersion: TRACKING_CONTRACT_VERSION,
   composition: "content-view",
   fulfil: Object.freeze({
-    "track-from-design": Object.freeze([ref("generate-work-item")] as const),
+    "track-from-design": Object.freeze([ref("refine-backlog")] as const),
     "track-enrich": Object.freeze([ref("enrich-work-item")] as const),
     "track-validate": Object.freeze([ref("validate-artifact"), ref("auto-fix-artifact")] as const),
     "track-decompose": Object.freeze([ref("decompose-backlog")] as const),
@@ -33,6 +33,8 @@ export const backlogTrackingAdapter: TrackingAdapter = Object.freeze({
     "track-breakdown": Object.freeze([ref("generate-breakdown-work-items")] as const),
     "track-amend": Object.freeze([ref("amend-workitems")] as const),
   }),
+  // Historical sessions still refer to the standalone native generator.
+  supportSkills: Object.freeze([ref("generate-work-item")]),
   catalog: Object.freeze([]),
   bareSkillPlugins: Object.freeze([]),
   knowledgeStores: Object.freeze([]),
@@ -41,5 +43,4 @@ export const backlogTrackingAdapter: TrackingAdapter = Object.freeze({
 });
 
 /** Exact original skill paths, derived from the existing pinned binding rather than another registry. */
-export const nativeAgileSkills = () => Object.fromEntries(Object.values(backlogTrackingAdapter.fulfil)
-  .flat().map(({ skill }) => [skill, agileSkillPath(skill)]));
+export const nativeAgileSkills = () => Object.fromEntries([...Object.values(backlogTrackingAdapter.fulfil).flat(), ...(backlogTrackingAdapter.supportSkills ?? [])].map(({ skill }) => [skill, agileSkillPath(skill)]));

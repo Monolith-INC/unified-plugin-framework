@@ -1,3 +1,5 @@
+/** Fresh handoff: only the native owner drives the internal refinement. */
+export const NATIVE_AGILE_HANDOFF = "Use the native Agile review component for all refinement. UPF passes the approved source, project context and verified native output. CWP owns tracker publication and implementation planning. Preserve accepted decisions and retry the same artifact; never create a second work item to recover.";
 /** Shared lifecycle for every tracking entry point; persistence belongs to project-operations. */
 export const TRACKING_PROTOCOL = `## Use project context and preserve progress
 

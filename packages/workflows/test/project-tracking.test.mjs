@@ -14,7 +14,7 @@ const template = (name) => readFileSync(new URL(`skills/${name}/SKILL.md`, root)
 const pin = pinFor(lock, "agile-backlog-toolkit", "project-tracking");
 const plugin = {
   version: pin.version, checksum: pin.checksum,
-  skills: Object.values(adapter.fulfil).flat().map(({ skill }) => skill),
+  skills: [...Object.values(adapter.fulfil).flat(), ...adapter.supportSkills].map(({ skill }) => skill),
   contentSource: { checksum: "source", files: Object.fromEntries(adapter.contentViews.map(({ path, sourceDigest }) => [path, sourceDigest])) },
 };
 const facts = {
@@ -26,7 +26,7 @@ test("tracking contract is total, registered, declared and pinned at the reviewe
   assert.equal(findWorkflow("project-tracking"), adapter);
   assert.equal(Object.isFrozen(adapter), true);
   assert.deepEqual(Object.keys(adapter.fulfil), [...TRACKING_OPERATIONS]);
-  assert.equal(pin.version, "0.13.2");
+  assert.equal(pin.version, "0.16.0");
   assert.equal(pin.mappingDigest, mappingDigest(adapter));
   assert.deepEqual(checkAdapterReadiness(facts), { status: "ready" });
 });
@@ -39,7 +39,7 @@ test("all entry points use provider-free reviewed content and the same project l
     assert.doesNotMatch(result.text, /\{\{/);
     assert.equal(providerLeak(result.text), false);
     if (operation === "track-from-design") {
-      assert.match(result.text, /Follow the original pinned Agile generator/);
+      assert.match(result.text, /Invoke the original pinned Agile refine-backlog skill/);
       assert.doesNotMatch(result.text, /They are content guidance, not calls to native workflow conductors/);
       return operation;
     }
@@ -55,34 +55,20 @@ test("all entry points use provider-free reviewed content and the same project l
     return operation;
   });
   const direct = renderSkill(template("track-from-design"), adapter, "track-from-design", lock).text;
-  const gate = direct.slice(direct.indexOf("Generate drafts from an approved design"), direct.indexOf("Plan an existing work item"));
-  assert.match(gate, /upf_discovery_entry/);
-  assert.match(gate, /operation: "next"/);
-  assert.match(gate, /prepare-work-item-preview/);
-  assert.match(gate, /complete raw draft and its spec for feedback before enrichment/);
-  assert.match(gate, /complete refined artifact before publication/);
-  assert.match(gate, /wait for an explicit approval of that exact split before drafting Stories/);
-  assert.match(gate, /each complete refined Story.*own publication approval/);
-  assert.match(gate, /search is incomplete, missing or ambiguous/);
-  assert.doesNotMatch(gate, /source\/skills\/generate-work-item/);
-  const [publication, readiness] = gate.split("### Hand off Ready to Codex Workflows");
-  assert.match(publication, /project prepare-publication.*native CWP publication proposal and preview/);
-  assert.match(publication, /Native Agile validates the enriched draft; reuse the result/);
-  assert.match(publication, /project draft-publication.*separate publication approval/);
-  assert.match(publication, /project publication-receipt/);
-  assert.doesNotMatch(publication, /project story-readiness/);
-  assert.match(readiness, /After initial Story publication, use UPF `next` with the same session/);
-  assert.match(readiness, /Follow native `write-spec`.*publication through its configured tracker/);
-  assert.match(readiness, /native `start-ticket` skill.*follow native readiness and Start instructions/);
-  assert.match(readiness, /do not authorize Ready or Start implicitly/);
-  assert.doesNotMatch(readiness, /project story-readiness|plan-review event to UPF.*required/);
-  const full = template("track-from-design");
-  ["enrich-work-item", "validate-artifact", "decompose-backlog", "track-split", "generate-breakdown-work-items"].map((op) => assert.ok(full.includes(op)));
+  assert.match(direct, /upf_discovery_entry/);
+  assert.match(direct, /operation: "next"/);
+  assert.match(direct, /prepare-native-backlog/);
+  assert.match(direct, /native component presents decomposition, drafts, refinements/);
+  assert.match(direct, /native-publication-approval/);
+  assert.match(direct, /CWP preview and obtain approval once/);
+  assert.match(direct, /native CWP `write-spec`/);
+  assert.match(direct, /Ready and Start remain separate authorizations/);
+  assert.doesNotMatch(direct, /project draft-tree|generate-work-item|refinement-task-selection/);
   NATIVE_TRACKING_OPERATIONS.forEach(operation => {
     assert.equal(existsSync(new URL(`skills/${operation}/SKILL.md`, root)), false);
     assert.equal(renderSkill("{{generated}} {{readiness}} {{delegate}} {{protocol}}", adapter, operation, lock).ok, false);
   });
-  assert.match(template("track-from-design"), /Never ask for implementation approval when a plan exists only as a chat outline/);
+
 });
 
 test("missing plugin, version drift, source drift and knowledge failures all carry recovery", () => {

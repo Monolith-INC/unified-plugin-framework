@@ -4,6 +4,7 @@ import { advanceDelivery, deliveryFailure, isDeliveryCheckpoint, type DeliveryFa
 import { readDeliverySession, readDeliveryReceipt, readLocalApproval, verifiedRequirements, publicationTrackerScope, saveDiscovery, type OpenSession, type PublicationRef } from './question-session.js';
 import { discoveryState } from './question-command.js';
 import { callNativeWorkflow } from './native-workflow-client.js';
+import { nativeStoryContinuation } from './native-agile-delivery.js';
 import { nativePlanningHandoff } from './backlog-refinement.js';
 import { command } from './tooling-process.js';
 import { NATIVE_CODEX_RELEASE } from './native-codex-pin.js';
@@ -22,8 +23,8 @@ const scopeMatches = async (root: string, marker: PublicationRef): Promise<boole
 const briefing = (opened: OpenSession): DeliveryState => ({ stage: 'discovery', owner: 'upf', ref: refOf(opened),
   sourceRevision: stateOf(opened).revision ?? `session:${stateOf(opened).session}:${stateOf(opened).occurrence}`, next: 'discovery-next', expectedOutput: 'Approved design' });
 const backlog = (opened: OpenSession, revision: string): DeliveryState => ({ stage: 'backlog-refinement', owner: 'agile-backlog-toolkit', ref: refOf(opened), sourceRevision: revision,
-  next: opened.record.publication === undefined ? 'generate-work-item' : 'resume-native-agile', expectedOutput: 'Refined work items',
-  ...(opened.record.design === undefined ? {} : { artifactPath: opened.record.design.designPath }) });
+  next: opened.record.publication === undefined && opened.record.draftTree === undefined ? 'refine-backlog' : 'resume-native-agile', expectedOutput: 'Refined work items',
+  ...(opened.record.requirements === undefined ? {} : { artifactPath: opened.record.requirements.path }) });
 const blocker = (code: DeliveryFailureCode, reason: string) => deliveryFailure(code, reason, 'Restore the same approved source and native work-item evidence; do not recreate work.');
 const planningState = async (root: string, marker: PublicationRef, observed: DeliveryState): Promise<Result<DeliveryState>> => {
   const refinement = marker.planning?.refinement;
@@ -55,6 +56,21 @@ async function observedState(root: string, opened: OpenSession): Promise<Result<
   if (state.node !== 'complete') return ok(briefing(opened));
   const approved = readLocalApproval(root, opened.record);
   if (approved === undefined) return blocker('design-approval-stale', 'The approved design could not be verified.');
+  const integrated = opened.record.nativeBacklog;
+  if (integrated !== undefined) {
+    const requirements = verifiedRequirements(root, opened.record);
+    if (requirements?.revision !== integrated.sourceRevision) return blocker('publication-approval-stale','The native output belongs to a different source revision.');
+    const handoff=await nativeStoryContinuation(root,integrated);
+    if(!handoff.ok)return handoff;
+    const details=handoff.value;
+    if(!text(details.id))return ok({...backlog(opened,approved.revision),owner:'codex-workflows-plugin',next:'select-story',publicationRevision:integrated.approvalDigest});
+    const bound={ref:refOf(opened),sourceRevision:approved.revision,nativeRef:details.id,publicationRevision:integrated.approvalDigest};
+    const step=details.step;
+    const stage=step==='implementation-planning'?'implementation-planning':step==='implementation-verified'||step==='reviewed'||step==='done'?'verification':'implementation';
+    return ok({...bound,stage,owner:step==='implementation-verified'?'monolithic-code-review-toolkit':'codex-workflows-plugin',
+      next:text(details.next)?details.next:null,expectedOutput:stage==='implementation-planning'?'Accepted native implementation plan':stage==='implementation'?'Implemented Story and verification evidence':'Verified review and delivery evidence',
+      ...(text(details.evidence)?{evidence:details.evidence}:{}),...(text(details.authorization)?{authorization:details.authorization}:{})});
+  }
   const marker = opened.record.publication;
   if (marker === undefined) return ok(verifiedRequirements(root, opened.record) === undefined
     ? { ...briefing(opened), owner:'bmad-method', next:'prepare-requirements', expectedOutput:'Finalized native requirements' } : backlog(opened, approved.revision));
@@ -63,7 +79,7 @@ async function observedState(root: string, opened: OpenSession): Promise<Result<
   return marker.planning?.refinement?.tasks === undefined ? ok(backlog(opened, approved.revision)) : nativeState(root, opened, marker);
 }
 function entryPoint(state: DeliveryState): string | undefined {
-  if (state.next === 'next-state' || state.next === 'resume-native-agile') return 'upf_discovery_entry';
+  if (state.next === 'next-state' || state.next === 'resume-native-agile' || state.next === 'select-story' || state.next === 'refine-backlog') return 'upf_discovery_entry';
   switch (state.owner) {
     case 'upf': return 'upf_discovery_entry';
     case 'bmad-method': return '.upf-tools/plugins/bmad-method/source/skills/bmad-prd/SKILL.md';
@@ -73,7 +89,7 @@ function entryPoint(state: DeliveryState): string | undefined {
     case 'codex-workflows-plugin': return state.next === 'implement-work' ? nativeImplementationSkillPath(NATIVE_CODEX_RELEASE.version) : state.next === null ? undefined : `.upf-tools/native-codex-workflows/${NATIVE_CODEX_RELEASE.version}/skills/${state.next === 'plan-implementation' ? 'write-spec' : state.next === 'story-readiness' ? 'start-ticket' : state.next === 'delivery' ? 'resolve-ticket' : state.next}/SKILL.md`;
   }
 }
-const resultFor = (state: DeliveryState, receipt?: string, replayed?: boolean, session?: string): DiscoveryDelivery => ({ message: { kind: 'success', state, entryPoint: entryPoint(state), ...(session === undefined ? {} : { session, ...(state.next === 'resume-native-agile' || state.next === 'discovery-next' ? { resume: { operation: 'next', session } } : {}) }), ...(receipt === undefined ? {} : { receipt }), ...(replayed === undefined ? {} : { replayed }) } });
+const resultFor = (state: DeliveryState, receipt?: string, replayed?: boolean, session?: string): DiscoveryDelivery => ({ message: { kind: 'success', state, entryPoint: entryPoint(state), ...(session === undefined ? {} : { session, ...(['resume-native-agile','discovery-next','refine-backlog','select-story'].includes(state.next ?? '') ? { resume: { operation: 'next', session } } : {}) }), ...(receipt === undefined ? {} : { receipt }), ...(replayed === undefined ? {} : { replayed }) } });
 // Compatibility for a pre-contract checkpoint incorrectly advanced solely on
 // plan existence. New completion receipts carry the native Ready preview digest
 // and authorization marker. Retain the old numbered record as history.
