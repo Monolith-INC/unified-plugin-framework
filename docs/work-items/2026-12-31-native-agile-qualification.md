@@ -50,3 +50,9 @@ The local CWP candidate digest is deliberately not represented as the published 
 2. Download and verify the published asset's exact SHA-256; replace the local candidate digest in the UPF native CWP pin.
 3. Run the complete package gate against that published archive.
 4. Review the exact build in Codex Desktop with the user, then use the ordinary release sequence. Do not report a published release before the tagged asset exists.
+
+## Official dependency publication
+
+- [CWP v0.5.37 release](https://github.com/Monolith-INC/codex-workflows-plugin/releases/tag/v0.5.37), [release CI](https://github.com/Monolith-INC/codex-workflows-plugin/actions/runs/52944525022), tagged commit `f5796c31564c93b78ab67d9e7ef574ccca70e6e1`.
+- Official ZIP SHA-256: `5591da1ca8dc6b467b0ae8b2d1967b146eb89c55d10d0cf23ccf37bf1522a3d3`, verified against GitHub asset metadata and downloaded bytes. All 239 paths match the local tested ZIP; 238 members match byte for byte, with only `release-manifest.json` generation time differing.
+- UPF pin now references the official release. The exact dev.6 distribution (`be7c16c2056a194fe8a82a90792c3c9163e047e6c3cd44e9e01d7e60b27ce2ed`) passed both packaged gates with the official archive digest verified inside the distribution. Build and typecheck passed. Source regression passed 957 tests with 65 skips; the four skipped native-owner opt-in checks were then run with the published CWP and ABT 0.16.0 and all passed (961 unique passes, zero failures, 61 remaining skips). Human Desktop review remains pending.
