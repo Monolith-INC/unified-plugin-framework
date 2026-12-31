@@ -109,8 +109,8 @@ test("every discovery mode frames the workflow up front, grounds first, asks one
     assert.match(result.text, /open and follow the installed `brainstorming` skill/);
     assert.match(result.text, /exit to `writing-plans` is replaced by revision-specific design approval/);
     assert.match(result.text, /returns complete, follow its work-item preview handoff immediately in the same chat/);
-    assert.match(result.text, /wait for the user's reply before running brainstorming or drafting a design/);
-    assert.match(result.text, /for approval only once that revision has a pending review decision/);
+    assert.match(result.text, /When the response is `selected` or `handoff.kind` is `native-discovery`/);
+    assert.match(result.text, /Only the matched recorded approval of the exact revision/);
     assert.match(result.text, /Frame the workflow first/);
     assert.match(result.text, /Ground before asking/);
     assert.match(result.text, /One focused question at a time/);

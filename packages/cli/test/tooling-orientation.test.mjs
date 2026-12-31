@@ -53,6 +53,8 @@ test('the hook reads canonical guidance on startup and resume, not compaction, f
   for (const skill of ['project-bootstrap','project-operations','start-ticket','implement-work'])
     assert.ok(start.additionalContext.includes(skill),skill);
   assert.match(start.additionalContext,/verified `workflow`, follow its `next` step for the same item/);
+  assert.match(start.additionalContext,/contains `showChoice`, immediately invoke its `tool`.*before responding/);
+  assert.match(start.additionalContext,/blocked by the project knowledge gate, perform the returned knowledge query and retry the skill read/);
   assert.doesNotMatch(start.additionalContext,/\| If the work is here/);
   assert.match(start.additionalContext,/not the hook/);
   assert.equal(start.additionalContext,(await readFile(new URL('../../../skills/using-upf/SKILL.md',import.meta.url),'utf8')).trim());

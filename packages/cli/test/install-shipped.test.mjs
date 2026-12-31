@@ -100,7 +100,7 @@ test("the framework plugin installs each host's assembled skills, naming the onb
         assert.match(text, /question route <json>/);
         assert.doesNotMatch(text, /upf_discovery_question|request_user_input|question (prepare|next) <json>/);
       }
-      if (skill === "discover-thorough") assert.match(text, /scope: 'elicitation-methods'/);
+      if (skill === "discover-thorough") assert.match(text, /native skills own method selection and interpretation/);
       return skill;
     });
   }

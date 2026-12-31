@@ -41,8 +41,8 @@ test("managed entry keeps owner gates in the shared workflow before dependent di
   assert.match(tracking, /native-publication-approval/);
   assert.match(tracking, /same artifact; never create a second work item/);
   const discovery = render("discover-quick");
-  assert.match(discovery, /Discovery directions/);
-  assert.match(discovery, /recorded complete state confirms approval/);
+  assert.match(discovery, /Native Discovery handoff/);
+  assert.match(discovery, /Only the matched recorded approval of the exact revision/);
 });
 
 test("role routes and sensitive operations retain their boundaries", () => {

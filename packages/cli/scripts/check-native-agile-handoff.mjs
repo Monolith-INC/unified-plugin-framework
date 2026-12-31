@@ -8,6 +8,8 @@ import {mkdir,mkdtemp,readFile,readdir,writeFile,rm} from 'node:fs/promises';
 import {dirname,join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import {pathToFileURL} from 'node:url';
+import {Client} from '@modelcontextprotocol/sdk/client/index.js';
+import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
 
 const output=resolve(process.argv[2]??'release-assets');
 const version=process.env.UPF_RELEASE_VERSION??'0.0.0-dev';
@@ -34,26 +36,67 @@ const boardItems=async()=>Object.keys(await board()).filter(path=>['Backlog','Re
 const ticket=(path,kind,metadata,body)=>put(path,fm({type:'ticket',work_item_type:kind,provider:'local',language:'en',refinement_maturity:'refined',...metadata})+body);
 
 async function prepareSource(title,ref,requirements){
-  const opened=question('entry',ref?{ref,mode:'discover-quick'}:{title,mode:'discover-quick'});
-  const session=opened.state.session;
-  const none=opened.entry.decision.numbered.find(row=>row.kind==='none');
-  assert.ok(none);
-  question('entry',{session,response:{channel:'text',instance:opened.entry.decision.instance,value:String(none.number)}});
-  next(session,{kind:'facts',facts:{clear:true,discuss:false}});
-  next(session,{kind:'skill-result',step:'brainstorming',status:'completed',evidence:'Synthetic release qualification, no real user consent.'});
-  const slug=ref??'inline-counts';
-  const designPath='docs/Specs/'+slug+'-design.md',path='docs/Specs/'+slug+'-requirements.md';
-  await put(designPath,'# '+title+'\n\n'+requirements);
-  const design=question('design',{path:designPath});
-  next(session,{kind:'advance',...design});
-  const decision=next(session,{kind:'ask',capabilities:{native:null,canvas:null,reply:true}});
-  const approved=next(session,{kind:'answer',revision:design.revision,response:{channel:'text',instance:decision.state.pending.instance,value:'I approve this design'}});
-  assert.equal(approved.handoff.kind,'prepare-requirements');
-  await put(path,requirements);
-  const handoff=next(session,{kind:'requirements-complete',path,revision:digest(requirements)});
-  assert.equal(handoff.handoff.kind,'prepare-native-backlog',JSON.stringify(handoff));
-  assert.deepEqual(handoff.handoff.tool.arguments,{source:path,source_kind:'path',destination:'local',language:'en'});
-  return {session,path,requirements};
+  // Exercise the actual shipped host MCP boundary exactly as the Desktop app does.
+  // Only the choices and native material are synthetic; no fabricated progress receipts.
+  const client=new Client({name:'upf-native-qualification',version:'1.0.0'}, {capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}}}});
+  await client.connect(new StdioClientTransport({command:process.execPath,args:[cli,'question','serve-entry','--project',project],cwd:project,env,stderr:'pipe'}));
+  const call=async(name,args)=>(await client.callTool({name,arguments:args})).structuredContent;
+  const entry=args=>call('upf_discovery_entry',{project,...args});
+  const submit=(current,keys)=>call('upf_submit_discovery_choice',{project,session:current.state.session,instance:current.choice.instance,keys});
+  try {
+    const mode=await entry(ref?{ref,operation:'entry'}:{title,operation:'entry'});
+    assert.equal(mode.choice.blueprint,'upf.choice');
+    const shown=await call(mode.showChoice.tool,{project,session:mode.state.session,instance:mode.showChoice.instance});
+    assert.equal(shown.choice.instance,mode.choice.instance);
+    const extras=await submit(mode,['discover-quick']);
+    const keys=ref?[]:['bmad-product-brief','bmad-prd'];
+    const selected=await submit(extras,keys),session=selected.state.session;
+    assert.deepEqual(selected.state.work.selected,keys);
+    const read=()=>entry({operation:'next',session});
+    const event=event=>entry({operation:'next',session,event});
+    const resumed=await read();
+    const before=resumed.state;
+    const rejected=await event({kind:'ask',language:'en',wording:'How would you like to proceed with understanding the due dates request?'});
+    assert.equal(rejected.reason,'invalid-direction-wording',JSON.stringify(rejected));
+    assert.equal(rejected.retryEvent.kind,'ask');
+    assert.equal(rejected.retryEvent.language,'en');
+    assert.equal(rejected.retryEvent.wording,undefined);
+    assert.deepEqual((await read()).state,before);
+    assert.equal(resumed.handoff?.kind,'native-discovery',JSON.stringify(resumed));
+    assert.equal(resumed.handoff.skill,'discover-quick');
+    assert.deepEqual(resumed.handoff.selected,keys);
+    const slug=ref??'inline-counts';
+    const designPath='docs/Specs/'+slug+'-design.md',path='docs/Specs/'+slug+'-requirements.md';
+    const missing=await entry({operation:'design',session,path:designPath});
+    assert.equal(missing.kind,'recovery');
+    assert.deepEqual((await read()).state,before);
+    await put(designPath,'# '+title+'\n\n'+requirements);
+    const {tool,...request}=resumed.handoff.output;
+    const present=()=>call(tool,{...request,path:designPath});
+    const first=await present();
+    if(keys.length>0){
+      assert.equal(first.kind,'recovery');
+      assert.equal(first.retry.operation,'design');
+      for(const key of keys){
+        const evidence='docs/Specs/'+slug+'-'+key+'.md';
+        await put(evidence,'# '+key+'\n'+requirements);
+        const written=await event({kind:'skill-result',step:key,status:'completed',evidence,revision:first.design.revision,material:first.design.material});
+        assert.equal(written.kind,'ready');
+      }
+    }
+    const pending=keys.length===0?first:await present();
+    assert.equal(pending.state.node,'review');
+    assert.equal(pending.choice.blueprint,'upf.choice');
+    assert.equal(pending.choice.review.revision,digest('# '+title+'\n\n'+requirements));
+    assert.equal(pending.state.work.results.some(row=>row.step==='brainstorming'),false);
+    const approved=await submit(pending,['complete']);
+    assert.equal(approved.handoff.kind,'prepare-requirements');
+    await put(path,requirements);
+    const handoff=await event({kind:'requirements-complete',path,revision:digest(requirements)});
+    assert.equal(handoff.handoff.kind,'prepare-native-backlog',JSON.stringify(handoff));
+    assert.deepEqual(handoff.handoff.tool.arguments,{source:path,source_kind:'path',destination:'local',language:'en'});
+    return {session,path,requirements};
+  } finally {await client.close();}
 }
 
 async function authorStory(source,slug,title,criteria,parent){

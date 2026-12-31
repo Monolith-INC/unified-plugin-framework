@@ -285,6 +285,25 @@ const fromFacts = (state: DiscoveryActive, node: DiscoveryNode, event: Extract<D
   return next.kind === 'ready' && event.context !== undefined ? { ...next, guidance: { ...next.guidance, context: event.context } } : next;
 };
 
+/** Accept the native owner's actual design output; intermediate conversation nodes are not completion conditions. */
+export function stageNativeDesign(state: DiscoveryState, design: Readonly<{ revision: string; material: string; companions?: Readonly<Record<string, string>>; selectedIdeaIds?: readonly string[] }>): DiscoveryNext {
+  return state.phase === 'paused' ? { kind: 'recovery', state, instruction: 'Resume the saved Discovery session before presenting its design.' } : stageActiveNativeDesign(state, design);
+}
+function stageActiveNativeDesign(state: DiscoveryActive | DiscoveryWaiting, design: Readonly<{ revision: string; material: string; companions?: Readonly<Record<string, string>>; selectedIdeaIds?: readonly string[] }>): DiscoveryNext {
+  const candidate = { ...design, ...(design.companions === undefined && state.companions !== undefined ? { companions: state.companions } : {}), ...(design.selectedIdeaIds === undefined && state.selectedIdeaIds !== undefined ? { selectedIdeaIds: state.selectedIdeaIds } : {}) };
+  switch (true) {
+    case state.node === 'complete': return { kind: 'recovery', state, instruction: 'Resume the approved design and its native handoff; do not replace an accepted design implicitly.' };
+    case state.phase === 'waiting' && (state.node !== 'review' || state.choiceScope !== undefined):
+      return { kind: 'recovery', state, instruction: 'Resolve the recorded decision before presenting the design.' };
+    case state.work === undefined || !hasMaterial(design): return { kind: 'recovery', state, instruction: 'Restore the selected Discovery mode and the actual saved design.' };
+    case state.node === 'review' && state.revision === candidate.revision && state.material === candidate.material
+      && changedCompanions(state.companions, candidate.companions).length === 0 && equalStrings(state.selectedIdeaIds ?? [], candidate.selectedIdeaIds ?? []): return nextDiscovery(state);
+    case state.node === 'review': return nextDiscovery(state, { kind: 'review-revision', ...candidate });
+    default: return nextDiscovery({ ...savedWork(state), session: state.session, occurrence: state.occurrence + 1,
+      node: 'review', phase: 'active', ...candidate });
+  }
+}
+
 /** Resolve one explicit event without persistence, presentation, or execution effects. */
 export const nextDiscovery = (state: DiscoveryState | undefined, event?: DiscoveryEvent): DiscoveryNext => {
   if (state === undefined) return { kind: 'recovery', state, instruction: 'Restore or start a discovery session.' };

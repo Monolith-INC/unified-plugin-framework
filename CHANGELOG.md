@@ -23,6 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Discovery and planning
 
+- Give Discovery direction calls an executable English event and explicit localized wording shape; return actionable retry guidance for malformed direction wording without changing recorded choices.
+- Hand the selected Discovery mode to the native skill directly. A verified saved design opens revision-bound review and the existing requirements handoff without a separate brainstorming receipt or intermediate direction events. Preserve compatibility with old recorded sessions.
+- Return the complete pending canvas display action in the MCP tool text and structured result; make orientation and intake explicitly require displaying it rather than printing a text menu.
 - Start Discovery from a named tracker item or indexed draft. Preserve decisions across interruptions and reopen affected choices when evidence changes.
 - Hand off drafting and review to Agile Backlog Toolkit. Verify published Stories before selecting which ones enter planning.
 

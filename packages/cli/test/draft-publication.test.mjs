@@ -15,7 +15,7 @@ import { wireCli } from '../dist/tooling-runtime.js';
 import { publishRefinement, readRefinementDrafts, nativeTaskDone, nativeBreakdownReady } from '../dist/refinement-publication.js';
 import { cli, discoveryTestProject } from './discovery-test-project.mjs';
 
-const makeFixture = (t, tracker = {adapter:'local',values:{}}) => {
+const makeFixture = (t, tracker = {adapter:'local',values:{}}, nativeDiscovery = false) => {
   const {root}=discoveryTestProject(t,'upf-draft-publication-');
   const save=(file,value)=>writeFileSync(join(root,file),JSON.stringify(value));
   save('.unified-plugin-framework.json',{schemaVersion:1,language:'en',artifactsPath:'docs',tracker});
@@ -25,13 +25,15 @@ const makeFixture = (t, tracker = {adapter:'local',values:{}}) => {
   const none=opened.entry.decision.numbered.find(row=>row.kind==='none').number;
   question('entry',{session,response:{channel:'text',instance:opened.entry.decision.instance,value:String(none)}});
   const step=(event)=>question('route',{operation:'next',session,event});
-  step({kind:'facts',facts:{clear:true,discuss:false}});
-  step({kind:'skill-result',step:'brainstorming',status:'completed',evidence:'Synthetic approved fixture scope'});
+  if (!nativeDiscovery) {
+    step({kind:'facts',facts:{clear:true,discuss:false}});
+    step({kind:'skill-result',step:'brainstorming',status:'completed',evidence:'Synthetic approved fixture scope'});
+  }
   mkdirSync(join(root,'docs'));
   writeFileSync(join(root,'docs/design.md'),'# Task totals\n');
   const design=question('design',{path:'docs/design.md'});
-  step({kind:'advance',...design});
-  const waiting=step({kind:'ask',capabilities:{native:null,canvas:null,reply:true}});
+  const waiting=nativeDiscovery ? question('route',{operation:'design',session,path:'docs/design.md'})
+    : (step({kind:'advance',...design}),step({kind:'ask',capabilities:{native:null,canvas:null,reply:true}}));
   const approved=step({kind:'answer',revision:design.revision,response:{channel:'text',instance:waiting.state.pending.instance,value:'I approve this design'}});
   assert.ok(approved.handoff);
   const resumed = step({kind:'resume'});
@@ -873,7 +875,7 @@ test('native Breakdown contract requires one explicit role and standalone comple
 test('native CWP publication accepts an Agile title refinement and owns the Task batch', {
   skip:process.platform!=='linux'||!process.env.UPF_NATIVE_CODEX_ARCHIVE||!process.env.UPF_NATIVE_AGILE_TEST_SOURCE||!process.env.UPF_NATIVE_PUBLICATION_FIXTURE
 }, async(t)=>{
-  const f=makeFixture(t);
+  const f=makeFixture(t, undefined, true);
   const source=process.env.UPF_NATIVE_PUBLICATION_FIXTURE;
   const native=join(f.root,'.upf-tools/plugins/agile-backlog-toolkit/source');
   cpSync(process.env.UPF_NATIVE_AGILE_TEST_SOURCE,native,{recursive:true});

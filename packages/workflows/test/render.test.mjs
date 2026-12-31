@@ -88,7 +88,8 @@ test("rendered discovery skills require offering fitting BMad paths before start
   assert.equal(result.ok, true, result.message);
   assert.match(result.text, /The adapter offers these extra steps before the lead workflow begins/);
   assert.match(result.text, /Route every fixed choice through the installed UPF Discovery adapter tool `upf_discovery_entry`/);
-  assert.match(result.text, /scope: 'elicitation-methods'/);
+  assert.match(result.text, /native skills own method selection and interpretation/);
+  assert.doesNotMatch(result.text, /scope: 'elicitation-methods'/);
   assert.match(result.text, /question route <json>/);
   assert.match(result.text, /Keep internal `presentation.diagnostic`, identifiers and tool details out of user-facing text/);
   assert.doesNotMatch(result.text, /upf_discovery_question|request_user_input|question (prepare|next) <json>/);

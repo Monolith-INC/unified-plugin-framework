@@ -164,6 +164,11 @@ test('discovery question uses saved-language wording without changing answer key
   const capabilities = { native: null, canvas: null, reply: true };
   const event = { kind: 'ask', capabilities, language: 'pt-br' };
   assert.equal(run('next', { state, event }).output.kind, 'recovery');
+  const malformed = run('next', { state, event: { ...event, wording: 'Como continuar?' } }).output;
+  assert.equal(malformed.kind, 'invalid-input');
+  assert.equal(malformed.reason, 'invalid-direction-wording');
+  assert.match(malformed.instruction, /localized explanation string and labels/);
+  assert.equal(malformed.retryEvent, undefined);
   const wording = { explanation: 'Como continuar?', labels: { conversation: 'Conversar', design: 'Prosseguir' } };
   const result = run('next', { state, event: { ...event, wording } }).output;
   assert.equal(result.state.pending.question.explanation, wording.explanation);
