@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { chmod, mkdtemp, mkdir, readFile, readdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, readFile, readdir, realpath, stat, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -9,7 +9,9 @@ import { fileURLToPath } from 'node:url';
 
 const child = fileURLToPath(new URL('./handoff-recovery-child.mjs', import.meta.url));
 const fixture = async () => {
-  const root = await mkdtemp(join(tmpdir(), 'upf-pair-'));
+  // Production binds project, receipt and journal to canonical paths. MacOS
+  // tmpdir may be spelled /var/... while native writes use /private/var/....
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'upf-pair-')));
   const project = join(root, 'project');
   const state = join(root, 'state');
   const upgrades = join(root, 'upgrades');

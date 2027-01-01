@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Native Agile refinement integration
 
-- Pin Agile Backlog Toolkit 0.16.2. Register its native Codex MCP review component and hand it the exact finalized BMad requirements; do not drive Agile's internal stages in UPF.
+- Pin Agile Backlog Toolkit 0.16.3. Register its native Codex MCP review component and hand it the exact finalized BMad requirements; do not drive Agile's internal stages in UPF.
 - Use the native CWP batch preview, keyed publication and verified read-back. Keep a single visible Markdown tracker board, with native planning and implementation owned by CWP.
 - Preserve owner failure instructions and existing Story references on retry. Qualify the shipped artifact with multiple native Stories and repeated operational Task titles, in-place planning refinement and the native Ready preview.
 - Route missing Story-scoped requirements to native BMad with the exact approved source and selected Story, then register and verify through CWP before resuming native implementation planning. Qualify multi-Story recovery through each native Ready preview without duplicating work or approvals.
@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Pin Agent Continuity 0.15.2 and CWP 0.5.38. Let Continuity own its exact private receipt exclusion, configure the native BMad output lane from the accepted document root, and preserve explicit settings and prior documents.
 - Return setup recovery to the exact authorized owner operation and route Start obstruction recovery back to CWP without weakening its guard or taking ownership of its transition.
 - Strengthen qualification for canonical Story selection, native owner results, exact decision re-entry, explicit Knowledge dependency and preserved approved artifacts.
+- Require the native Agile controller to reconcile recorded Task selection and verified Breakdown completion evidence before terminal success; recover the exact existing outputs without repeating unchanged approvals.
 
 ### 0.15.4 qualification fixes
 

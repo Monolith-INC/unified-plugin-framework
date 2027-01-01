@@ -329,7 +329,7 @@ test('wireMaks creates the absolute project launcher without writing host hooks'
 
 test('bmadRuntimeReady requires _bmad scripts and config when staged bmad-method ships setup.py', async()=>{
   const project=await mkdtemp(join(tmpdir(),'upf-bmad-runtime-'));
-  const bmadInput={...choices,workflows:['discovery']};
+  const bmadInput={...choices,python:process.platform==='win32'?'python':'python3.12',workflows:['discovery']};
   assert.equal(await bmadRuntimeReady(project,bmadInput),true,'no staged bmad setup script yet');
   const setupScript=join(project,'.upf-tools/plugins/bmad-method/source/skills/bmad/scripts/setup.py');
   await mkdir(join(project,'.upf-tools/plugins/bmad-method/source/skills/bmad/scripts'),{recursive:true});

@@ -25,16 +25,16 @@
             "references/decomposition-rules.md": "e38130bb81920f8cc38b19d2f9160d2c3f5b4a0e61259b957ec59e706d21c1c4",
             "skills/amend-workitems/SKILL.md": "efe5458e2c73bd3ac023837def5a71951ed71d2be9a18ef7ff39381e15777858",
             "skills/auto-fix-artifact/SKILL.md": "56c4d826c173ce4080f476fa3c951de7582df5de27967a6393ac5ff546b8afb1",
-            "skills/generate-breakdown-work-items/references/atomic-tasks.md": "14761ad0671104ce1c4c2a9e44498ddeb892bd48b0230619a83f65fede2c52df",
+            "skills/generate-breakdown-work-items/references/atomic-tasks.md": "2ec0300284b3a41154199dd83baa3f8796c2299dab701a44ad80f1785237466e",
             "skills/generate-breakdown-work-items/references/plan-generation.md": "2f0fdf95c127d9bc6a90a9714b4c7e8b74acb71034670e27ef171ada6cb045d0",
             "skills/split-story/references/split-patterns.md": "a2d32ea05d4f763b48427bac59bb6c9ff8140327829db342af33cf062ee92274"
           },
-          "mappingDigest": "c97a04a82a27c4cfba451bb3e08b21cab04366c766ba022fcf4ad0b728b73207"
+          "mappingDigest": "0d46aaaebe5cfc4adfeb65c26890be0c84d97055b71fb36ee4ebb50eba8c37f8"
         }
       ],
-      "checksum": "68695204f4ba5d642915c7f76b1c8dde9bb83494fc61983e9378e320484bee73",
+      "checksum": "e442d60f33151cea4c7641e026ef75fc41bdf4caea74c603d72350fb26b8a1c9",
       "plugin": "agile-backlog-toolkit",
-      "version": "0.16.2"
+      "version": "0.16.3"
     },
     {
       "bindings": [

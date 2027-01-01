@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, mkdir, open, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, open, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -135,7 +135,7 @@ test('synthetic owner-first TOML retains owner entries and adds orientation once
   const receiptPath=join(project,'.upf-tools','orientation-receipt-codex.json');
   const receipt=JSON.parse(await readFile(receiptPath,'utf8'));
   assert.equal(receipt.format,'toml');
-  assert.equal(receipt.registry,config);
+  assert.equal(receipt.registry,await realpath(config));
   assert.equal(receipt.entries.length,2);
   const { registrationPreview } = await import('../dist/tooling-registration-preview.js');
   const report=await registrationPreview(project,'python3.12');

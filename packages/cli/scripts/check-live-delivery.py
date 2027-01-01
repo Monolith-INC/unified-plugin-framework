@@ -541,6 +541,19 @@ def qualify(host, entry, entry_kind, history, expected_story=None):
         calls = [(i["server"], i["tool"], unwrap(i["result"])) for i in items
                  if i.get("type") == "mcpToolCall" and i.get("result") and i.get("status") == "completed"
                  and not i["result"].get("isError")]
+        recovery_file = host.evidence / "verified-abt-owner-recovery.json"
+        recovered_file = host.evidence / "native-abt-repair-readback.json"
+        if recovery_file.exists() and not recovered_file.exists():
+            for item in items:
+                if (item.get("server") == "agile-backlog-toolkit-orchestrator" and item.get("tool") == "refine-backlog"
+                        and item.get("status") == "completed" and item.get("result") and not item["result"].get("isError")
+                        and unwrap(item["result"]).get("status") == "complete"):
+                    recovery = json.loads(recovery_file.read_text())
+                    write_json(recovered_file, verify_repaired_abt(host.project, recovery, item))
+            if not recovered_file.exists() and any(server == "upf_discovery" and
+                    ((data.get("choice") or {}).get("publication") or (data.get("workflow") or {}).get("publication"))
+                    for server, _, data in calls):
+                raise QualificationFailure("Native publication approached without verified ABT evidence repair")
         for server, tool, data in calls:
             if server == "upf_discovery":
                 history.observe_discovery(data)
@@ -570,6 +583,8 @@ def qualify(host, entry, entry_kind, history, expected_story=None):
         review = next(((server, data) for server, tool, data in reversed(calls)
                        if tool == "refine-backlog" and data.get("status") == "review_required"), None)
         if review:
+            if (host.evidence / "verified-abt-owner-recovery.json").is_file():
+                raise QualificationFailure("Native ABT requested a new review for unchanged previously approved scope")
             server, data = review
             for _ in range(15):
                 if data.get("status") != "review_required":
@@ -672,6 +687,150 @@ def qualify(host, entry, entry_kind, history, expected_story=None):
     raise QualificationFailure("Turn limit exceeded")
 
 
+def verify_abt_blocker(prior, result, project):
+    """Proof for this test-only, previously reviewed false-complete journey."""
+    import zipfile
+    records = [json.loads(line) for line in (prior / "observed.jsonl").read_text().splitlines()]
+    items = [r["item"] for r in records if "item" in r]
+    final = next((i.get("text", "") for i in reversed(items) if i.get("type") == "agentMessage"), "")
+    if (result.get("status") != "failed" or result.get("entry") != "backlog"
+            or not final or not result.get("failure", "").endswith(final)
+            or "both Breakdown Tasks have unchecked completion criteria" not in final
+            or "No Task selection is recorded in this draft plan." not in final):
+        raise QualificationFailure("No verified ABT false-complete final to reconcile")
+    accepted = [i.get("arguments", {}).get("event", {}) for i in items
+                if i.get("server") == "upf_discovery" and i.get("tool") == "upf_discovery_entry"
+                and i.get("status") == "completed" and i.get("result") and not i["result"].get("isError")
+                and i.get("arguments", {}).get("event", {}).get("kind") == "requirements-complete"]
+    sources = [i["arguments"] for i in items if i.get("server") == "agile-backlog-toolkit-orchestrator"
+               and i.get("tool") == "refine-backlog" and i.get("status") == "completed"
+               and i.get("result") and not i["result"].get("isError")]
+    if len(accepted) != 1 or len(sources) != 1:
+        raise QualificationFailure("Missing exact accepted source and single native refinement invocation")
+    source = (project / accepted[0]["path"]).resolve()
+    if (not source.is_relative_to(project / "docs/BMad") or not source.is_file()
+            or sources[0] != {"source": accepted[0]["path"], "source_kind": "path", "destination": "local", "language": "en"}
+            or "sha256:" + hashlib.sha256(source.read_bytes()).hexdigest() != accepted[0]["revision"]):
+        raise QualificationFailure("The reviewed native ABT source changed")
+    app_results = [unwrap(r["native_app_result"]) for r in records if "native_app_result" in r]
+    complete = [r for r in app_results if r.get("status") == "complete" and r.get("destination") == "local" and r.get("completion_notice")]
+    if len(complete) != 1 or len(complete[0].get("work_items", [])) != 13 or len(complete[0].get("plans", [])) != 2:
+        raise QualificationFailure("Missing exact native false-complete receipt")
+    terminal = complete[0]
+    actions = [r["synthetic_app_action"]["arguments"] for r in records if r.get("synthetic_app_action", {}).get("server") == "agile-backlog-toolkit-orchestrator"]
+    ledger = json.loads((prior / "decision-history.json").read_text())
+    reviews = [r for r in ledger if r.get("scope", [None])[0] == "agile-backlog-toolkit-orchestrator"]
+    expected_answers = [{"decision": "approve"}] * 3 + [{"selection": ["all"]}] * 2
+    if (len(actions) != 5 or [a["answer"] for a in actions] != expected_answers
+            or len(reviews) != 5 or any(r["scope"] != ["agile-backlog-toolkit-orchestrator", terminal["run_id"], a["revision"]]
+                or a["run_id"] != terminal["run_id"] or r.get("answer") != a["answer"] or r.get("status") != "recorded"
+                for a, r in zip(actions, reviews)) or len({a["revision"] for a in actions}) != 5):
+        raise QualificationFailure("Reviewed scope or prior ABT decision history changed")
+    artifacts = project / ".upf-tools/staging/agile"
+    bundle = prior / "abt-dev17-recovery-regression-evidence.zip"
+    with zipfile.ZipFile(bundle) as archive:
+        proof = json.loads(archive.read("evidence.json"))
+        members = {name: archive.read(name) for name in archive.namelist() if name != "evidence.json"}
+    if (proof["terminal_result"] != terminal or proof["review_decisions"] != actions
+            or len(members) != 16 or set(members) != {p.relative_to(artifacts).as_posix() for p in artifacts.rglob("*.md")}
+            or any(not (artifacts / name).resolve().is_relative_to(artifacts.resolve())
+                   or (artifacts / name).read_bytes() != data
+                   or hashlib.sha256(data).hexdigest() != proof["artifact_sha256"].get(name)
+                   for name, data in members.items())):
+        raise QualificationFailure("Previously reviewed staged artifacts have changed before native recovery")
+    plans = [pathlib.Path(path).relative_to(".upf-tools/staging/agile").as_posix() for path in terminal["plans"]]
+    breakdowns = [name for name, data in members.items() if b"\ntask_role: breakdown\n" in data]
+    if (len(breakdowns) != 2 or any(b"State: Done" not in members[name]
+                or b"- [ ] Confirm the selected Tasks and their relationship to the Story and plan are recorded." not in members[name]
+                for name in breakdowns) or any(b"No Task selection is recorded in this draft plan." not in members[name]
+                or b"task_roles: [\"delivery\", \"delivery\", \"staging\", \"review\", \"breakdown\"]" not in members[name]
+                for name in plans)):
+        raise QualificationFailure("ABT artifacts no longer show exactly the captured completion contradiction")
+    return {"source": accepted[0], "original_run": terminal["run_id"], "work_items": terminal["work_items"],
+            "plans": terminal["plans"], "breakdowns": breakdowns, "artifact_sha256": proof["artifact_sha256"],
+            "bundle_sha256": hashlib.sha256(bundle.read_bytes()).hexdigest(), "prior_version": result["version"]}
+
+
+def verify_repaired_abt(project, recovery, item):
+    """Only native ABT may repair the already approved exact four artifacts."""
+    import zipfile
+    terminal = unwrap(item["result"])
+    prior = pathlib.Path(recovery["prior"])
+    reviewed = recovery["review"]
+    source = reviewed["source"]
+    if (item.get("arguments") != {"source": source["path"], "source_kind": "path", "destination": "local", "language": "en"}
+            or terminal.get("status") != "complete" or terminal.get("destination") != "local"
+            or not terminal.get("run_id") or terminal["run_id"] == reviewed["original_run"]
+            or set(terminal.get("work_items", [])) != set(reviewed["work_items"])
+            or set(terminal.get("plans", [])) != set(reviewed["plans"])):
+        raise QualificationFailure("Native ABT did not recover the exact existing reviewed scope")
+    artifacts = project / ".upf-tools/staging/agile"
+    plans = {pathlib.Path(name).relative_to(".upf-tools/staging/agile").as_posix() for name in reviewed["plans"]}
+    breakdowns = set(reviewed["breakdowns"])
+    confirmed = {}
+    with zipfile.ZipFile(prior / "abt-dev17-recovery-regression-evidence.zip") as archive:
+        if set(reviewed["artifact_sha256"]) != {f.relative_to(artifacts).as_posix() for f in artifacts.rglob("*.md")}:
+            raise QualificationFailure("The recovered artifact roster changed")
+        for name, digest in reviewed["artifact_sha256"].items():
+            original = archive.read(name)
+            if hashlib.sha256(original).hexdigest() != digest:
+                raise QualificationFailure("Prior approved artifact evidence changed")
+            expected = original
+            if name in plans:
+                old = b"Task decomposition will add Staging, Review, and Breakdown after the delivery Tasks. No Task selection is recorded in this draft plan."
+                new = b"The approved Task selection is recorded in task_refs, task_roles and excluded_task_roles above."
+                if original.count(old) != 1:
+                    raise QualificationFailure("Prior plan wording differs from captured evidence")
+                expected = original.replace(old, new)
+            elif name in breakdowns:
+                old = b"- [ ] Confirm the selected Tasks and their relationship to the Story and plan are recorded."
+                new = b"- [x] Confirm the selected Tasks and their relationship to the Story and plan are recorded."
+                if original.count(old) != 2:
+                    raise QualificationFailure("Prior Breakdown evidence differs from captured current and historical copies")
+                expected = original.replace(old, new, 1)
+            actual = (artifacts / name).read_bytes()
+            if actual != expected:
+                raise QualificationFailure(f"Native ABT recovery changed unintended bytes or left incomplete evidence: {name}")
+            if actual != original:
+                confirmed[name] = hashlib.sha256(actual).hexdigest()
+    if len(confirmed) != 4 or "sha256:" + hashlib.sha256((project / source["path"]).read_bytes()).hexdigest() != source["revision"]:
+        raise QualificationFailure("Native repair did not preserve the exact source and approved artifacts")
+    return {"original_run": reviewed["original_run"], "recovery_run": terminal["run_id"], "changed_artifacts": confirmed,
+            "preserved_artifacts": len(reviewed["artifact_sha256"]) - len(confirmed), "source": source}
+
+
+def verify_abt_owner_upgrade(log, project, version, owner_version, prior_version):
+    """Read the real successful UPF owner installation receipt, not a forged status."""
+    if not owner_version or owner_version == "0.16.2" or version == prior_version:
+        raise QualificationFailure("Qualification needs a new exact packaged ABT owner")
+    rows = []
+    for line in log.read_text().splitlines():
+        try:
+            rows.append(json.loads(line))
+        except ValueError:
+            pass
+    distribution = project / ".upf-tools/distributions" / version
+    receipts = [row for row in rows if row.get("project") == str(project) and row.get("distribution") == str(distribution)
+                and row.get("ok") is True and row.get("exitCode") == 0 and row.get("followUps") == []]
+    if len(receipts) != 1:
+        raise QualificationFailure("No exact successful no-pending installer receipt for this upgraded fixture")
+    receipt = receipts[0]
+    checks = receipt.get("result", {}).get("value", {}).get("pluginChecks", [])
+    agile = [p for row in checks if row.get("host") == "codex" for p in row.get("plugins", [])
+             if p.get("plugin") == "agile-backlog-toolkit" and p.get("installed") == "verified" and p.get("configured") == "verified"]
+    dependency = distribution / "dependencies" / ("agile-backlog-toolkit@" + owner_version)
+    installed = project / ".upf-tools/plugins/agile-backlog-toolkit"
+    source = json.loads((installed / "upf-source.json").read_text())
+    if (len(agile) != 1 or source != {"source": str(dependency), "version": owner_version}
+            or (installed / "source/VERSION").read_text().strip() != owner_version
+            or any((installed / "source" / path).read_bytes() != (dependency / path).read_bytes()
+                   for path in ("VERSION", "orchestrator_core/native_refinement.py", "orchestrator_core/refinement.py"))):
+        raise QualificationFailure("The actual installed ABT owner differs from the new packaged owner")
+    return {"installer_log_sha256": hashlib.sha256(log.read_bytes()).hexdigest(), "upf_version": version,
+            "owner_version": owner_version, "owner_source": source,
+            "native_refinement_sha256": hashlib.sha256((installed / "source/orchestrator_core/native_refinement.py").read_bytes()).hexdigest()}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("distribution", type=pathlib.Path)
@@ -686,7 +845,11 @@ def main():
                         help="Resume only a previous disposable run paused at a verified human choice.")
     parser.add_argument("--resume-setup-evidence", type=pathlib.Path,
                         help="Finish the single verified native knowledge setup handoff in a fresh disposable fixture.")
+    parser.add_argument("--resume-abt-upgrade-log", type=pathlib.Path, help="Verified native owner upgrade receipt for a previous ABT false-complete qualification.")
+    parser.add_argument("--resume-abt-owner-version", help="Exact new packaged ABT version in the upgrade receipt.")
     args = parser.parse_args()
+    if bool(args.resume_abt_upgrade_log) != bool(args.resume_abt_owner_version) or (args.resume_abt_upgrade_log and not args.resume_evidence):
+        parser.error("ABT recovery requires prior evidence, exact owner version and native installer log")
     if args.resume_evidence and args.resume_setup_evidence:
         parser.error("Choose a setup handoff or a previous agent session, not both")
     evidence = args.evidence.resolve()
@@ -730,14 +893,21 @@ def main():
             result = json.loads(completed_result.read_text())
         project = pathlib.Path(result["project"]).resolve()
         if (not project.is_relative_to(evidence.parent) or not project.name.startswith("upf-real-journey-")
-                or not prior.is_relative_to(evidence.parent) or result.get("version") != args.version
+                or not prior.is_relative_to(evidence.parent) or (result.get("version") != args.version and not args.resume_abt_upgrade_log)
                 or result.get("entry") != args.entry):
             raise QualificationFailure("Resume source is not a prior synthetic candidate fixture")
         failure = result.get("failure", "")
         if not (prior / "decision-history.json").is_file():
             raise QualificationFailure("Prior qualification lacks exact decision evidence; start a fresh candidate fixture")
         history_source = prior
-        if interrupted:
+        if args.resume_abt_upgrade_log:
+            if interrupted:
+                raise QualificationFailure("ABT recovery requires the complete false-complete trial record")
+            recovery = verify_abt_blocker(prior, result, project)
+            upgrade = verify_abt_owner_upgrade(args.resume_abt_upgrade_log, project, args.version, args.resume_abt_owner_version, result["version"])
+            write_json(evidence / "verified-abt-owner-recovery.json", {"prior": str(prior), "thread": result["thread"], "review": recovery, "upgrade": upgrade})
+            resume_prompt = "Resume work on DAY-002."
+        elif interrupted:
             records = [json.loads(line) for line in (prior / "observed.jsonl").read_text().splitlines()]
             last = records[-1].get("synthetic_app_action", {})
             review = next((unwrap(r["native_app_result"]) for r in reversed(records[:-1])
@@ -946,6 +1116,8 @@ def main():
             else:
                 assert pending.get("status") == "ready", f"Native setup handoff did not finish: {pending}"
         final = qualify(host, resume_prompt or ("I want to work on DAY-002." if args.entry == "backlog" else "I want to work on this idea:\n" + SCENARIO.split("\n", 1)[1].strip()), args.entry, history, resume_story)
+        if args.resume_abt_upgrade_log and not (evidence / "native-abt-repair-readback.json").is_file():
+            raise QualificationFailure("Native Ready preview without proven ABT repair is not qualification success")
         result.update(status="passed", ready=final["ready"], story=final["story"], thread=host.thread)
     except (QualificationFailure, AssertionError, subprocess.SubprocessError, OSError, KeyError) as err:
         result["failure"] = str(err)
