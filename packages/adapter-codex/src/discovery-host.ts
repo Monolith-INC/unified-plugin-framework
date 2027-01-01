@@ -15,7 +15,7 @@ const text = (value: unknown): value is string => typeof value === 'string' && v
 const strings = (value: unknown): value is readonly string[] => Array.isArray(value) && value.every(text);
 const tool = {
   name: entryTool,
-  description: 'Start fresh UPF project work with operation entry; use fetch-state only to resume existing work. Follow the returned native-discovery handoff. To present a saved design call operation design with session and path; it verifies the real file and opens review without intermediate events. If the result contains showChoice, call its display tool before replying; do not replace a canvas with text.',
+  description: 'Start fresh UPF project work with operation entry; use fetch-state only to resume existing work. Follow the returned native-discovery handoff. To present a saved design call operation design with session and path; it verifies the real file and opens review without intermediate events. If the result contains showChoice, call its display tool before replying; do not replace a canvas with text. For select-story, call next with the same session and the exact canonical Story ID in the top-level story field, without an event.',
   inputSchema: {
     type: 'object', required: ['project'], properties: {
       project: { type: 'string' }, operation: { enum: ['entry', 'next', 'design', 'fetch-state', 'next-state'] }, ref: { type: 'string' }, title: { type: 'string' }, mode: { type: 'string' }, draftPath: { type: 'string' }, comments: { type: 'object', additionalProperties: { type: 'string' } },
@@ -105,7 +105,10 @@ const envelope = ({ message, decision, state }: DiscoveryDelivery, presentation:
     ? { showChoice: { tool: showChoiceTool, project: state.phase === 'paused' ? state.previous.project : state.project, session: sessionId(state), instance: display.instance, ...(chat === undefined ? {} : { chat }) },
       instruction: 'Display the pending canvas by calling showChoice.tool with the returned project, session, instance and chat before replying. Do not present the options as text; wait for the canvas answer.' +
         (text(message.instruction) ? ' ' + message.instruction : '') } : null;
-  const announced = action === null ? message : { ...action, ...message, instruction: action.instruction };
+  const textPublication = decision?.kind === 'text' && decision.question.kind === 'confirm' && decision.question.publication !== undefined;
+  const announced = action === null ? textPublication ? { ...message, decision,
+    instruction: 'Present the exact destination and work-item hierarchy in the recorded question and its numbered options. Record only the user’s explicit numbered decision for this instance. No further publication approval is required.' } : message
+    : { ...action, ...message, instruction: action.instruction };
   return { content: [{ type: 'text' as const, text: JSON.stringify(announced) }],
     structuredContent: { ...announced, ...(display === null ? {} : {
       ...choiceApp.present(choiceBlueprint, { ...display, ...(state?.phase === 'waiting' && state.ideaGroup !== undefined ? { ideaGroup: true } : {}), ...(chat === undefined ? {} : { chat }) }),

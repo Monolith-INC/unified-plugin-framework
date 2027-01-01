@@ -86,6 +86,7 @@ export {
   renderNumberedFallback,
   wordingFindings,
   type ConfirmQuestion,
+  type PublicationChoice,
   type OptionGroup,
   type Question,
   type QuestionOption,

@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtemp, readdir, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import test from 'node:test';
 import {forHost,NO_CONSENT,parseBootstrap,planFile,requireHost} from '../dist/tooling-input.js';
 
@@ -48,4 +52,22 @@ test('consent is off unless the plan turns it on',()=>{
   assert.deepEqual(parseBootstrap({...base,host:'codex'}).value.consent,NO_CONSENT);
   assert.deepEqual(parseBootstrap({...base,host:'codex',consent:{headlessDiscovery:true}}).value.consent,{...NO_CONSENT,headlessDiscovery:true});
   assert.equal(parseBootstrap({...base,host:'codex',consent:{codexQuestions:true}}).value.consent.codexQuestions,true);
+});
+
+test('a new noninteractive Discovery plan cannot report setup ready without Knowledge; historical plan bytes remain readable', async()=>{
+  const root=await mkdtemp(join(tmpdir(),'upf-discovery-dependency-'));
+  const input=join(root,'input.json');
+  const plan={...base,host:'codex',workflows:['discovery'],steps:['settings'],answers:{language:'en',artifactsPath:'docs',tracker:{adapter:'local',values:{}}}};
+  assert.deepEqual(parseBootstrap(plan).value.workflows,['discovery'],'historic receipt decoding must preserve accepted scope');
+  await writeFile(input,JSON.stringify(plan));
+  for(const mode of [[],['--apply']]){
+    const called=spawnSync(process.execPath,[resolve(import.meta.dirname,'../dist/index.js'),'project','bootstrap','--input',input,'--project',root,...mode],{
+      cwd:root,encoding:'utf8',env:{...process.env,XDG_STATE_HOME:join(root,'state')},
+    });
+    assert.notEqual(called.status,0,called.stdout+called.stderr);
+    const result=JSON.parse(called.stdout);
+    assert.equal(result.error?.code,'missing-workflow-dependency');
+    assert.match(result.error?.recovery,/add.*knowledge.*accepted setup plan/i);
+    assert.deepEqual(await readdir(root),['input.json'],'rejected plan must not change project or private state');
+  }
 });

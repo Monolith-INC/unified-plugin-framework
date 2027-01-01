@@ -89,6 +89,23 @@ test('fresh wizard previews one ledger and keeps discovery consent separate', as
   assert.deepEqual(await readdir(project), []);
 });
 
+test('Discovery selection explicitly includes required Knowledge before separate consent and acceptance', async () => {
+  const project = await mkdtemp(join(tmpdir(), 'upf-wizard-discovery-dependency-'));
+  const q = questions({ choices: {
+    'Choose workflows': ['discovery'],
+    'Run headless knowledge discovery?': ['no'],
+    'Apply this setup?': ['install'],
+  } });
+  const result = await q.run(project);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.deepEqual(result.value.plan.workflows, ['discovery', 'knowledge']);
+  assert.equal(result.value.plan.consent.headlessDiscovery, false);
+  assert.ok(q.shown.some(prompt => prompt.title === 'Run headless knowledge discovery?'));
+  assert.match(q.output.join('\n'), /Discovery requires the shared project knowledge store/i);
+  assert.match(q.output.join('\n'), /Workflows: discovery, knowledge/);
+  assert.deepEqual(await readdir(project), []);
+});
+
 test('only executable hosts found on PATH start checked and saved workflows and Python are reused', { skip: process.platform === 'win32' }, async () => {
   const project = await setup();
   const tools = await mkdtemp(join(tmpdir(), 'upf-wizard-path-'));

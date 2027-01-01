@@ -34,6 +34,14 @@ export interface ConfirmQuestion {
   readonly acceptLabel: string;
   readonly declineLabel: string;
   readonly safeDefault: "decline";
+  /** Presentation of a native owner's exact publication preview, not approval. */
+  readonly publication?: PublicationChoice;
+}
+
+export interface PublicationChoice {
+  readonly approvalDigest: string;
+  readonly destination: { readonly project: string; readonly board: string };
+  readonly items: readonly { readonly ref: string; readonly parent: string | null; readonly kind: string; readonly title: string }[];
 }
 
 /** Closed union of fixed-answer session questions; open-ended questions stay typed and are not modelled here. */

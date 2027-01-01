@@ -4,38 +4,7 @@ import { object } from "@agent-plugins/project";
 
 import { KNOWLEDGE_COMMAND, projectKnowledgeHint } from "./tooling-knowledge-command.js";
 const hookCommands = new Set(["orient", "inject", "gate"]);
-const observedReads = new Set(["find", "fetch"]);
 const hintFields = new Set(["query_command", "reminder", "suggested_command"]);
-
-// Read-only Codex can read the store even when Python cannot open any temporary directory.
-// In that case there is no query receipt. The query-first gate still requires a recorded read.
-const readKnowledge = `
-import runpy
-import sys
-from errno import EACCES, ENOENT, EPERM, EROFS
-from pathlib import Path
-
-sys.argv = sys.argv[1:]
-script = Path(sys.argv[0])
-sys.path.insert(0, str(script.parent))
-
-from maks import agent_hooks
-
-record_query = agent_hooks.record_observed_query
-
-def try_record_query(*args, **kwargs):
-    try:
-        record_query(*args, **kwargs)
-    except OSError as error:
-        if not isinstance(error, FileNotFoundError) and error.errno not in {EACCES, ENOENT, EPERM, EROFS}:
-            raise
-        print("Knowledge read only: session query could not be recorded in scratch space.", file=sys.stderr)
-
-agent_hooks.record_observed_query = try_record_query
-runpy.run_path(str(script), run_name="__main__")
-`;
-
-
 const parseReply = (stdout: string): unknown => {
   try { return JSON.parse(stdout); }
   catch { return null; } // Preserve CLI output when it is not a structured hook reply.
@@ -72,7 +41,7 @@ export const runMaks = (python: string, script: string, args: readonly string[])
     return 1;
   }
   const subcommand = args[0] ?? "";
-  const pythonArgs = observedReads.has(subcommand) ? ["-B", "-P", "-c", readKnowledge, script, ...args] : ["-B", script, ...args];
+  const pythonArgs = ["-B", script, ...args];
   if (!hookCommands.has(subcommand)) return spawnSync(python, pythonArgs, { stdio: "inherit" }).status ?? 1;
 
   // Adapt only the hook's command hints. Leave snippets, decisions, and exit status intact.

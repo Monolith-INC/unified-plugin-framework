@@ -11,7 +11,7 @@ import { command, selectEnvironment } from "./tooling-process.js";
 import { releaseIdentity } from "./tooling-upgrade-journal.js";
 import { OWNER_CAPABILITIES, runOwnerLifecycle, type OwnerLifecycleAdapter, type OwnerObservation, type OwnerOperation } from "./tooling-owner-lifecycle.js";
 
-export const CONTINUITY_DRIVER_SHA256 = "a32e15ae9e022fe9e4ad57ff1bf9956a35233c52fc37128a10227d7a3a42e5cf";
+export const CONTINUITY_DRIVER_SHA256 = "06c2552223af8076cf5506c6558295373ac05d1b863b62f67a362e198a9c2847";
 export const CONTINUITY_LIFECYCLE_SHA256 = "247910c7c06b10f4505b17ca475d0025459e95f84241ddfd8b486978bfb476b4";
 export const CONTINUITY_EVENTS = ["SessionStart","Stop"] as const;
 export const continuityReceiptRelative = (host:HostName) => `.agent-continuity/project-hooks-${host}.json`;
@@ -61,7 +61,7 @@ export const verifyContinuityDriver=async(context:ContinuityOwnerContext):Promis
     const read=await readConfinedText(context.project,path,context.python);
     return read.ok&&read.value!==null&&releaseIdentity(read.value)===digest;
   }));
-  return checks.every(Boolean)?ok(true):fail("continuity-owner-script-unverified","Agent Continuity 0.15.1 owner driver or lifecycle script does not match the verified release.","Stage the pinned owner source and retry.");
+  return checks.every(Boolean)?ok(true):fail("continuity-owner-script-unverified","Agent Continuity 0.15.2 owner driver or lifecycle script does not match the verified release.","Stage the pinned owner source and retry.");
 };
 const split=(python:string,text:string):Promise<unknown>=>new Promise((resolve,reject)=>{
   const child=execFile(python,["-I","-c","import json,shlex,sys;print(json.dumps(shlex.split(sys.stdin.read())))"],{timeout:30000,maxBuffer:1024*1024},(error,output)=>error?reject(error):resolve(JSON.parse(output)));
@@ -128,8 +128,12 @@ const inspect=async(context:ContinuityOwnerContext):Promise<Result<OwnerObservat
   if(data.host!==context.host||data.settings!==registry.value.path||data.registered!==(ownership!==null)||
     !isDeepStrictEqual(data.entries,Object.fromEntries(CONTINUITY_EVENTS.map((event,index)=>[event,counts[index]]))))return blocked();
   if(data.disabled_in_settings===true)return fail("continuity-hooks-disabled","The host configuration explicitly disables hooks.","Preserve the setting; enable hooks in the host only if the project owner approves.");
-  const state=ownership===null?"absent":counts.every(count=>count===1)?ownership.current?"verified":"upgradeable":"repairable";
-  return ok({state,evidence});
+  // Agent Continuity owns Git receipt exclusion and reports its native storage status.
+  // UPF observes the owner result and delegates repair; it never edits Git exclusions.
+  const receiptPolicy=data.receipt_git_status;
+  if(typeof receiptPolicy!=="string"||!["missing","excluded","tracked","not-git"].includes(receiptPolicy))return blocked();
+  const state=ownership===null?"absent":counts.every(count=>count===1)?!ownership.current?"upgradeable":receiptPolicy==="missing"?"repairable":"verified":"repairable";
+  return ok({state,evidence:`${evidence}; receipt storage ${receiptPolicy}`});
 };
 const removedInline=async(context:ContinuityOwnerContext,previous:Registry,after:Registry):Promise<boolean>=>{
   if(previous.format!=="toml"||after.format!=="json"||after.raw!==null)return false;

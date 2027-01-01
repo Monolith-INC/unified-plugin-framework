@@ -4,7 +4,7 @@ import { mkdtemp,mkdir,writeFile,readFile,cp,rename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { continuityContext,continuityOwner,continuityOwnerGroup,continuityReceiptRelative } from "../dist/tooling-owner-continuity.js";
+import { continuityContext,continuityOwner,ensureContinuityOwner,continuityOwnerGroup,continuityReceiptRelative } from "../dist/tooling-owner-continuity.js";
 import { continuityGroups } from "../dist/tooling-continuity.js";
 import { previewContinuityRetirement,continuityMigrationIntents,migrateContinuityOwner } from "../dist/tooling-continuity-migration.js";
 import { ownerMigrationIntents,verifyApprovedOwner } from "../dist/tooling-owner-approvals.js";
@@ -33,7 +33,7 @@ const fixture=async(host,format="json")=>{
 };
 const planFor=(context,retirements=[])=>parseBootstrap({hosts:[context.host],python,workflows:["continuity"],pluginRoots:[],steps:["knowledge-server"],knowledge:{knowledgeRoot:"knowledge",documentMode:"shared",docsRoot:"docs",vaultRoot:"docs"},continuityRetirements:retirements}).value;
 for(const [host,format] of [["codex","json"],["codex","toml"],["claude","json"]]){
- test(`exact Continuity 0.15.1 lifecycle ${host}/${format}`,{skip:!source},async()=>{
+ test(`exact pinned Continuity lifecycle ${host}/${format}`,{skip:!source},async()=>{
   const {context,path,before}=await fixture(host,format);
   assert.equal((await continuityOwner(context,"inspect",false)).value.state,"absent");
   assert.equal((await continuityOwner(context,"install",false)).ok,false);
@@ -57,6 +57,25 @@ for(const [host,format] of [["codex","json"],["codex","toml"],["claude","json"]]
   assert.equal((await continuityOwner(context,"install",true)).ok,true);
  });
 }
+test("owner inspection dispatches repair for the exact private Git receipt without changing hooks or hiding unrelated work",{skip:!source},async()=>{
+  const {context,path}=await fixture("codex");
+  assert.equal((await continuityOwner(context,"install",true)).ok,true);
+  const marker=join(context.project,continuityReceiptRelative("codex"));
+  const [priorReceipt,priorHooks]=await Promise.all([readFile(marker,"utf8"),readFile(path,"utf8")]);
+  const git=(...args)=>spawnSync("git",args,{cwd:context.project,encoding:"utf8"});
+  assert.equal(git("init","-q").status,0);
+  const unrelated=join(context.project,"unrelated.txt");await writeFile(unrelated,"Keep this work visible\n");
+  assert.match(git("status","--porcelain","--untracked-files=all").stdout,/project-hooks-codex.json/);
+  const observed=await continuityOwner(context,"inspect",false);
+  assert.equal(observed.value.state,"repairable",JSON.stringify(observed));
+  assert.equal((await ensureContinuityOwner(context,true)).value,true);
+  assert.equal((await continuityOwner(context,"inspect",false)).value.state,"verified");
+  assert.equal(await readFile(marker,"utf8"),priorReceipt);
+  assert.deepEqual(JSON.parse(await readFile(path,"utf8")),JSON.parse(priorHooks));
+  const status=git("status","--porcelain","--untracked-files=all").stdout;
+  assert.doesNotMatch(status,/project-hooks-codex.json/);
+  assert.match(status,/unrelated.txt/);
+});
 const legacy=async(context,path)=>{
  const groups=continuityGroups(context.project,python,context.host);
  const before=JSON.stringify({other:true,hooks:Object.fromEntries(groups.map(({event,desired})=>[event,event==="SessionStart"?[neighbor,desired]:[desired]]))},null,2)+"\n";

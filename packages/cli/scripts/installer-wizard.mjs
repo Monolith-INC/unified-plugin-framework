@@ -6,7 +6,7 @@ import { delimiter, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { configure, fail, ok, object, resolveTrackerScope, TRACKERS, trackerCapabilities, suggestedTrackerAdapter } from '@agent-plugins/project';
 import { WORKFLOWS } from '@agent-plugins/workflows';
-import { forHost, parseBootstrap } from '../dist/tooling-input.js';
+import { expandWorkflowSelection, forHost, parseBootstrap, validateWorkflowSelection } from '../dist/tooling-input.js';
 import { HOST_NAMES } from '../dist/host-names.js';
 import { HOSTS, claudeStateFile } from '../dist/host-table.js';
 import { bootstrapHosts } from '../dist/tooling-bootstrap.js';
@@ -125,8 +125,11 @@ const choose = async (io, project, settings, knowledge, options) => {
   const workflows = Object.keys(WORKFLOWS);
   const saved = options.savedPlan;
   return checklist(io, 'Choose hosts', HOST_NAMES.map(name => item(name, HOSTS[name].label)), detected, hosts =>
-    checklist(io, 'Choose workflows', workflows.map(name => item(name)), saved?.workflows ?? workflows, selected =>
-      details(io, project, settings, knowledge, options, { hosts, workflows: selected, detected })));
+    checklist(io, 'Choose workflows', workflows.map(name => item(name)), saved?.workflows ?? workflows, async selected => {
+      const expanded = expandWorkflowSelection(selected);
+      if (expanded.length !== selected.length) await io.say('Discovery requires the shared project knowledge store. Knowledge is included in this setup.');
+      return details(io, project, settings, knowledge, options, { hosts, workflows: expanded, detected });
+    }));
 };
 const details = async (io, project, settings, knowledge, options, { hosts, workflows, detected }) => {
   const python = await text(io, 'python', options.python ?? options.savedPlan?.python ?? options.detectedPython ?? 'python3.12');
@@ -158,7 +161,8 @@ const inspectPlan = (project, plan) => {
 };
 const complete = async (io, project, settings, plan, options, missingHosts) => {
   const answers = configure(settings, plan.answers);
-  const accepted = answers.ok ? parseBootstrap({ ...plan, answers: answers.value }) : answers;
+  const parsed = answers.ok ? parseBootstrap({ ...plan, answers: answers.value }) : answers;
+  const accepted = parsed.ok ? validateWorkflowSelection(parsed.value) : parsed;
   if (!accepted.ok) return accepted;
   const report = await (options.preview ?? inspectPlan)(project, accepted.value);
   return report.ok ? confirm(io, project, accepted.value, options.version, report.value, missingHosts) : report;

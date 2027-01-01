@@ -52,6 +52,15 @@ const knowledgeValid = (value: unknown): boolean => object(value)
   && (value.documentMode !== "shared" || value.docsRoot === value.vaultRoot);
 const workflowsValid = (value: unknown): boolean => strings(value) && value.length > 0 && unique(value)
   && value.every((name) => Object.hasOwn(WORKFLOWS, name));
+/** Discovery grounds all four modes in the project knowledge store. */
+const requiredWorkflows = (selected: readonly string[]): readonly string[] =>
+  selected.includes("discovery") && !selected.includes("knowledge") ? ["knowledge"] : [];
+export const expandWorkflowSelection = (selected: readonly string[]): readonly string[] => [...selected, ...requiredWorkflows(selected)];
+
+/** Check a newly accepted setup plan separately from historical receipt decoding. */
+export const validateWorkflowSelection = (plan: AcceptedPlan): Result<AcceptedPlan> => requiredWorkflows(plan.workflows).length === 0
+  ? ok(plan) : fail("missing-workflow-dependency", "Discovery requires the shared project knowledge store.",
+    "Add the knowledge workflow to the accepted setup plan (workflows), then rerun the installer. Existing setup and receipts are preserved.");
 const stepsValid = (value: unknown): boolean => value === undefined
   || strings(value) && value.every((step) => (TOOLING_STEPS as readonly string[]).includes(step));
 const consentValid = (value: unknown): boolean => value === undefined

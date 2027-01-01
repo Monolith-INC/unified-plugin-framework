@@ -1,4 +1,5 @@
 import type { SkillUpgradeProof, UpgradeJournal } from "./tooling-upgrade-journal.js";
+import { randomUUID } from "node:crypto";
 import { lstatSync, realpathSync } from "node:fs";
 import { cp, lstat, readdir, rename, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
@@ -25,6 +26,7 @@ import { retiredEarlierBacklogRendering, retiredLatestBacklogRendering } from ".
 import { KNOWLEDGE_PLUGIN, projectKnowledgeSkill } from "./tooling-knowledge-command.js";
 import { resolveSourceBundle } from "./bundle-source.js";
 import { directory, readConfinedText, readText, safePath, setupFailure, withSetupStage, writeText } from "./tooling-files.js";
+import { bmadResolverReady, configureBmadOutput, inspectBmadOutput } from "./tooling-bmad-output.js";
 
 export const FRAMEWORK_ROOT = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
 export const toolsRoot = (project: string): string => join(project, ".upf-tools");
@@ -432,6 +434,22 @@ const verifiedIncoming = async (project: string, source: string, spec: Materiali
 export const inspectSkillEvidence = (input: EvidenceInput) =>
   collectSkillEvidence(input, pinnedVersion(input.spec.plugin), retainedSkill, verifiedIncoming);
 
+/** Repeated installations can retire the same verified release more than once.
+ * Keep the canonical retained skill proof and preserve each additional wrapper,
+ * including its caches, under a unique sibling. Never qualify a disputed archive. */
+const wrapperOccupied = (path: string): Promise<boolean> => lstat(path).then(()=>true).catch((error:unknown)=>
+  !object(error)||error.code!=="ENOENT");
+const retirementDestination = async(project:string,name:string,backup:string,oldMarker:string,python:string):Promise<string|null> => {
+  if (!await wrapperOccupied(backup)) return backup;
+  const retained=await readConfinedText(project,join(backup,"upf-source.json"),python);
+  const prior=parseJson(oldMarker);
+  if (!retained.ok || retained.value===null || !prior.ok || !object(prior.value) || typeof prior.value.source!=="string"
+    || await previousWrapper(project,name,backup,retained.value)!==backup
+    || !sameInventory(prior.value.source,join(backup,"source"))) return null;
+  const unique=`${backup}.repeat-${randomUUID()}`;
+  return await safePath(project,unique) && !await wrapperOccupied(unique) ? unique : null;
+};
+
 const upgradeWrapper = async(project:string,name:string,source:string,target:string,oldMarker:string,marker:string,
   python:string):Promise<Result<string>> => {
   const backup=await previousWrapper(project,name,target,oldMarker);
@@ -443,11 +461,13 @@ const upgradeWrapper = async(project:string,name:string,source:string,target:str
       await copyDependencyTree(source,staged);
       await writeFile(join(staged,"upf-source.json"),marker,{encoding:"utf8",flag:"wx"});
       const current=await readConfinedText(project,join(target,"upf-source.json"),python);
-      if (!current.ok || current.value!==oldMarker || await previousWrapper(project,name,target,oldMarker)!==backup
-        || await lstat(backup).then(()=>true).catch((error:unknown)=>!object(error)||error.code!=="ENOENT")) return wrapperConflict(name);
-      await rename(target,backup);
+      if (!current.ok || current.value!==oldMarker || await previousWrapper(project,name,target,oldMarker)!==backup)
+        return wrapperConflict(name);
+      const destination=await retirementDestination(project,name,backup,oldMarker,python);
+      if (destination===null) return wrapperConflict(name);
+      await rename(target,destination);
       return rename(staged,target).then(()=>ok(target)).catch(async()=>{
-        await rename(backup,target).catch(()=>undefined);
+        await rename(destination,target).catch(()=>undefined);
         return setupFailure(`Could not replace ${name}; the old wrapper was retained.`);
       });
     } catch { return setupFailure(`Could not stage a verified upgrade of ${name}.`); }
@@ -467,8 +487,7 @@ const markerMatches = (raw: string, source: string): boolean => {
   catch { return false; }
 };
 const copySource = async (project: string, target: string, source: string, name: string, marker: string, python: string): Promise<Result<string>> => {
-  const occupied = await lstat(target).then(() => true).catch((error: unknown) =>
-    !object(error) || error.code !== "ENOENT");
+  const occupied = await wrapperOccupied(target);
   const safe = await safePath(project, target);
   return !safe ? fail("symlink-escape", `The ${name} wrapper follows a linked path.`, "Preserve the link and reconcile the installation location.")
     : occupied ? fail("unmanaged-file", `An unmanaged ${name} wrapper already exists.`, "Preserve existing files and reconcile ownership before rerunning.")
@@ -539,8 +558,12 @@ export const bmadRuntimeReady = async (project: string, input: BootstrapInput): 
     const file = join(project, rel);
     return await safePath(project, file) && await readText(file).then((read) => read.ok && read.value !== null);
   }));
-  return checks.every(Boolean);
+  return checks.every(Boolean) && await bmadResolverReady(project, input.python);
 };
+
+/** Only inspect an output binding when the staged native BMad runtime is selected. */
+export const bmadOutputBinding = async (project: string, input: BootstrapInput) =>
+  await hasStagedBmadSetup(project, input) ? inspectBmadOutput(project, input.python) : ok(null);
 
 const ensureBmadRuntime = async (
   project: string,
@@ -549,8 +572,9 @@ const ensureBmadRuntime = async (
   names: readonly string[],
 ): Promise<Result<string>> => {
   if (!names.includes(BMAD_PLUGIN) || !await hasStagedBmadSetup(project, input)) return ok("BMad runtime not required.");
-  if (!await safePath(project, join(project, "_bmad"))) {
-    return fail("symlink-escape", "The _bmad runtime directory follows a linked path.", "Preserve the link and reconcile the project runtime location.");
+  if (!(await Promise.all(["_bmad", "_bmad/config.toml", "_bmad/custom/config.toml", "_bmad/custom/config.user.toml"]
+    .map(path => safePath(project, join(project, path))))).every(Boolean)) {
+    return fail("symlink-escape", "The BMad runtime or configuration follows a linked path.", "Preserve the link and reconcile the project runtime location.");
   }
   const folder = await HOSTS[input.host].skillsFolder(project);
   if (!folder.ok) return folder;
@@ -559,7 +583,8 @@ const ensureBmadRuntime = async (
   const activeExists = await readText(join(activeBmad, "scripts/setup.py")).then((read) => read.ok && read.value !== null);
   const skillDir = activeExists ? activeBmad : join(pluginTarget(project, BMAD_PLUGIN), "source/skills/bmad");
   const script = join(skillDir, "scripts/setup.py");
-  return command(input.python, [script, "--project-root", project, "--skill", skillDir, "--root", bareDir], project, scaled(60_000, environment.patience));
+  const initialized = await command(input.python, [script, "--project-root", project, "--skill", skillDir, "--root", bareDir], project, scaled(60_000, environment.patience));
+  return initialized.ok ? configureBmadOutput(project, input.python) : initialized;
 };
 
 type SkillApplication = {

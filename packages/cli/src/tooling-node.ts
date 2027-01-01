@@ -22,7 +22,7 @@ import { continuityContext, ensureContinuityOwner, verifyContinuityDriver } from
 import { continuityIntentForHost, migrateContinuityOwner } from "./tooling-continuity-migration.js";
 import { ensureKnowledgeOwner, verifyKnowledgeInstaller } from "./tooling-owner-knowledge.js";
 import { knowledgeContextFor, knowledgeIntentForHost, migrateKnowledgeOwner } from "./tooling-knowledge-migration.js";
-import { bmadRuntimeReady, discoverHost, driftedSkills, FRAMEWORK_PLUGINS, frameworkSkillsMatch, hostRegistered, installHostPlugins, pendingSources, pluginBindings, pluginNames, pluginTarget, recoverBlockedDependencySkills, registerHost, resolvedInput, stageDependencies, stagedBindings, toolsRoot, type DriftedSkill } from "./tooling-host.js";
+import { bmadOutputBinding, bmadRuntimeReady, discoverHost, driftedSkills, FRAMEWORK_PLUGINS, frameworkSkillsMatch, hostRegistered, installHostPlugins, pendingSources, pluginBindings, pluginNames, pluginTarget, recoverBlockedDependencySkills, registerHost, resolvedInput, stageDependencies, stagedBindings, toolsRoot, type DriftedSkill } from "./tooling-host.js";
 import { maksPath, configureKnowledge, configureReview, hasStagedMaks, installKnowledge, installSkills, installedCli, installedMaks, installedSkills, reviewBindingsValid, wireCli, wireMaks } from "./tooling-runtime.js";
 
 const ready = (evidence: string): Result<ToolingObservation> => ok({ status: "ready", evidence });
@@ -391,5 +391,15 @@ const inspectDependencies = async (project: string, input: BootstrapInput, resol
         ? missing("Stage the accepted clean pinned dependency sources and activate them through the host plugin installer.")
         : !bmadReady
           ? missing("Initialize the BMad project runtime (_bmad/scripts and _bmad/config.toml) from the staged bmad skill, then rerun setup.")
-          : inspectBacklogDependency(project, input);
+          : inspectNativeDependencies(project, input);
+};
+
+/** Respect explicit BMad overrides; only an unconfigured default needs setup. */
+const inspectNativeDependencies = async (project: string, input: BootstrapInput): Promise<Result<ToolingObservation>> => {
+  const bmad = await bmadOutputBinding(project, input);
+  if (!bmad.ok) return bmad;
+  if (bmad.value?.kind === "configure") return missing("Connect native BMad output to the accepted project artifacts folder.");
+  const backlog = await inspectBacklogDependency(project, input);
+  return backlog.ok && backlog.value.status === "ready" && bmad.value !== null
+    ? ready(`${backlog.value.evidence} BMad's native resolver confirms ${bmad.value.output}; existing ${bmad.value.source} configuration is preserved.`) : backlog;
 };

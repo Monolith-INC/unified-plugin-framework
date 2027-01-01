@@ -21,9 +21,16 @@ const nonemptyStringMap = (value: unknown): boolean => record(value) && Object.v
 const channel = (value: unknown): boolean => value === "native" || value === "canvas" || value === "text" || value === "needs-input";
 const option = (value: unknown): boolean => record(value) && typeof value.label === "string" && optionalString(value.key)
   && optionalString(value.description) && optionalString(value.group) && optionalBoolean(value.recommended);
+const publication = (value: unknown): boolean => record(value) && typeof value.approvalDigest === 'string'
+  && /^sha256:[a-f0-9]{64}$/u.test(value.approvalDigest) && record(value.destination)
+  && nonempty(value.destination.project) && nonempty(value.destination.board) && Array.isArray(value.items)
+  && value.items.length > 0 && value.items.length <= 256 && value.items.every((item,index,items) => record(item)
+    && nonempty(item.ref) && !items.slice(0,index).some(previous=>record(previous)&&previous.ref===item.ref)
+    && (item.parent === null || nonempty(item.parent)&&items.slice(0,index).some(previous=>record(previous)&&previous.ref===item.parent)) && nonempty(item.title)
+    && ['epic','feature','user_story','task','bug'].includes(String(item.kind)));
 export const question = (value: unknown): value is Question => record(value) && typeof value.explanation === "string" && optionalString(value.language) && (
   value.kind === "confirm"
-    ? typeof value.acceptLabel === "string" && typeof value.declineLabel === "string" && value.safeDefault === "decline"
+    ? typeof value.acceptLabel === "string" && typeof value.declineLabel === "string" && value.safeDefault === "decline" && (value.publication === undefined || publication(value.publication))
     : (value.kind === "single" || value.kind === "several" && optionalBoolean(value.allowNone) && optionalString(value.continueLabel)) && value.allowOther === true && Array.isArray(value.options)
       && value.options.length > 0 && value.options.every(option));
 const context = (value: unknown): value is DecisionContext => record(value) && typeof value.instance === "string"

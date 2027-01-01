@@ -7,8 +7,8 @@ const expected = {
   auto: ["network-unavailable", "checksum-mismatch", "python-missing", "invalid-saved-plan", "stale-lock", "write-busy", "host-cli-missing", "tool-timeout", "tool-command-failed", "partial-step", "dependency-fetch", "knowledge-discovery-needed", "tooling-missing", "host-unavailable", "host-skill-errors", "host-activation-needed", "tooling-storage"],
   "hand-off": ["review-setup-needed", "continuity-setup-needed"],
   "user-action": ["native-review-rejected", "workflows-owner-unqualified", "workflow-unavailable", "host-sign-in-needed", "azure-desktop-sign-in", "azure-item-required", "knowledge-catalog-unavailable", "tracker-attention", "authentication-needed", "connection-unavailable", "tracker-error", "outcome-unknown", "invalid-reply", "invalid-scope", "setup-needed", "invalid-pagination", "invalid-parent", "invalid-request", "not-found", "outside-project", "unmapped-kind", "unmapped-state", "unsupported-operation"],
-  stop: ["retired-tracker", "checkpoint-conflict", "platform-unsupported", "extractor-missing", "unsupported-runtime", "invalid-settings", "write-denied", "storage-error", "project-busy", "state-conflict", "activation-incomplete", "invalid-json", "unreadable-input", "usage", "answers-required", "invalid-bootstrap", "bootstrap-request-unverified", "host-required", "distribution-incomplete", "handoff-storage", "handoff-state-access", "handoff-evidence-missing", "handoff-task-uncertain", "upgrade-state-access", "upgrade-evidence-missing", "upgrade-plan-conflict", "upgrade-owner-required", "owner-migration-restored", "missing-input"],
-  preserve: ["review-owner-conflict", "review-owner-source", "owner-registration-pending", "owner-verification-failed", "owner-capability-unavailable", "continuity-owner-conflict", "continuity-owner-script-unverified", "continuity-hooks-disabled", "owner-migration-shared-registry", "owner-migration-approval-required", "knowledge-owner-conflict", "knowledge-owner-script-unverified", "host-configuration-conflict", "settings-changed", "unsupported-settings", "symlink-escape", "modified-file", "unmanaged-file", "active-skill-drift", "skill-backup-conflict", "handoff-evidence-conflict", "upgrade-evidence-conflict", "owner-migration-conflict", "dependency-fetch-mismatch", "dependency-source", "dependency-pin", "dependency-binding", "artifact-conflict", "backlog-artifacts-conflict", "create-request-conflict", "invalid-local-store", "invalid-codex-config"],
+  stop: ["retired-tracker", "checkpoint-conflict", "platform-unsupported", "extractor-missing", "unsupported-runtime", "invalid-settings", "write-denied", "storage-error", "project-busy", "state-conflict", "activation-incomplete", "invalid-json", "unreadable-input", "usage", "answers-required", "invalid-bootstrap", "missing-workflow-dependency", "bootstrap-request-unverified", "host-required", "distribution-incomplete", "handoff-storage", "handoff-state-access", "handoff-evidence-missing", "handoff-task-uncertain", "upgrade-state-access", "upgrade-evidence-missing", "upgrade-plan-conflict", "upgrade-owner-required", "owner-migration-restored", "missing-input"],
+  preserve: ["review-owner-conflict", "review-owner-source", "owner-registration-pending", "owner-verification-failed", "owner-capability-unavailable", "continuity-owner-conflict", "continuity-owner-script-unverified", "continuity-hooks-disabled", "owner-migration-shared-registry", "owner-migration-approval-required", "knowledge-owner-conflict", "knowledge-owner-script-unverified", "host-configuration-conflict", "settings-changed", "unsupported-settings", "symlink-escape", "modified-file", "unmanaged-file", "active-skill-drift", "skill-backup-conflict", "handoff-evidence-conflict", "upgrade-evidence-conflict", "owner-migration-conflict", "dependency-fetch-mismatch", "dependency-source", "dependency-pin", "dependency-binding", "artifact-conflict", "backlog-artifacts-conflict", "bmad-output-conflict", "create-request-conflict", "invalid-local-store", "invalid-codex-config"],
 };
 const ownerMigrationRecovery = {
   "owner-migration-conflict": ["preserve", /Preserve the live lifecycle configuration and the legacy backup.*Reconcile the registrations/],
@@ -62,6 +62,16 @@ test("owner migration stops with specific recovery for each setup error", () => 
     assert.equal(entry.attempts, 0, code);
     assert.match(entry.onFailure.instruction, instruction, code);
   });
+});
+
+test("an invalid Discovery selection requires a corrected accepted plan, not an automatic retry", () => {
+  const entry = recoveryFor("launcher", "missing-workflow-dependency");
+  assert.equal(entry.class, "stop");
+  assert.equal(entry.onFailure.class, "stop");
+  assert.equal(exitCodeOf(entry.class), 1);
+  assert.deepEqual(entry.action, { kind: "none" });
+  assert.equal(entry.attempts, 0);
+  assert.match(entry.onFailure.instruction, /Add the knowledge workflow to the accepted setup plan \(workflows\), then rerun.*Existing setup and receipts are preserved/);
 });
 
 test("an unverified bootstrap request must be checked before resubmitting", () => {

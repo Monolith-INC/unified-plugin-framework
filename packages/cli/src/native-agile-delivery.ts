@@ -6,11 +6,11 @@ import { agileArtifacts, AGILE_SERVER, inspectNativeAgile } from './tooling-agil
 import { safePath } from './tooling-files.js';
 import { callNativeWorkflow } from './native-workflow-client.js';
 import { decodeNativeBacklogPublication, publicationApprovalEvent, publicationConsent, publicationDecision, readSavedDiscovery, saveDiscovery, verifiedRequirements, type NativeBacklogPublication, type RequirementsRef } from './question-session.js';
-import { discoveryState } from './question-command.js';
+import { discoveryState, recordedRequest } from './question-command.js';
 import { NATIVE_CODEX_RELEASE } from './native-codex-pin.js';
 import { command } from './tooling-process.js';
 import { discoveryProgress } from './discovery-progress.js';
-import type { DiscoveryDelivery } from '@agent-plugins/workflows';
+import type { DiscoveryDelivery, PublicationChoice, QuestionCapabilities } from '@agent-plugins/workflows';
 
 type ItemKind = 'epic'|'feature'|'user_story'|'task';
 type Node = Readonly<{path:string;title:string;type:string;plans:readonly string[];children:readonly Node[]}>;
@@ -24,6 +24,20 @@ const node = (value:unknown):value is Node => object(value)&&text(value.path)&&t
   && Array.isArray(value.plans)&&value.plans.every(text)&&Array.isArray(value.children)&&value.children.every(node);
 const flatten = (root:Node,parent:string|null=null):readonly Flat[] => [{node:root,parent},...root.children.flatMap(child=>flatten(child,root.path))];
 const sameSet = (left:readonly string[],right:readonly string[]):boolean => left.length===right.length&&new Set(left).size===left.length&&left.every(value=>right.includes(value));
+
+/** Present only the native owner's actual preview. It binds the digest to the
+ * same rows plus configured destination; UPF adds no publication policy. */
+export function nativePublicationChoice(preview:unknown,rows:readonly PublicationRow[]):PublicationChoice|undefined {
+  if(!object(preview)||preview.kind!=='publication-preview'||typeof preview.approvalDigest!=='string'||!/^sha256:[a-f0-9]{64}$/u.test(preview.approvalDigest)
+    ||!object(preview.destination)||!text(preview.destination.project)||!text(preview.destination.board)
+    ||!Array.isArray(preview.items)||preview.items.length!==rows.length||!preview.items.every((item,index)=>{
+      const row=rows[index];
+      return object(item)&&row!==undefined&&item.ref===row.ref&&item.title===row.title&&item.kind===row.kind
+        &&item.parent===(row.parent??null)&&item.descriptionRevision==='sha256:'+sha256(row.description);
+    }))return undefined;
+  return {approvalDigest:preview.approvalDigest,destination:{project:preview.destination.project,board:preview.destination.board},
+    items:rows.map(row=>({ref:row.ref,parent:row.parent??null,kind:row.kind,title:row.title}))};
+}
 
 async function readArtifact(project:string,root:string,path:string):Promise<Result<string>> {
   const absolute=resolve(project,path);
@@ -73,12 +87,27 @@ export function nativePlanningBrief(receipt:NativeBacklogPublication,story?:stri
   return ok({step:'implementation-planning',next:selected===undefined?'select-story':'plan-implementation',owner:'codex-workflows-plugin',stories,publication:receipt,
     ...(selected===undefined?{}:{id:selected.id,planPath:receipt.plans[selected.ref],taskIds:receipt.items.filter(item=>item.kind==='task'&&item.parent===selected.id).map(item=>item.id),
       nextAction:{plugin:'codex-workflows-plugin',skill:'write-spec'},skillPath:cwpSkill('write-spec')}),
-    instruction:selected===undefined?'Choose the existing published Story to plan; do not redraft or republish the backlog.':
-      'Hand this exact Story and its Tasks to native Codex Workflows write-spec. For a multi-Story source, native BMad scopes the named requirements with the existing IDs before CWP verifies planning. Refine the existing Agile plan, publish and verify the native specifications, then follow native Ready and Start. No implementation is authorized here.'});
+    ...(selected===undefined?{storySelection:stories.map(item=>({id:item.id,request:{operation:'next',story:item.id}}))}:{}),
+    instruction:selected===undefined?'Choose the existing published Story to plan; then call upf_discovery_entry with the same project and session, operation next and the top-level story field set to that exact canonical Story ID. Do not send an event, redraft or republish the backlog.':
+      'Follow native Codex Workflows write-spec with the exact Story, Tasks and registered requirements. Draft the technical specification from the actual source and codebase; pass its substantive draft_content to the native critic rather than treating a template as a completed artifact. Refine the existing Agile plan, publish and read back the native specifications, then repeat UPF next for CWP assessment. No implementation is authorized here.'});
+}
+
+/** CWP owns the assessment; UPF forwards its missing prerequisite to the configured author. */
+export function nativePlanningAction(brief:Readonly<Record<string,unknown>>,assessment:unknown,source:RequirementsRef):Readonly<Record<string,unknown>> {
+  const missingRequirements=object(assessment)&&assessment.kind==='story-planning-incomplete'&&assessment.id===brief.id
+    &&Array.isArray(assessment.missing)&&assessment.missing.includes('requirements');
+  return missingRequirements?{...brief,planning:assessment,next:'prepare-scoped-requirements',owner:'bmad-method',
+    nextAction:{plugin:'bmad-method',skill:'bmad-prd'},skillPath:'.upf-tools/plugins/bmad-method/source/skills/bmad-prd/SKILL.md',
+    sourceRequirements:source,expectedOutput:'Story-scoped named requirements derived from the exact approved PRD',
+    register:{server:'workflow-integrations',tool:'tracker_publish_artifact',arguments:{ref:brief.id,kind:'requirements',title:'Named requirements'},
+      contentFrom:'Exact finalized native BMad Story-scoped PRD bytes',revisionFrom:'sha256 of those exact bytes',
+      verify:{server:'workflow-integrations',tool:'tracker_list_artifacts',arguments:{ref:brief.id,kind:'requirements'}}},
+    instruction:'Execute the pinned BMad bmad-prd skill in headless scope-first mode now. Read the exact sourceRequirements path and revision, the existing selected Story and its delivery Tasks through native CWP. Produce only the applicable named requirements from the approved PRD, retaining their original IDs and wording; do not invent, renumber, or re-open Discovery. Preserve the original Feature PRD and all published work items. Register the exact finalized scoped artifact through the returned native CWP tool using its content and SHA-256 revision, verify the same artifact by native read-back, then call UPF next with the same session and Story. Do not repeat Agile, ask the user to fix missing files, or request a new approval for unchanged scope. If an actual substantive source ambiguity remains, identify that exact decision. No implementation is authorized.'}
+    :{...brief,planning:assessment};
 }
 
 /** Read the native owner's current continuation, without re-running Agile. */
-export async function nativeStoryContinuation(root:string,receipt:NativeBacklogPublication,story?:string):Promise<Result<Readonly<Record<string,unknown>>>> {
+export async function nativeStoryContinuation(root:string,receipt:NativeBacklogPublication,source:RequirementsRef,story?:string):Promise<Result<Readonly<Record<string,unknown>>>> {
   const brief=nativePlanningBrief(receipt,story);
   if(!brief.ok||!text(brief.value.id))return brief;
   const id=brief.value.id;
@@ -103,12 +132,13 @@ export async function nativeStoryContinuation(root:string,receipt:NativeBacklogP
     nextAction:{plugin:'codex-workflows-plugin',skill:'start-ticket'},skillPath:cwpSkill('start-ticket'),
     evidence:(assessment.value as {preview:{approvalDigest:string}}).preview.approvalDigest,authorization:'readiness-and-start-required',
     instruction:'Use the native CWP Ready preview and start-ticket skill. Ready and Start require their separate authorizations.'}):
-    ok({...brief.value,planning:assessment.value});
+    ok(nativePlanningAction(brief.value,assessment.value,source));
 }
 
 /** The only fresh integrated backlog handoff. ABT decides maturity and CWP
  * owns tracker preview/apply. UPF retains only the returned references. */
-export async function nativeAgileStage(root:string,result:DiscoveryDelivery,session:string,language:string,tracker:string,story?:string):Promise<DiscoveryDelivery> {
+export async function nativeAgileStage(root:string,result:DiscoveryDelivery,session:string,language:string,tracker:string,story?:string,
+  capabilities:QuestionCapabilities={native:null,canvas:null,reply:true}):Promise<DiscoveryDelivery> {
   const opened=readSavedDiscovery(root,session,discoveryState);
   if(opened===undefined)return recover(result,'state-missing','Restore the same Discovery session.');
   const requirements=verifiedRequirements(root,opened.record);
@@ -117,7 +147,7 @@ export async function nativeAgileStage(root:string,result:DiscoveryDelivery,sess
   if(existing!==undefined){
     if(tracker!=='local')return recover(result,'tracker-scope-changed','Restore the native tracker selected for this publication receipt.');
     if(existing.sourceRevision!==requirements.revision)return recover(result,'native-publication-stale','Restore the exact source tied to the native publication receipt.');
-    const brief=await nativeStoryContinuation(root,existing,story);
+    const brief=await nativeStoryContinuation(root,existing,requirements,story);
     if(brief.ok&&text(brief.value.id)&&existing.selectedStory!==brief.value.id){
       const saved=saveDiscovery(opened,{...opened.record,nativeBacklog:{...existing,selectedStory:brief.value.id}},discoveryState);
       if(saved!==undefined)return recover(result,'state-conflict','Fetch the same native Story before continuing.');
@@ -135,7 +165,7 @@ export async function nativeAgileStage(root:string,result:DiscoveryDelivery,sess
   if(!object(inspected.value)||inspected.value.status!=='complete'){
     const original=result.message.handoff;
     return {...result,message:{...result.message,handoff:{...(object(original)?original:{}),tool:nativeTool(requirements,language),
-      instruction:'Invoke the native Agile tool once. Let its review component own the interaction. After it reports complete, call UPF next with the same session. Do not ask additional refinement or Task-selection questions.'}}};
+      instruction:'Invoke the native Agile tool once. A review_required result is interim: the user reviews in the native component, which continues independently. Do not infer a missing component, failure or final outcome from that result. On its completion notice or a user request to resume, call UPF next with the same session to read the actual saved outcome. Do not repeat Agile approvals, ask additional refinement questions or treat the notice as publication approval.'}}};
   }
   if(tracker!=='local')return recover(result,'native-publication-unavailable','Agile refinement is complete. Native CWP batch publication is not qualified for the selected '+tracker+' provider. Preserve the exact reviewed artifacts, reconcile the configured native provider and retry; never switch to a different tracker.');
   const rows=await nativePublicationRows(root,requirements,inspected.value);
@@ -143,15 +173,41 @@ export async function nativeAgileStage(root:string,result:DiscoveryDelivery,sess
   const preview=await callNativeWorkflow(root,'tracker_preview_work_item_publication',{items:rows.value});
   if(!preview.ok||!object(preview.value)||!text(preview.value.approvalDigest))return recover(result,preview.ok?'native-publication-unverified':preview.error.code,preview.ok?'Restore the native CWP publication preview.':preview.error.message+' '+preview.error.recovery);
   const digest=preview.value.approvalDigest;
-  if(publicationDecision(opened.record.state,digest)?.answer.consent==='declined')return {...result,message:{kind:'ready',state:result.state,workflow:{
+  const presentation=nativePublicationChoice(preview.value,rows.value);
+  if(presentation===undefined)return recover(result,'native-publication-unverified','Restore the native CWP preview including the verified destination and exact item summaries; do not request approval or write.');
+  const event=publicationApprovalEvent(digest,presentation);
+  const attempt=opened.record.nativePublicationAttempt;
+  if(attempt!==undefined&&attempt.digest!==digest)return recover(result,'native-publication-changed','An earlier publication attempt is unresolved. Restore its exact approved batch and configured destination before native read-back; do not publish replacements.');
+  const consent=publicationDecision(opened.record.state,digest,event.question);
+  if(attempt!==undefined&&consent?.answer.consent!=='accepted')return recover(result,'native-publication-approval-missing','Restore the exact saved approval for the unresolved native publication attempt before read-back. Do not request another approval or claim that drafts were retained.');
+  if(consent?.answer.consent==='declined')return {...result,message:{kind:'ready',state:result.state,workflow:{
     step:'backlog-refinement',next:'publication-declined',owner:'codex-workflows-plugin',preview:preview.value,
-    resumeApprovalEvent:publicationApprovalEvent(digest),
+    resumeApprovalEvent:event,
     instruction:'The user declined publication. Retain the native reviewed drafts; do not ask again or write to the tracker. Only use resumeApprovalEvent if the user explicitly asks to publish this same batch.'}}};
-  if(publicationConsent(opened.record.state,digest)===undefined)return {...result,message:{kind:'ready',state:result.state,workflow:{step:'backlog-refinement',next:'native-publication-approval',owner:'codex-workflows-plugin',
-    preview:preview.value,approvalEvent:publicationApprovalEvent(digest),
-    instruction:'Agile is complete. Review the native CWP preview and obtain the one exact tracker publication approval; submit the returned approval event in the same session. Do not modify the approved native work items.'}}};
-  const published=await callNativeWorkflow(root,'tracker_commit_work_item_publication',{items:rows.value,approvalDigest:digest});
-  if(!published.ok||!object(published.value)||published.value.kind!=='publication-read-back'||published.value.approvalDigest!==digest)return recover(result,published.ok?'native-publication-unverified':published.error.code,published.ok?'Reconcile the same keyed native batch.':published.error.message+' '+published.error.recovery);
+  if(publicationConsent(opened.record.state,digest,event.question)===undefined){
+    const pending=recordedRequest(root,{session,event},capabilities);
+    if(!object(pending)||!discoveryState(pending.state)||pending.state.phase!=='waiting')return recover(result,'native-publication-choice','Resume the same verified publication preview; no publication has been authorized.');
+    return {state:pending.state,decision:pending.state.pending,message:{...pending,decision:pending.state.pending,workflow:{step:'backlog-refinement',next:'native-publication-approval',owner:'codex-workflows-plugin',
+      preview:preview.value,instruction:'Show the single native publication choice. Its exact batch and destination require one explicit decision; no additional chat approval.'}}};
+  }
+  // Record the attempt before the only write call. An interruption before or after
+  // native commit cannot be distinguished from the transport response alone.
+  // Every subsequent attempt is native read-back only, including a legacy consent
+  // whose earlier write outcome was never recorded in this session schema.
+  const accepted=consent?.question;
+  const legacy=accepted?.kind==='confirm'&&accepted.publication===undefined;
+  const operation=attempt!==undefined||legacy?'tracker_read_work_item_publication':'tracker_commit_work_item_publication';
+  if(attempt===undefined&&saveDiscovery(opened,{...opened.record,nativePublicationAttempt:{digest}},discoveryState)!==undefined)return recover(result,'state-conflict','Resume the same native publication from its saved choice; verify the existing attempt before any write.');
+  const args={items:rows.value,approvalDigest:digest};
+  const observed=await callNativeWorkflow(root,operation,args);
+  // Only the native read-back's explicit incomplete verdict establishes that
+  // approved effects are missing. Let the owner reconcile the same keyed rows
+  // once, with its existing preflight. Timeout, conflict and unknown outcomes
+  // never authorize another write. The next invocation first reads again.
+  const reconciled=operation==='tracker_read_work_item_publication'&&!observed.ok&&observed.error.code==='publication_incomplete';
+  const published=reconciled?await callNativeWorkflow(root,'tracker_commit_work_item_publication',args):observed;
+  if(!published.ok||!object(published.value)||published.value.kind!=='publication-read-back'||published.value.approvalDigest!==digest)return recover(result,published.ok?'native-publication-unverified':published.error.code,
+    (published.ok?'The native publication result could not be verified.':published.error.message)+' Resume the exact saved attempt through native read-back; do not approve again or repeat an uncertain write. If the native owner confirms an incomplete batch, reconcile it with CWP using the original approved digest.');
   const tree=inspected.value.work_item_tree;
   const plans=node(tree)?Object.fromEntries(flatten(tree).flatMap(({node})=>node.type==='User Story'&&node.plans.length===1?[[node.path,node.plans[0]]]:[])):{};
   const stories=rows.value.filter(row=>row.kind==='user_story');
@@ -165,7 +221,10 @@ export async function nativeAgileStage(root:string,result:DiscoveryDelivery,sess
       const parent=row.parent===undefined?'':receipt.items.find(item=>item.ref===row.parent)?.id;
       return returned?.kind!==row.kind||returned.parent!==parent;
     }))return recover(result,'native-publication-unverified','Recover the same native publication read-back.');
-  if(saveDiscovery(opened,{...opened.record,nativeBacklog:receipt},discoveryState)!==undefined)return recover(result,'state-conflict','Retry next with the same approved source; native CWP reconciles the keyed batch.');
-  const brief=nativePlanningBrief(receipt,story);
-  return brief.ok?{...result,message:{kind:'ready',state:result.state,workflow:brief.value}}:recover(result,brief.error.code,brief.error.message+' '+brief.error.recovery);
+  const current=readSavedDiscovery(root,session,discoveryState);
+  if(current===undefined||current.record.nativePublicationAttempt?.digest!==digest
+    ||saveDiscovery(current,{...current.record,nativeBacklog:receipt},discoveryState)!==undefined)return recover(result,'state-conflict','Retry next with the same approved source; verify the existing native batch without repeating commit.');
+  const brief=await nativeStoryContinuation(root,receipt,requirements,story);
+  const continued=brief.ok?{...result,message:{kind:'ready',state:result.state,workflow:brief.value}}:recover(result,brief.error.code,brief.error.message+' '+brief.error.recovery);
+  return {...continued,message:{...continued.message,publicationCompleted:{approvalDigest:digest,items:receipt.items,recovered:operation==='tracker_read_work_item_publication',reconciled}}};
 }

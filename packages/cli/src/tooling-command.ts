@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bootstrapTooling, fail, flatMap, nodeProjectIO, object, ok, operate, parseJson, parseRequest, parseSettings, resumeTooling, TOOLING_STEPS, type Request, type Result, type ToolingIO, type ToolingReport } from "@agent-plugins/project";
 import type { CliIo } from "./index.js";
-import { forHost, parseBootstrap, type AcceptedPlan } from "./tooling-input.js";
+import { forHost, parseBootstrap, validateWorkflowSelection, type AcceptedPlan } from "./tooling-input.js";
 import { nodeToolingIO } from "./tooling-node.js";
 import { finishKnowledge } from "./tooling-acquisition.js";
 import { sweepSetupWrites } from "./tooling-files.js";
@@ -43,7 +43,7 @@ export const runTooling = (args: readonly string[], io: CliIo, release?: string,
 const runInput = async (args: readonly string[], io: CliIo, release?: string, lockId?: string): Promise<number> => {
   const project = resolve(io.cwd(), option(args, "--project") ?? ".");
   const input = await inputFile(project, option(args, "--input") ?? "");
-  const parsed = flatMap(input, parseBootstrap);
+  const parsed = flatMap(flatMap(input, parseBootstrap), validateWorkflowSelection);
   const resumePath = option(args, "--resume");
   const request = resumePath === undefined ? ok(null) : await inputFile(project, resumePath).then((value) => flatMap(value, parseRequest));
   return !parsed.ok ? output(io, parsed) : !request.ok ? output(io, request)

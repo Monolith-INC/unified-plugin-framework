@@ -9,9 +9,9 @@
           "mappingDigest": "2b56059b5a1eb7bd62b3d0fb975b0d2e732103f44f675f0a53eac8795787e80a"
         }
       ],
-      "checksum": "19c29c0bf4cd830ab9bfcf41b4a1e9eb7a7aff38bedbd206c5a7e8aa6e37de25",
+      "checksum": "6b3af4af2eec966651c6dd343efe9319fdc63f147d7f53ad06431a0195595540",
       "plugin": "agent-continuity",
-      "version": "0.15.1"
+      "version": "0.15.2"
     },
     {
       "bindings": [
@@ -32,9 +32,9 @@
           "mappingDigest": "c97a04a82a27c4cfba451bb3e08b21cab04366c766ba022fcf4ad0b728b73207"
         }
       ],
-      "checksum": "fdf28f972b5787d0e404a21e60621b0b9dc785196aa574902a26c84d3cbdae95",
+      "checksum": "68695204f4ba5d642915c7f76b1c8dde9bb83494fc61983e9378e320484bee73",
       "plugin": "agile-backlog-toolkit",
-      "version": "0.16.0"
+      "version": "0.16.2"
     },
     {
       "bindings": [
@@ -56,9 +56,9 @@
           "mappingDigest": "7427702a045bb5bc07829d185ba6307b7cdffbc7df04af1c3511736dd3df1951"
         }
       ],
-      "checksum": "fad3d0a0de66125da492d682f9598aa3f13d9032edb94206b70c7eb2bd706dab",
+      "checksum": "22c79f910eb73a4e5318bcfec40cd6865e998ea8686e521180d9d02ca498c3eb",
       "plugin": "monolithic-agent-knowledge-store",
-      "version": "0.4.3"
+      "version": "0.4.4"
     },
     {
       "bindings": [

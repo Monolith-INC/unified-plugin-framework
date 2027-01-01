@@ -234,7 +234,7 @@ const readOnlySession=['--session','artifact-read-only'];
 const readOnlyFind=launchKnowledge('find',[...readOnlySession,'walking journal labels'],readOnlyEnv);
 assert.equal(readOnlyFind.status,0,readOnlyFind.stderr);
 assert.equal(JSON.parse(readOnlyFind.stdout).hits[0].unit_id,'identity/purpose');
-assert.match(readOnlyFind.stderr,/session query could not be recorded/);
+assert.deepEqual(JSON.parse(readOnlyFind.stdout).query_observation,{status:"deferred",reason:"scratch-unwritable"});
 await writeFile(join(noScratch,'sitecustomize.py'),`from errno import EACCES
 from pathlib import Path
 original_mkdir = Path.mkdir
@@ -247,10 +247,23 @@ Path.mkdir = mkdir
 const readOnlyFetch=launchKnowledge('fetch',[...readOnlySession,'identity/purpose'],readOnlyEnv);
 assert.equal(readOnlyFetch.status,0,readOnlyFetch.stderr);
 assert.match(readOnlyFetch.stdout,/Trail Notes formats walking journal labels/);
-assert.match(readOnlyFetch.stderr,/session query could not be recorded/);
+assert.deepEqual(JSON.parse(readOnlyFetch.stdout).query_observation,{status:"deferred",reason:"scratch-unwritable"});
 const gateAfterReadOnly=launchKnowledge('gate',[...readOnlySession,'--action','Bash','--target','git status']);
 assert.equal(gateAfterReadOnly.status,2,gateAfterReadOnly.stderr);
 assert.equal(JSON.parse(gateAfterReadOnly.stdout).reason,'query_required');
+// A real MAKS read without writable scratch is not permission to skip the gate.
+// Replay the documented Codex completion event through the installed owner hook.
+const ownerHooks=JSON.parse(await readFile(join(knowledgeProject,'.codex/hooks.json'),'utf8')).hooks;
+const observe=ownerHooks.PostToolUse.flatMap(group=>group.hooks).find(hook=>hook.command.includes(' observe-query --launcher '));
+assert.ok(observe,'native MAKS post-tool observer installed');
+const queryCommand=`node .upf-tools/bin/maks find --project "${knowledgeProject}" --session artifact-read-only "walking journal labels"`;
+const postEvent={hook_event_name:'PostToolUse',tool_name:'Bash',session_id:'artifact-read-only',cwd:knowledgeProject,tool_input:{command:queryCommand},tool_response:readOnlyFind.stdout};
+const observeResult=spawnSync( 'bash',['-c',observe.command],{cwd:knowledgeProject,input:JSON.stringify(postEvent),env:knowledgeEnv,encoding:'utf8'});
+assert.equal(observeResult.status,0,observeResult.stderr);
+const observedGate=launchKnowledge('gate',[...readOnlySession,'--action','Bash','--target','git status']);
+assert.equal(observedGate.status,0,observedGate.stderr);
+assert.equal(JSON.parse(observedGate.stdout).reason,'observed_query');
+
 
 const knowledgeTools=join(knowledgeProject,'.upf-tools');
 const bytecode=(await readdir(knowledgeTools,{recursive:true,withFileTypes:true}))
@@ -382,12 +395,16 @@ assert.equal((await host.stageDependencies(project,plan,denied)).ok,true);
 const manifest=JSON.parse(await readFile(join(root,'distribution.json'),'utf8'));
 assert.deepEqual(manifest.plugins.map(({plugin})=>plugin).sort(),
  distManifest.extensions['io.github.monolith-inc.upf'].onboardedPlugins.map(({name})=>name).sort());
-assert.equal((await readFile(join(root,'dependencies/monolithic-agent-knowledge-store@0.4.3/scripts/query.py'),'utf8')).includes('Standalone stdlib Python 3.12+ CLI'),true);
+const knowledgeDependency=manifest.plugins.find(({plugin})=>plugin==='monolithic-agent-knowledge-store');
+assert.ok(knowledgeDependency);
+assert.equal((await readFile(join(root,'dependencies',`monolithic-agent-knowledge-store@${knowledgeDependency.version}`,'scripts/query.py'),'utf8')).includes('Standalone stdlib Python 3.12+ CLI'),true);
 assert.equal((await readFile(join(root,'dependencies',`monolithic-code-review-toolkit@${REVIEW_VERSION}`,'LICENSE'),'utf8')).length>0,true);
 // Exercise the packaged CLI with its pinned dependency in an isolated checkout.
 const reconcileProject=await mkdtemp(join(tmpdir(),'upf-reconcile-installed-'));
 const reconcileInputs=await mkdtemp(join(tmpdir(),'upf-reconcile-inputs-'));
-const continuity=join(root,'dependencies/agent-continuity@0.15.1');
+const continuityDependency=manifest.plugins.find(({plugin})=>plugin==='agent-continuity');
+assert.ok(continuityDependency);
+const continuity=join(root,'dependencies',`agent-continuity@${continuityDependency.version}`);
 assert.equal((await readFile(join(continuity,'skills/session-continue/scripts/session.py'),'utf8')).length>0,true);
 await cp(continuity,join(reconcileProject,'.upf-tools/plugins/agent-continuity/source'),{recursive:true});
 await writeFile(join(reconcileProject,'.unified-plugin-framework.json'),JSON.stringify({schemaVersion:1,language:'en',artifactsPath:'docs',tracker:{adapter:'local',values:{}},continuity:{journalRoot:'sessions',sourceRoots:['notes']}}));

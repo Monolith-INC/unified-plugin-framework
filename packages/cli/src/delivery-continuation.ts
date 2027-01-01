@@ -60,15 +60,17 @@ async function observedState(root: string, opened: OpenSession): Promise<Result<
   if (integrated !== undefined) {
     const requirements = verifiedRequirements(root, opened.record);
     if (requirements?.revision !== integrated.sourceRevision) return blocker('publication-approval-stale','The native output belongs to a different source revision.');
-    const handoff=await nativeStoryContinuation(root,integrated);
+    const handoff=await nativeStoryContinuation(root,integrated,requirements);
     if(!handoff.ok)return handoff;
     const details=handoff.value;
     if(!text(details.id))return ok({...backlog(opened,approved.revision),owner:'codex-workflows-plugin',next:'select-story',publicationRevision:integrated.approvalDigest});
     const bound={ref:refOf(opened),sourceRevision:approved.revision,nativeRef:details.id,publicationRevision:integrated.approvalDigest};
     const step=details.step;
     const stage=step==='implementation-planning'?'implementation-planning':step==='implementation-verified'||step==='reviewed'||step==='done'?'verification':'implementation';
-    return ok({...bound,stage,owner:step==='implementation-verified'?'monolithic-code-review-toolkit':'codex-workflows-plugin',
-      next:text(details.next)?details.next:null,expectedOutput:stage==='implementation-planning'?'Accepted native implementation plan':stage==='implementation'?'Implemented Story and verification evidence':'Verified review and delivery evidence',
+    const scoped=details.next==='prepare-scoped-requirements'&&details.owner==='bmad-method';
+    return ok({...bound,stage,owner:scoped?'bmad-method':step==='implementation-verified'?'monolithic-code-review-toolkit':'codex-workflows-plugin',
+      next:text(details.next)?details.next:null,expectedOutput:scoped?'Story-scoped named requirements':stage==='implementation-planning'?'Accepted native implementation plan':stage==='implementation'?'Implemented Story and verification evidence':'Verified review and delivery evidence',
+      ...(scoped?{artifactPath:requirements.path,evidence:requirements.revision}:{}),
       ...(text(details.evidence)?{evidence:details.evidence}:{}),...(text(details.authorization)?{authorization:details.authorization}:{})});
   }
   const marker = opened.record.publication;
@@ -89,7 +91,7 @@ function entryPoint(state: DeliveryState): string | undefined {
     case 'codex-workflows-plugin': return state.next === 'implement-work' ? nativeImplementationSkillPath(NATIVE_CODEX_RELEASE.version) : state.next === null ? undefined : `.upf-tools/native-codex-workflows/${NATIVE_CODEX_RELEASE.version}/skills/${state.next === 'plan-implementation' ? 'write-spec' : state.next === 'story-readiness' ? 'start-ticket' : state.next === 'delivery' ? 'resolve-ticket' : state.next}/SKILL.md`;
   }
 }
-const resultFor = (state: DeliveryState, receipt?: string, replayed?: boolean, session?: string): DiscoveryDelivery => ({ message: { kind: 'success', state, entryPoint: entryPoint(state), ...(session === undefined ? {} : { session, ...(['resume-native-agile','discovery-next','refine-backlog','select-story'].includes(state.next ?? '') ? { resume: { operation: 'next', session } } : {}) }), ...(receipt === undefined ? {} : { receipt }), ...(replayed === undefined ? {} : { replayed }) } });
+const resultFor = (state: DeliveryState, receipt?: string, replayed?: boolean, session?: string): DiscoveryDelivery => ({ message: { kind: 'success', state, entryPoint: entryPoint(state), ...(session === undefined ? {} : { session, ...(['resume-native-agile','discovery-next','refine-backlog','select-story','prepare-scoped-requirements'].includes(state.next ?? '') ? { resume: { operation: 'next', session } } : {}) }), ...(receipt === undefined ? {} : { receipt }), ...(replayed === undefined ? {} : { replayed }) } });
 // Compatibility for a pre-contract checkpoint incorrectly advanced solely on
 // plan existence. New completion receipts carry the native Ready preview digest
 // and authorization marker. Retain the old numbered record as history.

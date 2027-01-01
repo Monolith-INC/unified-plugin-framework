@@ -49,6 +49,8 @@ BMAD merges this list with its built-in handoff targets. Users can also invoke t
 
 Both plugins are required, including for the catalog: readiness is never partial. The steps and recoveries are those of every workflow (see the [code review workflow](code-review.md#readiness-and-recovery)): declared, installed inside the declared range and matching the lock, every mapped and catalog skill present, and the project knowledge store configured.
 
+Discovery also requires the Knowledge workflow (MAKS) in the same accepted setup. The interactive installer includes Knowledge when Discovery is selected and shows the expanded selection before confirmation; headless knowledge discovery remains a separate consent. A noninteractive plan must explicitly include both `discovery` and `knowledge` in `workflows`. A plan omitting the required workflow is rejected before setup, rather than appearing ready while Discovery lacks its knowledge store.
+
 ## Pinning and upgrading
 
 Superpowers is read as a Claude Code plugin: its name and version come from `.claude-plugin/plugin.json`. BMad Method is read as a folder of skills with no manifest, so name it on the command line, and give the release's version as `bmad-method@<version>=<dir>`. Without a version it is taken to be the declared range's starting version, so a newer release given no version is refused as new content under the pinned version. For both, the checksum covers the parsed manifest, if any, and every file in each skill folder, not only `SKILL.md`, with text line endings normalised. A plugin given no version whose content matches a pin takes that pin's version, so an adopted release needs no version afterwards.

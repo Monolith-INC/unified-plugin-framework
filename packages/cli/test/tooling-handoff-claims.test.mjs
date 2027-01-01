@@ -48,3 +48,56 @@ for (const boundary of ['claim', 'effect', 'completion']) {
     });
   }
 }
+
+for (const [failure, boundary] of ['lost-response', 'denied-after'].flatMap(failure =>
+    ['claim', 'completion'].map(boundary => [failure, boundary]))) {
+  test(`a writer ${failure} after the ${boundary} uses exact private readback, not another task effect`,
+      {skip: process.platform === 'win32'}, async () => {
+    const root = await mkdtemp(join(tmpdir(), 'upf-lost-claim-reply-'));
+    const project = join(root, 'project');
+    const state = join(root, 'state');
+    await mkdir(project);
+    const child = fileURLToPath(new URL('./handoff-claims-child.mjs', import.meta.url));
+    const result = (...args) => {
+      const observed = spawnSync(process.execPath, [child, project, state, ...args], {encoding: 'utf8'});
+      assert.equal(observed.status, 0, observed.stderr || observed.error?.message);
+      return JSON.parse(observed.stdout);
+    };
+    assert.equal(result('setup').ok, true);
+    if (boundary === 'claim') {
+      assert.equal(result('work', 'claim', failure).value?.status, 'claimed');
+      assert.equal(result('finish').value?.status, 'done');
+    } else {
+      assert.equal(result('work').value?.status, 'claimed');
+      assert.equal(result('finish', 'completion', failure).value?.status, 'done');
+    }
+    assert.deepEqual(result('list').value.tasks, []);
+    assert.equal(result('expired').value.status, 'ready');
+    assert.equal(await readFile(join(project, 'effects'), 'utf8'), 'effect\n');
+  });
+}
+
+test('an unknown writer failure before publication keeps the task pending and does not authorize effects',
+    {skip: process.platform === 'win32'}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'upf-missing-claim-reply-'));
+  const project = join(root, 'project');
+  const state = join(root, 'state');
+  await mkdir(project);
+  const child = fileURLToPath(new URL('./handoff-claims-child.mjs', import.meta.url));
+  const result = (...args) => {
+    const observed = spawnSync(process.execPath, [child, project, state, ...args], {encoding: 'utf8'});
+    assert.equal(observed.status, 0, observed.stderr || observed.error?.message);
+    return JSON.parse(observed.stdout);
+  };
+  assert.equal(result('setup').ok, true);
+  const unknown = result('work', 'claim', 'unknown-before');
+  assert.equal(unknown.ok, false);
+  assert.equal(unknown.error.code, 'tooling-storage');
+  assert.match(unknown.error.recovery, /write outcome is not verified/i);
+  assert.match(unknown.error.recovery, /--claim review-setup/);
+  assert.deepEqual(result('list').value.tasks, ['review-setup']);
+  await assert.rejects(readFile(join(project, 'effects')), {code: 'ENOENT'});
+  assert.equal(result('work').value?.status, 'claimed');
+  assert.equal(result('finish').value?.status, 'done');
+  assert.equal(await readFile(join(project, 'effects'), 'utf8'), 'effect\n');
+});

@@ -13,7 +13,7 @@ import {nodeToolingIO} from "../dist/tooling-node.js";
 import {registrationPreview} from "../dist/tooling-registration-preview.js";
 import {parseBootstrap,forHost} from "../dist/tooling-input.js";
 
-const sources={maks:process.env.UPF_TEST_MAKS_SOURCE,continuity:process.env.UPF_TEST_CONTINUITY_SOURCE,review:process.env.UPF_TEST_REVIEW_SOURCE,workflows:process.env.UPF_NATIVE_CODEX_ARCHIVE};
+const sources={maks:process.env.UPF_TEST_MAKS_SOURCE,continuity:process.env.UPF_TEST_CONTINUITY_SOURCE,review:process.env.UPF_TEST_REVIEW_SOURCE,workflows:process.env.UPF_NATIVE_CODEX_ARCHIVE,agile:process.env.UPF_TEST_AGILE_SOURCE};
 const python="python3.12";
 const read=(path)=>readFile(path,"utf8");
 const json=value=>JSON.stringify(value,null,2)+"\n";
@@ -28,6 +28,7 @@ test("native owner-first Codex TOML and UPF-first Claude JSON converge through o
   await writeFile(join(project,".unified-plugin-framework.json"),json({schemaVersion:1,language:"en",artifactsPath:"docs",tracker:{adapter:"local",values:{}},continuity:{journalRoot:"AI_Codex/Agent_Sessions"}}));
   await cp(sources.maks,join(project,".upf-tools/plugins/monolithic-agent-knowledge-store/source"),{recursive:true});
   await cp(sources.continuity,join(project,".upf-tools/plugins/agent-continuity/source"),{recursive:true});
+  await cp(sources.agile,join(project,".upf-tools/plugins/agile-backlog-toolkit/source"),{recursive:true});
   const launcher=await wireMaks(project,python);assert.equal(launcher.ok,true);
   assert.equal(run(launcher.value,["setup","--project",project],project).status,0);
   const seed=run(launcher.value,["curate","--project",project,"--unit","rules/deploy","--fact-id","deploy.target","--title","Deploy rules","--tier","4","--type","rules","--area","ops","--owner","store","--direction","derived","--origin","discovery","--source","README.md","--event","init","--text","Synthetic deployment rule.","--if-version","new"],project);
@@ -55,7 +56,11 @@ test("native owner-first Codex TOML and UPF-first Claude JSON converge through o
   for(const [host,hooks] of [["codex",codexData.hooks],["claude",claudeData.hooks]]){
     const commands=Object.values(hooks).flatMap(groups=>groups.flatMap(group=>group.hooks.map(handler=>handler.command)));
     assert.equal(commands.filter(command=>command.includes("codex-orientation.py")).length,2,host);
-    assert.equal(commands.filter(command=>command.includes("/bin/maks")).length,4,host);
+    const maksCommands=commands.filter(command=>command.includes("/bin/maks"));
+    assert.equal(maksCommands.length,host==="codex"?5:4,host);
+    for(const action of ["orient","inject","gate","session-end",...(host==="codex"?["observe-query"]:[])]){
+      assert.equal(maksCommands.filter(command=>command.includes(` ${action}`)).length,1,`${host} ${action}`);
+    }
     assert.equal(commands.filter(command=>command.includes("/skills/session-continue/scripts/lifecycle.py")).length,2,host);
     assert.ok(commands.every(command=>!command.includes("codex-continuity.py")),host);
     const orientation=hooks.SessionStart.flatMap(group=>group.hooks).find(handler=>handler.command.includes("codex-orientation.py"));

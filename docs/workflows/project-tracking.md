@@ -1,6 +1,6 @@
 # Project tracking
 
-The local Codex delivery journey uses the pinned Agile Backlog Toolkit (ABT) **0.16.0**, commit `4d15ce55a30ad258a77cec5874b33868367995bd`, and native Codex Workflows (CWP).
+The local Codex delivery journey uses the pinned Agile Backlog Toolkit (ABT) **0.16.2**, commit `de47bbb9fb886fe5971e76448688bc6cd978c176`, and native Codex Workflows (CWP).
 
 ```mermaid
 flowchart LR
@@ -25,7 +25,7 @@ flowchart LR
 
 After the accepted design, use the existing Discovery continuation. Complete `prepare-requirements` through the native BMad skill. The next handoff is `prepare-native-backlog`, with the exact native tool arguments. Invoke that tool and let the user use its native UI. On completion, call `next` for the same session.
 
-The read-only native inspector checks the same source and staging scope. Do not regenerate if it reports incomplete or blocked: follow ABT recovery. Once complete, CWP previews the same batch; the single native publication approval binds its exact digest and destination. Call `next` again after that approval. A verified publication advances to implementation planning, not Ready. Select an existing Story if the tree contains several.
+The read-only native inspector checks the same source and staging scope. Do not regenerate if it reports incomplete or blocked: follow ABT recovery. Once complete, CWP previews the same batch; the single native publication approval binds its exact digest and destination. Call `next` again after that approval. A verified publication advances to implementation planning, not Ready. Select an existing Story if the tree contains several. When CWP reports missing `requirements`, UPF returns `prepare-scoped-requirements` with the pinned BMad skill, exact approved source revision, selected Story, and native CWP registration/read-back contract. Follow that owner and retry the same `next`; do not repeat Discovery, refinement or publication approval. Once the scoped artifact is registered, the next action is CWP `write-spec`. Its technical specification and same-file plan require the native review and read-back before CWP returns the Ready preview.
 
 The project keeps a single visible tracker board; ABT's staging files are native artifacts, not a competing tracker. The installer registers the pinned native MCP server with the selected local project context. Historical recorded framework previews remain recoverable using their original exact transport. The native refinement staging is independent of tracker selection. Native CWP batch publication is qualified for the local Markdown board; if a selected provider does not support the batch, retain the approved native outputs and report that publication limitation. Never switch a remote tracker.
 

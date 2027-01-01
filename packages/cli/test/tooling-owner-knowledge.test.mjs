@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, writeFile, chmod, copyFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { inspectKnowledgeGroups, knowledgeOwner, knowledgeOwnerGroups } from "../dist/tooling-owner-knowledge.js";
+import { inspectKnowledgeGroups, knowledgeOwner, knowledgeOwnerGroups, legacyKnowledgeGroups } from "../dist/tooling-owner-knowledge.js";
 
 const launcher="/example/.upf-tools/bin/maks";
 const exact=Object.fromEntries(knowledgeOwnerGroups(launcher).map(({event,group})=>[event,[group]]));
@@ -71,9 +71,7 @@ import { knowledgeApprovalMatchesIntent, knowledgeMigrationIntents, previewKnowl
 import { openUpgradeJournal, releaseIdentity } from "../dist/tooling-upgrade-journal.js";
 import { parseBootstrap } from "../dist/tooling-input.js";
 const legacyWithNeighbor = (context,neighbor) => JSON.stringify({other:true,hooks:{
-  ...Object.fromEntries(knowledgeOwnerGroups(context.launcher).map(({event,group})=>[event,[{
-    ...group,hooks:group.hooks.map(hook=>({...hook,command:JSON.stringify(context.launcher)+" "+hook.command.split(" ").at(-1)}))
-  }]])),
+  ...Object.fromEntries(legacyKnowledgeGroups(context.launcher).map(({event,group})=>[event,[group]])),
   SessionStart:[neighbor,{matcher:"",hooks:[{type:"command",command:JSON.stringify(context.launcher)+" orient"}]}],
 }},null,2)+"\n";
 const planFor=(context,retirements)=>parseBootstrap({hosts:[context.host],python,workflows:["knowledge"],pluginRoots:[],steps:["knowledge-server"],
@@ -96,7 +94,7 @@ for(const host of ["codex","claude"]){
     const journal=await openUpgradeJournal(context.project,state,plan,release,true,captured.value);assert.equal(journal.ok,true,JSON.stringify(journal));
     assert.equal((await knowledgeOwner(context,"inspect",false)).value.state,"conflict");
     const migrated=await migrateKnowledgeOwner(context,intent,journal.value);assert.equal(migrated.ok,true,JSON.stringify(migrated));
-    const now=await readFile(path,"utf8"); assert.notEqual(now,before);assert.equal(inspectKnowledgeGroups(JSON.parse(now),context.launcher).state,"exact");
+    const now=await readFile(path,"utf8"); assert.notEqual(now,before);assert.equal(inspectKnowledgeGroups(JSON.parse(now),context.launcher,context.host).state,"exact");
     assert.deepEqual(JSON.parse(now).hooks.SessionStart[0],neighbor);
     // Recover after the owner completed without reopening from mutable legacy config.
     const recovered=await knowledgeMigrationIntents(context.project,state,plan,release);assert.deepEqual(recovered,captured);
@@ -290,4 +288,25 @@ test("concurrent receipt edit after accepted retirement blocks migration without
   await writeFile(receipt,edited);
   assert.equal((await migrateKnowledgeOwner(context,captured.value[0],journal.value)).ok,false);
   assert.equal(await readFile(path,"utf8"),before);assert.equal(await readFile(receipt,"utf8"),edited);
+});
+
+for(const format of ['json','toml']) test(`MAKS 0.4.3 verified receipt upgrades through native observer installer: ${format}`,{skip:!installer},async()=>{
+  const {context,path,before}=await fixture('codex',format);
+  const groups=knowledgeOwnerGroups(context.launcher,'codex','0.4.3');
+  const raw=format==='json'?JSON.stringify({...JSON.parse(before),hooks:{...JSON.parse(before).hooks,...Object.fromEntries(groups.map(({event,group})=>[event,[...(JSON.parse(before).hooks[event]??[]),group]]))}},null,2)+'\n'
+    :before+'\n# BEGIN MAKS managed hooks\n'+groups.map(({event,group})=>`[[hooks.${event}]]\nmatcher = ${JSON.stringify(group.matcher)}\n[[hooks.${event}.hooks]]\ntype = "command"\ncommand = ${JSON.stringify(group.hooks[0].command)}\n`).join('')+'# END MAKS managed hooks\n';
+  await writeFile(path,raw);
+  const parsed=format==='json'?JSON.parse(raw):Object.fromEntries([]);
+  const receipt=join(context.project,'.upf-tools/knowledge-owner-codex.json');
+  // The unrelated digest derives from the native readback. For inline TOML,
+  // obtain it from the exact parsed registry instead of guessing serialization.
+  const value=format==='json'?parsed:JSON.parse((await import('node:child_process')).execFileSync(context.python,['-c','import json,tomllib,sys;print(json.dumps(tomllib.loads(sys.argv[1])))',raw],{encoding:'utf8'}));
+  const exactOld=inspectKnowledgeGroups(value,context.launcher,'codex','0.4.3');
+  assert.equal(exactOld.state,'exact');
+  await writeFile(receipt,JSON.stringify({schema:1,owner:'MAKS',version:'0.4.3',project:context.project,host:'codex',registry:path,format,launcher:context.launcher,phase:'verified',unrelated:exactOld.unrelated},null,2)+'\n');
+  assert.equal((await knowledgeOwner(context,'inspect',false)).value.state,'repairable');
+  const repaired=await knowledgeOwner(context,'repair',true);assert.equal(repaired.ok,true,JSON.stringify(repaired));
+  const actual=await readFile(path,'utf8');assert.match(actual,/observe-query/);
+  assert.equal(JSON.parse(await readFile(receipt,'utf8')).version,'0.4.4');
+  assert.equal((await knowledgeOwner(context,'verify',false)).value.state,'verified');
 });
