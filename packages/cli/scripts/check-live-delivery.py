@@ -831,6 +831,47 @@ def verify_abt_owner_upgrade(log, project, version, owner_version, prior_version
             "native_refinement_sha256": hashlib.sha256((installed / "source/orchestrator_core/native_refinement.py").read_bytes()).hexdigest()}
 
 
+def verify_retained_orientation(project, version, previous_version):
+    """Verify both exact installer-owned orientation entries retained on a native upgrade."""
+    import shlex
+    current = project / ".upf-tools/distributions" / version
+    previous = project / ".upf-tools/distributions" / previous_version
+    files = ["packages/cli/scripts/codex-orientation.py", "skills/using-upf/SKILL.md", "packages/cli/dist/index.js"]
+    if (not all(re.fullmatch(r"\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?", v) for v in (version, previous_version))
+            or previous_version == version or (project / ".upf-tools/pending-tasks.json").exists()
+            or any((previous / name).resolve() != previous.resolve() / name
+                   or (current / name).resolve() != current.resolve() / name
+                   or (previous / name).read_bytes() != (current / name).read_bytes() for name in files)):
+        raise QualificationFailure("Retained orientation differs from current packaged orientation or setup remains pending")
+    registry = project / ".codex/hooks.json"
+    raw = registry.read_bytes()
+    receipt = json.loads((project / ".upf-tools/orientation-receipt-codex.json").read_text())
+    expected_script = previous / files[0]
+    if (receipt.get("schema") != 1 or receipt.get("writer") != "upf-orientation-v1"
+            or receipt.get("project") != str(project) or receipt.get("host") != "codex"
+            or receipt.get("registry") != str(registry) or receipt.get("format") != "json"
+            or receipt.get("afterDigest") != hashlib.sha256(raw).hexdigest()
+            or {entry.get("event") for entry in receipt.get("entries", [])} != {"SessionStart", "UserPromptSubmit"}
+            or len(receipt["entries"]) != 2):
+        raise QualificationFailure("Installer receipt does not prove retained exact orientation registry")
+    rows = json.loads(raw)["hooks"]
+    for entry in receipt["entries"]:
+        event = entry["event"]
+        group = rows[event][entry["groupIndex"]]
+        handler = group["hooks"][entry["handlerIndex"]]
+        canonical = json.dumps({"matcher": group.get("matcher"), "handler": handler}, sort_keys=True, indent=2, ensure_ascii=False) + "\n"
+        args = shlex.split(handler["command"])
+        if (entry["handlerIndex"] != 0 or len(group["hooks"]) != 1 or handler.get("type") != "command"
+                or group.get("matcher") != ("startup|resume" if event == "SessionStart" else "")
+                or pathlib.Path(args[0]).name not in {"python3", "python3.12"}
+                or args[1:] != ["-I", str(expected_script), str(project)]
+                or hashlib.sha256(canonical.encode()).hexdigest() != entry.get("definitionDigest")):
+            raise QualificationFailure("Retained orientation definition is not the exact prior installer-owned entry")
+    return {"script": str(expected_script), "prior_version": previous_version, "current_version": version,
+            "registry_sha256": receipt["afterDigest"], "definitions": receipt["entries"],
+            "equivalent_files": {name: hashlib.sha256((current / name).read_bytes()).hexdigest() for name in files}}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("distribution", type=pathlib.Path)
@@ -1056,6 +1097,17 @@ def main():
             probe.close()
         import shlex
         expected_script = project / ".upf-tools/distributions" / args.version / "packages/cli/scripts/codex-orientation.py"
+        if args.resume_abt_upgrade_log:
+            actual_project_hooks = [h for row in rows.get("data", []) for h in row.get("hooks", [])
+                                    if h.get("sourcePath") == str(project / ".codex/hooks.json")]
+            orientation_events = {"sessionStart", "userPromptSubmit"}
+            current_orientation = {h.get("eventName") for h in actual_project_hooks
+                                   if str(expected_script) in shlex.split(h.get("command", ""))}
+            if not orientation_events.issubset(current_orientation):
+                prior_version = json.loads((evidence / "verified-abt-owner-recovery.json").read_text())["review"]["prior_version"]
+                retained = verify_retained_orientation(project, args.version, prior_version)
+                expected_script = pathlib.Path(retained["script"])
+                write_json(evidence / "retained-orientation-readback.json", retained)
         maks = str(project / ".upf-tools/bin/maks")
         continuity = str(project / ".upf-tools/plugins/agent-continuity/source/skills/session-continue/scripts/lifecycle.py")
         def identity(h):

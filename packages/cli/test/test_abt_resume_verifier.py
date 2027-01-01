@@ -1,4 +1,6 @@
 import importlib.util
+import hashlib
+import shlex
 import json
 import os
 import pathlib
@@ -87,5 +89,36 @@ class ABTRecoveryQualificationTest(unittest.TestCase):
             log.write_text(json.dumps({**receipt,'followUps':['knowledge-content']})+'\n')
             with self.assertRaises(harness.QualificationFailure):
                 harness.verify_abt_owner_upgrade(log,project,version,owner_version,prior_version)
+
+    def test_retained_orientation_requires_owner_receipt_and_equivalent_bytes(self):
+        with tempfile.TemporaryDirectory() as d:
+            project = pathlib.Path(d).resolve()
+            old, new = '0.15.5-dev.17', '0.15.5-dev.18'
+            base = project / '.upf-tools/distributions'
+            files = ['packages/cli/scripts/codex-orientation.py', 'skills/using-upf/SKILL.md', 'packages/cli/dist/index.js']
+            for version in (old,new):
+                for path in files:
+                    f = base/version/path
+                    f.parent.mkdir(parents=True,exist_ok=True)
+                    f.write_text('exact retained source '+path)
+            registry=project/'.codex/hooks.json'
+            registry.parent.mkdir()
+            handler={'type':'command','command':shlex.join(['python3','-I',str(base/old/files[0]),str(project)])}
+            groups={event:[{'matcher': matcher, 'hooks':[handler]}] for event,matcher in
+                    [('SessionStart','startup|resume'),('UserPromptSubmit','')]}
+            registry.write_text(json.dumps({'hooks':groups}))
+            entries=[]
+            for event, group in groups.items():
+                encoded=json.dumps({'matcher':group[0]['matcher'],'handler':handler},sort_keys=True,indent=2,ensure_ascii=False)+'\n'
+                entries.append({'event':event,'groupIndex':0,'handlerIndex':0,'definitionDigest':hashlib.sha256(encoded.encode()).hexdigest()})
+            receipt= {'schema':1,'writer':'upf-orientation-v1','project':str(project),'host':'codex','registry':str(registry),'format':'json','afterDigest':hashlib.sha256(registry.read_bytes()).hexdigest(),'entries':entries}
+            proof=project/'.upf-tools/orientation-receipt-codex.json'
+            proof.write_text(json.dumps(receipt))
+            self.assertEqual(harness.verify_retained_orientation(project,new,old)['script'],str(base/old/files[0]))
+            with self.assertRaises(harness.QualificationFailure):
+                harness.verify_retained_orientation(project,new,new)
+            (base/old/files[0]).write_text('different source')
+            with self.assertRaises(harness.QualificationFailure):
+                harness.verify_retained_orientation(project,new,old)
 
 if __name__=='__main__': unittest.main()
