@@ -434,12 +434,13 @@ def offered_story(calls, final):
 
 
 def verify_story_selection(items, expected=None, awaiting=False):
-    """Nominal Story selection must never depend on recovering a malformed event.
+    """Bind explicit choices or owner-directed selections to the native published roster.
 
     Deliberate fault/recovery tests belong to the native owner gate, not here.
     """
     pending = awaiting or expected is not None
     matched = False
+    offer = None
     for item in items:
         if (item.get("type") != "mcpToolCall" or item.get("server") != "upf_discovery"
                 or item.get("tool") != "upf_discovery_entry"):
@@ -448,18 +449,37 @@ def verify_story_selection(items, expected=None, awaiting=False):
         data = unwrap(result) if result and not result.get("isError") else {}
         workflow = data.get("workflow") or {}
         if pending and ("story" in args or "event" in args):
-            if (expected is None or args.get("operation") != "next" or "event" in args or args.get("story") != expected["story"]
-                    or args.get("session") != expected["session"] or item.get("status") != "completed"
-                    or result.get("isError") or workflow.get("id") != expected["story"]):
+            chosen = args.get("story")
+            # A completed native select-story response explicitly lets the agent
+            # choose an existing published Story. If the human did choose, that
+            # exact choice takes precedence; otherwise only the live owner roster
+            # and its canonical top-level request authorize the planning selection.
+            selected = expected if expected is not None else (
+                {"story": chosen, "session": offer["session"]}
+                if offer is not None and chosen in offer["stories"] else None)
+            if (selected is None or args.get("operation") != "next" or "event" in args or chosen != selected["story"]
+                    or args.get("session") != selected["session"] or item.get("status") != "completed"
+                    or result.get("isError") or workflow.get("id") != selected["story"]):
                 raise QualificationFailure("Nominal Story selection did not use the exact top-level native request")
             matched = True
             pending = False
+            offer = None
         if workflow.get("next") == "select-story":
+            stories = workflow.get("stories", [])
+            published = {row["id"] for row in workflow.get("publication", {}).get("items", []) if row.get("kind") == "user_story"}
+            ids = [row.get("id") for row in stories]
+            session = (data.get("state") or {}).get("session")
+            actions = [{"id": story, "request": {"operation": "next", "story": story}} for story in ids]
+            if (item.get("status") == "completed" and isinstance(session, str) and session
+                    and ids and len(ids) == len(set(ids)) and all(isinstance(story, str) and story in published for story in ids)
+                    and workflow.get("storySelection") == actions):
+                offer = {"session": session, "stories": set(ids)}
+            else:
+                offer = None
             pending = True
     if expected is not None and not matched:
         raise QualificationFailure("The displayed Story selection did not produce its verified native transition")
     return pending
-
 
 def verify_direct_ready(project, planning, publication, state_result):
     """Verify direct CWP owner receipt and independent UPF readback."""
