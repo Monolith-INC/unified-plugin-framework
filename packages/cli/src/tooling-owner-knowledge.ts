@@ -11,15 +11,18 @@ import { releaseIdentity } from "./tooling-upgrade-journal.js";
 
 /** Expected readback of the verified hooks-only owner contract, not a registry writer. */
 const quote = (value: string): string => /^[A-Za-z0-9_@%+=:,./-]+$/u.test(value) ? value : "'" + value.replaceAll("'", "'\"'\"'") + "'";
-export const knowledgeOwnerGroups = (launcher: string) => [
+const KNOWLEDGE_OWNER_VERSION = "0.4.4" as const;
+type KnowledgeVersion = "0.4.3" | typeof KNOWLEDGE_OWNER_VERSION;
+export const knowledgeOwnerGroups = (launcher: string,host:HostName="codex",version:KnowledgeVersion=KNOWLEDGE_OWNER_VERSION) => [
   { event: "SessionStart", matcher: "", action: "orient" },
   { event: "UserPromptSubmit", matcher: "", action: "inject" },
   { event: "PreToolUse", matcher: "Read|Edit|Write|MultiEdit|apply_patch|Bash|Grep|Glob", action: "gate" },
+  ...(host==="codex"&&version===KNOWLEDGE_OWNER_VERSION?[{event:"PostToolUse",matcher:"^Bash$",action:`observe-query --launcher ${quote(launcher)}`}]:[]),
   { event: "Stop", matcher: "", action: "session-end" },
 ].map(({event, matcher, action}) => ({ event, group: { matcher, hooks: [{ type: "command", command: `${quote(launcher)} ${action}` }] } }));
 
 /** Historical UPF JSON spelling, used only to recognize an explicitly approved retirement. */
-export const legacyKnowledgeGroups = (launcher: string) => knowledgeOwnerGroups(launcher).map(({event,group})=>({
+export const legacyKnowledgeGroups = (launcher: string) => knowledgeOwnerGroups(launcher,"codex","0.4.3").map(({event,group})=>({
   event, group:{...group,hooks:group.hooks.map(hook=>({...hook,command:JSON.stringify(launcher)+" "+hook.command.split(" ").at(-1)}))},
 }));
 
@@ -31,11 +34,11 @@ const mentions = (group: unknown, launcher: string): boolean => candidate(record
   (Array.isArray(record(group).hooks) && (record(group).hooks as readonly unknown[]).some(hook => candidate(record(hook).command, launcher)));
 
 type ObservedGroups = { readonly state: "absent" | "exact" | "partial" | "conflict"; readonly unrelated: string };
-export const inspectKnowledgeGroups = (value: unknown, launcher: string): ObservedGroups => {
+export const inspectKnowledgeGroups = (value: unknown, launcher: string,host:HostName="codex",version:KnowledgeVersion=KNOWLEDGE_OWNER_VERSION): ObservedGroups => {
   const doc = record(value);
   const hooks = record(doc.hooks);
   const rows = Object.entries(hooks).flatMap(([event, groups]) => Array.isArray(groups) ? groups.map(group => ({event, group})) : []);
-  const expected = knowledgeOwnerGroups(launcher);
+  const expected = knowledgeOwnerGroups(launcher,host,version);
   const found = rows.filter(({group}) => mentions(group, launcher));
   const complete = expected.filter(spec => found.filter(item => isDeepStrictEqual(item,spec)).length === 1);
   const unrelatedRows = Object.fromEntries(Object.entries(hooks).flatMap(([event, groups]) => {
@@ -54,7 +57,7 @@ export interface KnowledgeOwnerContext {
   readonly launcher: string; readonly installer: string;
 }
 type Registry = { readonly path: string; readonly format: "json" | "toml"; readonly raw: string | null; readonly groups: ObservedGroups };
-type Receipt = { readonly schema: 1; readonly owner: "MAKS"; readonly version: "0.4.3"; readonly project: string;
+type Receipt = { readonly schema: 1; readonly owner: "MAKS"; readonly version: KnowledgeVersion; readonly project: string;
   readonly host: HostName; readonly registry: string; readonly format: "json" | "toml"; readonly launcher: string;
   readonly phase: "installing" | "verified" | "removing" | "removed"; readonly unrelated: string };
 const blocked = (): Result<never> => fail("knowledge-owner-conflict","MAKS registration ownership or the existing hook registry is uncertain.",
@@ -67,7 +70,7 @@ const readRegistry = async (context: KnowledgeOwnerContext): Promise<Result<Regi
   const selected = selectHookRegistry(project,host,sources);
   if (selected.status !== "available") return blocked();
   const other = sources.filter(source => host === "claude" && source.path === join(project,".claude/settings.json"));
-  if (other.some(source => source.status === "failure" || source.status === "parsed" && inspectKnowledgeGroups(source.value,launcher).state !== "absent")) return blocked();
+  if (other.some(source => source.status === "failure" || source.status === "parsed" && inspectKnowledgeGroups(source.value,launcher,host).state !== "absent")) return blocked();
   const {source} = selected;
   const raw = await readConfinedText(project,source.path,python);
   if (!raw.ok) return raw;
@@ -75,19 +78,20 @@ const readRegistry = async (context: KnowledgeOwnerContext): Promise<Result<Regi
     parseStrictJson(python,raw.value!)).catch(() => null);
   if (parsed === null || (source.status === "parsed" && !isDeepStrictEqual(parsed,source.value)) ||
     (source.status === "absent" && raw.value !== null)) return blocked();
-  const groups = inspectKnowledgeGroups(parsed,launcher);
+  const groups = inspectKnowledgeGroups(parsed,launcher,host);
   const marker = raw.value?.includes("BEGIN MAKS managed hooks") || raw.value?.includes("END MAKS managed hooks");
   // This exact block is checked only as a readback proof; the native installer writes it.
-  const expectedBlock = "\n# BEGIN MAKS managed hooks\n" + knowledgeOwnerGroups(launcher).map(({event,group}) =>
+  const expectedBlock = (version:KnowledgeVersion) => "\n# BEGIN MAKS managed hooks\n" + knowledgeOwnerGroups(launcher,host,version).map(({event,group}) =>
     `[[hooks.${event}]]\nmatcher = ${JSON.stringify(group.matcher)}\n[[hooks.${event}.hooks]]\ntype = "command"\ncommand = ${JSON.stringify(group.hooks[0]!.command)}\n`).join("") + "# END MAKS managed hooks\n";
-  const exactMarker = raw.value !== null && raw.value.split(expectedBlock).length === 2 &&
+  const exactMarker = (version:KnowledgeVersion) => raw.value !== null && raw.value.split(expectedBlock(version)).length === 2 &&
     raw.value.split("BEGIN MAKS managed hooks").length === 2 && raw.value.split("END MAKS managed hooks").length === 2;
-  const conflict = source.format === "toml" && ((groups.state === "exact" && !exactMarker) || (marker && !exactMarker) ||
+  const priorInline = groups.state === "partial" && exactMarker("0.4.3") && inspectKnowledgeGroups(parsed,launcher,host,"0.4.3").state === "exact";
+  const conflict = source.format === "toml" && !priorInline && ((groups.state === "exact" && !exactMarker(KNOWLEDGE_OWNER_VERSION)) || (marker && !exactMarker(KNOWLEDGE_OWNER_VERSION)) ||
     (groups.state === "partial") || (groups.state === "absent" && marker));
   return ok({path:source.path,format:source.format,raw:raw.value,groups:conflict ? {...groups,state:"conflict"} : groups});
 };
 const receiptFor = (context: KnowledgeOwnerContext, registry: Registry, phase: Receipt["phase"]): Receipt => ({
-  schema:1,owner:"MAKS",version:"0.4.3",project:resolve(context.project),host:context.host,registry:registry.path,
+  schema:1,owner:"MAKS",version:KNOWLEDGE_OWNER_VERSION,project:resolve(context.project),host:context.host,registry:registry.path,
   format:registry.format,launcher:context.launcher,phase,unrelated:registry.groups.unrelated,
 });
 /** A final inline owner removal can leave the config without a hook table. Check the old source directly. */
@@ -96,7 +100,7 @@ const removedInline = async (context:KnowledgeOwnerContext,registry:Registry,unr
   const text=await readConfinedText(context.project,join(context.project,".codex/config.toml"),context.python);
   if (!text.ok || text.value===null || /(?:BEGIN|END) MAKS managed hooks/u.test(text.value)) return false;
   const parsed=await parseToml(context.python,text.value).catch(()=>null);
-  const groups=inspectKnowledgeGroups(parsed,context.launcher);
+  const groups=inspectKnowledgeGroups(parsed,context.launcher,context.host);
   return groups.state==="absent" && groups.unrelated===unrelated;
 };
 const readReceipt = async (context: KnowledgeOwnerContext, registry: Registry): Promise<Result<{readonly raw: string | null; readonly receipt: Receipt | null}>> => {
@@ -111,7 +115,8 @@ const readReceipt = async (context: KnowledgeOwnerContext, registry: Registry): 
     const expected = receiptFor(context,transitioned?{...registry,path:join(context.project,".codex/config.toml"),format:"toml"}:registry,phase as Receipt["phase"]);
     return ["installing","verified","removing","removed"].includes(String(phase)) &&
       typeof value.unrelated === "string" && /^[a-f0-9]{64}$/u.test(value.unrelated) &&
-      isDeepStrictEqual(value,{...expected,unrelated:value.unrelated}) ? ok({raw:raw.value,receipt:value as unknown as Receipt}) : blocked();
+      (isDeepStrictEqual(value,{...expected,unrelated:value.unrelated}) ||
+        value.version==="0.4.3" && phase==="verified" && isDeepStrictEqual(value,{...expected,version:"0.4.3",unrelated:value.unrelated})) ? ok({raw:raw.value,receipt:value as unknown as Receipt}) : blocked();
   } catch { return blocked(); }
 };
 const observe = (registry: Registry, receipt: Receipt | null): OwnerObservation => {
@@ -120,7 +125,7 @@ const observe = (registry: Registry, receipt: Receipt | null): OwnerObservation 
   const proved = receipt?.phase === "verified" || receipt?.phase === "installing" && receipt.unrelated === unrelated ||
     receipt?.phase === "removing" && receipt.unrelated === unrelated || registry.format === "toml" && state === "exact";
   return {state:state === "conflict" ? "conflict" : state === "absent" ? "absent" : state === "exact" && proved ? "verified" :
-    state === "partial" && receipt?.phase === "verified" ? "repairable" : "conflict",evidence};
+    state === "partial" && (receipt?.phase === "verified" || receipt?.phase === "installing" && receipt.unrelated === unrelated) ? "repairable" : "conflict",evidence};
 };
 const inspect = async (context: KnowledgeOwnerContext): Promise<Result<OwnerObservation>> => {
   const verified = await verifyKnowledgeInstaller(context);
@@ -135,11 +140,11 @@ const saveReceipt = async (context: KnowledgeOwnerContext, registry: Registry, p
   return parent.ok ? writeText(context.project,receiptPath(context),JSON.stringify(receiptFor(context,registry,phase),null,2)+"\n",previous,context.python) : parent;
 };
 /** Pin the executable bytes separately: the portable manifest digest does not cover installer scripts. */
-export const KNOWLEDGE_OWNER_INSTALLER_SHA256 = "459e055fcc17ac0c773d2009facf5c6897740d0005f42a7434d4c21ca4b89d64";
+export const KNOWLEDGE_OWNER_INSTALLER_SHA256 = "e319fbe57603f202a10a026b5048db5b335771f9c8996b755ec1f03ab1530075";
 export const verifyKnowledgeInstaller = async (context: KnowledgeOwnerContext): Promise<Result<string>> => {
   const source = await readConfinedText(context.project,context.installer,context.python);
   return source.ok && source.value !== null && releaseIdentity(source.value) === KNOWLEDGE_OWNER_INSTALLER_SHA256
-    ? ok(context.installer) : fail("knowledge-owner-script-unverified","MAKS 0.4.3 native installer does not match its verified release.",
+    ? ok(context.installer) : fail("knowledge-owner-script-unverified","MAKS 0.4.4 native installer does not match its verified release.",
       "Stage the pinned owner release and retry; do not invoke the unverified script.");
 };
 const invokeInstaller = (context:KnowledgeOwnerContext,remove:boolean) => {
@@ -190,7 +195,7 @@ export const recordMigratedKnowledgeOwner = async (context:KnowledgeOwnerContext
   const registry=await readRegistry(context);
   if (!registry.ok) return registry;
   const baseline=await parseStrictJson(context.python,retired).catch(()=>null);
-  const expected=inspectKnowledgeGroups(baseline,context.launcher);
+  const expected=inspectKnowledgeGroups(baseline,context.launcher,context.host);
   if (expected.state!=="absent" || registry.value.groups.state!=="exact" ||
     registry.value.groups.unrelated!==expected.unrelated) return blocked();
   const receipt=await readReceipt(context,registry.value);

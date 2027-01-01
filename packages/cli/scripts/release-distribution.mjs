@@ -23,9 +23,10 @@ const framework=repository;
 // Operator-supplied source export for local qualification only; fetchSources still verifies the exact pin.
 const localAgile=process.env.UPF_LOCAL_AGILE_SOURCE;
 const localReview=process.env.UPF_LOCAL_REVIEW_SOURCE;
-const localQualification=localAgile===undefined && localReview===undefined || /-dev\.[0-9]+$/u.test(version);
-const localSource=source=>source.plugin==='agile-backlog-toolkit'?localAgile:source.plugin==='monolithic-code-review-toolkit'?localReview:undefined;
-const fetcher=localAgile===undefined && localReview===undefined ? GIT_FETCHER : {
+const localKnowledge=process.env.UPF_LOCAL_KNOWLEDGE_SOURCE;
+const localQualification=localAgile===undefined && localReview===undefined && localKnowledge===undefined || /-dev\.[0-9]+$/u.test(version);
+const localSource=source=>source.plugin==='agile-backlog-toolkit'?localAgile:source.plugin==='monolithic-code-review-toolkit'?localReview:source.plugin==='monolithic-agent-knowledge-store'?localKnowledge:undefined;
+const fetcher=localAgile===undefined && localReview===undefined && localKnowledge===undefined ? GIT_FETCHER : {
  fetch:(source,into)=>localSource(source)===undefined?GIT_FETCHER.fetch(source,into)
   : cp(resolve(localSource(source)),into,{recursive:true,verbatimSymlinks:true}).then(()=>ok(into))
 };

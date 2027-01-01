@@ -17,10 +17,11 @@ import { command } from './tooling-process.js';
 import { callNativeWorkflow } from './native-workflow-client.js';
 import { discoveryProgress } from './discovery-progress.js';
 import { fetchState, nextState } from './delivery-continuation.js';
+import { nativeAgileStage } from "./native-agile-delivery.js";
 import { continueEntry, entryRequest } from './discovery-entry.js';
 import { hostDiscoveryReads } from './discovery-host-read.js';
 import { isDiscoveryEntry } from './discovery-entry-state.js';
-import { discoveryState, questionCapabilities, questionResponse, recordedRequest } from './question-command.js';
+import { discoveryState, questionCapabilities, questionResponse, recordedRequest, presentNativeDesign, questionWording } from './question-command.js';
 import { DESIGN_RECOVERY, discoveryRecovery, openDiscovery, publicationApprovalEvent, publicationConsent, readSavedDiscovery, savedDesign, type PublicationRef } from './question-session.js';
 
 const scoped = (root: string, project: unknown): boolean => {
@@ -341,10 +342,26 @@ const resumeValidatedDraft = async (root: string, original: DiscoveryDelivery, m
       }) } } };
 };
 
-const withAgileContext = async (root: string, result: DiscoveryDelivery): Promise<DiscoveryDelivery> => {
+/** One native briefing for the selected mode. The conversation is the native skill's work. */
+function withNativeDiscovery(root: string, result: DiscoveryDelivery, chat?: string): DiscoveryDelivery {
+  const state = result.state;
+  if (state === undefined || state.phase !== 'active' || state.work === undefined || ['review', 'complete'].includes(state.node)) return result;
+  switch (true) {
+    case result.message.kind !== 'ready' && result.message.kind !== 'selected': return result;
+    default: return { ...result, message: { ...result.message, handoff: { kind: 'native-discovery', owner: 'superpowers',
+      skill: state.work.mode, selected: state.work.selected,
+      output: { tool: 'upf_discovery_entry', project: root, operation: 'design', session: state.session, ...(chat === undefined ? {} : { chat }), path: '<saved project-relative design path>' },
+      instruction: 'Open the installed selected Discovery skill now. Follow native brainstorming and selected BMad activities; for Quick, use scope-appropriate BMad elicitation without expanding the interview unnecessarily. Do not advance internal conversation nodes or send a brainstorming skill-result. Save the proposed design and call output.tool with the returned fields, substituting only its actual path. This verifies the file and opens its exact review. Resolve any remaining selected native output checks before retrying the same design request. Never implement in Discovery.' } } };
+  }
+}
+
+const withAgileContext = async (root: string, result: DiscoveryDelivery, story?: string, capabilities?: QuestionCapabilities): Promise<DiscoveryDelivery> => {
   const handoff = result.message.handoff;
-  if (!object(handoff) || handoff.kind !== 'prepare-work-item-preview' && handoff.kind !== 'resume-work-item-preview' && handoff.kind !== 'prepare-requirements') return result;
+  if (!object(handoff) || handoff.kind !== 'prepare-work-item-preview' && handoff.kind !== 'resume-work-item-preview' && handoff.kind !== 'prepare-requirements' && handoff.kind !== 'prepare-native-backlog') return result;
   const settings = flatMap(await nodeProjectIO(root).readSettings(), parseSettings);
+  if (handoff.kind==='prepare-native-backlog'&&settings.ok&&object(handoff.approval)&&text(handoff.approval.session)) {
+    return nativeAgileStage(root,result,handoff.approval.session,settings.value.language,settings.value.tracker.adapter,story,capabilities);
+  }
   return settings.ok ? { ...result, message: { ...result.message, handoff: { ...handoff,
     language: settings.value.language, artifactsPath: settings.value.artifactsPath,
     tracker: settings.value.tracker.adapter } } } : result;
@@ -352,23 +369,24 @@ const withAgileContext = async (root: string, result: DiscoveryDelivery): Promis
 
 const resolveRecordedDelivery = (root: string, result: DiscoveryDelivery, chat?: string, story?: unknown, read = true,
   capabilities: QuestionCapabilities = { native: null, canvas: null, reply: true }, response?: QuestionResponse, fallback?: string, refinement?: unknown) => {
-  const handoff = result.message.handoff;
+  const presented = withNativeDiscovery(root, result, chat);
+  const handoff = presented.message.handoff;
   const session = object(handoff) && object(handoff.approval) ? handoff.approval.session : undefined;
   const marker = read && text(session) ? verifiedPublicationRef(root, session) : undefined;
   const savedPublication = read && text(session) ? readSavedDiscovery(root, session, discoveryState)?.record.publication : undefined;
   if (savedPublication !== undefined && marker === undefined) return deliver({ ...discoveryRecovery(result.state,
     'The saved publication no longer matches its approved design. Reconcile its original approval and receipt before continuing.'), reason: 'publication-approval-stale' });
   const verify = async (marker: PublicationRef | undefined) => {
-    const recovered = await resumeValidatedDraft(root, result, marker, capabilities, response, text(story) ? story : undefined, fallback, refinement);
-    if (refinement !== undefined && recovered === result) return deliver(discoveryRecovery(result.state, 'Restore the verified published Story before recording backlog refinement.'));
-    if (chat === undefined) return withAgileContext(root, recovered);
-    if (recovered === result) return checkpointDiscovery(root, chat, await withAgileContext(root, result));
+    const recovered = await resumeValidatedDraft(root, presented, marker, capabilities, response, text(story) ? story : undefined, fallback, refinement);
+    if (refinement !== undefined && recovered === presented) return deliver(discoveryRecovery(result.state, 'Restore the verified published Story before recording backlog refinement.'));
+    if (chat === undefined) return withAgileContext(root, recovered, text(story)?story:undefined,capabilities);
+    if (recovered === presented) return checkpointDiscovery(root, chat, await withAgileContext(root, presented, text(story)?story:undefined,capabilities));
     const current = marker === undefined ? undefined : verifiedPublicationRef(root, marker.session);
     if (current?.stories === undefined || !object(recovered.message.workflow) || !text(recovered.message.workflow.id)) return recovered;
     const savedStage = await checkpointPublishedStage(root, chat, current, recovered.message.workflow);
     return { ...recovered, message: { ...recovered.message, continuity: { status: savedStage ? 'saved' : 'not-saved' } } };
   };
-  return chat === undefined && marker === undefined ? withAgileContext(root, result) : verify(marker);
+  return chat === undefined && marker === undefined ? withAgileContext(root, presented, text(story)?story:undefined,capabilities) : verify(marker);
 };
 
 const mismatchedReference = (root: string, request: DiscoveryMessage, session: unknown): boolean|Promise<boolean> => {
@@ -403,7 +421,19 @@ const sourceMismatch = (root: string, session: unknown) => {
 const continueRecorded = (root: string, message: DiscoveryMessage, capabilities: QuestionCapabilities, chat?: string) => {
   const refinement = refinementEvent(message.event) ? message.event : undefined;
   const read = refinement !== undefined || message.event === undefined || object(message.event) && ['resume', 'requirements-complete'].includes(String(message.event.kind));
-  const next = (request: DiscoveryMessage) => resolveRecordedDelivery(root, deliver(recordedRequest(root, refinement === undefined ? request : { ...request, event: undefined }, capabilities)), chat, request.story, read, capabilities, undefined, undefined, refinement);
+  const next = (request: DiscoveryMessage) => {
+    const event=object(request.event)?request.event:undefined;
+    const question=object(event?.question)?event.question:undefined;
+    const saved=text(request.session)?readSavedDiscovery(root,request.session,discoveryState)?.record:undefined;
+    // A stale model may still echo the former digest-only approval event. For
+    // fresh native ABT handoffs, recover via the current exact owner preview;
+    // never generate a new legacy publication prompt. Existing historical
+    // native decisions remain valid for their original keyed recovery.
+    const obsolete=event?.kind==='ask-choice'&&question?.kind==='confirm'&&typeof question.explanation==='string'
+      && /^Approve publication:\nsha256:[a-f0-9]{64}$/u.test(question.explanation)&&saved?.requirements!==undefined
+      &&saved.publication===undefined&&saved.nativeBacklog===undefined;
+    return resolveRecordedDelivery(root, deliver(recordedRequest(root, refinement === undefined&&!obsolete ? request : { ...request, event: undefined }, capabilities)), chat, request.story, read||obsolete, capabilities, undefined, undefined, refinement);
+  };
   const restore = (session: string, request: DiscoveryMessage) => {
     const savedEntry = readSavedDiscovery(root, session, discoveryState)?.record.entry;
     if (savedEntry?.source?.draft !== undefined && !verifyDraftSource(root, savedEntry.ref, savedEntry.source.draft))
@@ -446,19 +476,20 @@ const projectRuntime = (root: string, hostChat?: string, useHostReads = false, p
       if (publication?.planning !== undefined && (questionResponse(message.response) || text(message.fallback)))
         return resolveRecordedDelivery(root, deliver(recordedRequest(root, { session: message.session }, capabilities)), chat, undefined, true, capabilities,
           questionResponse(message.response) ? message.response : undefined, text(message.fallback) ? message.fallback : undefined);
-      const result = deliver(reply(root, message.session, message));
-      return withAgileContext(root, result).then(context => chat === undefined ? context : checkpointDiscovery(root, chat, context));
+      const result = withNativeDiscovery(root, deliver(reply(root, message.session, message)), chat);
+      return withAgileContext(root, result,undefined,capabilities).then(context => chat === undefined ? context : checkpointDiscovery(root, chat, context));
     }
     switch (message.operation) {
       case undefined:
       case 'entry': return Promise.resolve(useHostReads && text(message.ref) && message.session === undefined
         ? hostReads.start(message, chat, capabilities)
-        : entryRequest(root, message, capabilities)).then((entry) => resolveRecordedDelivery(root, deliver(entry), chat));
+        : entryRequest(root, message, capabilities)).then((entry) => resolveRecordedDelivery(root, deliver(entry), chat,undefined,true,capabilities));
       case 'next': return continueRecorded(root, message, capabilities, chat);
       case 'fetch-state': return fetchState(root, text(message.session) ? message.session : undefined, text(message.ref) ? message.ref : undefined);
       case 'next-state': return nextState(root, text(message.session) ? message.session : undefined, text(message.ref) ? message.ref : undefined, text(message.invocation) ? message.invocation : undefined);
-      case 'design': return deliver(text(message.path) ? savedDesign(root, message.path) ?? discoveryRecovery(undefined, DESIGN_RECOVERY)
-        : discoveryRecovery(undefined, DESIGN_RECOVERY));
+      case 'design': return text(message.session) && text(message.path)
+        ? resolveRecordedDelivery(root, deliver(presentNativeDesign(root, message.session, message.path, capabilities, questionWording(message.wording) ? message.wording : undefined, message.companions, message.selectedIdeaIds)), chat)
+        : deliver(text(message.path) ? savedDesign(root, message.path) ?? discoveryRecovery(undefined, DESIGN_RECOVERY) : discoveryRecovery(undefined, DESIGN_RECOVERY));
       default: return deliver({ kind: 'invalid-input' });
     }
   };

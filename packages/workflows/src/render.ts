@@ -1,4 +1,4 @@
-import { AGILE_STAGE_HANDOFF } from "./tracking-protocol.js";
+import { NATIVE_AGILE_HANDOFF } from "./tracking-protocol.js";
 import { isNativeImplementationOperation } from "./implementation.js";
 import { isNativeTrackingOperation } from "./project-tracking.js";
 import {
@@ -53,7 +53,7 @@ const DISCOVERY_FACILITATION_RULES: readonly string[] = Object.freeze([
   "- **Ground before asking:** read the user's starting idea file and the shared project knowledge store first, then summarize what is already known and what decisions remain open in 2–4 concise bullets before offering optional skills or launching research.",
   "- **One focused question at a time:** ask one concrete question per turn and never bundle multiple broad questions. When clear answers exist, send their options and **Other** through the Discovery adapter.",
   "- **Never silently downgrade a selected skill:** if a required layer or user-selected optional skill cannot activate because its project runtime or prerequisites are missing, run its recovery step or hand over to `repair-workflow` — never silently substitute an ad-hoc web search or shallow summary.",
-  "- **Resume the selected work:** use the saved mode and extras. Run the installed lead skill within the recorded storyboard. Send a skill-result event with status completed for each observed outcome or status failed with its recovery. Use the state returned by the adapter for every answer and delegated result.",
+  "- **Resume the selected work:** use the saved mode and extras. Follow the native lead skill and selected native activities. Quick Discovery uses scope-appropriate BMad elicitation (the installed `bmad-advanced-elicitation` skill), without forcing a lengthy interview. The native skill owns its questions and decisions. Record selected additional native results when the returned review handoff requires them; do not send a separate brainstorming skill-result.",
   "- **Superpowers handoff:** open and follow the installed `brainstorming` skill to explore the idea and write the design. Return the saved file to Discovery for the review below. In this workflow its software exit to `writing-plans` is replaced by revision-specific design approval. A conversational agreement during brainstorming does not complete that approval. When the adapter returns complete, follow its work-item preview handoff immediately in the same chat. Agile Backlog Toolkit generates the drafts from the approved design; present its results for review. Keep publication a separate decision.",
   "- **Forge Idea:** when selected, activate the installed skill, resume or initialize its session, append decisions as it runs, and follow its exit steps. Record its outcome and report with skill-result, step bmad-forge-idea, and sessionRecord containing the project-local completed .memlog.md path. The CLI checks it and the adjacent forge-report.html. If initialization fails, disclose the failure and record the in-chat session as the skill directs, then record the persistence failure with its recovery.",
   "- **Review:** stage the saved design and invoke each requested lens using the installed skill. Read each returned result. Send a skill-result for each lens with the exact revision and material sent to that lens and its findings or explicit empty result. If a lens is unavailable, record status failed with its recovery. Report completion only for steps with an observed result.",
@@ -202,17 +202,15 @@ const readiness = (
     PRESENTATION_BLUEPRINTS,
     ...(adapter.workflow === "discovery" ? [
       "",
-      "## Discovery directions",
+      "## Native Discovery handoff",
       "",
-      "For a backlog item, enter through project-operations. The entry operation records the chosen mode and extras once. For an untracked idea, send `operation: 'entry'`, `title` and the selected Discovery mode. If the result is `entry-choice`, present its pending decision and wait for the user's reply before running brainstorming or drafting a design. Continue once the entry returns `selected`. On resume, read the saved state using `operation: 'next'` and `session`. For each transition send `operation: 'next'`, `session` and the applicable `event`. A read does not advance the storyboard.",
+      "For a backlog item enter through project-operations. For a fresh untracked idea use `operation: 'entry'` and its title. Let the returned mode and optional decisions be recorded in their supported channel. When the response is `selected` or `handoff.kind` is `native-discovery`, open the selected installed skill and follow its native conversation, elicitation and design process. There is no separate UPF direction, playback or sizing step to advance. Use `next` without an event to recover a saved session; follow its returned handoff.",
       "",
-      "Before entering a discussion or invoking its delegated skills, advance from context through a recorded direction. Send `event: {kind: 'ask', language, wording}` for storyboard directions, with project language and localized wording when needed. Use `facts` only when the current context resolves one direction unambiguously. Use `advance` for a single available direction. Consume the returned state for every later event.",
+      "Ask material questions naturally. Use the shared `ask-choice` with scope `delegated` for fixed native decisions when a canvas is helpful; native skills own method selection and interpretation. Do not run implementation from brainstorming; the result is a written design.",
       "",
-      "For delegated fixed choices in a conversation, send `event: {kind: 'ask-choice', scope: 'delegated', question}`. Supply a single or several choice with stable option keys and labels, or a confirm question with acceptLabel, declineLabel and safeDefault `decline`. Resume with the returned `state.decisionAnswer.answer` before running the selected work. Record observed skill results through the same tool.",
+      "After writing the proposed design, call `upf_discovery_entry` with the real project, chat, saved session, `operation: 'design'`, and `path` of the actual saved project file. The runtime verifies the bytes and opens its review; no `advance`, `facts`, `ask` direction, or brainstorming `skill-result` is necessary. Call a returned `showChoice` exactly before replying. If selected native work is incomplete, follow the returned recovery and retry the same design request. For a non-English review without built-in localization supply `wording` as an object with explanation and labels for keys `design` and `complete`.",
       "",
-      "For Advanced Elicitation, follow the recorded `elicitation` direction. Use the installed method catalog to build the several-choice question, with stable method keys and `allowNone: true` for Proceed. Send `ask-choice` with `scope: 'elicitation-methods'`. Use `@reshuffle` and `@list-all` for those standalone actions. Run the returned selected methods, then send an `elicitation` event with action `review`, a fresh event ID and the current session and occurrence. Show the method findings and ask the Apply or Reject confirmation with `scope: 'elicitation-review'`. Apply changes only after recorded acceptance. Repeat the menu or return to the conversation through the saved storyboard.",
-      "",
-      "After saving the design, request `operation: 'design'` with its project path. To enter review send `advance` with the returned designPath, material and revision, then `ask` through the adapter. Present the written design and its exact revision for approval only once that revision has a pending review decision. For an edit, show the new receipt, send `review-revision` and rerun the requested lenses. Only the recorded complete state confirms approval. Keep the approved file unchanged.",
+      "For required/selected BMad written outputs and review lenses, use the exact saved design revision and material. A `skill-result` has fields `kind`, `step`, `status`, `evidence`; for written steps include the reviewed revision and material. For native Forge also include its actual completed `sessionRecord`. A failed step includes `recovery`. Never invent observations. When design changes, resubmit the actual saved path, rerun affected native lenses and show the new pending review. Only the matched recorded approval of the exact revision authorizes the BMad requirements handoff.",
     ] : []),
   ].join("\n");
 
@@ -236,10 +234,10 @@ const sections = ({ adapter, operation, served, offered, pins }: Inputs): Readon
     ["generated", generated(adapter, operation)],
     ["readiness", readiness(adapter, qualify, checked, pins.filter(({ plugin }) => readinessPlugins.includes(plugin)))],
     ["delegate", adapter.workflow === "project-tracking" && operation === "track-from-design"
-      ? "Follow the original pinned Agile generator and subsequent native skill paths from the returned handoff; no framework content view."
+      ? "Invoke the original pinned Agile refine-backlog skill and its native MCP tool from the returned handoff; no framework content view."
       : delegate(adapter, qualify, served, operation)],
     ["catalog", catalogBlock(qualify, offered, adapter.workflow === "discovery")],
-    ...(adapter.protocol === undefined ? [] : [["protocol", adapter.workflow === "project-tracking" && operation === "track-from-design" ? AGILE_STAGE_HANDOFF : adapter.protocol] as const]),
+    ...(adapter.protocol === undefined ? [] : [["protocol", adapter.workflow === "project-tracking" && operation === "track-from-design" ? NATIVE_AGILE_HANDOFF : adapter.protocol] as const]),
   ]);
 };
 
@@ -254,7 +252,7 @@ const templateProblem = (template: string, inputs: Inputs, known: ReadonlyMap<st
   const present = placeholdersIn(template);
   const unknown = present.filter((name) => !known.has(name));
   const missing = requiredPlaceholders(inputs.offered).filter((name) => !present.includes(name));
-  const missingView = inputs.adapter.composition === "content-view" && inputs.served.some((ref) =>
+  const missingView = inputs.adapter.composition === "content-view" && !(inputs.adapter.workflow === "project-tracking" && inputs.operation === "track-from-design") && inputs.served.some((ref) =>
     !(inputs.adapter.contentViews ?? []).some((view) => view.plugin === ref.plugin && view.skill === ref.skill && view.content.trim().length > 0));
   return unknown.length > 0
     ? `Unknown template placeholders: ${unknown.join(", ")}.`

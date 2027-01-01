@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { sha256 } from "@agent-plugins/compiler";
 import { readyRequirementsView } from "./discovery-ready-requirements.js";
-import { isDiscoveryChoiceScope, isDiscoveryWork, isSelection, isSkillEvidence, nextDiscovery, normalizeQuestionAnswer, prepareQuestion, resolveDraftTree, type DecisionContext, type DiscoveryEvent, type DiscoveryState, type Question, type QuestionCapabilities, type QuestionResponse, type QuestionWording } from "@agent-plugins/workflows";
+import { isDiscoveryChoiceScope, isDiscoveryWork, isSelection, isSkillEvidence, nextDiscovery, stageNativeDesign, normalizeQuestionAnswer, prepareQuestion, resolveDraftTree, type DecisionContext, type DiscoveryEvent, type DiscoveryState, type Question, type QuestionCapabilities, type QuestionResponse, type QuestionWording } from "@agent-plugins/workflows";
 
 import { DESIGN_RECOVERY, discoveryRecovery, openDiscovery, checkpointDraftTree, resumePreviewHandoff, recordRequirements, verifiedRequirements, readLocalApproval, readSavedDiscovery, reviewRecord, savedDesign, saveDiscovery, verifyCompanions, verifyDesign, type OpenSession } from "./question-session.js";
 import { FORGE_RECORD_RECOVERY, hasCompletedForgeRecord } from "./question-forge-record.js";
@@ -21,9 +21,16 @@ const nonemptyStringMap = (value: unknown): boolean => record(value) && Object.v
 const channel = (value: unknown): boolean => value === "native" || value === "canvas" || value === "text" || value === "needs-input";
 const option = (value: unknown): boolean => record(value) && typeof value.label === "string" && optionalString(value.key)
   && optionalString(value.description) && optionalString(value.group) && optionalBoolean(value.recommended);
+const publication = (value: unknown): boolean => record(value) && typeof value.approvalDigest === 'string'
+  && /^sha256:[a-f0-9]{64}$/u.test(value.approvalDigest) && record(value.destination)
+  && nonempty(value.destination.project) && nonempty(value.destination.board) && Array.isArray(value.items)
+  && value.items.length > 0 && value.items.length <= 256 && value.items.every((item,index,items) => record(item)
+    && nonempty(item.ref) && !items.slice(0,index).some(previous=>record(previous)&&previous.ref===item.ref)
+    && (item.parent === null || nonempty(item.parent)&&items.slice(0,index).some(previous=>record(previous)&&previous.ref===item.parent)) && nonempty(item.title)
+    && ['epic','feature','user_story','task','bug'].includes(String(item.kind)));
 export const question = (value: unknown): value is Question => record(value) && typeof value.explanation === "string" && optionalString(value.language) && (
   value.kind === "confirm"
-    ? typeof value.acceptLabel === "string" && typeof value.declineLabel === "string" && value.safeDefault === "decline"
+    ? typeof value.acceptLabel === "string" && typeof value.declineLabel === "string" && value.safeDefault === "decline" && (value.publication === undefined || publication(value.publication))
     : (value.kind === "single" || value.kind === "several" && optionalBoolean(value.allowNone) && optionalString(value.continueLabel)) && value.allowOther === true && Array.isArray(value.options)
       && value.options.length > 0 && value.options.every(option));
 const context = (value: unknown): value is DecisionContext => record(value) && typeof value.instance === "string"
@@ -162,6 +169,51 @@ const nextFromDisk = (root: string, session: string | undefined, supplied: Disco
   return approved === undefined ? discoveryRecovery(next.state, DESIGN_RECOVERY) : { ...delivered, ...resumePreviewHandoff(root, approved, next) };
 };
 
+/** A real project file, not an agent-constructed progress receipt, opens the native design review. */
+export function presentNativeDesign(root: string, session: string, path: string, host: QuestionCapabilities, wording?: QuestionWording, companions?: unknown, selectedIdeaIds?: unknown): unknown {
+  const opened = readSavedDiscovery(root, session, discoveryState);
+  const design = savedDesign(root, path);
+  if (opened === undefined) return discoveryRecovery(undefined, 'Restore the selected Discovery session before presenting its design.');
+  switch (true) {
+    case design === undefined: return discoveryRecovery(opened.record.state, 'Save a readable design file inside the current project and retry design with its path and the same session.');
+    case opened.record.entry?.step !== 'selected': return discoveryRecovery(opened.record.state, 'Finish selecting the Discovery mode before presenting its output.');
+    case opened.record.publication !== undefined: return discoveryRecovery(opened.record.state, 'Resume the existing published work; never replace its approved design implicitly.');
+    case !verifiedState(root, opened.record.state): return discoveryRecovery(opened.record.state, FORGE_RECORD_RECOVERY);
+    case companions !== undefined && (!stringMap(companions) || !verifyCompanions(root, companions as Readonly<Record<string, string>>)): return discoveryRecovery(opened.record.state, 'Supply verified project-relative companion paths and actual SHA-256 digests; retry the same design request.');
+    case !optionalStrings(selectedIdeaIds): return discoveryRecovery(opened.record.state, 'Supply selectedIdeaIds as the recorded stable idea keys; retry the same design request.');
+    default: {
+      const staged = stageNativeDesign(opened.record.state, { revision: design.revision, material: design.material, ...(companions === undefined ? {} : { companions: companions as Readonly<Record<string, string>> }), ...(selectedIdeaIds === undefined ? {} : { selectedIdeaIds: selectedIdeaIds as readonly string[] }) });
+      if (staged.kind !== 'ready' && staged.kind !== 'waiting' && staged.kind !== 'needs-input' && staged.kind !== 'needs-custom') return staged;
+      const next = reviewRecord(staged.state, opened.record, design);
+      if (!verifyDesign(root, next)) return discoveryRecovery(opened.record.state, DESIGN_RECOVERY);
+      const rejected = saveDiscovery(opened, next, discoveryState);
+      if (rejected !== undefined) return rejected;
+      if (staged.state.phase === 'waiting') return staged;
+      const language = opened.record.entry.language;
+      const localized = /^pt(?:-BR)?$/i.test(language) ? { explanation: 'Você aprova este projeto?', labels: { design: 'Revisar o projeto', complete: 'Aprovar este projeto' } } : wording;
+      const result = nextFromDisk(root, session, undefined, { kind: 'ask', capabilities: host, language, ...(localized === undefined ? {} : { wording: localized }) });
+      return record(result) && result.kind === 'recovery' ? { ...result, design, retry: { tool: 'upf_discovery_entry', project: root, operation: 'design', session, path: design.designPath, ...(companions === undefined ? {} : { companions }), ...(selectedIdeaIds === undefined ? {} : { selectedIdeaIds }), ...(wording === undefined ? {} : { wording }) },
+        instruction: `${String(result.instruction)} Retry the same design request after completing that work. For a localized review without authored wording, supply wording with explanation and labels for design and complete.` } : result;
+    }
+  }
+}
+
+/** Reject malformed direction wording without changing any recorded decisions. */
+const invalidRecordedInput = (event: unknown) => {
+  if (record(event) && event.kind === 'skill-result') return event.step === 'brainstorming'
+    ? { kind: 'invalid-input', reason: 'brainstorming-design-required', instruction: 'Do not construct a brainstorming completion receipt. Present the actual saved design through upf_discovery_entry with operation design, project, session and path.' }
+    : { kind: 'invalid-input', reason: 'invalid-skill-result', instruction: 'Retry next for the same session with kind skill-result, the exact selected step, status completed or failed, and nonempty evidence of the actual native result. Written BMad steps require the staged design revision and material; other steps omit both. A failed result requires recovery; a completed Forge result requires its completed sessionRecord. Do not invent evidence.' };
+  if (!record(event) || (event.kind !== "ask" && event.kind !== "connect")
+      || event.wording === undefined || questionWording(event.wording))
+    return { kind: "invalid-input", instruction: "Supply a saved session and a valid Discovery event." };
+  const english = typeof event.language === "string" && /^en(?:-|$)/i.test(event.language);
+  const failure = { kind: "invalid-input", reason: "invalid-direction-wording" } as const;
+  return english
+    ? { ...failure, instruction: "Invalid direction wording: expected an object with explanation and labels, not a plain string. Retry next in the same project, chat and session with retryEvent; English uses the default wording.",
+      retryEvent: { kind: event.kind, language: event.language, ...(capabilities(event.capabilities) ? { capabilities: event.capabilities } : {}) } }
+    : { ...failure, instruction: "Direction wording must be an object with a localized explanation string and labels mapping each offered direction target key to a localized label string. Retry next in the same project, chat and session with the corrected wording object. For English only, omit wording." };
+};
+
 /** Parse one recorded-runtime request with capabilities selected by the host adapter. */
 export const recordedRequest = (root: string, message: RecordValue, host?: QuestionCapabilities): unknown => {
   const { session, state, event } = message;
@@ -176,7 +228,7 @@ export const recordedRequest = (root: string, message: RecordValue, host?: Quest
   return (session === undefined || typeof session === "string") && (state === undefined || discoveryState(state))
     && (supplied === undefined || discoveryEvent(supplied))
     ? nextFromDisk(root, session ?? (state === undefined ? undefined : sessionOf(state)), state, supplied)
-    : { kind: 'invalid-input', instruction: 'Supply a saved session and a valid Discovery event.' };
+    : invalidRecordedInput(event);
 };
 
 /** Bind one draft proposal to the active verified design without invoking the toolkit or tracker. */

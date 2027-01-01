@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Native Agile refinement integration
+
+- Pin Agile Backlog Toolkit 0.16.3. Register its native Codex MCP review component and hand it the exact finalized BMad requirements; do not drive Agile's internal stages in UPF.
+- Use the native CWP batch preview, keyed publication and verified read-back. Keep a single visible Markdown tracker board, with native planning and implementation owned by CWP.
+- Preserve owner failure instructions and existing Story references on retry. Qualify the shipped artifact with multiple native Stories and repeated operational Task titles, in-place planning refinement and the native Ready preview.
+- Route missing Story-scoped requirements to native BMad with the exact approved source and selected Story, then register and verify through CWP before resuming native implementation planning. Qualify multi-Story recovery through each native Ready preview without duplicating work or approvals.
+- Present native CWP batch publication as one destination-bound review action, with exact readback and safe confirmed-incomplete recovery; no second approval for an unchanged batch.
+- Pin Agent Continuity 0.15.2 and CWP 0.5.38. Let Continuity own its exact private receipt exclusion, configure the native BMad output lane from the accepted document root, and preserve explicit settings and prior documents.
+- Return setup recovery to the exact authorized owner operation and route Start obstruction recovery back to CWP without weakening its guard or taking ownership of its transition.
+- Strengthen qualification for canonical Story selection, native owner results, exact decision re-entry, explicit Knowledge dependency and preserved approved artifacts.
+- Require the native Agile controller to reconcile recorded Task selection and verified Breakdown completion evidence before terminal success; recover the exact existing outputs without repeating unchanged approvals.
+
 ### 0.15.4 qualification fixes
 
 - Route unpublished indexed drafts directly into Discovery rather than looking up a tracker item first. Preserve verified published references and fail closed on unresolved local draft candidates.
@@ -17,6 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Discovery and planning
 
+- Give Discovery direction calls an executable English event and explicit localized wording shape; return actionable retry guidance for malformed direction wording without changing recorded choices.
+- Hand the selected Discovery mode to the native skill directly. A verified saved design opens revision-bound review and the existing requirements handoff without a separate brainstorming receipt or intermediate direction events. Preserve compatibility with old recorded sessions.
+- Return the complete pending canvas display action in the MCP tool text and structured result; make orientation and intake explicitly require displaying it rather than printing a text menu.
 - Start Discovery from a named tracker item or indexed draft. Preserve decisions across interruptions and reopen affected choices when evidence changes.
 - Hand off drafting and review to Agile Backlog Toolkit. Verify published Stories before selecting which ones enter planning.
 

@@ -300,6 +300,20 @@ test('R3 release installers and direct apply serialize recovery, and completed r
   const args = [installer, '--project', project, '--input', input, '--version', version,
     '--source', archive, '--checksums', checksums];
   const env = { ...process.env, TMPDIR: scratch, XDG_STATE_HOME: state };
+  const missingDependencyProject = join(root, 'missing-dependency');
+  const missingDependencyState = join(root, 'missing-dependency-state');
+  const missingDependencyInput = join(root, 'missing-dependency.json');
+  mkdirSync(missingDependencyProject);
+  writeFileSync(missingDependencyInput, JSON.stringify({ ...plan, workflows: ['discovery'] }));
+  const missingDependency = spawnSync(process.execPath, [installer, '--project', missingDependencyProject,
+    '--input', missingDependencyInput, '--version', version, '--source', archive, '--checksums', checksums], {
+    cwd: missingDependencyProject, env: { ...env, XDG_STATE_HOME: missingDependencyState }, encoding: 'utf8', timeout: 10_000,
+  });
+  assert.equal(missingDependency.status, 1, missingDependency.stdout + missingDependency.stderr);
+  assert.equal(JSON.parse(missingDependency.stdout).error.code, 'missing-workflow-dependency');
+  assert.match(missingDependency.stderr, /Discovery requires the shared project knowledge store/);
+  assert.deepEqual(readdirSync(missingDependencyProject), []);
+  assert.equal(existsSync(missingDependencyState), false);
   const interactiveProject = join(root, 'interactive');
   const ambientState = join(root, 'ambient-state');
   mkdirSync(interactiveProject);

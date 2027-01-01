@@ -53,7 +53,7 @@ export const registrationExpectations = (project: string, python: string, source
         const native=nativeContinuity.find(context=>context.host===host);
         return {name:"continuity",group:native===undefined?group:{...group,owns:(candidate:unknown)=>isDeepStrictEqual(candidate,continuityOwnerGroup(native))}};
       }) : []),
-      ...(input.workflows.includes("knowledge") ? maksGroups(maksPath(project)).map((group) => ({ name: "knowledge", group })) : []),
+      ...(input.workflows.includes("knowledge") ? maksGroups(maksPath(project),host).map((group) => ({ name: "knowledge", group })) : []),
     ];
     return groups.map(({ name, group }) => {
       const candidates = hooks[group.event];

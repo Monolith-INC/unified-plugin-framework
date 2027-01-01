@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, mkdir, open, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, open, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -53,6 +53,8 @@ test('the hook reads canonical guidance on startup and resume, not compaction, f
   for (const skill of ['project-bootstrap','project-operations','start-ticket','implement-work'])
     assert.ok(start.additionalContext.includes(skill),skill);
   assert.match(start.additionalContext,/verified `workflow`, follow its `next` step for the same item/);
+  assert.match(start.additionalContext,/contains `showChoice`, immediately invoke its `tool`.*before responding/);
+  assert.match(start.additionalContext,/blocked by the project knowledge gate, perform the returned knowledge query and retry the skill read/);
   assert.doesNotMatch(start.additionalContext,/\| If the work is here/);
   assert.match(start.additionalContext,/not the hook/);
   assert.equal(start.additionalContext,(await readFile(new URL('../../../skills/using-upf/SKILL.md',import.meta.url),'utf8')).trim());
@@ -133,7 +135,7 @@ test('synthetic owner-first TOML retains owner entries and adds orientation once
   const receiptPath=join(project,'.upf-tools','orientation-receipt-codex.json');
   const receipt=JSON.parse(await readFile(receiptPath,'utf8'));
   assert.equal(receipt.format,'toml');
-  assert.equal(receipt.registry,config);
+  assert.equal(receipt.registry,await realpath(config));
   assert.equal(receipt.entries.length,2);
   const { registrationPreview } = await import('../dist/tooling-registration-preview.js');
   const report=await registrationPreview(project,'python3.12');

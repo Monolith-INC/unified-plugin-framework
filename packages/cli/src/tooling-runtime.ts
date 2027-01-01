@@ -224,9 +224,9 @@ export const wireMaks = async (project: string, python: string): Promise<Result<
 };
 
 /** Read-only compatibility: historical UPF group definitions and exact owner readback. */
-export const maksGroups = (maksCmd: string): readonly ManagedGroup[] =>
-  knowledgeOwnerGroups(maksCmd).map(({event,group})=>{
-    const desired=legacyKnowledgeGroups(maksCmd).find(item=>item.event===event)?.group;
+export const maksGroups = (maksCmd: string,host:HostName="codex"): readonly ManagedGroup[] =>
+  knowledgeOwnerGroups(maksCmd,host).map(({event,group})=>{
+    const desired=legacyKnowledgeGroups(maksCmd).find(item=>item.event===event)?.group??group;
     return {event,desired,owns:candidate=>isDeepStrictEqual(candidate,desired)||isDeepStrictEqual(candidate,group)};
   });
 

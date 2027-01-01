@@ -10,9 +10,19 @@ const cut = (point, when) => {
 const execFile = childProcess.execFile;
 childProcess.execFile = (program, args, options, callback) => {
   const writesClaim = args[3]?.endsWith('-review-setup.json');
-  if (writesClaim) cut(mode === 'finish' ? 'completion' : 'claim', 'before');
+  const point = mode === 'finish' ? 'completion' : 'claim';
+  if (writesClaim) cut(point, 'before');
+  // Unknown writer failure before any publication: must not be recovered as success.
+  if (writesClaim && point === boundary && side === 'unknown-before')
+    return execFile(program, ['-I', '-c', 'raise SystemExit(17)'], options, callback);
   return execFile(program, args, options, (...result) => {
-    if (writesClaim) cut(mode === 'finish' ? 'completion' : 'claim', 'after');
+    if (writesClaim) cut(point, 'after');
+    // A real successful atomic write, followed by a lost writer response.
+    if (writesClaim && point === boundary && result[0] === null && result[1].trim() === 'written') {
+      if (side === 'lost-response') return callback(new Error('Writer response lost after publishing bytes'), '', '');
+      // A writer may report denial after replacement (e.g., final lease cleanup).
+      if (side === 'denied-after') return callback(null, 'write-denied', '');
+    }
     callback(...result);
   });
 };

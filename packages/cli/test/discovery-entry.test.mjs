@@ -5,6 +5,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node
 import { join, sep } from 'node:path';
 import test from 'node:test';
 import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { renderSkill, WORKFLOWS } from '@agent-plugins/workflows';
 import { cli, discoveryTestProject, latestDiscoveryRecord, waitForForm } from './discovery-test-project.mjs';
 import { entryRequest } from '../dist/discovery-entry.js';
 const item = { id: 'DAY-002', title: 'Add due dates', description: 'Clarify before planning.', kind: 'feature', state: 'backlog', parent: '', url: '', artifacts: [] };
@@ -103,6 +104,107 @@ test('duplicate draft keys require an explicit returned path', (t) => {
 const call = async (client, name, args) => (await client.callTool({ name, arguments: args })).structuredContent;
 const submit = (client, current, keys) => call(client, 'upf_submit_discovery_choice', { session: current.state.session,
   instance: current.choice.instance, keys });
+const directionTest = async (t, keys) => {
+  const { root, connect } = fixture(t);
+  mkdirSync(join(root, 'backlog'));
+  writeFileSync(join(root, 'backlog', 'README.md'), '| ID |\n| --- |\n| DAY-001 |\n');
+  writeFileSync(join(root, 'backlog', 'DAY-001-task-counts.md'), '# DAY-001 — Task counts');
+  const client = await connect(appExtension);
+  const mode = await call(client, 'upf_discovery_entry', { project: root, ref: 'DAY-001' });
+  const extras = await submit(client, mode, ['discover-quick']);
+  const selected = await submit(client, extras, keys);
+  assert.equal(selected.kind, 'selected');
+  assert.deepEqual(selected.state.work.selected, keys);
+  const next = (event) => call(client, 'upf_discovery_entry', {
+    project: root, operation: 'next', session: selected.state.session, ...(event === undefined ? {} : { event }),
+  });
+  return { root, selected, next, client };
+};
+const quickBranches = [['bmad-product-brief', 'bmad-prd'], []];
+test('malformed direction wording returns a retry that preserves both Quick branches', async t => {
+  await Promise.all(quickBranches.map(keys => t.test(keys.join(', ') || 'no extras', async sub => {
+    const { selected, next, client } = await directionTest(sub, keys);
+    const failed = await next({ kind: 'ask', language: 'en', wording: 'How should we proceed?' });
+    assert.equal(failed.kind, 'invalid-input');
+    assert.equal(failed.reason, 'invalid-direction-wording');
+    assert.match(failed.instruction, /same.*session.*retryEvent/i);
+    assert.deepEqual((await next()).state, selected.state);
+    const recovered = await next(failed.retryEvent);
+    assert.equal(recovered.choice.blueprint, 'upf.choice');
+    const advanced = await submit(client, recovered, ['conversation']);
+    assert.equal(advanced.state.node, 'conversation');
+    assert.deepEqual(advanced.state.work.selected, keys);
+  })));
+});
+test('the normal native design handoff opens review and converges on requirements in both Quick branches', async t => {
+  const framework = new URL('../../../', import.meta.url);
+  const lock = JSON.parse(readFileSync(new URL('io.github.monolith-inc.upf/onboarded.lock.json', framework), 'utf8'));
+  for (const mode of ['discover-quick', 'discover-thorough', 'discover-comprehensive', 'discover-research']) {
+    const skill = renderSkill(readFileSync(new URL(`skills/${mode}/SKILL.md`, framework), 'utf8'), WORKFLOWS.discovery, mode, lock);
+    assert.equal(skill.ok, true);
+    assert.match(skill.text, /operation: 'design'.*path.*actual saved project file/);
+    assert.doesNotMatch(skill.text, /Before entering a discussion.*advance from context/);
+  }
+  await Promise.all(quickBranches.map(keys => t.test(keys.join(', ') || 'no extras', async sub => {
+    const { root, selected, next, client } = await directionTest(sub, keys);
+    const resumed = await next();
+    assert.equal(resumed.handoff.kind, 'native-discovery');
+    assert.equal(resumed.handoff.skill, 'discover-quick');
+    assert.deepEqual(resumed.handoff.selected, keys);
+    const { tool, ...request } = resumed.handoff.output;
+    const design = '# Task counts\nShow active and completed totals.\n';
+    writeFileSync(join(root, 'Design.md'), design);
+    const present = () => call(client, tool, { ...request, path: 'Design.md' });
+    const absent = await call(client, tool, { ...request, path: 'missing.md' });
+    assert.equal(absent.kind, 'recovery');
+    assert.deepEqual((await next()).state, selected.state);
+    const first = await present();
+    if (keys.length > 0) {
+      assert.equal(first.kind, 'recovery');
+      assert.equal(first.state.node, 'review');
+      assert.match(first.instruction, /bmad-product-brief/);
+      assert.equal(first.retry.operation, 'design');
+      for (const step of keys) {
+        writeFileSync(join(root, `${step}.md`), `# ${step}\n${design}`);
+        const recorded = await next({ kind: 'skill-result', step, status: 'completed', evidence: `${step}.md`, revision: first.design.revision, material: first.design.material });
+        assert.equal(recorded.kind, 'ready');
+      }
+    }
+    const pending = keys.length === 0 ? first : await present();
+    assert.equal(pending.state.node, 'review');
+    assert.equal(pending.choice.blueprint, 'upf.choice');
+    assert.equal(pending.choice.review.revision, 'sha256:' + createHash('sha256').update(design).digest('hex'));
+    assert.equal(pending.state.work.results.some(result => result.step === 'brainstorming'), false);
+    assert.equal((await present()).choice.instance, pending.choice.instance);
+    const accepted = await submit(client, pending, ['complete']);
+    assert.equal(accepted.handoff.kind, 'prepare-requirements');
+    const requirements = '# Requirements\nFR-1: Show active and completed totals.\n';
+    writeFileSync(join(root, 'Requirements.md'), requirements);
+    // Shape only: the packaged gate exercises the actual installed native ABT.
+    const module = join(root, '.upf-tools/plugins/agile-backlog-toolkit/source/orchestrator_core');
+    mkdirSync(module, {recursive:true});
+    writeFileSync(join(module, '__init__.py'), '');
+    writeFileSync(join(module, '__main__.py'), `import json; print(json.dumps(dict(status="next",skill="generate-work-item")))`);
+    const handoff = await next({ kind: 'requirements-complete', path: 'Requirements.md', revision: 'sha256:' + createHash('sha256').update(requirements).digest('hex') });
+    assert.equal(handoff.handoff.kind, 'prepare-native-backlog');
+    assert.equal(handoff.handoff.tool.server, 'agile-backlog-toolkit-orchestrator');
+    assert.equal(handoff.handoff.tool.tool, 'refine-backlog');
+    assert.equal(handoff.handoff.requirements.path, 'Requirements.md');
+  })));
+});
+test('the native design review rejects a stale approval and reopens the revised exact file', async t => {
+  const { root, selected, client } = await directionTest(t, []);
+  const { tool, ...request } = selected.handoff.output;
+  const file = join(root, 'Design.md');
+  writeFileSync(file, '# First design');
+  const first = await call(client, tool, { ...request, path: 'Design.md' });
+  writeFileSync(file, '# Revised design');
+  const revised = await call(client, tool, { ...request, path: 'Design.md' });
+  assert.notEqual(first.choice.review.revision, revised.choice.review.revision);
+  assert.notEqual(first.choice.instance, revised.choice.instance);
+  assert.equal((await submit(client, first, ['complete'])).kind, 'ignored');
+  assert.equal((await submit(client, revised, ['complete'])).handoff.kind, 'prepare-requirements');
+});
 test('the host entry accepts free-form input without requiring a tracker item', async (t) => {
   const { root, connect } = fixture(t);
   const host = await connect({});
@@ -248,6 +350,27 @@ test('MCP Apps negotiation opens the versioned resource and records a multi-sele
   assert.equal((await submit(client, mode, ['discover-research'])).kind, 'ignored');
 });
 
+test('a canvas decision gives the agent an executable display action in the tool text, not a text menu', async t => {
+  const { root, connect } = fixture(t);
+  const client = await connect(appExtension);
+  const chat = 'fresh-canvas-routing';
+  const response = await client.callTool({ name: 'upf_discovery_entry', arguments: { project: root, ref: item.id, operation: 'entry', chat } });
+  const rendered = JSON.parse(response.content[0].text);
+  const { showChoice } = rendered;
+  assert.equal(rendered.showChoice.tool, 'upf_show_discovery_choice');
+  assert.match(rendered.instruction, /display.*before.*reply.*do not.*text/i);
+  assert.deepEqual(showChoice, response.structuredContent.showChoice);
+  assert.equal(showChoice.project, root);
+  assert.equal(showChoice.chat, chat);
+  const { tool, ...args } = showChoice;
+  const displayed = await client.callTool({ name: tool, arguments: args });
+  assert.equal(displayed.structuredContent.choice.instance, showChoice.instance);
+  assert.equal(displayed.structuredContent.showChoice, undefined);
+  const next = await submit(client, displayed.structuredContent, ['discover-quick']);
+  assert.equal(next.choice.multiple, true);
+  assert.equal(next.showChoice, undefined);
+});
+
 test('unsupported hosts use text and replacing an unavailable view invalidates its callbacks', async (t) => {
   const { root, connect } = fixture(t);
   await t.test('without the extension', async () => {
@@ -388,10 +511,15 @@ test('canvas approval separates its prompt from its revision-bound material', as
   writeFileSync(join(root,reqPath),req);
   const revision='sha256:'+createHash('sha256').update(req).digest('hex');
   assert.equal((await step({kind:'requirements-complete',path:reqPath,revision:'sha256:wrong'})).kind,'recovery');
+  // Stub inspection only. The installed-owner path is exercised separately.
+  const module=join(root,'.upf-tools/plugins/agile-backlog-toolkit/source/orchestrator_core');
+  mkdirSync(module,{recursive:true});
+  writeFileSync(join(module,'__init__.py'),'');
+  writeFileSync(join(module,'__main__.py'),`import json; print(json.dumps(dict(status="next",skill="generate-work-item")))`);
   approved=await step({kind:'requirements-complete',path:reqPath,revision});
-  assert.equal(approved.handoff.kind, 'prepare-work-item-preview');
+  assert.equal(approved.handoff.kind, 'prepare-native-backlog');
   assert.equal(approved.handoff.revision, receipt.revision);
-  assert.equal(approved.handoff.content, '# Due dates');
+  assert.equal(approved.handoff.requirements.path,reqPath);
   // A fresh host can recover the current workflow without a manually copied session.
   const freshStateHost = await connect({});
   const fetched = await call(freshStateHost, 'upf_discovery_entry', { project: root, operation: 'fetch-state' });
@@ -399,7 +527,7 @@ test('canvas approval separates its prompt from its revision-bound material', as
   assert.equal(fetched.state.stage, 'backlog-refinement');
   assert.equal(fetched.state.owner, 'agile-backlog-toolkit');
   assert.equal(fetched.state.sourceRevision, receipt.revision);
-  assert.equal(fetched.state.artifactPath, 'Due dates.md');
+  assert.equal(fetched.state.artifactPath, reqPath);
   assert.equal(latestDiscoveryRecord(root).delivery, undefined);
   const advanced = await call(freshStateHost, 'upf_discovery_entry', { project: root, operation: 'next-state' });
   assert.equal(advanced.kind, 'success');
@@ -410,18 +538,11 @@ test('canvas approval separates its prompt from its revision-bound material', as
   assert.equal(repeated.code, 'transition-not-ready');
   assert.deepEqual(latestDiscoveryRecord(root), beforeRepeat);
 
-  assert.match(approved.handoff.instruction, /\.upf-tools\/plugins\/agile-backlog-toolkit\/source\/skills\/generate-work-item\/SKILL\.md/);
-  assert.match(approved.handoff.instruction, /Follow Agile Backlog Toolkit's own sequencing, drafting, enrichment, validation and creation instructions/);
-  assert.match(approved.handoff.instruction, /do not use a global skill or generic orchestrator MCP/);
-  assert.doesNotMatch(approved.handoff.instruction, /complete raw Feature|only Tasks require a parent|projection/);
-  assert.match(approved.handoff.instruction, /obtain explicit approval for the actual items and destination/);
-  assert.deepEqual(approved.handoff.nextAction, { plugin: 'agile-backlog-toolkit', skill: 'generate-work-item' });
-  assert.equal(approved.handoff.skillPath, '.upf-tools/plugins/agile-backlog-toolkit/source/skills/generate-work-item/SKILL.md');
+  assert.match(approved.handoff.instruction, /Invoke the native Agile tool once/);
+  assert.deepEqual(approved.handoff.nextAction, { plugin: 'agile-backlog-toolkit', skill: 'refine-backlog' });
+  assert.equal(approved.handoff.skillPath, '.upf-tools/plugins/agile-backlog-toolkit/source/skills/refine-backlog/SKILL.md');
   assert.deepEqual(approved.handoff.approval, { session, instance: approval.choice.instance });
-  assert.deepEqual(approved.handoff.draftTree.input, {
-    session, instance: approval.choice.instance, revision: receipt.revision, items: [], files: {},
-  });
-  assert.match(approved.handoff.draftTree.command, /project draft-tree/);
+  assert.deepEqual(approved.handoff.tool,{server:'agile-backlog-toolkit-orchestrator',tool:'refine-backlog',arguments:{source:reqPath,source_kind:'path',destination:'local',language:'en'}});
 
   const proposalPath = join(root, 'draft-proposal.json');
   mkdirSync(join(root, 'docs', 'work-items'), { recursive: true });

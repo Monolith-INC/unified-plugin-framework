@@ -13,14 +13,14 @@
       "onboardedPlugins": [
         {
           "name": "agent-continuity",
-          "version": "0.15.1",
+          "version": "0.15.2",
           "source": "github:Monolith-INC/agent-continuity",
           "adapter": "continuity"
         },
         {
           "name": "agile-backlog-toolkit",
-          "version": "0.13.2",
-          "source": "github:theocarranza/agile-backlog-toolkit#1d88ed03459a7f42759f110af0bcfb27f9cb7819",
+          "version": "0.16.3",
+          "source": "github:theocarranza/agile-backlog-toolkit",
           "adapter": "project-tracking"
         },
         {

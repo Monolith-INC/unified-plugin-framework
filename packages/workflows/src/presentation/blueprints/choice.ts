@@ -1,4 +1,5 @@
 import { brazilianPortuguese } from '../../questions.js';
+import type { PublicationChoice } from '../../questions.js';
 import type { PreparedQuestion } from '../../question-channel.js';
 
 export type PendingChoice = Extract<PreparedQuestion, { readonly continuation: unknown }>;
@@ -26,6 +27,7 @@ export interface ChoiceView {
   readonly continueLabel: string;
   readonly skipLabel: string | null;
   readonly recommendedLabel?: string;
+  readonly publication?: PublicationChoice;
 }
 
 /** Rendering is a host effect. Answer normalization and persistence remain in the workflow. */
@@ -39,7 +41,7 @@ export const bindChoice = (decision: PendingChoice): ChoiceView | null => {
   const singleSubmit = ptBr ? 'Continuar' : 'Continue';
   const multipleSubmit = ptBr ? 'Continuar com as etapas selecionadas' : 'Continue with selected steps';
   const slots: ChoiceSlots = {
-    title: question.explanation,
+    title: question.kind === 'confirm' && question.publication !== undefined ? question.acceptLabel : question.explanation,
     options: question.kind === 'confirm' ? displayedKeys.map((key) => ({ key,
       label: key === continuation.acceptKey ? question.acceptLabel : question.declineLabel }))
       : displayedKeys.flatMap((key) => question.options.filter((option) => option.key === key)
@@ -55,5 +57,6 @@ export const bindChoice = (decision: PendingChoice): ChoiceView | null => {
     multiple: question.kind === 'several', customLabel: bind(slots, choiceBlueprint.custom),
     continueLabel: bind(slots, choiceBlueprint.submit) ?? singleSubmit, skipLabel: bind(slots, choiceBlueprint.skip),
     ...(ptBr ? { recommendedLabel: 'Recomendado' } : {}),
+    ...(question.kind === 'confirm' && question.publication !== undefined ? { publication: question.publication } : {}),
   };
 };

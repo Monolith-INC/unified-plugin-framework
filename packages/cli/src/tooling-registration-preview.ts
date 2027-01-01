@@ -126,7 +126,7 @@ export const registrationPreview = async (project: string, python: string): Prom
       && orientationGroup?.owns(orientationRows[entry.display.groupIndex]) === true && orientation.find((item) => item.host === identity.host)?.entries.filter((item) => item.format === identity.format && item.registry === entry.display.source && item.event === identity.name && item.groupIndex === entry.display.groupIndex && item.handlerIndex === entry.display.handlerIndex && item.definitionDigest === orientationDefinitionDigest(definition)).length === 1 && rawEntries.filter((item) => item.registration.identity.host === identity.host && item.registration.identity.kind === "hook" && item.registration.identity.name === identity.name && item.registration.definition === definition).length === 1;
     const maks=knowledgeOwners.find(item=>item.host===identity.host&&item.verified);
     const active=maks===undefined?undefined:selectHookRegistry(project,maks.host,sources);
-    const nativeGroup=maks===undefined?undefined:knowledgeOwnerGroups(maks.context.launcher).find(item=>item.event===identity.name);
+    const nativeGroup=maks===undefined?undefined:knowledgeOwnerGroups(maks.context.launcher,maks.host).find(item=>item.event===identity.name);
     const nativeProof=identity.kind==="hook" && active?.status==="available" && active.source.path===entry.display.source &&
       nativeGroup!==undefined && active.source.status==="parsed" && typeof entry.display.groupIndex==="number" &&
       stableJson(list(record(record(active.source.value).hooks)[identity.name])[entry.display.groupIndex] as Parameters<typeof stableJson>[0])===stableJson(nativeGroup.group);

@@ -15,12 +15,12 @@ const text = (value: unknown): value is string => typeof value === 'string' && v
 const strings = (value: unknown): value is readonly string[] => Array.isArray(value) && value.every(text);
 const tool = {
   name: entryTool,
-  description: 'Route Discovery entry, recorded events, questions, answers and design receipts for the active project.',
+  description: 'Start fresh UPF project work with operation entry; use fetch-state only to resume existing work. Follow the returned native-discovery handoff. To present a saved design call operation design with session and path; it verifies the real file and opens review without intermediate events. If the result contains showChoice, call its display tool before replying; do not replace a canvas with text. For select-story, call next with the same session and the exact canonical Story ID in the top-level story field, without an event.',
   inputSchema: {
     type: 'object', required: ['project'], properties: {
       project: { type: 'string' }, operation: { enum: ['entry', 'next', 'design', 'fetch-state', 'next-state'] }, ref: { type: 'string' }, title: { type: 'string' }, mode: { type: 'string' }, draftPath: { type: 'string' }, comments: { type: 'object', additionalProperties: { type: 'string' } },
-      session: { type: 'string' }, chat: { type: 'string' }, story: { type: 'string' }, state: { type: 'object' }, event: { type: 'object' }, path: { type: 'string' }, language: { type: 'string' },
-      approvedRevision: { type: 'string' }, fallback: { type: 'string' }, response: { type: 'object' },
+      session: { type: 'string' }, chat: { type: 'string' }, story: { type: 'string' }, state: { type: 'object' }, event: { type: 'object', description: 'Recorded Discovery event. For an English direction use {kind: "ask", language: "en"} with no wording. For other languages wording is an object with explanation (string) and labels (map of direction target keys to localized strings), never a string. On invalid-direction-wording retry the same session using retryEvent when provided.' }, path: { type: 'string' }, language: { type: 'string' }, wording: { type: 'object', properties: { explanation: { type: 'string' }, labels: { type: 'object', additionalProperties: { type: 'string' } } }, required: ['explanation', 'labels'] },
+      companions: { type: 'object', additionalProperties: { type: 'string' } }, selectedIdeaIds: { type: 'array', items: { type: 'string' } }, approvedRevision: { type: 'string' }, fallback: { type: 'string' }, response: { type: 'object' },
       hostRead: { type: 'object', properties: { id: { type: 'string' }, result: { type: 'object' }, failure: { enum: ['timeout', 'unavailable'] } }, required: ['id'] },
       restartHostRead: { type: 'boolean' },
     },
@@ -88,22 +88,30 @@ const presentationFor = (decision: NonNullable<DiscoveryDelivery['decision']>, h
     default: return { code: 'interactive-capability-unavailable', detail: 'The host did not negotiate an interactive channel that can represent this choice.' };
   }
 };
-const envelope = ({ message, decision, state }: DiscoveryDelivery, submitted = false, chat?: string) => {
+type Presentation = 'entry' | 'shown' | 'submitted';
+const envelope = ({ message, decision, state }: DiscoveryDelivery, presentation: Presentation = 'entry', chat?: string) => {
   const bound = decision?.kind === 'canvas' ? bindChoice(decision) : null;
   const question = decision?.question;
   const view = bound === null || question === undefined || question.kind === 'confirm' ? bound : { ...bound,
     options: bound.options.map((option) => ({ ...option,
       group: question.options.find((row) => row.key === option.key)?.group })) };
-  const accepted = submitted && (message.kind === 'selected' || message.kind === 'ready' || message.kind === 'needs-clarification');
+  const accepted = presentation === 'submitted' && (message.kind === 'selected' || message.kind === 'ready' || message.kind === 'needs-clarification');
   const reviewing = state?.phase === 'waiting' && state.node === 'review' && state.choiceScope === undefined
     && state.material !== undefined && state.revision !== undefined && view?.title.startsWith(reviewHeading(state));
   const display = view === null ? null : reviewing
     ? { ...view, title: view.title.slice(reviewHeading(state).length), review: { material: state.material, revision: state.revision } }
     : state?.phase === 'waiting' && state.choiceScope === 'elicitation-methods' ? { ...view, continueLabel: 'Run selected methods' } : view;
-  return { content: [{ type: 'text' as const, text: JSON.stringify(message) }],
-    structuredContent: { ...message, ...(display === null ? {} : {
+  const action = display !== null && state !== undefined && presentation === 'entry'
+    ? { showChoice: { tool: showChoiceTool, project: state.phase === 'paused' ? state.previous.project : state.project, session: sessionId(state), instance: display.instance, ...(chat === undefined ? {} : { chat }) },
+      instruction: 'Display the pending canvas by calling showChoice.tool with the returned project, session, instance and chat before replying. Do not present the options as text; wait for the canvas answer.' +
+        (text(message.instruction) ? ' ' + message.instruction : '') } : null;
+  const textPublication = decision?.kind === 'text' && decision.question.kind === 'confirm' && decision.question.publication !== undefined;
+  const announced = action === null ? textPublication ? { ...message, decision,
+    instruction: 'Present the exact destination and work-item hierarchy in the recorded question and its numbered options. Record only the user’s explicit numbered decision for this instance. No further publication approval is required.' } : message
+    : { ...action, ...message, instruction: action.instruction };
+  return { content: [{ type: 'text' as const, text: JSON.stringify(announced) }],
+    structuredContent: { ...announced, ...(display === null ? {} : {
       ...choiceApp.present(choiceBlueprint, { ...display, ...(state?.phase === 'waiting' && state.ideaGroup !== undefined ? { ideaGroup: true } : {}), ...(chat === undefined ? {} : { chat }) }),
-      ...(state === undefined ? {} : { showChoice: { tool: showChoiceTool, session: sessionId(state), instance: display.instance } }),
     }), ...(accepted ? { answerRecorded: true } : {}) } };
 };
 const invalid = () => ({ ...envelope({ message: { kind: 'invalid-input' } }), isError: true });
@@ -174,7 +182,7 @@ export const serveCodexDiscovery = async (runtime: DiscoveryRuntime, project: st
         const instance = received.decision?.kind === 'native' ? received.decision.instance : undefined;
         const session = received.state === undefined ? undefined : sessionId(received.state);
         const previous = session === undefined ? undefined : openNative.get(session);
-        if (previous !== undefined && previous.instance === instance) return envelope(received, false, text(args.chat) ? args.chat : undefined);
+        if (previous !== undefined && previous.instance === instance) return envelope(received, 'entry', text(args.chat) ? args.chat : undefined);
         const request = session !== undefined && instance !== undefined ? { instance, controller: new AbortController() } : undefined;
         if (request !== undefined && session !== undefined) {
           previous?.controller.abort();
@@ -192,7 +200,7 @@ export const serveCodexDiscovery = async (runtime: DiscoveryRuntime, project: st
         const delivered = { ...result, message: { ...result.message,
           ...(compatibility && interrupted ? { kind: reason === 'dismissed' ? 'dismissed' : 'host-unavailable' } : {}),
           ...(recoveryUnit === undefined ? {} : { recoveryUnit }), ...(guidance === null ? {} : { recoveryGuidance: guidance }) } };
-        return envelope(delivered, false, text(args.chat) ? args.chat : undefined);
+        return envelope(delivered, 'entry', text(args.chat) ? args.chat : undefined);
       }
       case showChoiceTool: {
         if (!supportsUi(server.getClientCapabilities()) || !text(args.project) || !text(args.session) || !text(args.instance)) return invalid();
@@ -200,7 +208,7 @@ export const serveCodexDiscovery = async (runtime: DiscoveryRuntime, project: st
         const recorded = await forwarded({ ...request, operation: 'next' });
         const result = recorded.message.kind === 'recovery' ? await forwarded({ ...request, operation: 'entry' }) : recorded;
         return result.decision?.kind === 'canvas' && result.decision.instance === args.instance
-          ? envelope(result, false, text(args.chat) ? args.chat : undefined) : invalid();
+          ? envelope(result, 'shown', text(args.chat) ? args.chat : undefined) : invalid();
       }
       case submitTool: {
         if (!supportsUi(server.getClientCapabilities()) || !text(args.session) || !text(args.instance) || !strings(args.keys)
@@ -208,7 +216,7 @@ export const serveCodexDiscovery = async (runtime: DiscoveryRuntime, project: st
           || args.comments !== undefined && (!object(args.comments) || !Object.values(args.comments).every(text))) return invalid();
         return envelope(await forwarded({ project, chat: args.chat, session: args.session, response: { channel: 'canvas', instance: args.instance,
           keys: args.keys, ...(args.custom === undefined ? {} : { custom: args.custom }) },
-          ...(args.comments === undefined ? {} : { comments: args.comments }) }), true, text(args.chat) ? args.chat : undefined);
+          ...(args.comments === undefined ? {} : { comments: args.comments }) }), 'submitted', text(args.chat) ? args.chat : undefined);
       }
       default: return invalid();
     }

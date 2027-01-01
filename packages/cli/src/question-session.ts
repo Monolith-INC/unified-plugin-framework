@@ -4,7 +4,7 @@ import { linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { sha256 } from "@agent-plugins/compiler";
-import { AGILE_STAGE_HANDOFF, agileSkillPath, nativeAgileSkills, DESIGN_DRAFT_HANDOFF, nextDiscovery, resolveDraftTree, type DiscoveryState, type PendingChoice } from "@agent-plugins/workflows";
+import { AGILE_STAGE_HANDOFF, agileSkillPath, nativeAgileSkills, DESIGN_DRAFT_HANDOFF, nextDiscovery, resolveDraftTree, type DiscoveryState, type PendingChoice, type PublicationChoice, type ConfirmQuestion } from "@agent-plugins/workflows";
 
 import { isDiscoveryEntry, type DiscoveryEntry } from "./discovery-entry-state.js";
 import { deliveryFailure, isDeliveryCheckpoint, type DeliveryCheckpoint } from "./delivery-state.js";
@@ -44,7 +44,16 @@ export type PublicationRef = {
 };
 type DraftTreeRef = { readonly proposal: string; readonly digest: string; readonly revision: string; readonly approval: string };
 export type RequirementsRef = Readonly<{ path: string; revision: string; designRevision: string }>;
-type SessionRecord = { readonly requirements?: RequirementsRef; readonly state: DiscoveryState; readonly design?: SavedDesign; readonly entry?: DiscoveryEntry; readonly publication?: PublicationRef; readonly draftTree?: DraftTreeRef; readonly delivery?: DeliveryCheckpoint };
+export type NativeBacklogPublication = Readonly<{ approvalDigest:string; sourceRevision:string; items:readonly Readonly<{ref:string; id:string; kind:string; parent:string}>[]; plans:Readonly<Record<string,string>>; selectedStory?:string }>;
+export const decodeNativeBacklogPublication = (value:unknown):value is NativeBacklogPublication => object(value)
+  && sha(value.approvalDigest) && sha(value.sourceRevision) && Array.isArray(value.items) && value.items.length>0
+  && value.items.every(item=>object(item)&&typeof item.ref==='string'&&item.ref.length>0&&typeof item.id==='string'&&item.id.length>0
+    &&['epic','feature','user_story','task'].includes(String(item.kind))&&typeof item.parent==='string')
+  && new Set(value.items.map(item=>item.id)).size===value.items.length
+  && new Set(value.items.map(item=>item.ref)).size===value.items.length
+  && object(value.plans)&&Object.values(value.plans).every(path=>typeof path==="string")
+  && (value.selectedStory===undefined||typeof value.selectedStory==="string"&&value.items.some(item=>item.id===value.selectedStory&&item.kind==="user_story"));
+type SessionRecord = { readonly requirements?: RequirementsRef; readonly state: DiscoveryState; readonly design?: SavedDesign; readonly entry?: DiscoveryEntry; readonly publication?: PublicationRef; readonly nativeBacklog?: NativeBacklogPublication; readonly nativePublicationAttempt?: { readonly digest: string }; readonly draftTree?: DraftTreeRef; readonly delivery?: DeliveryCheckpoint };
 export type OpenSession = { readonly path: string; readonly version: number; readonly record: SessionRecord };
 type SavedDesign = { readonly designPath: string; readonly revision: string; readonly material: string };
 type DecodeState = (value: unknown) => value is DiscoveryState;
@@ -55,15 +64,25 @@ const fileName = (version: number): string => `${String(version).padStart(12, "0
 const stateOf = (state: DiscoveryState) => state.phase === "paused" ? state.previous : state;
 
 const publicationQuestion = (digest: string) => `Approve publication:\n${digest}`;
-export const publicationApprovalEvent = (digest: string) => ({
-  kind: 'ask-choice', scope: 'delegated', question: { kind: 'confirm', explanation: publicationQuestion(digest),
-    acceptLabel: 'Publish reviewed work items', declineLabel: 'Keep drafts locally', safeDefault: 'decline' },
+export const publicationApprovalEvent = (digest: string, publication?: PublicationChoice) => ({
+  kind: 'ask-choice', scope: 'delegated', question: { kind: 'confirm',
+    explanation: publication === undefined ? publicationQuestion(digest) : [
+      `Publish ${publication.items.length} work items to local board.`,
+      `Destination: ${publication.destination.project} / ${publication.destination.board}`,
+      ...publication.items.map(item => `${item.parent === null ? '' : '  '}${item.kind}: ${item.title}${item.parent === null ? '' : ` (parent: ${publication.items.find(parent => parent.ref === item.parent)?.title ?? item.parent})`}`),
+      `Approval digest: ${digest}`,
+    ].join('\n'),
+    acceptLabel: publication === undefined ? 'Publish reviewed work items' : `Publish ${publication.items.length} work items to local board`,
+    declineLabel: 'Keep drafts locally', safeDefault: 'decline', ...(publication === undefined ? {} : { publication }) },
 } as const);
 
-/** A stored consent authorizes only its exact publication digest; a later decline wins. */
-export const publicationConsent = (state: DiscoveryState | undefined, digest: string): string | undefined => {
-  const decision = state === undefined ? undefined : stateOf(state).decisions?.filter(entry =>
-    entry.question.kind === 'confirm' && entry.question.explanation === publicationQuestion(digest)).at(-1);
+/** Only the latest decision for this exact owner preview is authoritative. */
+export const publicationDecision = (state: DiscoveryState | undefined, digest: string, expected?: ConfirmQuestion) =>
+  state === undefined ? undefined : stateOf(state).decisions?.filter(entry =>
+    entry.question.kind === "confirm" && (entry.question.publication === undefined && entry.question.explanation === publicationQuestion(digest)
+      || expected?.publication?.approvalDigest === digest && isDeepStrictEqual(entry.question, expected))).at(-1);
+export const publicationConsent = (state: DiscoveryState | undefined, digest: string, expected?: ConfirmQuestion): string | undefined => {
+  const decision = publicationDecision(state,digest,expected);
   return decision?.answer.consent === 'accepted' ? decision.instance : undefined;
 };
 const initialState = (session: string) => ({ session, node: "context", occurrence: 0, phase: "active" } as const);
@@ -138,6 +157,8 @@ const readRecord = (path: string, head: string, decode: DecodeState): OpenSessio
         || !sha(record.requirements.revision) || !sha(record.requirements.designRevision))
       || record.entry !== undefined && !isDiscoveryEntry(record.entry)
       || record.publication !== undefined && !decodePublication(record.publication)
+      || record.nativeBacklog !== undefined && !decodeNativeBacklogPublication(record.nativeBacklog)
+      || record.nativePublicationAttempt !== undefined && (!object(record.nativePublicationAttempt) || !sha(record.nativePublicationAttempt.digest))
       || record.draftTree !== undefined && !decodeDraftTree(record.draftTree)
       || record.delivery !== undefined && !isDeliveryCheckpoint(record.delivery))
     throw new Error("Discovery record is unreadable.");
@@ -148,6 +169,8 @@ const readRecord = (path: string, head: string, decode: DecodeState): OpenSessio
     ...(record.entry === undefined ? {} : { entry: record.entry }),
     ...(record.requirements === undefined ? {} : { requirements: record.requirements as RequirementsRef }),
     ...(record.publication === undefined ? {} : { publication: record.publication }),
+    ...(record.nativeBacklog === undefined ? {} : { nativeBacklog: record.nativeBacklog }),
+    ...(record.nativePublicationAttempt === undefined ? {} : { nativePublicationAttempt: record.nativePublicationAttempt as {readonly digest:string} }),
     ...(record.draftTree === undefined ? {} : { draftTree: record.draftTree }),
     ...(record.delivery === undefined ? {} : { delivery: record.delivery }) } };
 };
@@ -197,6 +220,7 @@ const readDeliveryDirectory = (path: string, decode: DecodeState): Result<OpenSe
 };
 const sessionRefMatches = (opened: OpenSession, ref: string): boolean =>
   opened.record.entry?.ref === ref || opened.record.publication?.stories?.includes(ref) === true
+  || opened.record.nativeBacklog?.items.some(item=>item.id===ref)===true
   || opened.record.delivery?.state.ref === ref || opened.record.delivery?.state.nativeRef === ref;
 const candidatesFor = (records: readonly OpenSession[], ref?: string): readonly OpenSession[] =>
   ref === undefined ? records : records.filter(record => sessionRefMatches(record, ref));
@@ -205,7 +229,7 @@ const redundantEntry = (opened: OpenSession, published: OpenSession): boolean =>
   && opened.record.entry !== undefined && sessionRefMatches(published, opened.record.entry.ref);
 const chooseDeliverySession = (records: readonly OpenSession[], ref?: string): Result<OpenSession> => {
   const matching = candidatesFor(records, ref);
-  const published = matching.filter(opened => opened.record.publication?.stories?.length);
+  const published = matching.filter(opened => opened.record.publication?.stories?.length || opened.record.nativeBacklog?.items.some(item=>item.kind==='user_story'));
   const [selected, ...others] = published;
   const candidates = selected !== undefined && others.length === 0 && matching.every(opened => opened === selected || redundantEntry(opened, selected))
     ? [selected] : matching;
@@ -425,7 +449,7 @@ export const recordRequirements = (project: string, opened: OpenSession, path: s
     || !path.endsWith(".md") || path === approval.title)
     return discoveryRecovery(opened.record.state, "Return the exact finalized requirements file produced by BMad for this approved design.");
   const requirements = { path, revision, designRevision: approval.revision };
-  if (opened.record.publication !== undefined || opened.record.draftTree !== undefined && opened.record.requirements !== undefined && !isDeepStrictEqual(opened.record.requirements, requirements))
+  if (opened.record.publication !== undefined || opened.record.nativeBacklog !== undefined || opened.record.draftTree !== undefined && opened.record.requirements !== undefined && !isDeepStrictEqual(opened.record.requirements, requirements))
     return discoveryRecovery(opened.record.state, "Preserve the existing draft/publication. Reconcile requirements through its native owner rather than replacing the source.");
   const next = { ...opened.record, requirements };
   return saveDiscovery(opened, next, decode) ?? { kind: "ready", state: next.state, ...resumePreviewHandoff(project, approval, next) };
@@ -437,8 +461,12 @@ export const resumePreviewHandoff = (project: string, design: LocalDesignApprova
   // Historical accepted publications must resume, not reopen Discovery.
   if (record.publication !== undefined) return previewHandoff(design, requirements);
   if (requirements === undefined) return previewHandoff(design);
-  return record.draftTree === undefined ? previewHandoff(design, requirements)
-    : checkedDraftHandoff(project, design, record.draftTree, requirements);
+  return record.draftTree !== undefined ? checkedDraftHandoff(project, design, record.draftTree, requirements)
+    : { handoff:{kind:"prepare-native-backlog" as const,stage:"backlog-refinement" as const,title:design.title,
+      revision:design.revision,approval:design.approval,requirements,
+      nextAction:{plugin:"agile-backlog-toolkit",skill:"refine-backlog"} as const,
+      skillPath:agileSkillPath("refine-backlog"),
+      instruction:"Invoke the pinned native Agile refine-backlog skill with the exact finalized requirements path. The native component owns all drafts, refinement, review and breakdown decisions. A review_required response is interim; the native visual component continues independently. On its completion notice or the user's request to resume, call UPF next with the same session to inspect the saved outcome. Do not invoke another Agile skill or publish items while its review is pending."} };
 };
 
 type LocalDesignRecord =
@@ -500,6 +528,8 @@ export const reviewRecord = (state: DiscoveryState, previous: SessionRecord, des
   ({ state, ...(design !== undefined && stateOf(state).revision === design.revision ? { design } : {}),
     ...(previous.entry === undefined ? {} : { entry: previous.entry }),
     ...(previous.publication === undefined ? {} : { publication: previous.publication }),
+    ...(previous.nativeBacklog === undefined ? {} : {nativeBacklog:previous.nativeBacklog}),
+    ...(previous.nativePublicationAttempt === undefined ? {} : {nativePublicationAttempt:previous.nativePublicationAttempt}),
     ...(previous.delivery === undefined ? {} : { delivery: previous.delivery }),
     ...(previous.requirements !== undefined && stateOf(state).revision === previous.requirements.designRevision && stateOf(state).approvedInstance === stateOf(previous.state).approvedInstance ? { requirements: previous.requirements } : {}),
     ...(previous.draftTree !== undefined && stateOf(state).revision === previous.draftTree.revision

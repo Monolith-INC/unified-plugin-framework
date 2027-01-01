@@ -5,7 +5,7 @@ import { NODE_PLUGIN_FACTS_IO } from "./plugin-reader.js";
 import { ensureReviewOwner, reviewKnowledgeHost, reviewQuotaReady, type ReviewOwnerContext } from "./tooling-owner-review.js";
 import { REVIEW_VERSION, REVIEW_PLUGIN_SHA256 } from "./tooling-review-runtime-pin.js";
 import { reviewRuntimeVerified, stageReviewRuntime } from "./tooling-review-runtime.js";
-import { configure, fail, nodeProjectFiles, nodeProjectIO, object, ok, parseSettings, probeProjectRead, setup, withProjectInstallerProbe, type Result, type ToolingIO, type ToolingObservation, type ToolingStep } from "@agent-plugins/project";
+import { configure, fail, flatMap, nodeProjectFiles, nodeProjectIO, object, ok, parseSettings, probeProjectRead, setup, withProjectInstallerProbe, type Result, type ToolingIO, type ToolingObservation, type ToolingStep } from "@agent-plugins/project";
 import type { HostEnvironment } from "./host-table.js";
 import { requireHost, type BootstrapInput } from "./tooling-input.js";
 import { command, scaled } from "./tooling-process.js";
@@ -16,12 +16,13 @@ import { nativeOwnerApplicable, ownerNativeCodex, requestsNativeWorkflows } from
 import { configureHostDesktop } from "./tooling-azure-desktop.js";
 import { installedOrientation, needsOrientation, wireOrientation } from "./tooling-orientation.js";
 import { configureBacklogArtifacts, inspectBacklogArtifacts } from "./tooling-backlog.js";
+import { configureNativeAgile } from "./tooling-agile-runtime.js";
 import { needsAutomaticContinuity } from "./tooling-continuity.js";
 import { continuityContext, ensureContinuityOwner, verifyContinuityDriver } from "./tooling-owner-continuity.js";
 import { continuityIntentForHost, migrateContinuityOwner } from "./tooling-continuity-migration.js";
 import { ensureKnowledgeOwner, verifyKnowledgeInstaller } from "./tooling-owner-knowledge.js";
 import { knowledgeContextFor, knowledgeIntentForHost, migrateKnowledgeOwner } from "./tooling-knowledge-migration.js";
-import { bmadRuntimeReady, discoverHost, driftedSkills, FRAMEWORK_PLUGINS, frameworkSkillsMatch, hostRegistered, installHostPlugins, pendingSources, pluginBindings, pluginNames, pluginTarget, recoverBlockedDependencySkills, registerHost, resolvedInput, stageDependencies, stagedBindings, toolsRoot, type DriftedSkill } from "./tooling-host.js";
+import { bmadOutputBinding, bmadRuntimeReady, discoverHost, driftedSkills, FRAMEWORK_PLUGINS, frameworkSkillsMatch, hostRegistered, installHostPlugins, pendingSources, pluginBindings, pluginNames, pluginTarget, recoverBlockedDependencySkills, registerHost, resolvedInput, stageDependencies, stagedBindings, toolsRoot, type DriftedSkill } from "./tooling-host.js";
 import { maksPath, configureKnowledge, configureReview, hasStagedMaks, installKnowledge, installSkills, installedCli, installedMaks, installedSkills, reviewBindingsValid, wireCli, wireMaks } from "./tooling-runtime.js";
 
 const ready = (evidence: string): Result<ToolingObservation> => ok({ status: "ready", evidence });
@@ -343,16 +344,25 @@ const installDependencies = async (project: string, input: BootstrapInput, resol
   const staged = await stageDependencies(project, input);
   if (!staged.ok) return recoverBlockedDependencySkills(project, resolved, environment, staged, journal);
   const configured = withBacklog(input) ? await configureBacklogArtifacts(project, input.python) : staged;
-  return configured.ok ? installHostPlugins(project, resolved, environment, pluginNames(input), journal) : configured;
+  if (!configured.ok) return configured;
+  const installed = await installHostPlugins(project, resolved, environment, pluginNames(input), journal);
+  if (!installed.ok || !withBacklog(input) || input.host !== "codex") return installed;
+  const agile = await configureNativeAgile(project,input.python,true);
+  return agile.ok ? installed : agile;
 };
 
 const inspectBacklogDependency = async (project: string, input: BootstrapInput): Promise<Result<ToolingObservation>> => {
   const binding = withBacklog(input) ? await inspectBacklogArtifacts(project, input.python) : null;
   switch (binding?.ok) {
     case false: return binding;
-    case true: return binding.value.kind === "configure"
-      ? missing("Connect the native backlog toolkit to the accepted UPF artifacts path.")
-      : ready("Pinned dependency sources and required runtimes are ready; native backlog artifacts use the accepted project path.");
+    case true: {
+      if (binding.value.kind === "configure") return missing("Connect the native backlog toolkit to the accepted UPF artifacts path.");
+      const native = input.host === "codex"
+        ? await configureNativeAgile(project,input.python,false) : ok(true);
+      return !native.ok ? native : native.value
+        ? ready("Pinned dependency sources and required runtimes are ready; native backlog artifacts use the accepted project path.")
+        : missing("Register the pinned native Agile MCP server.");
+    }
     case undefined: return ready("Selected dependency sources pass the existing binding gate, staged wrappers are present and required project runtimes are initialized.");
   }
 };
@@ -381,5 +391,15 @@ const inspectDependencies = async (project: string, input: BootstrapInput, resol
         ? missing("Stage the accepted clean pinned dependency sources and activate them through the host plugin installer.")
         : !bmadReady
           ? missing("Initialize the BMad project runtime (_bmad/scripts and _bmad/config.toml) from the staged bmad skill, then rerun setup.")
-          : inspectBacklogDependency(project, input);
+          : inspectNativeDependencies(project, input);
+};
+
+/** Respect explicit BMad overrides; only an unconfigured default needs setup. */
+const inspectNativeDependencies = async (project: string, input: BootstrapInput): Promise<Result<ToolingObservation>> => {
+  const bmad = await bmadOutputBinding(project, input);
+  if (!bmad.ok) return bmad;
+  if (bmad.value?.kind === "configure") return missing("Connect native BMad output to the accepted project artifacts folder.");
+  const backlog = await inspectBacklogDependency(project, input);
+  return backlog.ok && backlog.value.status === "ready" && bmad.value !== null
+    ? ready(`${backlog.value.evidence} BMad's native resolver confirms ${bmad.value.output}; existing ${bmad.value.source} configuration is preserved.`) : backlog;
 };

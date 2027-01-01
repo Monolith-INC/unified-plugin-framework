@@ -69,19 +69,23 @@ const writerCrash = (diagnostics: string): string =>
   `The isolated setup writer could not finish${diagnostics.trim() === "" ? "" : `: ${diagnostics.trim().split("\n").at(-1)?.slice(0, 200)}`}.`;
 const lockedWrite = (python: string, project: string, path: string, content: string, previous: string | null, preserveMode: boolean): Promise<Result<string>> =>
   runWriter(python, project, path, JSON.stringify({ content, previous, preserveMode }));
-const runWriter = (python: string, project: string, target: string, input: string): Promise<Result<string>> =>
+const runWriter = (python: string, project: string, target: string, input?: string): Promise<Result<string>> =>
   new Promise((settle) => {
     const child = execFile(python, ["-I", WRITER, project, target], { cwd: project, timeout: 30_000, maxBuffer: 8_192 }, (error, output, diagnostics) =>
       settle(error === null ? writeResult(target, output.trim())
         : setupFailure(writerCrash(code(error) === "ENOENT" ? `${python} was not found` : String(diagnostics)))));
-    child.stdin?.on("error", () => settle(setupFailure("The isolated setup writer could not accept its input.")));
-    child.stdin?.end(input);
+    // --sweep does not read stdin and may exit before a pipe close reaches it.
+    // Only real input transfers can fail this way; a sweep awaits its native result.
+    child.stdin?.on("error", () => {
+      if (input !== undefined) settle(setupFailure("The isolated setup writer could not accept its input."));
+    });
+    if (input !== undefined) child.stdin?.end(input);
   });
 
 /** Resume cleanup only when this project already has write receipts. */
 export const sweepSetupWrites = (project: string, python: string): Promise<Result<string>> =>
   lstat(join(project, ".upf-tools", "write-locks")).then(() => realpath(project).then((root) =>
-    runWriter(python, root, "--sweep", "")))
+    runWriter(python, root, "--sweep")))
     .catch((error: unknown) => code(error) === "ENOENT" ? ok(project) : fileFailure(error, "Could not inspect interrupted setup writes."));
 
 /** Keep a private staging lease live until a directory is published or the installer exits. */

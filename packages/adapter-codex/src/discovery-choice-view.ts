@@ -1,7 +1,9 @@
 import { choiceBlueprint, type ChoiceCanvasPort } from '@agent-plugins/workflows';
 
 export const choiceMime = 'text/html;profile=mcp-app';
-export const choiceUri = `ui://upf/${choiceBlueprint.id}/v${choiceBlueprint.version}.html`;
+// Resource revision is independent of the compatible decision schema. Hosts may
+// cache an earlier iframe by URI, so a changed interface must get a new URI.
+export const choiceUri = `ui://upf/${choiceBlueprint.id}/v${choiceBlueprint.version}-r2.html`;
 export const entryTool = 'upf_discovery_entry';
 export const showChoiceTool = 'upf_show_discovery_choice';
 export const submitTool = 'upf_submit_discovery_choice';
@@ -18,7 +20,7 @@ export const choiceHtml = `<!doctype html>
   :root { color-scheme: light dark; font: 15px/1.45 system-ui,sans-serif; }
   * { box-sizing: border-box; }
   body { margin: 0; color: CanvasText; background: Canvas; }
-  main { max-width: 42rem; padding: .8rem 1rem; margin: auto; }
+  main { max-width: 42rem; min-width: 0; padding: .8rem 1rem; margin: auto; overflow-wrap: anywhere; }
   body[data-collapsed] { background: transparent; }
   body[data-collapsed] main { display: none; }
   h1 { margin: 0 0 .5rem; font-size: 1.24rem; }
@@ -30,6 +32,25 @@ export const choiceHtml = `<!doctype html>
   .option input { margin-top: .27rem; accent-color: AccentColor; }
   .actions { display: flex; flex-wrap: wrap; gap: .6rem; padding: .7rem 0 0; }
   .review { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .publication { display: grid; gap: .85rem; }
+  .publication h1 { line-height: 1.3; margin: 0; }
+  .publication p { margin: 0; }
+  .publication .destination, .publication .tree { border: 1px solid GrayText; border-radius: .6rem; padding: .8rem; min-width: 0; }
+  .publication small { display: block; opacity: .82; }
+  .publication .kind { font-size: .76rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  .publication ol { list-style: none; padding: 0; margin: 0; }
+  .publication li { margin-top: .65rem; min-width: 0; }
+  .publication li ol { margin-left: .45rem; padding-left: .6rem; border-left: 1px solid GrayText; }
+  .publication .primary { background: AccentColor; color: AccentColorText; font-weight: 600; }
+  .publication button { white-space: normal; max-width: 100%; min-height: 2.5rem; text-align: center; }
+  .publication button:disabled { opacity: .6; }
+  .publication details { font-size: .85rem; }
+  .publication code { overflow-wrap: anywhere; }
+  .publication .notice { border-radius: .45rem; padding: .7rem .8rem; background: color-mix(in srgb, AccentColor 12%, Canvas); }
+  .publication .notice[data-busy=true]::before { display: inline-block; content: ''; height: .85rem; width: .85rem; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; margin-right: .55rem; animation: spin .9s linear infinite; vertical-align: -.1em; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .publication .notice[data-busy=true]::before { animation: none; } }
+  @media(max-width: 28rem) { .publication .actions { display: grid; } .publication button { width: 100%; } }
   button, input[type=text] { font: inherit; padding: .36rem .58rem; }
   button { border: 1px solid GrayText; border-radius: .35rem; }
   button[type=submit]:enabled { background: AccentColor; color: AccentColorText; }
@@ -57,6 +78,101 @@ export const choiceHtml = `<!doctype html>
     document.body.dataset.collapsed = 'true';
     send('ui/notifications/size-changed', { height: 1 });
   };
+  const renderPublication = payload => {
+    const {choice, state} = payload;
+    const publication = choice.publication;
+    const panel = node('section');
+    panel.className = 'publication';
+    const title = node('h1', choice.title);
+    const explanation = node('p', 'Your Agile review is complete. Publish only these reviewed work items to the configured local tracker. This does not mark a Story Ready or Start implementation.');
+    const destination = node('div');
+    destination.className = 'destination';
+    destination.append(node('strong', 'Destination · Local board'), node('small', 'Project: ' + publication.destination.project), node('small', 'Board: ' + publication.destination.board));
+    const tree = node('div');
+    tree.className = 'tree';
+    const kinds = ['epic', 'feature', 'user_story', 'task', 'bug'];
+    const label = kind => ({epic:'Epic',feature:'Feature',user_story:'Story',task:'Task',bug:'Bug'})[kind] || kind;
+    const countLabel = (kind, count) => count + ' ' + (count === 1 ? label(kind) : kind === 'user_story' ? 'Stories' : label(kind) + 's');
+    tree.append(node('strong', publication.items.length + ' work items · ' + kinds.map(kind => [kind,publication.items.filter(row => row.kind === kind).length]).filter(([, count]) => count > 0).map(([kind,count]) => countLabel(kind,count)).join(' · ')));
+    const resize = () => send('ui/notifications/size-changed', {height:document.documentElement.scrollHeight});
+    const renderRows = parentRef => {
+      const list = node('ol');
+      publication.items.filter(item => item.parent === parentRef).forEach(item => {
+        const row = node('li');
+        const kind = node('small', label(item.kind));
+        kind.className = 'kind';
+        row.append(kind, node('span', item.title));
+        const children = publication.items.filter(child => child.parent === item.ref);
+        if (children.length > 0 && children.every(child => child.kind === 'task')) {
+          // The prior Agile review contains every Task. Keep the publication card
+          // concise, with each Story's exact Task titles available on demand.
+          const group = node('details');
+          group.append(node('summary', countLabel('task',children.length)), renderRows(item.ref));
+          group.addEventListener('toggle',resize);
+          row.append(group);
+        } else if (children.length > 0) row.append(renderRows(item.ref));
+        list.append(row);
+      });
+      return list;
+    };
+    tree.append(renderRows(null));
+    const details = node('details');
+    const code = node('code', publication.approvalDigest);
+    details.append(node('summary','Exact approval revision'), code);
+    const actions = node('div');
+    actions.className = 'actions';
+    const notice = node('p');
+    notice.className = 'notice'; notice.hidden = true; notice.setAttribute('role','status'); notice.setAttribute('aria-live','polite');
+    details.addEventListener('toggle',resize);
+    const update = (message,busy = false) => {
+      notice.hidden = false; notice.textContent = message; notice.dataset.busy = String(busy);
+      panel.setAttribute('aria-busy',String(busy)); resize();
+    };
+    const buttons = choice.options.map(option => {
+      const button = node('button',option.label);
+      button.type = 'button';
+      if (option.key === 'apply') button.className = 'primary';
+      return {button,key:option.key};
+    });
+    const notify = message => call('ui/message',{role:'user',content:[{type:'text',text:message}]}).catch(() => {
+      notice.textContent += ' If chat does not continue, resume this saved session in chat. Do not submit publication again.'; resize();
+    });
+    const resume = ' Resume the existing session ' + state.session + ' with operation next; do not repeat approval or an uncertain publication.';
+    let submitted = false;
+    const save = async key => {
+      if (submitted) return;
+      submitted = true;
+      buttons.forEach(({button}) => {button.disabled = true;});
+      update(key === 'apply' ? 'Publishing reviewed work items… Waiting for the native tracker read-back.' : 'Saving your decision to keep drafts locally…',true);
+      try {
+        const result = await call('tools/call',{name:'${submitTool}',arguments:{session:state.session,instance:choice.instance,...(choice.chat ? {chat:choice.chat} : {}),keys:[key]}});
+        const data = result.structuredContent || {};
+        const receipt = data.publicationCompleted;
+        if (!result.isError && key === 'apply' && receipt?.approvalDigest === publication.approvalDigest && receipt.items?.length === publication.items.length
+          && publication.items.every(item => receipt.items.some(row => row.ref === item.ref))) {
+          update('Published ' + receipt.items.length + ' work items to the local board. Native tracker read-back verified.');
+          void notify('Native CWP publication completed and read-back verified for ' + receipt.items.length + ' work items.' + resume);
+          return;
+        }
+        if (!result.isError && key === 'reject' && data.workflow?.next === 'publication-declined') {
+          update('Drafts kept locally. No publication authorized.');
+          return;
+        }
+        if (!result.isError && data.choice?.publication?.approvalDigest && data.choice.publication.approvalDigest !== publication.approvalDigest) {
+          render(data); say('The exact batch or destination changed. Review the new preview before publishing.'); resize();
+          return;
+        }
+        update(typeof data.instruction === 'string' ? data.instruction : 'Publication outcome could not be confirmed. Resume the saved session to check native tracker read-back; do not publish again.');
+      } catch {
+        update('Publication outcome could not be confirmed. Resume the saved session to check native tracker read-back; do not publish again.');
+      }
+      void notify('Publication outcome unconfirmed.' + resume);
+    };
+    buttons.forEach(({button,key}) => button.addEventListener('click',() => void save(key)));
+    actions.append(...buttons.map(({button}) => button));
+    panel.append(title,explanation,destination,tree,actions,notice,details);
+    view.replaceChildren(panel); status.hidden = true; resize();
+  };
   const render = payload => {
     const { choice, state, entry } = payload || {};
     if (!choice || !state) {
@@ -64,6 +180,7 @@ export const choiceHtml = `<!doctype html>
       return;
     }
     delete document.body.dataset.collapsed;
+    if (choice.publication) { renderPublication(payload); return; }
     const title = node('h1', choice.title);
     const form = node('form');
     const list = node('fieldset');

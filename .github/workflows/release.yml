@@ -107,6 +107,11 @@ jobs:
           UPF_RELEASE_VERSION: ${{ needs.tag.outputs.name }}
         run: UPF_RELEASE_VERSION="${UPF_RELEASE_VERSION#v}" node packages/cli/scripts/check-distribution.mjs
 
+      - name: Verify native Agile-to-CWP handoff
+        env:
+          UPF_RELEASE_VERSION: ${{ needs.tag.outputs.name }}
+        run: UPF_RELEASE_VERSION="${UPF_RELEASE_VERSION#v}" node packages/cli/scripts/check-native-agile-handoff.mjs
+
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v2
         with:

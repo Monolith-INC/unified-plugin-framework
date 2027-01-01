@@ -21,7 +21,7 @@ Every mode also offers, once at the start, the optional skills of the catalog th
 
 | Operation | During the conversation | Before the written design | On the written design |
 | --- | --- | --- | --- |
-| `discover-quick` | — | — | — |
+| `discover-quick` | Scope-appropriate native BMad elicitation; optional additional methods | — | — |
 | `discover-thorough` | `bmad-advanced-elicitation` | `bmad-forge-idea` | `bmad-review` (adversarial and edge-case lenses) |
 | `discover-comprehensive` | `bmad-advanced-elicitation`, `bmad-party-mode` | `bmad-forge-idea`, `bmad-prfaq` | `bmad-review`, `bmad-product-brief` or `bmad-prd` |
 | `discover-research` | `bmad-deep-recon` | — | `bmad-review` (verification-gaps lens) |
@@ -49,6 +49,8 @@ BMAD merges this list with its built-in handoff targets. Users can also invoke t
 
 Both plugins are required, including for the catalog: readiness is never partial. The steps and recoveries are those of every workflow (see the [code review workflow](code-review.md#readiness-and-recovery)): declared, installed inside the declared range and matching the lock, every mapped and catalog skill present, and the project knowledge store configured.
 
+Discovery also requires the Knowledge workflow (MAKS) in the same accepted setup. The interactive installer includes Knowledge when Discovery is selected and shows the expanded selection before confirmation; headless knowledge discovery remains a separate consent. A noninteractive plan must explicitly include both `discovery` and `knowledge` in `workflows`. A plan omitting the required workflow is rejected before setup, rather than appearing ready while Discovery lacks its knowledge store.
+
 ## Pinning and upgrading
 
 Superpowers is read as a Claude Code plugin: its name and version come from `.claude-plugin/plugin.json`. BMad Method is read as a folder of skills with no manifest, so name it on the command line, and give the release's version as `bmad-method@<version>=<dir>`. Without a version it is taken to be the declared range's starting version, so a newer release given no version is refused as new content under the pinned version. For both, the checksum covers the parsed manifest, if any, and every file in each skill folder, not only `SKILL.md`, with text line endings normalised. A plugin given no version whose content matches a pin takes that pin's version, so an adopted release needs no version afterwards.
@@ -66,9 +68,9 @@ A version given this way must agree with the plugin's own manifest when it has o
 
 ## Recorded Discovery sessions
 
-Use the project launcher to start at the storyboard's context node. The CLI and Codex question adapter share a project record under `.upf-tools/discovery-sessions/`. Read its current state by session ID and apply events to that state. Recovery returns the current state when the caller supplies an older one. A native form is recorded before it opens. If the connection is lost, read the pending state and submit `recover-input` for its decision instance to obtain a new decision. A numbered menu carries the exact rows it accepts, including Continue without extra steps when optional choices may be skipped.
+The CLI and host adapter share the same project record under `.upf-tools/discovery-sessions/`. After the user's mode/extras choice the native lead conducts discovery directly. The runtime returns a `native-discovery` briefing with the selected skill, selected additional activities and exact design output request. A saved mode and source are enough to resume without stepping through internal direction nodes. The historical graph remains available for existing saved sessions and compatibility commands; it is not the normal native briefing.
 
-Use `question design` to get the saved project file's link and content revision. Show both before asking for approval, and submit the answer against the pending decision. If the file changes during review, create and display a new receipt and apply a revision event. The recorded complete state is the approval receipt. Reopening the same backlog item by reference checks the current project’s approved session records and tracker artifacts. If verified approvals disagree, show the candidate revisions and pass the user’s choice as `approvedRevision` with the item reference.
+After the native skill saves the proposed design, call `upf_discovery_entry` with `operation: 'design'`, project, session, chat and the actual project-relative `path`. With a session, the adapter verifies bytes and attaches the design to that session, opens the exact revision-bound review, or returns the remaining native work and a retry request. Without a session, `design` remains a read-only file receipt. Supply verified companion digests and selected idea keys where applicable. No separate brainstorming receipt is needed: the verified written design is the output, not an agent's assertion about its progress. A changed design closes the old review and requires a new matched approval. The existing question transport, user decisions, selected native review gates and requirements handoff remain enforced.
 
 ## Discovery host adapter
 
@@ -81,9 +83,10 @@ The installed tool is `upf_discovery_entry`. Include the absolute current projec
 | Backlog entry | `ref`, optional explicitly requested `mode` |
 | Untracked idea | `operation: 'entry'`, `title`, `mode` |
 | Resume or advance | `operation: 'next'`, `session`, optional `event` |
-| Storyboard direction | An `ask` event with project language and wording when needed |
+| Legacy storyboard direction | An `ask` event with project language and wording when needed; not part of the normal native path |
 | Delegated fixed choice | An `ask-choice` event with a scope and keyed question |
-| Saved design receipt | `operation: 'design'`, project-relative `path` |
+| Native design review | `operation: 'design'`, `session`, project-relative `path`; optional `companions`, `selectedIdeaIds`, localized `wording` |
+| Read-only design receipt | `operation: 'design'`, project-relative `path`, no session |
 | Text response | `session` and the `response` returned by the displayed decision |
 | Unavailable view | `session` and `fallback` with the affected decision instance |
 

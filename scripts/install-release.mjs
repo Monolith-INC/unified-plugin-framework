@@ -457,7 +457,7 @@ const openReleaseIntent=async(extracted,module,accepted,env)=>{
  return owners.ok ? openUpgradeJournal(accepted.project,upgradeStateRoot(env),accepted.plan,release,true,owners.value) : owners;
 };
 const chooseInstallation=async(args,extracted,project,io)=>{
- const [wizard,report,{parseBootstrap}]=await Promise.all([
+ const [wizard,report,{parseBootstrap,validateWorkflowSelection}]=await Promise.all([
   import(pathToFileURL(join(extracted,'packages/cli/scripts/installer-wizard.mjs')).href),
   import(pathToFileURL(join(extracted,'packages/cli/scripts/install-report.mjs')).href),
   import(pathToFileURL(join(extracted,'packages/cli/dist/tooling-input.js')).href),
@@ -468,7 +468,9 @@ const chooseInstallation=async(args,extracted,project,io)=>{
  });
  if(!selection.ok) return reportFailure(selection,args,io);
  const acceptedProject=selection.value.project;
- const parsed=parseBootstrap(selection.value.plan);
+ const decoded=parseBootstrap(selection.value.plan);
+ // Older verified archives do not export the newer selection contract.
+ const parsed=decoded.ok&&typeof validateWorkflowSelection==='function'?validateWorkflowSelection(decoded.value):decoded;
  if(!parsed.ok) return reportFailure(parsed,args,io);
  const python=args.privateRuntime===null ? parsed.value.python : privatePythonPath(acceptedProject,args.privateRuntime);
  const accepted={project:acceptedProject,plan:{...parsed.value,python}};

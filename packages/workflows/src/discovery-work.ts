@@ -69,7 +69,10 @@ export const missingDiscoveryWork = (work: DiscoveryWork | undefined, current: R
   const matches = (alternatives: readonly string[], result: SkillEvidence): boolean =>
     alternatives.includes(result.step) && matchesMaterial(result, current);
   const latest = work.results.filter((result, index) => !work.results.slice(index + 1).some((later) => later.step === result.step && matchesMaterial(later, current)));
+  // A staged design is the actual output of brainstorming; its bytes are verified at the runtime boundary.
+  const hasDesign = nonempty(current.revision) && nonempty(current.material);
   const missing = checks(work).find((alternatives) => alternatives.some((key) => !writtenStep(key) || current.revision !== undefined)
+    && !(hasDesign && alternatives.includes('brainstorming'))
     && !latest.some((result) => result.status === 'completed' && matches(alternatives, result)));
   return missing === undefined ? undefined
     : latest.flatMap((result) => result.status === 'failed' && matches(missing, result) ? [result.recovery] : [])[0]

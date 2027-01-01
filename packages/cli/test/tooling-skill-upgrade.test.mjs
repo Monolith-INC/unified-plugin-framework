@@ -3,7 +3,7 @@ import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 import {createHash, randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {cp,mkdir,mkdtemp,readdir,readFile,rename,rm,stat,utimes,writeFile} from 'node:fs/promises';
+import {cp,mkdir,mkdtemp,readdir,readFile,realpath,rename,rm,stat,utimes,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {dirname,join,relative} from 'node:path';
 import {test} from 'node:test';
@@ -22,7 +22,9 @@ const retain = async (project, version) => {
   await writeFile(join(wrapper, 'upf-source.json'), JSON.stringify({ source, version }));
 };
 const setup=async(t)=>{
-  const project=await mkdtemp(join(tmpdir(),'upf-skill-upgrade-'));t.after(()=>rm(project,{recursive:true,force:true}));
+  // Keep private intent and retained source fixtures on the same canonical
+  // project identity as the installer, including aliased system temp roots.
+  const project=await realpath(await mkdtemp(join(tmpdir(),'upf-skill-upgrade-')));t.after(()=>rm(project,{recursive:true,force:true}));
   const source=join(project,'.upf-tools/plugins/fixture/source/skills/skill');
   const previous=join(project,'.upf-tools/retired-dependencies/fixture@1/source/skills/skill');
   const folder=join(project,'.codex/skills');const target=join(folder,'skill');
@@ -255,7 +257,7 @@ test('I3 and I10 restore from private release intent after backup and restore in
 }, async t => {
   for (const timing of ['before', 'after']) await t.test(timing, async sub => {
     const f = await setup(sub);
-    const state = await mkdtemp(join(tmpdir(), 'upf-private-skill-recovery-'));
+    const state = await realpath(await mkdtemp(join(tmpdir(), 'upf-private-skill-recovery-')));
     sub.after(() => rm(state, {recursive: true, force: true}));
     const prior = await bytesOnly(f.target);
     fresh(f, 'backup', 'after', state);
@@ -286,7 +288,7 @@ test('I2 resumes from exact private intent when the prior source and local recei
   skip: process.platform === 'win32',
 }, async t => {
   const f = await setup(t);
-  const state = await mkdtemp(join(tmpdir(), 'upf-private-skill-intent-'));
+  const state = await realpath(await mkdtemp(join(tmpdir(), 'upf-private-skill-intent-')));
   t.after(() => rm(state, {recursive: true, force: true}));
   const prior = await bytesOnly(f.target);
   fresh(f, 'stage', 'after', state);

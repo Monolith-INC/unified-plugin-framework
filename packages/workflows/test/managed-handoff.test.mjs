@@ -37,12 +37,12 @@ test("managed entry keeps owner gates in the shared workflow before dependent di
   const render = (operation) => assembleSkills(new Map([[operation, readFileSync(new URL(`skills/${operation}/SKILL.md`, root), "utf8")]]), lock).skills.get(operation);
   assert.equal(renderManagedHandoff("implement-work").ok,false);
   const tracking = render("track-from-design");
-  assert.match(tracking, /prepare-work-item-preview.*handoff revision/s);
-  assert.match(tracking, /project draft-publication.*approve-digest/s);
-  assert.match(tracking, /reconcile-publication.*same digest/s);
+  assert.match(tracking, /prepare-native-backlog/);
+  assert.match(tracking, /native-publication-approval/);
+  assert.match(tracking, /same artifact; never create a second work item/);
   const discovery = render("discover-quick");
-  assert.match(discovery, /Discovery directions/);
-  assert.match(discovery, /recorded complete state confirms approval/);
+  assert.match(discovery, /Native Discovery handoff/);
+  assert.match(discovery, /Only the matched recorded approval of the exact revision/);
 });
 
 test("role routes and sensitive operations retain their boundaries", () => {
